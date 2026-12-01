@@ -3,7 +3,7 @@ import { isValidAssetPath, validateBundle, withChapterFrontmatter } from '@polit
 import type { Question } from '@smartbuilder/domain';
 import type { BookInput, ChapterInput, CompiledBook, LintFinding } from './types.ts';
 import { lintCompiled, lintQuestionText, lintSection, langOf } from './lint.ts';
-import { boxOpening, hasBox, lineRoles } from './blocks.ts';
+import { boxOpening, hasBox, lineRoles, type LineRole } from './blocks.ts';
 import { lintGraph, lintKey } from './graphLint.ts';
 import { dropUnclosedDisplay, maskMath, parseAttrs, scan, type FormulaBlock } from './scan.ts';
 
@@ -126,7 +126,7 @@ function numberChapter(
 // Statement numbering
 // ---------------------------------------------------------------------------------------------
 
-const STATEMENT_KINDS = {
+export const STATEMENT_KINDS = {
   it: ['Esempio svolto', 'Errore tipico', 'Definizione', 'Teorema', 'Proposizione', 'Lemma', 'Corollario', 'Osservazione', 'Esempio', 'Esercizio'],
   en: ['Worked example', 'Common mistake', 'Definition', 'Theorem', 'Proposition', 'Lemma', 'Corollary', 'Remark', 'Example', 'Exercise'],
 };
@@ -135,7 +135,7 @@ const SHARED_COUNTER: Record<string, string> = { 'esempio svolto': 'esempio', 'w
 const counterOf = (kind: string) => { const k = kind.toLowerCase().replace(/\s+/g, ' '); return SHARED_COUNTER[k] ?? k; };
 
 /** The box each label stands for (content format 1.3). "Esercizio" has none and keeps its own counter. */
-const LABEL_BOX: Record<string, string> = {
+export const LABEL_BOX: Record<string, string> = {
   definizione: 'definition', definition: 'definition',
   teorema: 'theorem', theorem: 'theorem',
   proposizione: 'proposition', proposition: 'proposition',
@@ -209,10 +209,7 @@ export function numberStatements(texts: string[], chapter: number, language: str
       if (role[i] !== 'prose') { display = false; return ''; }
       const r = maskMath(raw, display);
       display = r.inDisplay;
-      const item = /^\s*([-*+]|\d+[.)])\s/.test(raw);
-      // A label that opens the body of a box repeats the box's own label: it gets no number of its own, and the lint reports it.
-      const start = item || i === 0 || (role[i - 1] !== 'prose' && role[i - 1] !== 'box-open') || !ls[i - 1].trim() || /^#{1,6}\s/.test(ls[i - 1]);
-      const m = !r.startedInDisplay && start ? label.exec(raw) : null;
+      const m = !r.startedInDisplay && labelPosition(ls, role, i) ? label.exec(raw) : null;
       if (m) {
         const to = next(kindOf(m[3]), m[4], u);
         const at = m[1].length + m[2].length;
@@ -236,6 +233,50 @@ export function numberStatements(texts: string[], chapter: number, language: str
     for (const e of edits[u].sort((a, b) => b.start - a.start)) ls[e.line] = ls[e.line].slice(0, e.start) + e.text + ls[e.line].slice(e.end);
     return ls.join('\n');
   });
+}
+
+/**
+ * Whether line `i` of a text can open a statement label for numberStatements: a list item, the first line, or a line after a
+ * blank line, a heading or a line that is not prose. A label that opens the body of a box repeats the box's own label: it
+ * gets no number of its own, and the lint reports it. Elsewhere a bold "**Teorema 3.7.**" is a reference.
+ */
+function labelPosition(ls: string[], role: LineRole[], i: number): boolean {
+  const item = /^\s*([-*+]|\d+[.)])\s/.test(ls[i]);
+  return item || i === 0 || (role[i - 1] !== 'prose' && role[i - 1] !== 'box-open') || !ls[i - 1].trim() || /^#{1,6}\s/.test(ls[i - 1]);
+}
+
+/**
+ * Every statement label with a number that numberStatements reads in a chapter's texts, as `kind|number` with the kind a box
+ * of that label has (see statementNumberMentions). Mentions that are not declarations are references.
+ */
+export function statementNumberDeclarations(texts: string[], language: string): string[] {
+  const { label } = statementPatterns(language);
+  return texts.flatMap((t) => {
+    const ls = t.split('\n');
+    const role = lineRoles(ls);
+    const out: string[] = [];
+    let display = false;
+    ls.forEach((raw, i) => {
+      if (role[i] !== 'prose') { display = false; return; }
+      const r = maskMath(raw, display);
+      display = r.inDisplay;
+      const m = !r.startedInDisplay && labelPosition(ls, role, i) ? label.exec(raw) : null;
+      if (m?.[4]) out.push(`${mentionKind(m[3])}|${m[4]}`);
+    });
+    return out;
+  });
+}
+
+const mentionKind = (word: string) => { const k = word.toLowerCase().replace(/\s+/g, ' '); return LABEL_BOX[k] ?? counterOf(k); };
+
+/**
+ * Every "Kind number" a chapter's texts write, labels included, as `kind|number` with the kind a box of that label has
+ * ("Teorema 8.1" gives "theorem|8.1", "Esempio svolto 2.3" gives "example|2.3"): the keys numberStatements matches
+ * references and old numbers by in a chapter with boxes. Math is not masked: a statement name does not appear inside math.
+ */
+export function statementNumberMentions(texts: string[], language: string): string[] {
+  const { ref } = statementPatterns(language);
+  return texts.flatMap((t) => [...t.matchAll(ref)].map((m) => `${mentionKind(m[1])}|${m[2]}`));
 }
 
 // ---------------------------------------------------------------------------------------------

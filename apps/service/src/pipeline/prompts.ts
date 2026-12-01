@@ -1,7 +1,7 @@
 // Prompt templates. Instructions are in English; generated book text is always in the book language.
 // Bump PROMPT_VERSION when a template changes meaning, so cached results can be told apart.
 import { z } from 'zod';
-import { ALLOWED_FUNCTIONS, guardRules, langOf, PATCH_MARK, parsePatchAnswer, rewriteLatexNames, sanitizeModelValue, type ParsedPatch } from '@smartbuilder/content';
+import { ALLOWED_FUNCTIONS, guardRules, langOf, parseLabel, PATCH_MARK, parsePatchAnswer, rewriteLatexNames, sanitizeModelValue, type ParsedPatch } from '@smartbuilder/content';
 import { FIGURE_KINDS, SUBJECT_PROFILES, subjectProfileOf, type ExamFormat, type FigureKind, type ProgramItem, type SubjectProfile } from '@smartbuilder/domain';
 import { META_SEPARATOR, bodyFormatRule, bodyParser } from '../llm/body.ts';
 import { codeString, describeIssues, dropOptionalNulls, fillAbsentNulls, rawJsonSchema, toProviderSchema } from '../llm/schema.ts';
@@ -1541,5 +1541,66 @@ INSTRUCTIONS
 - Each addition is one block (a paragraph, a list or a display formula with its sentence) in ${lang}, written to fit after the block it follows, in the same style and notation. Do not add [[n]] markers or links to the text.
 - For each addition give 1 or 2 sources: the page URL, its title, and one sentence copied exactly from that page (any language) that supports the addition. Pick a sentence of plain words without formulas or symbols: pages store math as markup that differs from what you read. The builder opens every URL and drops additions whose quote it cannot find there.
 - Return JSON: additions.`,
+  };
+}
+
+/** Where a statement written before boxes existed ends: the number of its last block (see pipeline/boxConvert.ts). */
+export const boxEndSchema = (first: number, last: number) => z.object({
+  last: z.number().int().min(first).max(last).describe('the number of the last block of the statement'),
+});
+
+const BOX_END_KINDS: Record<string, string> = {
+  definition: 'a definition', theorem: 'a theorem', proposition: 'a proposition', corollary: 'a corollary', lemma: 'a lemma',
+  proof: 'a proof', example: 'a worked example', mistake: 'a typical mistake', remark: 'a remark',
+};
+
+/**
+ * The question for one statement: its numbered blocks from the label to the furthest block it can reach, and the block after
+ * that for context. With `candidates`, two earlier answers that disagree. The model answers with a block number only.
+ */
+export function boxEndPrompt(p: { language: string; kind: string; blocks: string[]; first: number; after: { reason: string; text?: string }; candidates?: [number, number] }) {
+  const n = p.blocks.length;
+  return {
+    system: `You read a passage of a textbook in ${languageName(p.language)}. Block 1 opens with the bold label of ${BOX_END_KINDS[p.kind] ?? 'a statement'}. The book is putting each statement in a box, and the text after the box stays ordinary text, so you decide which block is the last one of the statement. You never rewrite anything: you answer with a block number.
+What belongs to the statement:
+- A definition: the defining sentence, with the formula, list or clause that completes it ("dove …", "cioè …", the meaning of its symbols, a second notion defined in the same breath such as the minimum next to the maximum). It is usually short: the label's paragraph and the formula or list right after it. A paragraph that only uses the definition is outside, even when it talks about the same object: a property or a consequence ("Dalla definizione segue …", "In particolare …"), an equivalent condition, a convention, an example, values or commands in software, or the notions a later paragraph introduces.
+- A theorem, proposition, corollary or lemma: its hypotheses and its thesis, with the formula that states them and a sentence that explains their symbols. Not the explanation of why it holds, the idea of its proof, its consequences or how it is used.
+- A proof: the whole proof, up to the step that reaches the thesis, often marked with ∎ or □. Not the comments after it.
+- A worked example: the problem and all of its solution: the steps, the final check, the conclusion, the part its title announces, a second case of the same function or object ("Al contrario …", "Su $[0,a]$ invece …"), and the same computation done in software (MATLAB or Python commands). It ends where a paragraph turns to a general rule, another example ("Un altro caso …", "Anche …") or another topic.
+- A typical mistake: the mistake and why it is wrong, with a second mistake listed under the same label. Not a general rule, a method or another topic that follows.
+- A remark: the remark itself.
+A block that starts another topic, introduces another notion or only comments on the statement is outside it, and so is everything after it. When unsure whether a paragraph after a definition, theorem, mistake or remark belongs, leave it outside; a paragraph that continues the same worked example belongs to it.`,
+    prompt: `${p.blocks.map((b, i) => `[${i + 1}] ${b}`).join('\n\n')}
+
+After block ${n} comes ${p.after.reason}${p.after.text ? `:\n[${n + 1}, not part of the statement] ${p.after.text}` : '.'}
+
+${p.candidates ? `Two readers disagreed: one ended the statement at block ${p.candidates[0]}, the other at block ${p.candidates[1]}. Read the passage yourself and decide.\n\n` : ''}Which block is the last block of the statement? It is a number from ${p.first} to ${n}. Return JSON: last.`,
+  };
+}
+
+/** What the block after a worked example's chosen end is (see pipeline/boxConvert.ts, the check of an example's end). */
+export const exampleNextSchema = z.object({
+  next: z.enum(['continuation', 'variant', 'new']).describe('what the next block is with respect to the worked example'),
+});
+
+/**
+ * A second, differently worded question about a worked example whose end was agreed: the example as it would be boxed, and the
+ * block right after it. The answer only says what that block is; it never rewrites the text.
+ */
+export function exampleNextPrompt(p: { language: string; example: string[]; next: string }) {
+  const title = parseLabel((p.example[0] ?? '').split('\n')[0], p.language)?.title;
+  return {
+    system: `You read a worked example from a textbook in ${languageName(p.language)} and the paragraph that follows it. Say what that paragraph is:
+- "continuation": more of the same example: another step of its solution, its check, its conclusion, the same computation done in software (MATLAB or Python commands).
+- "variant": the same example taken further: another case of the same function, object or reaction, a second value of the same parameter, a contrasting case ("Al contrario …", "Se invece …", "Con … concentrato …"), or the thing the example's title names when the example before it has not shown it yet.
+- "new": text that does not belong to the example: a general rule or remark that does not work on the example's own object ("In generale …", a summary of what happens in every case), a definition, another example with its own problem, a method, another topic.
+Answer with one word. You never rewrite anything.`,
+    prompt: `${title ? `Title of the worked example: «${title}»\n\n` : ''}Worked example:
+${p.example.map((b, i) => `[${i + 1}] ${b}`).join('\n\n')}
+
+Paragraph after it:
+${p.next}
+
+What is the paragraph after the example? Return JSON: next ("continuation", "variant" or "new").`,
   };
 }
