@@ -172,3 +172,11 @@ test('formatForRules unwraps the blocks of a question for formula-malformed only
   assert.ok(!formatterHandles('formula-malformed', 'blocker', 'section'));
   assert.ok(!formatterHandles('formula-ref-unknown', 'blocker', 'question'));
 });
+
+test('the body of a box is formatted like the text around it; its opening and closing lines stay as written', () => {
+  const md = ':::theorem{title="di $x$"  kind="lemma"}\nSia $f$ tale che $$\\int f = 1$$ allora vale.\n## Caso\n:::\n\n:::proof\nOvvio $a$:\n$$\nB = 1\n\n$$\n:::';
+  const out = formatModelText(md);
+  assert.equal(out, ':::theorem{title="di $x$"  kind="lemma"}\nSia $f$ tale che\n\n$$\n\\int f = 1\n$$\n\nallora vale.\n### Caso\n:::\n\n:::proof\nOvvio $a$:\n\n$$\nB = 1\n$$\n\n:::');
+  assert.equal(formatModelText(out), out);
+  assert.deepEqual(lintSection(out, { sectionId: 's', language: 'it' }).filter((f) => f.severity !== 'minor'), []);
+});

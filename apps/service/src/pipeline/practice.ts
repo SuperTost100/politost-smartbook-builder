@@ -65,7 +65,7 @@ async function repairQuestionFormat(ctx: AppContext, t: TaskContext, projectId: 
   try {
     const { data } = await runRole(ctx, {
       role: 'editor',
-      system: `You fix formatting problems in a university exercise written in ${language === 'it' ? 'Italian' : language} without changing its wording, numbers or results.\n\n${formatRules(language)}`,
+      system: `You fix formatting problems in a university exercise written in ${language === 'it' ? 'Italian' : language} without changing its wording, numbers or results.\n\n${formatRules(language, 'exercise')}`,
       prompt: `PROBLEMS:\n${found.join('\n')}\n\nSTATEMENT:\n${text.statement}\n\nHINT:\n${text.hint}\n\nSOLUTION:\n${text.solution}\n\nChange only what the problems require and keep an empty hint empty.\n\n${questionTextAnswerRule}`,
       parse: parseQuestionText, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
     });
@@ -264,7 +264,7 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
     t.progress('Writing the missing solution');
     const solved = await runRole(ctx, {
       role: 'exercises',
-      system: `You solve a university exam exercise for a textbook in ${project.language === 'it' ? 'Italian' : project.language}, with every step and the final results clearly stated.\n\n${formatRules(project.language)}`,
+      system: `You solve a university exam exercise for a textbook in ${project.language === 'it' ? 'Italian' : project.language}, with every step and the final results clearly stated.\n\n${formatRules(project.language, 'exercise')}`,
       prompt: `EXERCISE:\n${data.statement}\n\nReturn JSON {"markdown": "<the worked solution>"}.`,
       schema: z.object({ markdown: z.string() }), projectId: question.projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
     });
@@ -1033,7 +1033,7 @@ export function revisePrompt(language: string, issues: { message: string; sugges
     ? `\n\nEARLIER ATTEMPT:\nAn earlier rewrite for these problems was discarded because the check after it failed: ${undone.join(' Also: ')}\nThe text below is the text before that rewrite. Fix the listed problems without that fault.`
     : '';
   return {
-    system: `You correct a textbook exercise in ${language === 'it' ? 'Italian' : language}. Fix exactly the reported problems; keep everything else.\n\n${REVISE_RULES}\n\n${formatRules(language)}`,
+    system: `You correct a textbook exercise in ${language === 'it' ? 'Italian' : language}. Fix exactly the reported problems; keep everything else.\n\n${REVISE_RULES}\n\n${formatRules(language, 'exercise')}`,
     prompt: `PROBLEMS:\n${issues.map((i, n) => `${n + 1}. ${i.message} Suggested fix: ${i.suggestion}`).join('\n')}${keyList}${earlier}\n\nSTATEMENT:\n${q.statement}\n\nHINT:\n${q.hint}\n\nSOLUTION:\n${q.solution}\n\nReturn JSON with the corrected statement, hint and solution, and problems.`,
   };
 }

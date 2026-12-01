@@ -2,6 +2,8 @@
 .se-host .cm-editor { max-width: 100%; }
 .se-preview { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px; background: var(--page); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .se-preview .content-flow { font-size: 17px; }
+/* A box keeps inside the card, as the reader draws one in a card: no bleed past the padding. */
+.se-preview .sb-box { --box-bleed: 0px; --box-pad: 14px; }
 .se-errors { margin: 0; padding: 0 0 0 18px; color: var(--danger); font-size: 13px; }
 .se-errors code { background: var(--danger-soft); padding: 0 4px; border-radius: 4px; }
 .se-note { font-size: 12.5px; }

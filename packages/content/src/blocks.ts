@@ -1,11 +1,38 @@
+import { BOX_NAMES, type BoxName } from '@politost/content-core';
+
 /**
  * Editor blocks: a section split at blank lines, keeping ::: fenced blocks (including nested
  * hint/solution fences) and $$ display math whole. joinBlocks(splitBlocks(md)) returns md with
  * line endings normalized to \n, runs of blank lines collapsed to one, and no trailing blank lines.
+ * A box (`:::definition` and the other kinds of content format 1.3) is one block with its body.
  */
 export interface Block {
-  kind: 'heading' | 'paragraph' | 'formula' | 'math' | 'image' | 'list' | 'other';
+  kind: 'heading' | 'paragraph' | 'formula' | 'math' | 'image' | 'list' | 'box' | 'other';
   text: string;
+}
+
+/** The opening line of a box as content-core reads it: at the start of the line and alone on it, the attributes running to the last brace. */
+const BOX_OPEN = new RegExp(`^:::(${BOX_NAMES.join('|')})(?:\\{(.*)\\})?[ \\t]*$`);
+const BOX_ATTRS = /^(?:[ \t]*[A-Za-z][\w-]*="[^"\n]*")*[ \t]*$/;
+
+export interface BoxOpening {
+  name: BoxName;
+  /** The name="value" pairs in the order written; a repeated name keeps its first value, as in content-core. */
+  attrs: [string, string][];
+  /** False when the text inside the braces is not a list of name="value" pairs. */
+  valid: boolean;
+}
+
+/** The box a line opens, or null. */
+export function boxOpening(line: string): BoxOpening | null {
+  const m = BOX_OPEN.exec(line);
+  if (!m) return null;
+  const raw = m[2] ?? '';
+  const attrs: [string, string][] = [];
+  for (const [, key, value] of raw.matchAll(/([A-Za-z][\w-]*)="([^"\n]*)"/g)) {
+    if (!attrs.some(([k]) => k === key)) attrs.push([key, value]);
+  }
+  return { name: m[1] as BoxName, attrs, valid: BOX_ATTRS.test(raw) };
 }
 
 const FENCE_OPEN = /^:::([a-z]+)(\{.*\})?\s*$/;
@@ -78,6 +105,7 @@ function classify(lines: string[]): Block['kind'] {
   if (/^#{1,6}\s/.test(first)) return 'heading';
   if (first.startsWith(':::formula')) return 'formula';
   if (first.startsWith(':::image')) return 'image';
+  if (boxOpening(lines[0])) return 'box';
   if (first.startsWith(':::')) return 'other';
   if (first.startsWith('$$')) return 'math';
   if (/^([-*+]|\d+[.)])\s/.test(first)) return 'list';
@@ -85,36 +113,53 @@ function classify(lines: string[]): Block['kind'] {
 }
 
 /**
- * One flag per line: true for plain Markdown, false for code fences and ::: directive blocks (their fence lines included).
- * Text that must stay byte-identical (code, formulas, hints, figures) is the false lines.
+ * What each line of a text is: plain Markdown (`prose`), code (a fenced code block, its fences included), a line of a :::
+ * directive block other than a box (`block`, its fences included), or the opening or closing line of a box. The body of a
+ * box is prose: it holds paragraphs, lists and display math like the text around it, and its :::formula and :::image blocks
+ * are `block` lines. Text that must stay byte-identical (code, formulas, hints, figures) is the code and block lines.
  */
-export function proseLines(lines: string[]): boolean[] {
-  const out: boolean[] = [];
+export type LineRole = 'prose' | 'code' | 'block' | 'box-open' | 'box-close';
+
+export function lineRoles(lines: string[]): LineRole[] {
+  const out: LineRole[] = [];
   /** The fence that is open: its character and its length. */
   let code: { char: string; len: number } | null = null;
   let depth = 0;
+  let boxes = 0;
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();
     const fence = /^(`{3,}|~{3,})(.*)$/.exec(t);
     if (code !== null) {
       // Only the same character, at least as long and with nothing after it closes the fence: "~~~" inside "~~~~" is code.
       if (fence && fence[1][0] === code.char && fence[1].length >= code.len && !fence[2].trim()) code = null;
-      out.push(false);
+      out.push('code');
     } else if (fence && !fence[2].includes('`')) {
       code = { char: fence[1][0], len: fence[1].length };
-      out.push(false);
+      out.push('code');
+    } else if (depth === 0 && boxOpening(lines[i])) {
+      // A box inside a box is invalid; it is read as one more box, as content-core does, so the closing lines still pair up.
+      boxes++;
+      out.push('box-open');
     } else if (/^:::[A-Za-z]/.test(t)) {
-      out.push(false);
+      out.push('block');
       // A figure is :::image{...} plus its closing ::: on the next line (see scan.ts).
       if (/^:::image\b/.test(t)) {
-        if (lines[i + 1]?.trim() === ':::') { out.push(false); i++; }
+        if (lines[i + 1]?.trim() === ':::') { out.push('block'); i++; }
       } else depth++;
+    } else if (/^:::\s*$/.test(t) && depth === 0 && boxes > 0) {
+      boxes--;
+      out.push('box-close');
     } else if (depth > 0 || /^:::\s*$/.test(t)) {
       if (/^:::\s*$/.test(t) && depth > 0) depth--;
-      out.push(false);
-    } else out.push(true);
+      out.push('block');
+    } else out.push('prose');
   }
   return out;
+}
+
+/** One flag per line: true for plain Markdown, the body of a box included (see lineRoles). */
+export function proseLines(lines: string[]): boolean[] {
+  return lineRoles(lines).map((role) => role === 'prose');
 }
 
 /** The attributes of an image block: quoted values are taken whole, so a brace inside an alt text or a caption does not end the block early. */
@@ -125,3 +170,8 @@ export const imageFilename = (source: string): string | null => new RegExp(`^:::
 
 /** The number the compiler gave a figure ("4.3" from `caption="Fig. 4.3 — …"`), or null when the block has none. */
 export const figureNumber = (compiled: string | null): string | null => new RegExp(`^:::image\\{${IMAGE_ATTRS}(?<=[{\\s])caption="Fig(?:ura)?\\.?\\s*(\\d+(?:\\.\\d+)*)\\s*[—–:-]`, 'i').exec(compiled ?? '')?.[1] ?? null;
+
+/** True when the text opens a box outside code and other ::: blocks. */
+export function hasBox(markdown: string): boolean {
+  return lineRoles(markdown.replace(/\r\n?/g, '\n').split('\n')).includes('box-open');
+}

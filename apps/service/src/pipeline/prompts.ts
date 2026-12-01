@@ -7,15 +7,70 @@ import { META_SEPARATOR, bodyFormatRule, bodyParser } from '../llm/body.ts';
 import { codeString, describeIssues, dropOptionalNulls, fillAbsentNulls, rawJsonSchema, toProviderSchema } from '../llm/schema.ts';
 import { figureSchemaFor } from '../figures/materialize.ts';
 
-export const PROMPT_VERSION = 25;
+export const PROMPT_VERSION = 26;
 
 const LANGUAGE_NAMES: Record<string, string> = { it: 'Italian', en: 'English', fr: 'French', de: 'German', es: 'Spanish', pt: 'Portuguese' };
 export const languageName = (code: string) => LANGUAGE_NAMES[code] ?? code;
 
-/** The writing rules every content-producing prompt shares. Each rule prevents a defect seen in earlier books. */
-export function formatRules(language: string) {
+/**
+ * The line a proof the exam asks for opens with: a proof box whose title the reader shows after the word, "Dimostrazione
+ * richiesta all'esame".
+ */
+export const proofMark = (language: string) => (language === 'it' ? ':::proof{title="richiesta all\'esame"}' : ':::proof{title="asked at the exam"}');
+
+/** How chapter text writes definitions, theorems, proofs, examples, typical mistakes and remarks: as boxes (content format 1.3). */
+function boxRules(language: string) {
+  const it = language === 'it';
+  const example = it
+    ? `:::definition{title="palla aperta"}
+Siano $x_0 \\in \\mathbb{R}^n$ e $r > 0$. La **palla aperta** di centro $x_0$ e raggio $r$ è l'insieme
+$$B_r(x_0) = \\{x \\in \\mathbb{R}^n : \\|x - x_0\\| < r\\}$$
+:::
+
+La palla aperta è il modo di dire «vicino a $x_0$» in più variabili.
+
+:::theorem{title="di Weierstrass"}
+Sia $K \\subset \\mathbb{R}^n$ chiuso e limitato e sia $f : K \\to \\mathbb{R}$ continua. Allora $f$ ha massimo e minimo su $K$.
+:::
+
+:::proof
+Si prende una successione massimizzante in $K$ e se ne estrae una sottosuccessione convergente, …
+:::`
+    : `:::definition{title="open ball"}
+Let $x_0 \\in \\mathbb{R}^n$ and $r > 0$. The **open ball** with centre $x_0$ and radius $r$ is the set
+$$B_r(x_0) = \\{x \\in \\mathbb{R}^n : \\|x - x_0\\| < r\\}$$
+:::
+
+The open ball is how one says "near $x_0$" in several variables.
+
+:::theorem{title="Weierstrass"}
+Let $K \\subset \\mathbb{R}^n$ be closed and bounded and $f : K \\to \\mathbb{R}$ continuous. Then $f$ has a maximum and a minimum on $K$.
+:::
+
+:::proof
+Take a maximising sequence in $K$ and extract a convergent subsequence, …
+:::`;
+  const plain = it ? '"Metodo", "Cosa chiede l\'esame", "Errori tipici" as the heading of a list' : '"Method", "What the exam asks", "Common mistakes" as the heading of a list';
+  return `- Definitions, theorems, proofs, examples, typical mistakes and remarks are boxes. A box opens with a line ":::kind" or ":::kind{attributes}" alone on its line, holds the statement, and closes with a line ":::" alone on its line:
+${example}
+- The six kinds are definition, theorem, proof, example, mistake (a typical mistake) and remark. A proposition, a corollary or a lemma is a theorem with kind="proposition", kind="corollary" or kind="lemma", e.g. :::theorem{kind="lemma" title="${it ? 'di Gronwall' : 'Gronwall'}"}. A worked example is an example.
+- title is optional: the name of the statement only (${it ? '"di Weierstrass", "palla aperta", "limite notevole"' : '"Weierstrass", "open ball", "standard limit"'}), plain text with inline $...$ math, no double quotes (write « » instead). The box shows its kind and number itself, so never write the kind word ("${it ? 'Teorema' : 'Theorem'}"), a number or a bold label in the title or at the start of the box.
+- A box holds the statement and nothing else: the hypotheses and the thesis, the definition, the example with its full solution, the mistake and why it is wrong. Motivation, intuition and comments go in ordinary paragraphs before or after it. Inside a box: paragraphs, lists, display math, formula blocks and figure blocks. Never a heading, a table or another box inside a box, never an empty box, and every box closes before the next ### heading.
+- A proof box follows the theorem box it proves, with only a blank line between them.
+- Other labels stay bold at the start of a paragraph, without a box: ${plain}.
+- The builder numbers the boxes per chapter, so never cite a statement by its number; name it instead (${it ? '"il teorema di Weierstrass"' : '"the Weierstrass theorem"'}).`;
+}
+
+/**
+ * The writing rules every content-producing prompt shares. Each rule prevents a defect seen in earlier books. Section text
+ * (`section`) writes statements as boxes; exercise text has no boxes and keeps the bold labels.
+ */
+export function formatRules(language: string, kind: 'section' | 'exercise' = 'section') {
   const lang = languageName(language);
   const label = language === 'it' ? '**Teorema** (di Weierstrass)' : '**Theorem** (Weierstrass)';
+  const statements = kind === 'section'
+    ? boxRules(language)
+    : `- Write statement labels (${language === 'it' ? 'Definizione, Teorema, Esempio, Errore tipico, ...' : 'Definition, Theorem, Example, Common mistake, ...'}) without numbers, e.g. ${label}. The builder numbers them per chapter, so never cite a statement by its number; name it instead.`;
   return `OUTPUT FORMAT: PoliTost source Markdown. Follow every rule; the text is parsed by a strict parser.
 - Write all reader-facing text in ${lang}. Keep the syntax below exactly as shown (attribute names stay in English).
 - Paragraphs are separated by one blank line. Subsection headings use "### Title" only. Never use #, ## or ####.
@@ -27,7 +82,7 @@ $$\\lim_{x\\to 0}\\frac{\\sin x}{x} = 1$$
 :::
 - Refer to a numbered formula with {{formula:@its-key}}, with a space before and after. Only reference keys that exist in this text or in the list of known keys you are given.
 - Link to another section with [testo](ref:section/<sectionId>) using the section ids you are given. No external links.
-- Write statement labels (${language === 'it' ? 'Definizione, Teorema, Esempio, Errore tipico, ...' : 'Definition, Theorem, Example, Common mistake, ...'}) without numbers, e.g. ${label}. The builder numbers them per chapter, so never cite a statement by its number; name it instead.
+${statements}
 - Bold with **word**, with a space or punctuation outside the asterisks. Never leave an unmatched **.
 - Lists with "- " or "1. ". Markdown tables are forbidden (the reader cannot show them): turn tabular data into a list or prose. The one exception is a truth table or a small table of values, which you write as a KaTeX array in display math, with | for column rules, \\\\ at the end of each row and \\hline under the header:
 $$
@@ -291,15 +346,15 @@ export interface DraftPromptInput {
 
 /** How the exam format steers the writing of a section. */
 function examFocus(p: NonNullable<DraftPromptInput['program']>, language: string) {
-  const mark = language === 'it' ? "**Dimostrazione richiesta all'esame.**" : '**Proof asked at the exam.**';
+  const mark = proofMark(language);
   // Only program content is asked at the exam, so a section without program items marks no proof as asked.
   const proofs = !p.items.length
-    ? `This section teaches no program item of its own (a recap or a bridge): give proofs only as far as the explanation needs them, and never use the line ${mark}.`
+    ? `This section teaches no program item of its own (a recap or a bridge): give proofs only as far as the explanation needs them, and never open a proof with the line ${mark}.`
     : p.exam.proofs === 'required'
-      ? `The exam asks for proofs. For every theorem of this section that has a standard proof, give the complete proof. Put the line ${mark} on its own immediately before each such proof.`
+      ? `The exam asks for proofs. For every theorem of this section that has a standard proof, give the complete proof in a proof box opened with the line ${mark}, right after the theorem box.`
       : p.exam.proofs === 'none' && !p.exam.oral
         ? 'The exam is written and asks for no proofs: put the weight on methods and fully worked exercises; keep proofs brief (the idea in a few lines), and mark none of them.'
-        : `Give the complete proof, with the line ${mark} on its own immediately before it, only for the results listed under "proofs asked" below; other proofs stay brief.`;
+        : `Give the complete proof, in a proof box opened with the line ${mark} right after the theorem box, only for the results listed under "proofs asked" below; other proofs stay brief, in a plain :::proof box.`;
   // A section with no program item (a prerequisite recap, say) still follows the exam format, but gets no scope to stay inside.
   const items = p.items.length ? `COURSE PROGRAM ITEMS this section teaches (title | what the program says | proofs asked):
 ${p.items.map((i) => `- ${i.title} | ${clip(i.details.replace(/\s+/g, ' '), 800) || '-'} | ${i.proofs.join('; ') || '-'}`).join('\n')}
@@ -371,7 +426,7 @@ ${formatRules(p.language)}
 ${p.figures ? figureRules(p.figures) : 'Do not add figures; return an empty "figures" array and null "noFigureReason".'}
 
 INSTRUCTIONS
-- Cover the objectives in a logical order: motivation, definitions, results with hypotheses. When the section teaches a method or a computation, add at least one fully worked example and a typical-mistake box (${p.language === 'it' ? '"Errore tipico"' : '"Common mistake"'}); when it does not, leave both out. Use ### subsections for the planned subsections.
+- Cover the objectives in a logical order: motivation, definitions, results with hypotheses. When the section teaches a method or a computation, add at least one fully worked :::example box and a :::mistake box with the typical mistake; when it does not, leave both out. Use ### subsections for the planned subsections.
 - Never add sentences to reach a length: say what the objectives need and stop.
 - The book never mentions its sources or what they contain: never write "the notes", "the material provided" or "the evidence", and never say that something is or is not in them.
 - After each paragraph or block that relies on a note, add its marker, e.g. [[n3]] or [[n3,n7]], at the end of the paragraph. Every definition, theorem and formula taken from the sources needs a marker.
@@ -479,7 +534,7 @@ ${p.questions}
 
 INSTRUCTIONS
 - Open with the fact above in one or two sentences: in how many sessions the chapter came up, and which kind of exercise comes up most.
-- Group the questions into the recurring types of exercise (3-6 types). For each type, a ### subsection with: what the exam asks, a step-by-step method as a numbered list, the typical mistakes, and one or two named examples. Name an example by its session and number exactly as the list gives them, e.g. ${it ? '"Esame del 25 gennaio 2023, esercizio 2"' : '"Exam of 25 January 2023, exercise 2"'}, and say in one sentence what it asks and how the method solves it. Do not copy the full statement.
+- Group the questions into the recurring types of exercise (3-6 types). For each type, a ### subsection with: what the exam asks, a step-by-step method as a numbered list, the typical mistakes as a list under the bold label ${it ? '**Errori tipici**' : '**Common mistakes**'}, and one or two named examples. This section has no boxes. Name an example by its session and number exactly as the list gives them, e.g. ${it ? '"Esame del 25 gennaio 2023, esercizio 2"' : '"Exam of 25 January 2023, exercise 2"'}, and say in one sentence what it asks and how the method solves it. Do not copy the full statement.
 - Link each method to the chapter section that teaches the underlying result with [testo](ref:section/<sectionId>), using only the ids above.
 - A type that appears in one session only is mentioned briefly, not given a subsection.
 - Do not add figures. Return an empty "figures" array and null "noFigureReason".
@@ -598,7 +653,7 @@ export function exercisesPrompt(p: { language: string; kind: 'exercise' | 'exam'
     ? 'exam-style problems modeled on the real exam questions shown, with the same structure (multi-part a), b), c) where the originals have it) and comparable length'
     : 'exercises for practice, progressing from direct application to harder reasoning';
   return {
-    system: `You write ${style} for a university textbook in ${lang}. Every problem is fully specified, solvable with the chapter's content, and has a complete, correct worked solution.\n\n${formatRules(p.language)}`,
+    system: `You write ${style} for a university textbook in ${lang}. Every problem is fully specified, solvable with the chapter's content, and has a complete, correct worked solution.\n\n${formatRules(p.language, 'exercise')}`,
     prompt: `Chapter: ${p.chapterTitle}
 Topics to cover (key: name, and how many problems each needs):
 ${p.topics}
@@ -705,7 +760,7 @@ export function parseQuestionText(text: string): { ok: true; data: { statement: 
 
 export function authenticExtractPrompt(p: { language: string; examGroup: string; number: string; statementPages: string; solutionPages: string }) {
   return {
-    system: `You copy one exercise and its official solution from transcribed exam pages, faithfully, in the original language. You fix only obvious transcription glitches.\n\n${formatRules(p.language)}`,
+    system: `You copy one exercise and its official solution from transcribed exam pages, faithfully, in the original language. You fix only obvious transcription glitches.\n\n${formatRules(p.language, 'exercise')}`,
     prompt: `Session: ${p.examGroup}
 Exercise number: ${p.number}
 
@@ -723,7 +778,7 @@ Copy "Esercizio ${p.number}" of this session: its statement (all its parts, with
 export function sessionExtractPrompt(p: { language: string; examGroup: string; exercises: { number: string; solutionText: string }[]; pages: string }) {
   const layer = p.exercises.filter((e) => e.solutionText.trim()).map((e) => `Esercizio ${e.number} (text layer, math may be garbled):\n${e.solutionText}`).join('\n\n');
   return {
-    system: `You copy the exercises of one exam session and their official solutions from transcribed exam pages, faithfully, in the original language. You fix only obvious transcription glitches.\n\n${formatRules(p.language)}`,
+    system: `You copy the exercises of one exam session and their official solutions from transcribed exam pages, faithfully, in the original language. You fix only obvious transcription glitches.\n\n${formatRules(p.language, 'exercise')}`,
     prompt: `Session: ${p.examGroup}
 Exercises to copy: ${p.exercises.map((e) => e.number).join(', ')}
 
@@ -1185,7 +1240,7 @@ export function reviewPrompt(p: { language: string; chapterTitle: string; chapte
 
 Figures (:::image blocks; a structure's alt text ends with the formula of the species drawn): report a figure whose caption, alt text or formula does not match the text and a figure that shows something wrong. Use category "figure", severity major for a figure that shows something wrong and minor for a caption or label that is off. Never report a missing figure and never report a figure because it adds little: whether the section needs one is the writer's choice.
 
-Statement labels (Teorema, Definizione, ...) are numbered automatically per chapter when the book is compiled; ignore their numbers in this source text.
+Statements are numbered automatically per chapter when the book is compiled: boxes (:::definition, :::theorem, :::proof, :::example, :::mistake, :::remark) and bold labels (Teorema, Definizione, ...). Ignore their numbers in this source text, and do not report a box for having no number or for its ::: lines.
 
 A symbol that differs from the one the exam papers use for the same quantity is a major notation finding, reported once per symbol with the places where it occurs, unless the notation fixed for the whole book defines another symbol for that quantity. The book's notation wins over the exam papers, as it does for the writer.
 
@@ -1360,7 +1415,7 @@ export function patchPrompt(p: { language: string; blocks: string; requests: str
   // Program problems (thin coverage, a missing proof) ask for material the section lacks. They are the one case where a fix grows the text.
   const additive = p.additive ? ' Problems marked [add material] ask for content the section lacks: write it in full (definitions, statements with every hypothesis, worked steps, the complete proof), in the style of the section, from the evidence notes when there are any and otherwise the standard version. Put it in the text of the existing block it belongs after; there is no way to add a new block. The limit of one new sentence applies to the other problems only.' : '';
   return {
-    system: `You fix specific problems in one section of a textbook in ${languageName(p.language)}. The section is split into numbered blocks. Change as few blocks as possible and return only those, each rewritten in full.${minimal}${additive} Keep [[nX]] citation markers and formula keys of text you keep. Keep existing :::image blocks unchanged unless a problem is about that figure.${p.guards ? `\n\n${guardRules(p.guards)}` : ''}\n\n${formatRules(p.language)}${p.figures ? `\n\nAdd a figure only when a problem or the author's instruction asks for one: put its spec in the "${PATCH_MARK} figures" part and an :::image block in the block it belongs to. Otherwise write no figures part.\n${figureRules(p.figures)}` : ''}`,
+    system: `You fix specific problems in one section of a textbook in ${languageName(p.language)}. The section is split into numbered blocks. Change as few blocks as possible and return only those, each rewritten in full.${minimal}${additive} Keep [[nX]] citation markers and formula keys of text you keep. Keep existing :::image blocks unchanged unless a problem is about that figure. A box (:::definition, :::theorem and the other kinds) stays a box with its opening and closing lines; correct the text inside it.${p.guards ? `\n\n${guardRules(p.guards)}` : ''}\n\n${formatRules(p.language)}${p.figures ? `\n\nAdd a figure only when a problem or the author's instruction asks for one: put its spec in the "${PATCH_MARK} figures" part and an :::image block in the block it belongs to. Otherwise write no figures part.\n${figureRules(p.figures)}` : ''}`,
     prompt: `PROBLEMS TO FIX:
 ${p.requests}
 

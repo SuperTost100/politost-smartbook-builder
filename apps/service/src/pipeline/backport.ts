@@ -5,6 +5,7 @@
 // from and rewritten there as an author edit, and the book is compiled again before anything is written. A unit is written
 // only when the new compile reproduces it exactly and adds no blocker or major finding.
 import { captionToPlain, checkFunctionGraph, compileBook, formatGraphPayload, formatLintKeys, graphLintCheck, lintKey, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
+import { boxOpening } from '@smartbuilder/content/blocks';
 import type { AppContext } from '../context.ts';
 import { bookFiles, exerciseQuestions, MANIFEST, publishedExport, readManifest } from './publish.ts';
 import { countUnresolvedBlockers, currentHeads, loadBookInput, rewriteHead, updateEnrichmentPayload, updateQuestion } from '../repo/index.ts';
@@ -141,15 +142,23 @@ function inverseOf(base: CompiledBook): Inverse {
   const keyOf = new Map(Object.entries(base.formulaNumbers).map(([k, n]) => [n, k]));
   const nodeOf = new Map(Object.entries(base.sectionNumbers).map(([id, s]) => [`${s.chapter}#p${s.paragraph}`, id]));
   return {
-    toSource: (line) => line
+    toSource: (line) => withoutBoxId(line)
       .replace(/\{\{formula:(\d+\.\d+)\}\}/g, (all, n: string) => (keyOf.has(n) ? `{{formula:@${keyOf.get(n)}}}` : all))
       .replace(/\]\(ref:formula\/(\d+\.\d+)\)/g, (all, n: string) => (keyOf.has(n) ? `](ref:formula/@${keyOf.get(n)})` : all))
       .replace(/\]\(ref:chapter\/(\d+)#(p\d+)\)/g, (all, c: string, p: string) => (nodeOf.has(`${c}#${p}`) ? `](ref:section/${nodeOf.get(`${c}#${p}`)})` : all)),
   };
 }
 
+/** A box opening without its `id`, which the compiler writes and the source never has: `:::theorem{id="4.2" title="A"}` is `:::theorem{title="A"}`. */
+function withoutBoxId(line: string): string {
+  const box = boxOpening(line);
+  if (!box?.valid || !box.attrs.some(([k]) => k === 'id')) return line;
+  const attrs = box.attrs.filter(([k]) => k !== 'id').map(([k, v]) => `${k}="${v}"`).join(' ');
+  return `:::${box.name}${attrs ? `{${attrs}}` : ''}`;
+}
+
 /** What the compiler adds to a line, removed so a compiled line can be found in its source. */
-const normLine = (l: string) => l
+const normLine = (l: string) => withoutBoxId(l)
   .replace(/\{\{formula:[^}]*\}\}/g, '{F}')
   .replace(/\]\(ref:[^)]*\)/g, '](R)')
   .replace(/\*\*([^*\d]+?) \d+\.\d+\*\*/g, '**$1**')

@@ -1,4 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import type { Enrichment, Question } from '@smartbuilder/domain';
+import { decompileChapter } from './decompile.ts';
 import type { BookInput } from './types.ts';
 
 /** Builders shared by the tests. Not part of the public API. */
@@ -105,5 +107,45 @@ export function fixtureBook(overrides: Partial<BookInput> = {}): BookInput {
     assets: [{ filename: 'fig-vel.svg', bytes: SVG }],
     sections: { esercizi: true, esami: true, ide: true, grafici: true },
     ...overrides,
+  };
+}
+
+const testdata = (path: string) => new URL(`./testdata/${path}`, import.meta.url);
+
+/**
+ * Books without boxes, for the test that they compile to the same bytes as before boxes existed: the fixture book, the
+ * reader's sample book, and two books full of bold statement labels with references between them.
+ */
+export function compatBooks(): Record<string, BookInput> {
+  const empty = { questions: [], enrichments: [], assets: [], sections: { esercizi: false, esami: false, ide: false, grafici: false } };
+  const esempio = JSON.parse(readFileSync(testdata('esempio/smartbook.json'), 'utf8')) as { id: string; title: string; subject: string; chapters: { id: string; number: number; title: string; file: string }[] };
+  const analisi2 = readdirSync(testdata('analisi2')).sort().map((f, i) => ({ id: `a2-${i}`, title: f, markdown: readFileSync(testdata(`analisi2/${f}`), 'utf8') }));
+  const meta = (slug: string, language: string) => ({ slug, title: slug, subject: 'Analisi', authors: [], language, version: '1.0.0' });
+  return {
+    fixture: fixtureBook(),
+    esempio: {
+      ...empty,
+      meta: meta(esempio.id, 'it'),
+      chapters: esempio.chapters.map((c) => ({ id: c.id, slug: c.id, number: c.number, title: c.title, ...decompileChapter(readFileSync(testdata(`esempio/chapters/${c.file}`), 'utf8'), c.number) })),
+      assets: readdirSync(testdata('esempio/assets')).map((f) => ({ filename: f, bytes: new Uint8Array(readFileSync(testdata(`esempio/assets/${f}`))) })),
+    },
+    labels: {
+      ...empty,
+      meta: meta('etichette', 'it'),
+      chapters: [
+        { id: 'c4', slug: 'quattro', number: 4, title: 'Quattro', intro: '**Teorema 1.1.** Dall\'introduzione.', sections: [
+          { id: 's41', title: 'Uno', markdown: '**Teorema 6.1 (limite delle successioni monotone).** Testo.\n\n**Definizione 3.9.1.** Una cosa.\n\n**Teorema 8.1** (limitatezza locale). Altro.\n\n**Esempio.** Uno.\n\n**Proposizione 5.5.** Tesi.\n\n**Dimostrazione.** Ovvia.\n\n**Lemma 1.1.** Fine.\n\n**Corollario.** Segue.\n\n**Osservazione.** Nota.' },
+          { id: 's42', title: 'Due', markdown: '*Teorema (derivabilità implica continuità).* Testo.\n\n- **Definizione** (di limite). Voce\n\n**Errore tipico.** Si sbaglia.\n\n**Esempio svolto 2.** Due.\n\n**Esempio 7.3** (con nome). Tre.\n\n**Esercizio** Quattro.\n\nVedi il teorema 8.1, la Proposizione 5.5, il Lemma 1.1 e (Definizione 3.9.1).\n\n```\n**Teorema 9.9** in codice\n```\n\n:::hint\n**Teorema 9.8** nel suggerimento\n:::' },
+        ] },
+        { id: 'c5', slug: 'cinque', number: 5, title: 'Cinque', intro: '', sections: analisi2 },
+      ],
+    },
+    english: {
+      ...empty,
+      meta: meta('labels', 'en'),
+      chapters: [{ id: 'c3', slug: 'three', number: 3, title: 'Three', intro: '', sections: [
+        { id: 's31', title: 'One', markdown: '**Theorem 5.1** (Weierstrass). Text.\n\n**Worked example.** One.\n\n**Example 2.** Two, see Theorem 5.1 and Worked example 2.\n\n**Proof.** Skip.\n\n**Proposition.** P.\n\n**Common mistake.** M.\n\n**Remark.** R.\n\n**Teorema 1.** Italiano.' },
+      ] }],
+    },
   };
 }

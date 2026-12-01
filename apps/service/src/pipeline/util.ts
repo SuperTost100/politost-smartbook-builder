@@ -1,6 +1,7 @@
 import type { Outline, OutlineChapter, OutlineSection, Project, Topic } from '@smartbuilder/domain';
 import { bookOptionsSchema, outlineSchema } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
+import { boxOpening } from '@smartbuilder/content/blocks';
 import { json } from '../db/db.ts';
 import { TaskError } from '../queue/queue.ts';
 
@@ -61,12 +62,26 @@ export function formulaKeyLabels(markdown: string): { key: string; label: string
   })).filter((x) => x.key);
 }
 
+/** A closing ":::" with citation markers after it: "::: [[n1]]". */
+const MARKED_CLOSE = /^:::[ \t]*((?:\[\[[^\]]+\]\][ \t]*)+)$/;
+
 /**
  * Strips [[n1,n2]] citation markers and returns citations keyed by block index
- * (indices match splitBlocks on the returned markdown).
+ * (indices match splitBlocks on the returned markdown). A marker written after a closing ":::" would keep that fence open
+ * for splitBlocks, which would then read the rest of the section as one block, so it moves to the line before the fence first.
  */
 export function extractCitations(markdown: string, splitBlocks: (md: string) => { text: string }[]): { markdown: string; citations: Record<string, string[]> } {
-  const marked = splitBlocks(markdown);
+  const lines = markdown.split('\n');
+  for (const [i, line] of lines.entries()) {
+    const m = MARKED_CLOSE.exec(line);
+    if (!m) continue;
+    let k = i - 1;
+    while (k >= 0 && !lines[k].trim()) k--;
+    if (k < 0) continue;
+    lines[k] = `${lines[k]} ${m[1].trim()}`;
+    lines[i] = ':::';
+  }
+  const marked = splitBlocks(lines.join('\n'));
   const citations: Record<string, string[]> = {};
   const clean: string[] = [];
   marked.forEach((b) => {
@@ -77,6 +92,17 @@ export function extractCitations(markdown: string, splitBlocks: (md: string) => 
     clean.push(text);
   });
   return { markdown: clean.join('\n\n'), citations };
+}
+
+/**
+ * A block's text with its citation markers after it, for a model to read and keep. A box gets them before its closing ":::",
+ * which must stay alone on its line.
+ */
+export function markBlock(text: string, ids: string[] | undefined): string {
+  if (!ids?.length) return text;
+  const marker = ` [[${ids.join(',')}]]`;
+  const close = boxOpening(text.split('\n', 1)[0]) ? /\n:::[ \t]*$/.exec(text) : null;
+  return close ? `${text.slice(0, close.index)}${marker}${text.slice(close.index)}` : `${text}${marker}`;
 }
 
 export function chapterPlanText(chapter: OutlineChapter, current?: string) {

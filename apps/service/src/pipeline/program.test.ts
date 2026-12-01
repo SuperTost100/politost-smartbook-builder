@@ -382,7 +382,7 @@ describe('the writer gets the program items and the exam format', () => {
     assert.match(prompt, /- Teorema di Fermat \| - \| Teorema di Fermat/);
     assert.match(prompt, /- Limiti \| unicità del limite \| -/);
     assert.doesNotMatch(prompt, /- Derivate \|/);
-    assert.match(prompt, /The exam asks for proofs\. For every theorem[\s\S]*\*\*Dimostrazione richiesta all'esame\.\*\*/);
+    assert.match(prompt, /The exam asks for proofs\. For every theorem[\s\S]*proof box opened with the line :::proof\{title="richiesta all'esame"\}, right after the theorem box/);
   });
 
   test('a section with no program item keeps the exam format but gets no scope to stay inside and marks no proof', async () => {
@@ -391,7 +391,7 @@ describe('the writer gets the program items and the exam format', () => {
     await draftOf('s1');
     const { prompt } = fake.calls[0];
     assert.doesNotMatch(prompt, /COURSE PROGRAM ITEMS|stay inside what the program lists|none assigned/);
-    assert.match(prompt, /EXAM: [\s\S]*teaches no program item of its own[\s\S]*never use the line \*\*Dimostrazione richiesta all'esame\.\*\*/);
+    assert.match(prompt, /EXAM: [\s\S]*teaches no program item of its own[\s\S]*never open a proof with the line :::proof\{title="richiesta all'esame"\}/);
     assert.doesNotMatch(prompt, /The exam asks for proofs\./);
   });
 
@@ -400,7 +400,7 @@ describe('the writer gets the program items and the exam format', () => {
     outlineWith();
     await draftOf('s2');
     assert.match(fake.calls[0].prompt, /asks for no proofs: put the weight on methods and fully worked exercises; keep proofs brief/);
-    assert.doesNotMatch(fake.calls[0].prompt, /Dimostrazione richiesta all'esame/);
+    assert.doesNotMatch(fake.calls[0].prompt, /richiesta all'esame/);
   });
 
   test('some proofs: only the listed ones are complete; an English book gets the English line; no program, no program block', async () => {
@@ -409,7 +409,7 @@ describe('the writer gets the program items and the exam format', () => {
     outlineWith();
     await draftOf('s1');
     assert.match(fake.calls[0].prompt, /only for the results listed under "proofs asked" below/);
-    assert.match(fake.calls[0].prompt, /\*\*Proof asked at the exam\.\*\*/);
+    assert.match(fake.calls[0].prompt, /:::proof\{title="asked at the exam"\}/);
 
     ctx.db.run('DELETE FROM course_programs');
     ctx.db.run(`DELETE FROM content_revisions`);
@@ -821,6 +821,15 @@ describe('Align book', () => {
     assert.match(getReport(ctx, P, report.id).applied[0], /Links and formula references to it in 1 other section became plain text/);
   });
 
+  test('the digest reads boxes: a :::proof box is a proof, and box openings are statements', () => {
+    const { outline } = book();
+    seedRevision('s1', 'Il limite.\n\n:::theorem{title="unicità del limite"}\nSe esiste, il limite è unico.\n:::\n\n:::proof{title="richiesta all\'esame"}\nPer assurdo.\n:::');
+    seedRevision('s2', 'Le derivate.\n\n:::definition{title="derivata"}\nIl limite del rapporto incrementale.\n:::');
+    const digest = bookDigest(ctx, P, outlineSchema.parse(outline), 0);
+    assert.match(digest, /\[s1\][^\n]*proof: yes[\s\S]*?statements: :::theorem\{title="unicità del limite"\} ; :::proof\{title="richiesta all'esame"\}/);
+    assert.match(digest, /\[s2\][^\n]*proof: no[\s\S]*?statements: :::definition\{title="derivata"\}/);
+  });
+
   test('the digest tells the checker which sections rely on each section', () => {
     const { outline } = book();
     ctx.db.run(`UPDATE content_revisions SET markdown = 'Derivate. Vedi {{formula:@k-topo}} e [la topologia](ref:section/s2).' WHERE node_id = 's3'`);
@@ -958,7 +967,7 @@ describe('Align book', () => {
     await apply(reportOf(revId, [{ kind: 'proof', item: 'limiti', nodeId: 's1', message: 'The uniqueness proof is missing.' }]).id);
     const [issue] = issues();
     assert.equal(issue.category, 'program-proof');
-    assert.match(issue.suggestion, /complete proof of unicità del limite[\s\S]*\*\*Dimostrazione richiesta all'esame\.\*\*/);
+    assert.match(issue.suggestion, /complete proof of unicità del limite as a proof box right after its theorem box, opened with the line :::proof\{title="richiesta all'esame"\}\./);
   });
 
   test('only the chosen findings are applied; order findings are never applied', async () => {

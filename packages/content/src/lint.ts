@@ -1,8 +1,8 @@
 import katex from 'katex';
-import { isValidAssetPath, parseChapterMarkdown } from '@politost/content-core';
+import { BOX_NAMES, isValidAssetPath, parseChapterMarkdown, validateChapter } from '@politost/content-core';
 import { digitCommas } from './decimalComma.ts';
 import type { LintFinding } from './types.ts';
-import { splitBlocks } from './blocks.ts';
+import { boxOpening, splitBlocks } from './blocks.ts';
 import { GENERATOR_MARKUP } from './sanitize.ts';
 import { extractMath, isTableSeparator, parseAttrs, scan, type LineKind, type Scan, type ScannedLine } from './scan.ts';
 
@@ -42,6 +42,8 @@ export const LINT_RULES = [
   'double-period',
   'duplicate-exercise',
   'same-data-exercise',
+  'box',
+  'image-plain-text',
 ] as const;
 export type LintRule = (typeof LINT_RULES)[number];
 
@@ -127,6 +129,7 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'literal-escape': 'blocker',
   'stray-digit-wrap': 'blocker',
   'ref-scheme': 'blocker',
+  box: 'blocker',
   'foreign-script': 'major',
   'prose-tilde': 'major',
   'list-start': 'major',
@@ -135,6 +138,7 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'unicode-math': 'major',
   'bold-unpaired': 'major',
   'difficulty-decoration': 'major',
+  'image-plain-text': 'major',
   'language-drift': 'major',
   'duplicate-ide': 'major',
   'duplicate-graph': 'major',
@@ -433,6 +437,11 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
     }
   }
 
+  // boxes: content-core's own checks, on the section read as a chapter of one paragraph -----------------
+  if (o.mode === 'source') {
+    for (const b of boxProblems(markdown)) add(mk('box', file, `Box block: ${b.message}`, b.line, lines[b.line - 1]?.raw ?? '', b.severity));
+  }
+
   // line rules -----------------------------------------------------------------------------
   for (const l of lines) {
     const t = l.raw;
@@ -532,6 +541,10 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
         else if (!a.src.startsWith('assets/')) add(mk('image', file, `Image src must start with assets/ (found "${a.src}"); external files and URLs are not allowed.`, l.n, t));
         else if (!isValidAssetPath(a.src)) add(mk('image', file, `Image src "${a.src}" must be assets/<name> with .png, .jpg, .jpeg, .webp or .svg.`, l.n, t));
         if (!a.alt || !a.alt.trim()) add(mk('image', file, 'Image has no alt text.', l.n, t));
+        // The reader prints the caption and the alt text as they are, so "x=\\pm 1" shows a backslash.
+        for (const name of ['caption', 'alt'] as const) {
+          if (a[name] && /\$|\\[A-Za-z]/.test(a[name])) add(mk('image-plain-text', file, `The ${name === 'alt' ? 'alt text' : name} of an image is plain text in the reader: write its maths in Unicode (x², ±, →, α), without $ or LaTeX commands.`, l.n, t));
+        }
       }
       const next = lines[l.n]; // line after (index = n)
       if (!next || next.kind !== 'image-close') add(mk('image', file, 'Image block must be followed by a ::: line.', l.n, t));
@@ -660,7 +673,7 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
     let j = i + 1;
     while (j < lines.length && lines[j].kind === 'blank') j++;
     const nk = lines[j];
-    const ok = nk && (nk.kind === 'formula-open' || nk.kind === 'heading' || nk.kind === 'math' || nk.kind === 'list' || nk.kind === 'image-open' || nk.kind === 'table' || nk.kind === 'code-fence' || /^\s*\$/.test(nk.raw) || /^\s*\(?(?:[a-z]|\d{1,2})\)\s/i.test(nk.raw));
+    const ok = nk && (nk.kind === 'formula-open' || nk.kind === 'heading' || nk.kind === 'math' || nk.kind === 'list' || nk.kind === 'image-open' || nk.kind === 'table' || nk.kind === 'code-fence' || (nk.kind === 'fence-open' && boxOpening(nk.raw) !== null) || /^\s*\$/.test(nk.raw) || /^\s*\(?(?:[a-z]|\d{1,2})\)\s/i.test(nk.raw));
     if (!ok) add(mk('colon-dangling', file, 'Paragraph ends with ":" but no formula, list or figure follows.', l.n, l.raw));
   }
 
@@ -687,6 +700,31 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
 
   out.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
   return out;
+}
+
+/** A line that starts like a box opening, valid or not, as content-core's BOX_OPEN_LIKE. */
+const BOX_LIKE = new RegExp(`^:::(?:${BOX_NAMES.join('|')})(?![\\w-])`, 'm');
+/** The messages of content-core's box checks: "Riga N: apertura …" and "Riga N: :::theorem …". */
+const BOX_MESSAGE = /^Riga (\d+): ((?:apertura "|:::[a-z]+)[\s\S]*)$/;
+/** A body that repeats the box's label in bold: the compiler would number the box and the label apart. */
+const BOX_LABEL_WARNING = /etichetta in grassetto/;
+
+/**
+ * The problems content-core finds in the boxes of a section (unclosed, bad attributes or kind, empty, nested, an exercise
+ * inside), with their line in the section. A section is one paragraph of a chapter, so it is checked as one: the checks
+ * are content-core's, not a copy, and they run without the formula check.
+ */
+function boxProblems(markdown: string): { line: number; message: string; severity: LintFinding['severity'] }[] {
+  if (!BOX_LIKE.test(markdown)) return [];
+  const header = '## p1 | x\n';
+  const r = validateChapter(header + markdown.replace(/\r\n?/g, '\n'), 1, { latex: false });
+  const pick = (messages: string[], error: boolean) => messages.flatMap((msg) => {
+    const m = BOX_MESSAGE.exec(msg);
+    if (!m) return [];
+    const severity: LintFinding['severity'] = error ? 'blocker' : BOX_LABEL_WARNING.test(m[2]) ? 'major' : 'minor';
+    return [{ line: Math.max(1, Number(m[1]) - 1), message: m[2], severity }];
+  });
+  return [...pick(r.errors, true), ...pick(r.warnings, false)];
 }
 
 /** Group consecutive lines of the given kinds (a block ends at any other kind). */
