@@ -175,7 +175,9 @@ function renderBlock(block: ContentBlock, ctx: RenderContext) {
         </p>
       );
     case 'math':
-      return <div className="content-math" dangerouslySetInnerHTML={{ __html: block.html }} />;
+      // Focusable like a numbered formula (Formula.tsx), so a formula wider than its column, in a box on a phone say, can be
+      // scrolled with the keyboard.
+      return <div className="content-math" tabIndex={0} role="group" aria-label="Formula" dangerouslySetInnerHTML={{ __html: block.html }} />;
     case 'list': {
       const items = block.items.map((item, j) => (
         <li key={j}>

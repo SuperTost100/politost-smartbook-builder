@@ -44,6 +44,8 @@ export const LINT_RULES = [
   'same-data-exercise',
   'box',
   'box-cut',
+  'box-indented',
+  'fence-stray',
   'formula-in-link',
   'formula-unresolved',
   'image-plain-text',
@@ -152,6 +154,8 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'difficulty-decoration': 'major',
   'image-plain-text': 'major',
   'box-cut': 'major',
+  'box-indented': 'major',
+  'fence-stray': 'major',
   'language-drift': 'major',
   'duplicate-ide': 'major',
   'duplicate-graph': 'major',
@@ -547,7 +551,10 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
 
   // boxes: content-core's own checks, on the section read as a chapter of one paragraph -----------------
   if (o.mode === 'source') {
-    for (const b of boxProblems(markdown)) add(mk('box', file, `Box block: ${b.message}`, b.line, lines[b.line - 1]?.raw ?? '', b.severity));
+    for (const b of boxProblems(markdown)) add(mk('box', file, b.message, b.line, lines[b.line - 1]?.raw ?? '', b.severity));
+    const fences = fenceProblems(markdown);
+    for (const n of fences.indented) add(mk('box-indented', file, 'This box line starts with spaces, so the reader does not see a box and shows the ::: lines as text. Remove the spaces before ::: here and on the closing line of the box.', n, lines[n - 1]?.raw ?? ''));
+    for (const n of fences.stray) add(mk('fence-stray', file, 'This ::: closes no block, so the reader shows it as text. Remove it, or add the opening line of the box it was meant to close.', n, lines[n - 1]?.raw ?? ''));
     for (const n of boxCuts(markdown)) add(mk('box-cut', file, 'The box seems to end in the middle of a sentence: the paragraph after its closing ::: starts with a lowercase letter. Move the closing ::: after the end of the sentence.', n, lines[n - 1]?.raw ?? ''));
   }
 
@@ -824,6 +831,34 @@ const BOX_MESSAGE = /^Riga (\d+): ((?:apertura "|:::[a-z]+)[\s\S]*)$/;
 const BOX_LABEL_WARNING = /etichetta in grassetto/;
 
 /**
+ * content-core's box messages (Italian, after "Riga N: ") as English sentences that say what to do. A message not listed here
+ * is shown as content-core wrote it.
+ */
+const BOX_MESSAGES: [RegExp, (...m: string[]) => string][] = [
+  [/^apertura "(.*)" non valida/, (x) => `"${x}" looks like the opening line of a box but is not one: write :::name or :::name{…} alone on its line.`],
+  [/^:::(\w+): attributi non validi/, (n) => `The attributes of this :::${n} box cannot be read: write them as name="value" separated by spaces.`],
+  [/^:::(\w+): attributo (\S+) sconosciuto/, (n, a) => `The :::${n} box has the attribute "${a}", which the reader ignores. Remove it: a box takes only title, and kind on a theorem.`],
+  [/^:::(\w+): kind vale solo su :::theorem/, (n) => `Only a :::theorem box takes kind. Remove it from this :::${n} box.`],
+  [/^:::\w+: kind="(.*)" non valido/, (k) => `kind="${k}" is not a kind of theorem: use proposition, corollary or lemma, or remove it for a theorem.`],
+  [/^:::\w+: una dimostrazione non ha numero/, () => 'A proof has no number, so its id is ignored. Remove it.'],
+  [/^:::\w+: id="(.*)" non valido/, (id) => `id="${id}" is not a number such as 1.2. Remove it: the builder numbers boxes itself.`],
+  [/^:::(\w+): id (\S+) già usato/, (n, id) => `Another :::${n} box in this chapter already has id ${id}. Remove the id: the builder numbers boxes itself.`],
+  [/^:::(\w+) non chiuso/, (n) => `This :::${n} box is never closed, so everything after it in the section is read as part of the box. Add a line with ::: after the last line of the box.`],
+  [/^:::(\w+): corpo vuoto/, (n) => `This :::${n} box is empty. Write its text between the opening line and the closing :::, or remove both.`],
+  [/^:::(\w+): il corpo comincia con l'etichetta in grassetto/, (n) => `The text of this :::${n} box starts with a bold label, which the reader would show next to the box's own label and number. Remove the label, and put a name in title="…".`],
+  [/^:::(\w+) dentro :::(\w+), i blocchi non si annidano/, (a, b) => `A :::${a} box is inside a :::${b} box, and boxes cannot be nested. Close the :::${b} box with a ::: line before the :::${a} line.`],
+  [/^:::(\w+) non ammesso dentro :::(\w+)/, (a, b) => `A :::${a} block cannot be inside a :::${b} box. Move it after the box.`],
+];
+
+function boxMessage(message: string): string {
+  for (const [re, say] of BOX_MESSAGES) {
+    const m = re.exec(message);
+    if (m) return say(...m.slice(1));
+  }
+  return message;
+}
+
+/**
  * The problems content-core finds in the boxes of a section (unclosed, bad attributes or kind, empty, nested, an exercise
  * inside), with their line in the section. A section is one paragraph of a chapter, so it is checked as one: the checks
  * are content-core's, not a copy, and they run without the formula check.
@@ -836,7 +871,7 @@ function boxProblems(markdown: string): { line: number; message: string; severit
     const m = BOX_MESSAGE.exec(msg);
     if (!m) return [];
     const severity: LintFinding['severity'] = error ? 'blocker' : BOX_LABEL_WARNING.test(m[2]) ? 'major' : 'minor';
-    return [{ line: Math.max(1, Number(m[1]) - 1), message: m[2], severity }];
+    return [{ line: Math.max(1, Number(m[1]) - 1), message: boxMessage(m[2]), severity }];
   });
   return [...pick(r.errors, true), ...pick(r.warnings, false)];
 }
@@ -860,6 +895,22 @@ function boxCuts(markdown: string): number[] {
     if (/^\p{Ll}/u.test(t) && !/^\(?[a-z]\)\s/.test(t)) out.push(j + 1);
   }
   return out;
+}
+
+/**
+ * Fence lines the reader reads differently from what they look like (1-based): a box opening or closing line with spaces
+ * before ::: (content-core requires the fence at the start of the line, so it is text), and a closing ::: with no block open.
+ * Lines in code are not fences.
+ */
+function fenceProblems(markdown: string): { indented: number[]; stray: number[] } {
+  const raw = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const stray: number[] = [];
+  const roles = lineRoles(raw, stray);
+  const indented: number[] = [];
+  raw.forEach((line, i) => {
+    if (roles[i] !== 'code' && /^[ \t]+:::/.test(line) && boxOpening(line.trimStart())) indented.push(i + 1);
+  });
+  return { indented, stray: stray.map((i) => i + 1) };
 }
 
 /** Group consecutive lines of the given kinds (a block ends at any other kind). */

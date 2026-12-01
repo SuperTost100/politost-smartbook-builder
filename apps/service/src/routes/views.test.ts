@@ -85,3 +85,24 @@ test('items from exercise collections, which are never placed in a chapter, do n
   t.ctx.db.run(`DELETE FROM questions WHERE origin = 'generated' OR kind = 'exam'`);
   assert.equal(loadBookInput(t.ctx, p.id).sections.esercizi, false);
 });
+
+test('the Manuscript shows each section with the numbers the whole chapter gives its statements', async () => {
+  // Release check of 0.7.0-alpha: a box later in the chapter makes theorems and propositions share one counter, which a
+  // section compiled before that box did not know, so the Manuscript showed "Proposizione 1.1" where the preview had 1.2.
+  const { compileChapter } = await import('@smartbuilder/content');
+  const { compileSections } = await import('./views.ts');
+  const chapter = { id: 'c1', slug: 'uno', number: 1, title: 'Uno', intro: 'Introduzione.', sections: [
+    { id: 's1', title: 'Prima', markdown: '**Teorema.** Vale A.\n\n**Proposizione.** Vale B.' },
+    { id: 's2', title: 'Seconda', markdown: ':::theorem{title="C"}\nVale C.\n:::\n\n:::definition\nUna D.\n:::' },
+  ] };
+  const whole = compileChapter(chapter).markdown;
+  const parts = compileSections(chapter, {}, {});
+  assert.match(whole, /Proposizione 1\.2/);
+  for (const id of ['s1', 's2']) assert.ok(parts.sections[id] && whole.includes(parts.sections[id]), `${id}: ${parts.sections[id]}`);
+  assert.match(parts.sections.s1, /Proposizione 1\.2/);
+  assert.match(parts.sections.s2, /^## p3 \| Seconda/);
+  assert.ok(whole.startsWith(parts.intro));
+  // Only the sections up to the one asked for, still numbered as in the whole chapter.
+  assert.deepEqual(Object.keys(compileSections(chapter, {}, {}, 0).sections), ['s1']);
+  assert.match(compileSections(chapter, {}, {}, 0).sections.s1, /Proposizione 1\.2/);
+});

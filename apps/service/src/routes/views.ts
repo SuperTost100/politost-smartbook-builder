@@ -44,11 +44,36 @@ function safeCompile(chapter: ChapterInput, known: Known, opts: CompileOpts): st
 }
 
 /**
- * Compiled Markdown per section with the numbers the section has in the book. Formula numbers depend on the sections
- * before, so the chapter is compiled cumulatively and each section is the part that its addition appended.
- * `intro` is the compiled chapter introduction. Sections whose compile failed map to ''.
+ * Compiled Markdown per section with the numbers the section has in the book: the whole chapter is compiled once and cut at
+ * its `## pN` headings, so every statement and formula has the number the preview and the export give it. Numbers depend
+ * on the whole chapter, not only on the sections before: a box anywhere in it makes theorems, propositions, corollaries and
+ * lemmas share one counter. `intro` is the compiled chapter introduction, with the front matter. When the whole chapter does
+ * not compile, or its output has no heading for a section with text, each section is compiled with the sections before it,
+ * and a section whose compile failed maps to ''.
  */
 export function compileSections(chapter: ChapterInput, known: Known, opts: CompileOpts, upTo = chapter.sections.length - 1): { intro: string; sections: Record<string, string> } {
+  let whole: ReturnType<typeof deps.compileChapter> | null = null;
+  try { whole = deps.compileChapter(chapter, known, opts); } catch { whole = null; }
+  if (!whole) return compileSectionsInTurn(chapter, known, opts, upTo);
+  const lines = whole.markdown.split('\n');
+  const headingAt = new Map<number, number>();
+  lines.forEach((line, i) => { const m = /^## p(\d+) \|/.exec(line); if (m) headingAt.set(Number(m[1]), i); });
+  const starts = [...headingAt.values()].sort((a, b) => a - b);
+  const startOf = (id: string) => { const n = whole!.sectionNumbers[id]?.paragraph; return n === undefined ? undefined : headingAt.get(n); };
+  // Output that cannot be cut at a section with text (no heading for it) is read the old way.
+  if (chapter.sections.some((x, i) => i <= upTo && x.markdown.trim() && startOf(x.id) === undefined)) return compileSectionsInTurn(chapter, known, opts, upTo);
+  const firstSection = chapter.sections.map((x) => startOf(x.id)).find((i) => i !== undefined) ?? lines.length;
+  const sections: Record<string, string> = {};
+  for (let i = 0; i <= upTo && i < chapter.sections.length; i++) {
+    const at = startOf(chapter.sections[i].id);
+    const next = at === undefined ? undefined : starts.find((k) => k > at) ?? lines.length;
+    sections[chapter.sections[i].id] = at === undefined ? '' : lines.slice(at, next).join('\n').trim();
+  }
+  return { intro: lines.slice(0, firstSection).join('\n').trim(), sections };
+}
+
+/** The fallback of compileSections: each section is the part that adding it to the sections before it appended. */
+function compileSectionsInTurn(chapter: ChapterInput, known: Known, opts: CompileOpts, upTo: number): { intro: string; sections: Record<string, string> } {
   const introOut = safeCompile({ ...chapter, sections: [] }, known, opts) ?? '';
   const sections: Record<string, string> = {};
   let prev = introOut;

@@ -22,6 +22,8 @@ button.sb-link, .smartbook-ref.sb-link { display: inline; padding: 0; border: 0;
 .sb-prose > .content-subheading:first-child { margin-top: 0; }
 .sb-prose .katex { font-size: 1.05em; }
 .sb-prose .katex-block, .sb-prose .katex-display { display: block; margin: var(--space-4) 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+/* In a display formula block the block itself scrolls: it can take focus (ContentFlow), the KaTeX element inside it cannot. */
+.sb-prose .content-math :is(.katex-block, .katex-display) { overflow: visible; }
 .sb-prose .katex-error { color: var(--danger); font-family: var(--font-mono); font-size: 14px; }
 .sb-prose mark { background: var(--star-soft); color: inherit; border-radius: 3px; padding: 0 2px; }
 .sb-prose > :last-child { margin-bottom: 0; }

@@ -23,11 +23,16 @@ const altStandIn = (markdown: string) => markdown.replace(NO_ALT, '$1"Figure wit
 /**
  * Runs a Markdown fragment through the reader's own parser by giving it a throwaway paragraph header,
  * so formulas, images and refs resolve exactly as in the reader.
+ *
+ * The parser trims a paragraph, which takes the spaces off its first line. In a chapter that happens only to the first block
+ * of a section, so `afterOtherBlocks` puts them back for any other block: an indented "   :::remark" is then text here, as
+ * the reader shows it, and not a box.
  */
-export function prepareSnippet(markdown: string, chapterNumber = 0): PreparedSnippet {
+export function prepareSnippet(markdown: string, chapterNumber = 0, afterOtherBlocks = true): PreparedSnippet {
   const ch = parseChapterMarkdown(`## p0 | x\n${altStandIn(markdown)}`, chapterNumber);
-  const para = ch.paragraphs[0];
-  return { content: preprocessContent(para?.content ?? ''), formulas: ch.formulas };
+  const content = ch.paragraphs[0]?.content ?? '';
+  const indent = afterOtherBlocks ? /^[ \t]*/.exec(markdown)![0] : '';
+  return { content: preprocessContent(indent && content && !/^\s/.test(content) ? indent + content : content), formulas: ch.formulas };
 }
 
 export function formulaMap(formulas: Iterable<FormulaRef>, base?: Map<string, FormulaRef>): Map<string, FormulaRef> {

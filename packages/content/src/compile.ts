@@ -173,7 +173,7 @@ function statementPatterns(language: string) {
 export function numberStatements(texts: string[], chapter: number, language: string): string[] {
   const { label, ref } = statementPatterns(language);
   const lines = texts.map((t) => t.split('\n'));
-  const roles = lines.map(lineRoles);
+  const roles = lines.map((l) => lineRoles(l));
   const boxed = roles.some((r) => r.includes('box-open'));
   /** The statement kind references and old numbers are matched by. */
   const kindOf = (labelText: string) => (boxed ? LABEL_BOX[labelText.toLowerCase().replace(/\s+/g, ' ')] ?? counterOf(labelText) : counterOf(labelText));

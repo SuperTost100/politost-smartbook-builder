@@ -57,7 +57,7 @@ export const BlockView = memo(function BlockView(p: Props) {
   const { block, cites, issues, selected, edit } = p;
   const editing = !!edit;
   const exercises = useMemo(() => (block.kind === 'other' ? exercisesIn(block.compiled ?? block.source) : []), [block]);
-  const prepared = useMemo(() => prepareSnippet(block.compiled ?? previewSource(block.source), p.chapterNumber), [block.compiled, block.source, p.chapterNumber]);
+  const prepared = useMemo(() => prepareSnippet(block.compiled ?? previewSource(block.source), p.chapterNumber, block.index > 0), [block.compiled, block.source, block.index, p.chapterNumber]);
   const formulas = useMemo(() => formulaMap(prepared.formulas, p.formulaIndex), [prepared.formulas, p.formulaIndex]);
 
   const isHeading = block.kind === 'heading';
