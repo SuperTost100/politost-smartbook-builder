@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { splitBlocks, splitBlockSpans } from './blocks.ts';
 import {
-  codeEnd, dropUnusedNumbers, findStatements, labelNormalForm, parseLabel, splitRepeatedIds, titleValue, unwriteBoxes, writeBoxes,
+  allowedEnd, boxesToRedecide, codeEnd, dropUnusedNumbers, settleEnd, statementWindow, findStatements, labelNormalForm, parseLabel, splitRepeatedIds, titleValue, unwriteBoxes, writeBoxes,
   type FoundStatements,
 } from './boxConvert.ts';
 import { compileChapter } from './compile.ts';
@@ -48,6 +48,7 @@ const kinds = (f: FoundStatements) => f.statements.map((s) => s.to.kind ?? s.to.
 
 test('parseLabel reads the forms the compiler numbers and leaves bold text alone', () => {
   const p = (line: string) => { const l = parseLabel(line, 'it'); return l && { to: l.to, number: l.number, title: l.title, rest: line.slice(l.end), colon: l.colon, exam: l.examMark }; };
+  const subject = (line: string) => parseLabel(line, 'it')?.subject;
   assert.deepEqual(p('**Definizione 1.1** (palla). Siano'), { to: { box: 'definition' }, number: '1.1', title: 'palla', rest: 'Siano', colon: false, exam: false });
   assert.deepEqual(p('**Teorema (di $f(x)$ continua).** Sia'), { to: { box: 'theorem' }, number: undefined, title: 'di $f(x)$ continua', rest: 'Sia', colon: false, exam: false });
   assert.deepEqual(p('**Proposizione 7.4 (criterio).** Sia'), { to: { box: 'theorem', kind: 'proposition' }, number: '7.4', title: 'criterio', rest: 'Sia', colon: false, exam: false });
@@ -60,7 +61,13 @@ test('parseLabel reads the forms the compiler numbers and leaves bold text alone
   assert.equal(p('**Errore tipico:** dimenticare')!.colon, true);
   assert.equal(p('**Esempi.**')!.to, null);
   assert.equal(parseLabel('**Esempi.**', 'it')!.otherReason, 'a plural heading of a list');
-  assert.equal(p('**Teorema di Rolle.** Sia'), null);
+  // A qualifier inside the marks becomes the title; a label that is the subject of its sentence is marked.
+  assert.deepEqual(p('**Teorema di Rolle.** Sia'), { to: { box: 'theorem' }, number: undefined, title: 'di Rolle', rest: 'Sia', colon: false, exam: false });
+  assert.deepEqual(p('**Esempio svolto in ambiente acido.** Si'), { to: { box: 'example' }, number: undefined, title: 'in ambiente acido', rest: 'Si', colon: false, exam: false });
+  assert.deepEqual(p('**Errore tipico 9.1**: dimenticare'), { to: { box: 'mistake' }, number: '9.1', title: undefined, rest: 'dimenticare', colon: true, exam: false });
+  assert.equal(subject('**Errore tipico** è applicare'), true);
+  assert.equal(subject('**Errore tipico.** È applicare'), false);
+  assert.equal(subject('**Errore tipico:** confondere'), false);
   assert.equal(p('**Esempio**ne'), null);
   assert.equal(p('Il **Teorema** dice'), null);
 });
@@ -94,10 +101,67 @@ test('a label inside a box or a ::: block is not a statement, and a label with n
   assert.deepEqual(f.skipped.map((s) => s.reason), ['already inside a box', 'no text after the label before a heading']);
 });
 
-test('a statement stops before a figure', () => {
-  const md = '**Esempio.** Testo.\n\nSegue.\n\n:::image{src="assets/a.svg" alt="a" caption="b"}\n:::\n\nDopo la figura.';
-  const [s] = findStatements(md, 'it').statements;
-  assert.deepEqual([s.limit, s.limitReason], [1, 'a figure']);
+test('a statement goes on past a figure, which is written after its box', () => {
+  const md = '**Esempio.** Testo.\n\nSegue.\n\n:::image{src="assets/a.svg" alt="a" caption="b"}\n:::\n\nDopo la figura.\n\n### Altro';
+  const f = findStatements(md, 'it');
+  const [s] = f.statements;
+  assert.deepEqual([s.limit, s.limitReason], [3, 'a heading']);
+  assert.equal(allowedEnd(f, s, 2), false, 'a figure is never the end');
+  const out = writeBoxes(md, 'it', f, [{ statement: s, end: 3 }]);
+  assert.equal(out, ':::example\nTesto.\n\nSegue.\n\nDopo la figura.\n:::\n\n:::image{src="assets/a.svg" alt="a" caption="b"}\n:::\n\n### Altro');
+  // Ended before the figure, the figure stays where it is.
+  assert.equal(writeBoxes(md, 'it', f, [{ statement: s, end: 1 }]), ':::example\nTesto.\n\nSegue.\n:::\n\n:::image{src="assets/a.svg" alt="a" caption="b"}\n:::\n\nDopo la figura.\n\n### Altro');
+});
+
+test('an end never falls inside a sentence that runs across a formula', () => {
+  const md = '**Esempio.** Il punto ha velocità\n\n$$\nv = 3\n$$\n\ne le coordinate sono note.\n\nPer concludere si ha:\n\n$$\nx = 1\n$$\n\nFine.';
+  const f = findStatements(md, 'it');
+  const [s] = f.statements;
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((j) => allowedEnd(f, s, j)), [false, false, true, false, true, true]);
+  assert.equal(settleEnd(f, s, 1), 2);
+  assert.equal(settleEnd(f, s, 3), 4);
+  // A formula block closes with ":::", which is not a colon.
+  const g = findStatements(':::formula{key="k" label="L"}\n$$a$$\n:::\n\n**Teorema.** Vale\n\n:::formula{key="t" label="T"}\n$$b$$\n:::\n\nCommento.', 'it');
+  assert.equal(allowedEnd(g, g.statements[0], g.statements[0].block + 1), true);
+});
+
+test('a label that is the subject of its sentence stays a label, with the reason', () => {
+  const f = findStatements('**Errore tipico** è applicare la formula sbagliata.\n\n**Errore tipico:** confondere i segni.', 'it');
+  assert.equal(f.statements.length, 1);
+  assert.equal(f.statements[0].to.box, 'mistake');
+  assert.match(f.skipped[0].reason, /part of its sentence/);
+});
+
+test('statementWindow gives the same blocks for a label and for its box undone, wherever the figure went', () => {
+  const md = 'Prima.\n\n**Esempio svolto** (piano inclinato). Un blocco scende.\n\n:::image{src="assets/a.svg" alt="a" caption="b"}\n:::\n\nSi scrive la legge.\n\nDopo.\n\n### Altro';
+  const f = findStatements(md, 'it');
+  const [s] = f.statements;
+  const w = statementWindow(md, 'it', f, s);
+  assert.deepEqual(w.blocks, ['**Esempio** (piano inclinato).\nUn blocco scende.', 'Si scrive la legge.', 'Dopo.']);
+  assert.deepEqual(w.map, [1, 3, 4]);
+  // Converted with the end before the figure, then undone: the same window.
+  const boxed = writeBoxes(md, 'it', f, [{ statement: s, end: 1 }]);
+  const undone = unwriteBoxes(boxed, 'it');
+  const g = findStatements(undone, 'it');
+  assert.deepEqual(statementWindow(undone, 'it', g, g.statements[0]).blocks, w.blocks);
+  // Converted past the figure (the figure moves after the box), then undone: the same window too.
+  const past = unwriteBoxes(writeBoxes(md, 'it', f, [{ statement: s, end: 3 }]), 'it');
+  const h = findStatements(past, 'it');
+  assert.deepEqual(statementWindow(past, 'it', h, h.statements[0]).blocks, w.blocks);
+});
+
+test('boxesToRedecide finds a box cut by a figure and one that ends in the middle of a sentence', () => {
+  const md = [
+    ':::example', 'Un blocco.', ':::', '', ':::image{src="assets/a.svg" alt="a" caption="b"}', ':::', '', 'Si scrive la legge.', '',
+    ':::example', 'Il punto ha velocità', '', '$$', 'v = 3', '$$', ':::', '', 'e le coordinate sono note.', '',
+    ':::remark', 'Nota.', ':::', '', ':::image{src="assets/b.svg" alt="b" caption="c"}', ':::', '', '### Altro',
+  ].join('\n');
+  assert.deepEqual([...boxesToRedecide(md, 'it')], [[0, 'figure'], [9, 'sentence']]);
+  // Text in lowercase after a figure: a question for the model, not only a sentence to finish.
+  const after = `:::example\nIl punto ha velocità\n\n$$\nv = 3\n$$\n:::\n\n${md.split('\n').slice(4, 6).join('\n')}\n\ne le coordinate sono note.`;
+  assert.deepEqual([...boxesToRedecide(after, 'it')], [[0, 'figure']]);
+  assert.equal(unwriteBoxes(md, 'it', new Set([9])).split('\n')[9], '**Esempio**.');
+  assert.equal(unwriteBoxes(md, 'it', new Set([9])).split('\n')[0], ':::example');
 });
 
 test('an exam mark alone goes to the proof after it, or after the theorem it precedes', () => {
@@ -277,4 +341,16 @@ test('a bold reference that continues a paragraph is a reference, as for the com
   assert.equal(f.statements[0].number, '3.7');
   const converted = writeBoxes(s1, 'it', f, [{ statement: f.statements[0], end: 0 }]);
   assert.match(compileChapter(chapter(converted), undefined).markdown, /\*\*Teorema 4\.1\.\*\* citato/);
+});
+
+test('the context after a window is the next statement in normal form, label or box alike', () => {
+  const md = '**Esempio.** Uno.\n\nDue.\n\n**Errore tipico 2.1:** dimenticare il segno.\n\nAltro.';
+  const f = findStatements(md, 'it');
+  const w = statementWindow(md, 'it', f, f.statements[0]);
+  assert.deepEqual([w.after, w.reason], ['**Errore tipico 2.1**.\ndimenticare il segno.', 'the next statement']);
+  const boxed = writeBoxes(md, 'it', f, f.statements.map((s) => ({ statement: s, end: s.limit })));
+  const undone = unwriteBoxes(boxed, 'it', new Set([0]));
+  const g = findStatements(undone, 'it');
+  const v = statementWindow(undone, 'it', g, g.statements[0]);
+  assert.deepEqual([v.blocks, v.after, v.reason], [w.blocks, w.after, w.reason]);
 });

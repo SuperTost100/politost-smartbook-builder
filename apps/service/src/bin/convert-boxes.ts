@@ -1,7 +1,8 @@
 // Box conversion of a book written before boxes existed:
 //   npm run convert-boxes -- --project <id> [--chapter <n>] [--write] [--data-dir <dir>]
 // Every bold-label statement of the book's sections ("**Definizione** (palla). …", "**Teorema 8.1** …", "*Dimostrazione.*",
-// "**Esempio svolto.**", "**Errore tipico.**", "**Osservazione.**") becomes a box. Code finds the labels and writes the
+// "**Esempio svolto.**", "**Errore tipico 9.1**: …", "**Osservazione chiave.**") becomes a box. A box written before this
+// version that a figure cut short or that ends mid-sentence is decided again and can only grow. Code finds the labels and writes the
 // boxes; where a statement ends is decided by code when it can, else by two Sonnet calls that see the numbered blocks and
 // answer with a block number, and by gpt-6.1-sol when they disagree (the box is then "uncertain"). Without --write it prints
 // what it would do and writes nothing but its cache of decisions and the usage log. --write saves each converted section as
@@ -24,21 +25,31 @@ import { getProject } from '../repo/index.ts';
 
 const KINDS = ['definition', 'theorem', 'proposition', 'corollary', 'lemma', 'proof', 'example', 'mistake', 'remark'];
 
-/** The report of a plan: per chapter, statements by kind and how their ends were decided, skipped labels, refused sections. */
+/**
+ * The report of a plan: per chapter, the new statements by kind and how their ends were decided, the boxes decided again and
+ * what happens to them, the labels left as they are with the reason, and the sections the guard refused.
+ */
 export function formatPlan(plans: SectionPlan[], titles: Map<number, string>): string {
   const out: string[] = [];
-  const total = { found: 0, code: 0, agreement: 0, uncertain: 0, skipped: 0, refused: 0, sections: 0 };
+  const total = { found: 0, code: 0, agreement: 0, uncertain: 0, redecided: 0, extended: 0, skipped: 0, refused: 0, sections: 0 };
   for (const chapter of [...new Set(plans.map((p) => p.chapter))].sort((a, b) => a - b)) {
     const ps = plans.filter((p) => p.chapter === chapter);
-    const st = ps.flatMap((p) => p.statements);
-    const by = (k: string) => st.filter((x) => (x.statement.to.kind ?? x.statement.to.box) === k).length;
-    const how = (h: string) => st.filter((x) => x.decision.how === h).length;
-    const uncertain = st.filter((x) => x.decision.uncertain).length;
+    const fresh = ps.flatMap((p) => p.statements.filter((x) => !p.repairs.has(x.statement.line)));
+    const repaired = ps.flatMap((p) => p.statements.filter((x) => p.repairs.has(x.statement.line)).map((x) => ({ x, r: p.repairs.get(x.statement.line)!, p })));
+    const by = (k: string) => fresh.filter((x) => (x.statement.to.kind ?? x.statement.to.box) === k).length;
+    const how = (h: string) => fresh.filter((x) => x.decision.how === h).length;
+    const uncertain = fresh.filter((x) => x.decision.uncertain).length;
+    const extended = repaired.filter(({ x, r }) => x.decision.end > r.oldEnd);
     const skipped = ps.flatMap((p) => p.skipped.map((s) => ({ ...s, title: p.title })));
     const refused = ps.filter((p) => p.refused.length);
     out.push(`Chapter ${chapter}: ${titles.get(chapter) ?? ''}`);
-    out.push(`  ${st.length} statements${st.length ? `: ${KINDS.filter(by).map((k) => `${k} ${by(k)}`).join(', ')}` : ''}`);
-    if (st.length) out.push(`  ends decided by code ${how('code')}, by two agreeing answers ${how('agreement')}, uncertain ${uncertain}`);
+    out.push(`  ${fresh.length} statements to convert${fresh.length ? `: ${KINDS.filter(by).map((k) => `${k} ${by(k)}`).join(', ')}` : ''}`);
+    if (fresh.length) out.push(`  ends decided by code ${how('code')}, by two agreeing answers ${how('agreement')}, uncertain ${uncertain}`);
+    if (repaired.length) {
+      const reason = (r: string) => repaired.filter((y) => y.r.reason === r).length;
+      out.push(`  ${repaired.length} boxes decided again (${reason('figure')} cut by a figure, ${reason('sentence')} ending mid-sentence): ${extended.length} grow, ${repaired.length - extended.length} stay as they are, ${extended.filter(({ x }) => x.decision.uncertain).length} uncertain`);
+      for (const { x, r, p } of extended) out.push(`    ${p.title}, line ${x.statement.line + 1}: grows by ${x.decision.end - r.oldEnd} blocks${x.decision.uncertain ? ', uncertain' : ''}`);
+    }
     for (const p of ps) for (const x of p.statements.filter((y) => y.decision.uncertain)) {
       const at = x.decision.end - x.statement.block + 1;
       out.push(x.decision.next && x.decision.next !== 'new'
@@ -56,10 +67,11 @@ export function formatPlan(plans: SectionPlan[], titles: Map<number, string>): s
     }
     for (const p of refused) out.push(`  not converted, the guard refused it: ${p.title}`, ...p.refused.map((r) => `    ${r}`));
     out.push('');
-    total.found += st.length; total.code += how('code'); total.agreement += how('agreement'); total.uncertain += uncertain;
+    total.found += fresh.length; total.code += how('code'); total.agreement += how('agreement'); total.uncertain += uncertain + extended.filter(({ x }) => x.decision.uncertain).length;
+    total.redecided += repaired.length; total.extended += extended.length;
     total.skipped += skipped.length; total.refused += refused.length; total.sections += ps.filter((p) => p.converted).length;
   }
-  out.push(`Book: ${total.found} statements in ${total.sections} sections to convert; ends by code ${total.code}, by agreement ${total.agreement}, uncertain ${total.uncertain}; ${total.skipped} labels left as they are; ${total.refused} sections refused by the guard.`);
+  out.push(`Book: ${total.found} statements to convert and ${total.redecided} boxes decided again (${total.extended} grow), in ${total.sections} sections to write; new ends by code ${total.code}, by agreement ${total.agreement}; uncertain ${total.uncertain}; ${total.skipped} labels left as they are; ${total.refused} sections refused by the guard.`);
   return out.join('\n');
 }
 

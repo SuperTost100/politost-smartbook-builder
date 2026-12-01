@@ -1,6 +1,6 @@
 // Scores where convert-boxes ends statements against a labelled set:
 //   node --import tsx apps/service/src/eval/score-box-ends.ts --data-dir <copy of the data> [--set <json>]
-//     [--samples codex/gpt-6-luna/low,codex/gpt-6-luna/low] [--third codex/gpt-6.1-sol/medium] [--answers <json>] [--rows <json>]
+//     [--samples claude/claude-sonnet-5-5/low,claude/claude-sonnet-5-5/low] [--third codex/gpt-6.1-sol/medium] [--answers <json>] [--rows <json>]
 // The set (box-ends.json) names each statement by project, section, revision and label line, with the right end as a block
 // number counted from the label's block (1), an optional second defensible end (alt) and the reason. Statements are read from
 // the revision named, so the set keeps working after the books change. Each model answer is kept in the answers file by
@@ -12,11 +12,11 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { codeEnd, findStatements } from '@smartbuilder/content';
+import { codeEnd, findStatements, settleEnd } from '@smartbuilder/content';
 import type { Route } from '@smartbuilder/domain';
 import { parseArgs, paths } from '../config.ts';
 import { createContext } from '../context.ts';
-import { askEnd, askExampleNext, boxEndQuestion, exampleCheckQuestion, needsExampleCheck, settle, type BoxEndQuestion, type ExampleNext } from '../pipeline/boxConvert.ts';
+import { askEnd, askExampleNext, BOX_END_ROUTES, boxEndQuestion, checkKey, combineReadings, decisionKey, exampleCheckQuestion, fileCache, needsExampleCheck, settle, type BoxEndQuestion, type ExampleNext } from '../pipeline/boxConvert.ts';
 import { boxEndPrompt, exampleNextPrompt } from '../pipeline/prompts.ts';
 
 export interface LabelledEnd {
@@ -79,9 +79,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.exit(1);
   }
   const set: LabelledEnd[] = JSON.parse(readFileSync(value('set') ?? new URL('./box-ends.json', import.meta.url), 'utf8'));
-  const samples = (value('samples') ?? 'codex/gpt-6-luna/low,codex/gpt-6-luna/low').split(',').map(parseRoute);
+  const samples = (value('samples') ?? 'claude/claude-sonnet-5-5/low,claude/claude-sonnet-5-5/low').split(',').map(parseRoute);
   if (samples.length !== 2) throw new Error('--samples takes two routes.');
   const third = value('third') ? parseRoute(value('third')!) : null;
+  const shipped = JSON.stringify(samples) === JSON.stringify(BOX_END_ROUTES.samples) && !!third && JSON.stringify(third) === JSON.stringify(BOX_END_ROUTES.third);
   const answersPath = value('answers') ?? join(paths.scratch(config), 'box-ends-answers.json');
   const answers: Record<string, number | string> = existsSync(answersPath) ? JSON.parse(readFileSync(answersPath, 'utf8')) : {};
   const ctx = createContext(config);
@@ -97,9 +98,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     return answers[key] as number;
   };
   /** The check of a worked example's end, from the file or a new call. */
-  const check = async (projectId: string, q: BoxEndQuestion, last: number, route: Route): Promise<ExampleNext> => {
+  const check = async (projectId: string, q: BoxEndQuestion, last: number, route: Route, n = 0): Promise<ExampleNext> => {
     const cq = exampleCheckQuestion(q, last);
-    const key = createHash('sha256').update(JSON.stringify({ prompt: exampleNextPrompt(cq), route: routeName(route) })).digest('hex');
+    const key = createHash('sha256').update(JSON.stringify({ prompt: exampleNextPrompt(cq), route: routeName(route), ...(n ? { n } : {}) })).digest('hex');
     if (answers[key] === undefined) {
       answers[key] = await askExampleNext(ctx, { projectId }, cq, route);
       calls++;
@@ -127,16 +128,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
           rows[i] = { item, how: 'code', last, uncertain: false, right: isRight(last) };
           continue;
         }
-        const q = boxEndQuestion(language, found, s);
+        const { q, map } = boxEndQuestion(rev.markdown, language, found, s);
+        // Answers count over the blocks of the question; the score counts over the section's blocks from the label (1).
+        const label = (n: number) => settleEnd(found, s, map[n - 1]) - s.block + 1;
         const nth = (k: number) => samples.slice(0, k).filter((r) => routeName(r) === routeName(samples[k])).length;
         const [x, y] = await Promise.all(samples.map((route, k) => answer(item.project, q, route, nth(k), 'bulk')));
         if (x !== y && !third) {
-          rows[i] = { item, how: 'unsettled', last: null, answers: [x, y], uncertain: true, right: false };
+          rows[i] = { item, how: 'unsettled', last: null, answers: [label(x), label(y)], uncertain: true, right: false };
           continue;
         }
         const r = await settle(x, y, (c) => answer(item.project, q, third!, 0, 'reviewer', c));
-        const read: ExampleNext | undefined = needsExampleCheck(q, r.last, r.uncertain) && !args.includes('--no-check') ? await check(item.project, q, r.last, samples[0]) : undefined;
-        rows[i] = { item, how: r.how, last: r.last, answers: [x, y], ...(read ? { next: read } : {}), uncertain: r.uncertain || (read !== undefined && read !== 'new'), right: isRight(r.last) };
+        const readings = needsExampleCheck(q, r.last, r.uncertain) && !args.includes('--no-check') ? await Promise.all([0, 1].map((n) => check(item.project, q, r.last, samples[0], n))) : undefined;
+        const read: ExampleNext | undefined = readings && combineReadings(readings[0], readings[1]);
+        // With the routes convert-boxes uses, the decision also goes into the book's decision cache, so the command reuses it.
+        if (shipped && third) {
+          const cache = fileCache(join(config.dataDir, 'convert-boxes', `${item.project}.json`));
+          cache.set(decisionKey(q, BOX_END_ROUTES), { last: r.last, how: r.how, answers: [x, y], uncertain: r.uncertain });
+          readings?.forEach((x, n) => cache.set(checkKey(exampleCheckQuestion(q, r.last), BOX_END_ROUTES.samples[0], n), x));
+        }
+        const last = label(r.last);
+        rows[i] = { item, how: r.how, last, answers: [label(x), label(y)], ...(read ? { next: read } : {}), uncertain: r.uncertain || (read !== undefined && read !== 'new'), right: isRight(last) };
       }
     }));
   } finally {

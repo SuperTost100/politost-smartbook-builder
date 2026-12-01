@@ -100,8 +100,13 @@ export interface ParsedLabel {
   title?: string;
   /** A proof the exam asks for ("**Dimostrazione richiesta all'esame.**"). */
   examMark: boolean;
-  /** "**Errore tipico:**": the compiler does not read a colon label as a statement. */
+  /** "**Errore tipico:**" or "**Errore tipico 9.1**:": a colon after the label. */
   colon: boolean;
+  /**
+   * The text after the label goes on with the label's own sentence ("**Errore tipico** è applicare …"): no full stop, colon
+   * or parenthesis after the label, and the text starts in lowercase. As a box it would start in the middle of a sentence.
+   */
+  subject: boolean;
   /** Offset in the line where the text after the label starts (after the spaces that follow it). */
   end: number;
 }
@@ -109,8 +114,10 @@ export interface ParsedLabel {
 /**
  * Reads a label at the start of a line in the forms the compiler numbers (compile.ts statementPatterns), bold or italic:
  * "**Teorema** (di Weierstrass). …", "**Definizione 1.1** (palla). …", "**Teorema (integrazione per sostituzione).** …",
- * "**Esempio svolto.** …", "*Dimostrazione.* …", "**Dimostrazione richiesta all'esame.**". Null when the line does not open
- * with a label word in bold or italic followed by a number, a parenthesis, a full stop, a colon or the closing mark.
+ * "**Esempio svolto.** …", "*Dimostrazione.* …", "**Dimostrazione richiesta all'esame.**", "**Errore tipico 9.1**: …". Also
+ * a label with a qualifier inside the marks, which becomes its title: "**Esempio svolto in ambiente acido.**",
+ * "**Teorema di Rolle.**". Null when the line does not open with a label word in bold or italic followed by a number, a
+ * parenthesis, a qualifier, a full stop, a colon or the closing mark.
  */
 export function parseLabel(line: string, language: string): ParsedLabel | null {
   const t = tableFor(language);
@@ -145,13 +152,19 @@ export function parseLabel(line: string, language: string): ParsedLabel | null {
     if (line[i] === '.') i++;
     else if (line[i] === ':') { colon = true; i++; }
   };
+  let subject = false;
   if (line.startsWith(mark, i) && !(mark === '*' && line[i + 1] === '*')) {
     // Closed right after the word or number: "**Teorema** (di Weierstrass).", "**Esempio**.", "**Teorema**".
     i += mark.length;
+    const bare = i;
     readTitle();
     readStop();
+    subject = i === bare && /^[ \t]+\p{Ll}/u.test(line.slice(i));
   } else {
-    // The title or the full stop inside the marks: "**Teorema (x).**", "**Esempio svolto.**", "**Teorema (x)**.".
+    // The title or the full stop inside the marks: "**Teorema (x).**", "**Esempio svolto.**", "**Teorema (x)**.", or a
+    // qualifier that ends with the full stop: "**Osservazione chiave.**".
+    const qualifier = new RegExp(`^[ \\t]+(\\p{Ll}[^*()\\n]*?)(?=\\.${mark.replace(/\*/g, '\\*')})`, 'u').exec(line.slice(i));
+    if (qualifier && !examMark) { title = qualifier[1]; i += qualifier[0].length; }
     readTitle();
     const before = i;
     readStop();
@@ -165,7 +178,7 @@ export function parseLabel(line: string, language: string): ParsedLabel | null {
   const box = to === 'proof' ? { box: 'proof' as const } : to ?? null;
   const otherReason = box ? undefined : t.others.get(key);
   if (examMark) title = EXAM_MARK[t.lang].title;
-  return { prefix, word, to: box, ...(otherReason ? { otherReason } : {}), ...(number ? { number } : {}), ...(title !== undefined && title.trim() ? { title: title.trim() } : {}), examMark, colon, end };
+  return { prefix, word, to: box, ...(otherReason ? { otherReason } : {}), ...(number ? { number } : {}), ...(title !== undefined && title.trim() ? { title: title.trim() } : {}), examMark, colon, subject, end };
 }
 
 /** A title as a box attribute value: no double quote (content-core's grammar), so quotes become « and ». */
@@ -237,17 +250,7 @@ export function findStatements(markdown: string, language: string): FoundStateme
     else if (open >= 0) inBox.add(i);
   });
 
-  /** A block a statement cannot reach into, and how the report names it. */
-  const stopper = (b: BlockSpan): string | null => {
-    if (b.kind === 'heading') return 'a heading';
-    if (b.kind === 'image') return 'a figure';
-    if (b.kind === 'box') return 'a box';
-    if (b.kind === 'other') return 'a ::: block';
-    if (b.text.trimStart().startsWith('|')) return 'a table';
-    if (/^\s*(`{3,}|~{3,})/.test(b.text)) return 'a code block';
-    if (t.head.test(lines[b.start]) && parseLabel(lines[b.start], language)) return 'the next label';
-    return null;
-  };
+  const stopper = (b: BlockSpan) => stopReason(b, lines, language);
 
   for (const [bi, b] of blocks.entries()) {
     if (b.kind === 'heading' || b.kind === 'formula' || b.kind === 'image' || b.kind === 'math') continue;
@@ -265,7 +268,7 @@ export function findStatements(markdown: string, language: string): FoundStateme
         else if (label.prefix) skip(i, 'indented');
         else if (!first) skip(i, 'in the middle of a paragraph');
         else if (!label.to) skip(i, label.otherReason ?? 'not a statement label');
-        else if (label.colon) skip(i, 'a colon after the label, which the compiler does not read as a statement');
+        else if (label.subject) skip(i, 'the label is part of its sentence, so the box would start in the middle of it');
         else if (label.title && statementNumberMentions([label.title], language).length) skip(i, 'its title cites a statement by number, which the compiler does not renumber in a box title');
         else {
           let limit = bi;
@@ -276,7 +279,10 @@ export function findStatements(markdown: string, language: string): FoundStateme
             limit = j;
           }
           const alone = !line.slice(label.end).trim() && b.end === i;
-          statements.push({ to: label.to, word: label.word, ...(label.number ? { number: label.number } : {}), ...(label.title !== undefined ? { title: label.title } : {}), examMark: label.examMark, block: bi, line: i, minEnd: alone ? bi + 1 : bi, limit, limitReason });
+          // A label alone on its line can end no earlier than the first block of text after it; a figure is not text.
+          let minEnd = alone ? bi + 1 : bi;
+          while (minEnd <= limit && blocks[minEnd].kind === 'image') minEnd++;
+          statements.push({ to: label.to, word: label.word, ...(label.number ? { number: label.number } : {}), ...(label.title !== undefined ? { title: label.title } : {}), examMark: label.examMark, block: bi, line: i, minEnd, limit, limitReason });
         }
       }
       // Labels written inside the line ("… **Esempio.** …"), past a label already read at its start.
@@ -314,20 +320,116 @@ export function findStatements(markdown: string, language: string): FoundStateme
 const PROOF_END = /(?:∎|□|■|\\(?:square|blacksquare|Box|qed)\b)[\s.]*(?:\$\$?)?[\s.]*$/;
 
 /**
- * The end code can decide without a model, or null: a statement that can only take its first possible block, and a proof
- * that closes with an end-of-proof sign (the first block in its reach that ends with one).
+ * The end code can decide without a model, or null: a statement with one allowed end (see allowedEnd), and a proof that
+ * closes with an end-of-proof sign (the first block in its reach that ends with one).
  */
 export function codeEnd(found: FoundStatements, s: FoundStatement): number | null {
-  if (s.minEnd === s.limit) return s.limit;
+  const ends = Array.from({ length: s.limit - s.minEnd + 1 }, (_, k) => s.minEnd + k).filter((j) => allowedEnd(found, s, j));
+  if (ends.length <= 1) return ends[0] ?? settleEnd(found, s, s.minEnd);
   if (s.to.box === 'proof') {
     for (let j = s.minEnd; j <= s.limit; j++) if (PROOF_END.test(found.blocks[j].text.trimEnd())) return j;
   }
   return null;
 }
 
+/**
+ * A block a statement cannot reach into, and how the report names it: a heading, a box, another ::: block, a table, code or
+ * the next label. A figure is not one: a statement can go on after its figure, and the figure is then written after the box
+ * (see writeBoxes), because the builder's figure tools address a figure as a block of its own.
+ */
+export function stopReason(b: BlockSpan, lines: string[], language: string): string | null {
+  if (b.kind === 'heading') return 'a heading';
+  if (b.kind === 'box') return 'a box';
+  if (b.kind === 'other') return 'a ::: block';
+  if (b.text.trimStart().startsWith('|')) return 'a table';
+  if (/^\s*(`{3,}|~{3,})/.test(b.text)) return 'a code block';
+  if (tableFor(language).head.test(lines[b.start]) && parseLabel(lines[b.start], language)) return 'the next label';
+  return null;
+}
+
+const isFigure = (b: BlockSpan | undefined) => b?.kind === 'image';
+const isDisplay = (b: BlockSpan) => b.kind === 'math' || b.kind === 'formula';
+/** A block of text whose last line ends with a colon that announces what follows. The closing ::: of a formula is not one. */
+const endsWithColon = (b: BlockSpan) => !isDisplay(b) && /:\s*$/.test(b.text.split('\n').filter((l) => l.trim() && !/^\s*:::/.test(l)).at(-1) ?? '');
+/** A block that goes on with the sentence of the block before it: it starts with a lowercase letter ("e le coordinate …", "dove …"). */
+const continuesSentence = (b: BlockSpan) => /^\p{Ll}/u.test(b.text.trimStart());
+
+/**
+ * Whether block `j` can be the last block of the statement: inside its reach, not a figure, and not in the middle of a
+ * sentence. A sentence runs across a display formula or a formula block, so the end cannot fall before a block of text that
+ * starts in lowercase, after a block that ends with a colon, between a sentence with no full stop and its formula, or
+ * between a formula and the lowercase text that goes on after it. Figures are skipped.
+ */
+export function allowedEnd(found: FoundStatements, s: FoundStatement, j: number): boolean {
+  if (j < s.minEnd || j > s.limit || isFigure(found.blocks[j])) return false;
+  const next = (from: number, skip: (b: BlockSpan) => boolean) => { let k = from; while (k <= s.limit && skip(found.blocks[k])) k++; return k <= s.limit ? found.blocks[k] : undefined; };
+  const after = next(j + 1, isFigure);
+  if (!after) return true;
+  const here = found.blocks[j];
+  if (continuesSentence(after) || endsWithColon(here)) return false;
+  if (isDisplay(after)) {
+    // "Il punto ha velocità" and then its formula: a sentence without its full stop goes on into the formula.
+    if (!isDisplay(here) && !/[.!?][»”"')\]]*\s*$/.test(here.text.trimEnd())) return false;
+    // The formula and then "e le coordinate …": the sentence goes on after the formula.
+    const text = next(found.blocks.indexOf(after) + 1, (b) => isFigure(b) || isDisplay(b));
+    if (text && continuesSentence(text)) return false;
+  }
+  return true;
+}
+
+/** The first allowed end at or after `j`, or the last one before it when there is none after (see allowedEnd). */
+export function settleEnd(found: FoundStatements, s: FoundStatement, j: number): number {
+  for (let k = Math.max(j, s.minEnd); k <= s.limit; k++) if (allowedEnd(found, s, k)) return k;
+  for (let k = Math.min(j, s.limit); k >= s.minEnd; k--) if (allowedEnd(found, s, k)) return k;
+  return s.minEnd;
+}
+
+/**
+ * What the model reads to decide where a statement ends: the label in its normal form (`**Word number** (title).`, as
+ * unwriteBoxes gives it back) with the text after it, then each block up to the statement's reach, figures left out, and
+ * the block after the reach for context (a following statement in normal form, whether label or box). `map` gives, for each
+ * block shown, its index in `found.blocks`. A box undone with unwriteBoxes gives the same blocks as its label had before
+ * conversion, wherever its figures went and whether the statements after it were converted, so a decision cached for the
+ * label holds for the box.
+ */
+export function statementWindow(markdown: string, language: string, found: FoundStatements, s: FoundStatement): { blocks: string[]; map: number[]; after?: string; reason: string } {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const block = found.blocks[s.block];
+  const label = parseLabel(lines[s.line], language);
+  const head = [canonicalLabel(s.to, s.to.box === 'proof' ? undefined : s.number, s.title, language), lines[s.line].slice(label?.end ?? 0)].filter((x) => x.trim());
+  const restOfBlock = lines.slice(s.line + 1, block.end + 1);
+  const blocks: string[] = [];
+  const map: number[] = [];
+  if (s.minEnd > s.block) {
+    blocks.push([...head, found.blocks[s.minEnd].text].join('\n'));
+    map.push(s.minEnd);
+  } else {
+    blocks.push([...head, ...restOfBlock].join('\n'));
+    map.push(s.block);
+  }
+  for (let j = map[0] + 1; j <= s.limit; j++) {
+    if (isFigure(found.blocks[j])) continue;
+    blocks.push(found.blocks[j].text);
+    map.push(j);
+  }
+  const next = found.blocks[s.limit + 1];
+  if (!next) return { blocks, map, reason: s.limitReason };
+  // The next statement is shown the same whether it is still a label or already a box: its label in normal form and its
+  // first block of text.
+  const box = next.kind === 'box';
+  const text = box ? unwriteBoxes(next.text, language).split(/\n\s*\n/)[0] : next.text;
+  const first = parseLabel(text.split('\n')[0], language);
+  if (!box && !first?.to) return { blocks, map, after: text, reason: s.limitReason };
+  const rest = text.split('\n');
+  const normal = first?.to ? [canonicalLabel(first.to, first.to.box === 'proof' ? undefined : first.number, first.title, language), rest[0].slice(first.end), ...rest.slice(1)].filter((x) => x.trim()).join('\n') : text;
+  return { blocks, map, after: normal, reason: 'the next statement' };
+}
+
 /** A statement and the last block it takes. */
 export interface StatementEnd {
   statement: FoundStatement;
+  /** The opening line to write instead of boxOpeningFor: the line a box had before it was undone to be decided again. */
+  opening?: string;
   /** Index in `blocks`, from `statement.block` to `statement.limit`. */
   end: number;
 }
@@ -349,11 +451,12 @@ export function dropUnusedNumbers(statements: FoundStatement[], chapterTexts: st
 }
 
 /**
- * The statements whose box would repeat the id of an earlier box of the same name in the section, which content-core
- * refuses: they stay bold labels, and the rest of the section is converted. Call after dropUnusedNumbers.
+ * The statements whose box would repeat the id of an earlier box of the same name in the section, or of a box it already has,
+ * which content-core refuses: they stay bold labels, and the rest of the section is converted. Call after dropUnusedNumbers.
  */
-export function splitRepeatedIds(found: FoundStatements, lines: string[]): FoundStatement[] {
-  const seen = new Set<string>();
+export function splitRepeatedIds(found: FoundStatements, lines: string[], taken: string[] = []): FoundStatement[] {
+  // The boxes the section already has count too, and so do the ids in `taken` (`box|number`): boxes undone to be decided again.
+  const seen = new Set<string>([...taken, ...lines.flatMap((l) => { const b = boxOpening(l); const id = b?.attrs.find(([k]) => k === 'id')?.[1]; return b && id ? [`${b.name}|${id}`] : []; })]);
   const kept: FoundStatement[] = [];
   for (const s of found.statements) {
     const id = s.number && s.to.box !== 'proof' ? `${s.to.box}|${s.number}` : null;
@@ -391,20 +494,28 @@ export function writeBoxes(markdown: string, language: string, found: FoundState
     const s = e.statement;
     if (e.end < s.minEnd || e.end > s.limit) throw new Error(`The end of the statement at line ${s.line + 1} is outside its blocks.`);
     if (k > 0 && sorted[k - 1].end >= s.block) throw new Error(`Two statements overlap at line ${s.line + 1}.`);
+    if (isFigure(found.blocks[e.end])) throw new Error(`The statement at line ${s.line + 1} cannot end with a figure.`);
     const label = parseLabel(lines[s.line], language);
     if (!label?.to) throw new Error(`Line ${s.line + 1} has no statement label.`);
     const rest = lines[s.line].slice(label.end);
     const block = found.blocks[s.block];
+    const opening = e.opening ?? boxOpeningFor(s);
     if (rest.trim()) {
       replace.set(s.line, rest);
-      before.set(s.line, [boxOpeningFor(s)]);
+      before.set(s.line, [opening]);
     } else {
       // The label alone: its line goes, with the blank lines up to the text after it.
-      replace.set(s.line, boxOpeningFor(s));
+      replace.set(s.line, opening);
       const next = s.line === block.end ? found.blocks[s.block + 1]?.start ?? lines.length : s.line + 1;
       for (let k = s.line + 1; k < next; k++) replace.set(k, null);
     }
-    after.set(found.blocks[e.end].end, ':::');
+    // A figure inside the statement is written right after the box, with the blank lines that followed it.
+    const figures = found.blocks.slice(s.block + 1, e.end).filter(isFigure);
+    for (const f of figures) {
+      const next = found.blocks[found.blocks.indexOf(f) + 1].start;
+      for (let k = f.start; k < next; k++) replace.set(k, null);
+    }
+    after.set(found.blocks[e.end].end, [':::', ...figures.flatMap((f) => ['', f.text])].join('\n'));
     if (s.mark) for (let k = s.mark.line; k < s.mark.until; k++) replace.set(k, null);
   });
   const out: string[] = [];
@@ -419,7 +530,7 @@ export function writeBoxes(markdown: string, language: string, found: FoundState
 }
 
 /** The label a box is undone to: `**Word id** (title).` alone on its line. */
-function canonicalLabel(to: StatementBox, number: string | undefined, title: string | undefined, language: string): string {
+export function canonicalLabel(to: StatementBox, number: string | undefined, title: string | undefined, language: string): string {
   const lang = tableFor(language).lang;
   const word = CANON[lang][to.kind ?? to.box];
   return `**${word}${number ? ` ${number}` : ''}**${title ? ` (${titleValue(title)})` : ''}.`;
@@ -429,13 +540,20 @@ function canonicalLabel(to: StatementBox, number: string | undefined, title: str
  * The text with every box written back as a bold label: the opening line becomes `**Word id** (title).` on its own line, the
  * closing ":::" goes, and the body stays as it is. The inverse of writeBoxes up to the label normal form (labelNormalForm).
  */
-export function unwriteBoxes(markdown: string, language: string): string {
+export function unwriteBoxes(markdown: string, language: string, only?: Set<number>): string {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const roles = lineRoles(lines);
   const out: string[] = [];
+  let open = -1;
   lines.forEach((line, i) => {
-    if (roles[i] === 'box-close') return;
-    if (roles[i] !== 'box-open') { out.push(line); return; }
+    if (roles[i] === 'box-open') open = i;
+    const undo = !only || only.has(open);
+    if (roles[i] === 'box-close') {
+      open = -1;
+      if (!undo) out.push(line);
+      return;
+    }
+    if (roles[i] !== 'box-open' || !undo) { out.push(line); return; }
     const b = boxOpening(line);
     const attr = (k: string) => b?.attrs.find(([key]) => key === k)?.[1];
     const kind = attr('kind');
@@ -443,6 +561,35 @@ export function unwriteBoxes(markdown: string, language: string): string {
     out.push(canonicalLabel(to, b?.name === 'proof' ? undefined : attr('id'), attr('title'), language));
   });
   return out.join('\n');
+}
+
+/** Why a box written before this version is decided again: a figure cut it, or it ends in the middle of a sentence. */
+export type RedecideReason = 'figure' | 'sentence';
+
+/**
+ * The boxes of a text whose end the current rules would decide again, by the line of their opening. A box is cut by a figure
+ * when figures follow it and then text that is not the next label, heading or box: its statement may go on after the
+ * figure. Otherwise it ends in the middle of a sentence when the next block starts in lowercase, or its last line ends with a
+ * colon. Either can only grow: see the service's planConversion.
+ */
+export function boxesToRedecide(markdown: string, language: string): Map<number, RedecideReason> {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const blocks = splitBlockSpans(markdown);
+  const out = new Map<number, RedecideReason>();
+  blocks.forEach((b, i) => {
+    if (b.kind !== 'box') return;
+    let k = i + 1;
+    while (isFigure(blocks[k])) k++;
+    const next = blocks[k];
+    if (!next || stopReason(next, lines, language)) return;
+    // The last line of text: the closing ::: of a formula block inside the box is not a colon.
+    const body = b.text.split('\n').slice(1, -1).filter((l) => l.trim() && !/^\s*:::/.test(l) && !/^\s*\$\$\s*$/.test(l));
+    // A figure in between makes it a question for the model even when the text goes on in lowercase: code would only finish
+    // the sentence, and the box, still followed by its figure and text, would be asked about on the next run.
+    if (k > i + 1) out.set(b.start, 'figure');
+    else if (continuesSentence(next) || /:\s*$/.test(body.at(-1) ?? '')) out.set(b.start, 'sentence');
+  });
+  return out;
 }
 
 /**

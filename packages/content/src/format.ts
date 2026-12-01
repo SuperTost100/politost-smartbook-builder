@@ -1,4 +1,4 @@
-import { proseLines } from './blocks.ts';
+import { dropRepeatedLabels, proseLines } from './blocks.ts';
 import type { LintRule } from './lint.ts';
 import { separateDisplayMath } from './displayMath.ts';
 import { rewriteLatexNames, stripGeneratorMarkup } from './sanitize.ts';
@@ -19,7 +19,8 @@ export interface FormatOptions {
  * lacks are rewritten (`\cotan`), formula blocks that reuse another section's key are unwrapped, every heading of a section
  * becomes `###`, and display math gets its layout (see `separateDisplayMath`).
  *
- * It never changes a word, a number or the content of a formula, leaves code fences and ::: blocks alone, and gives the same
+ * It never changes a word, a number or the content of a formula (it only drops a bold label line that repeats the one just
+ * above it), leaves code fences and ::: blocks alone, and gives the same
  * text again when it runs on its own output. The body of a box (`:::theorem` and the other kinds) is text like the rest and
  * is formatted; its opening line with the attributes and its closing ::: are left as they are. It is for text a model wrote: the author's own edits are only reported by the
  * lint. The compiler's `## pN | ...` headings are not source text, so they stay and the lint reports them. A question has
@@ -31,7 +32,7 @@ export function formatModelText(markdown: string, opts: FormatOptions = {}): str
   if (opts.kind === 'question') text = unwrapFormulaBlocks(text);
   else if (opts.takenFormulaKeys) text = unwrapFormulaKeys(text, opts.takenFormulaKeys);
   if (opts.kind !== 'question') text = headingsToThree(text);
-  return separateDisplayMath(text);
+  return separateDisplayMath(dropRepeatedLabels(text));
 }
 
 /**
@@ -44,6 +45,7 @@ export function formatForRules(markdown: string, rules: Iterable<string>, kind: 
   if (kind !== 'question' && names.has('heading-level')) text = headingsToThree(text);
   if (kind === 'question' && names.has('formula-malformed')) text = unwrapFormulaBlocks(text);
   if (names.has('math-mixed') || names.has('math-blank-line')) text = separateDisplayMath(text);
+  if (names.has('label-repeated')) text = dropRepeatedLabels(text);
   return text;
 }
 
@@ -72,7 +74,7 @@ function headingsToThree(markdown: string): string {
  */
 export function formatterHandles(rule: string, severity: string, kind: TextKind): boolean {
   const name = rule.replace(/^compile:/, '') as LintRule;
-  if (name === 'math-mixed' || name === 'math-blank-line') return true;
+  if (name === 'math-mixed' || name === 'math-blank-line' || name === 'label-repeated') return true;
   // A finding the unwrap cannot remove stays open with the formatter's reason (see unwrapFormulaBlocks).
   if (kind === 'question' && name === 'formula-malformed') return true;
   return kind === 'section' && name === 'heading-level' && severity !== 'blocker';

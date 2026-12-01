@@ -40,16 +40,16 @@ test('two answers that agree decide the end; a disagreement asks the third route
   const f = findStatements(DEF, 'it');
   const s = f.statements[0];
   fake.next(answer(3), answer(3));
-  const agreed = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s });
+  const agreed = await decideEnd(ctx, { projectId: P }, { markdown: DEF, language: 'it', found: f, statement: s });
   assert.deepEqual(agreed, { end: 2, how: 'agreement', answers: [2, 2], uncertain: false });
   assert.deepEqual(fake.calls.map((c) => `${c.selection.provider}/${c.selection.model}`), ['claude/claude-sonnet-5-5', 'claude/claude-sonnet-5-5']);
-  assert.match(fake.calls[0].prompt, /\[1\] Sia \$r>0\$|\[1\] \*\*Definizione\*\*/);
+  assert.match(fake.calls[0].prompt, /\[1\] \*\*Definizione\*\* \(palla\)\.\nSia \$r>0\$/);
   assert.match(fake.calls[0].prompt, /After block 4 comes the end of the section\./);
   assert.doesNotMatch(fake.calls[0].prompt, /disagreed/);
 
   fake.calls = [];
   fake.next(answer(3), answer(4), answer(4));
-  const split = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r2', found: f, statement: s });
+  const split = await decideEnd(ctx, { projectId: P }, { markdown: DEF, language: 'it', found: f, statement: s });
   assert.deepEqual(split, { end: 3, how: 'third', answers: [2, 3], uncertain: true });
   assert.equal(fake.calls.length, 3);
   assert.equal(`${fake.calls[2].selection.provider}/${fake.calls[2].selection.model}`, `${BOX_END_ROUTES.third.provider}/${BOX_END_ROUTES.third.model}`);
@@ -63,13 +63,15 @@ test('a decision in the cache costs no call, and the file cache keeps it for the
     const s = f.statements[0];
     const path = join(dir, 'c.json');
     fake.next(answer(2), answer(2));
-    const first = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache: fileCache(path) });
-    const again = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache: fileCache(path) });
+    const first = await decideEnd(ctx, { projectId: P }, { markdown: DEF, language: 'it', found: f, statement: s, cache: fileCache(path) });
+    const again = await decideEnd(ctx, { projectId: P }, { markdown: DEF, language: 'it', found: f, statement: s, cache: fileCache(path) });
     assert.deepEqual(again, first);
     assert.equal(fake.calls.length, 2);
-    // Another revision of the section is another question.
+    // The key is what the model reads, not the revision: other text is another question.
+    const other = DEF.replace('ovunque', 'spesso');
+    const g = findStatements(other, 'it');
     fake.next(answer(2), answer(2));
-    await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r2', found: f, statement: s, cache: fileCache(path) });
+    await decideEnd(ctx, { projectId: P }, { markdown: other, language: 'it', found: g, statement: g.statements[0], cache: fileCache(path) });
     assert.equal(fake.calls.length, 4);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -79,7 +81,7 @@ test('a decision in the cache costs no call, and the file cache keeps it for the
 test('an end code can decide makes no call', async () => {
   const md = '*Dimostrazione.* Vale.\n\nQuindi $a=b$. $\\square$\n\nCommento.';
   const f = findStatements(md, 'it');
-  assert.deepEqual(await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r', found: f, statement: f.statements[0] }), { end: 1, how: 'code', uncertain: false });
+  assert.deepEqual(await decideEnd(ctx, { projectId: P }, { markdown: md, language: 'it', found: f, statement: f.statements[0] }), { end: 1, how: 'code', uncertain: false });
   assert.equal(fake.calls.length, 0);
 });
 
@@ -151,7 +153,7 @@ test('a dry run plans the conversion, --write saves it as a revision made by cod
   assert.equal(byNode.g1.converted, null);
   assert.deepEqual(byNode.g1.skipped.map((s) => s.reason), ['in the exam guide section', 'in the exam guide section']);
   const report = formatPlan(plans, new Map([[1, 'Capitolo 1']]));
-  assert.match(report, /2 statements: definition 1, theorem 1/);
+  assert.match(report, /2 statements to convert: definition 1, theorem 1/);
   assert.match(report, /uncertain: Palle, line 1: answers end at blocks 3 and 4, box ends at 3/);
   assert.match(report, /in the exam guide section \(2\)/);
   // Nothing is written by planning.
@@ -196,23 +198,24 @@ const nextAnswer = (next: string) => () => ({ structured: { next } as never, tex
 test('a worked example whose agreed end leaves room is checked once more, and a variant after it marks the box uncertain', async () => {
   const f = findStatements(EXAMPLE, 'it');
   const s = f.statements[0];
-  fake.next(answer(2), answer(2), nextAnswer('variant'));
-  const marked = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s });
+  fake.next(answer(2), answer(2), nextAnswer('new'), nextAnswer('variant'));
+  const marked = await decideEnd(ctx, { projectId: P }, { markdown: EXAMPLE, language: 'it', found: f, statement: s });
   assert.deepEqual(marked, { end: 1, how: 'agreement', answers: [1, 1], next: 'variant', uncertain: true });
-  assert.equal(fake.calls.length, 3);
+  // Two readings: one that misses the variant does not settle it.
+  assert.equal(fake.calls.length, 4);
   assert.match(fake.calls[2].prompt, /Title of the worked example: «un punto isolato»/);
   assert.match(fake.calls[2].prompt, /Paragraph after it:\nSe invece si aggiunge/);
   assert.doesNotMatch(fake.calls[2].prompt, /In generale vale altro/);
 
   fake.calls = [];
-  fake.next(answer(3), answer(3), nextAnswer('new'));
-  assert.deepEqual(await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r2', found: f, statement: s }), { end: 2, how: 'agreement', answers: [2, 2], next: 'new', uncertain: false });
+  fake.next(answer(3), answer(3), nextAnswer('new'), nextAnswer('new'));
+  assert.deepEqual(await decideEnd(ctx, { projectId: P }, { markdown: EXAMPLE, language: 'it', found: f, statement: s }), { end: 2, how: 'agreement', answers: [2, 2], next: 'new', uncertain: false });
   // An end at the last possible block, or a disagreement, gets no check.
   fake.calls = [];
   fake.next(answer(4), answer(4));
-  assert.equal((await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r3', found: f, statement: s })).next, undefined);
+  assert.equal((await decideEnd(ctx, { projectId: P }, { markdown: EXAMPLE, language: 'it', found: f, statement: s })).next, undefined);
   fake.next(answer(2), answer(3), answer(3));
-  assert.equal((await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r4', found: f, statement: s })).next, undefined);
+  assert.equal((await decideEnd(ctx, { projectId: P }, { markdown: EXAMPLE, language: 'it', found: f, statement: s })).next, undefined);
   assert.equal(fake.calls.length, 5);
 });
 
@@ -222,15 +225,16 @@ test('the check of an example is cached apart from the decision, so adding it to
     const f = findStatements(EXAMPLE, 'it');
     const s = f.statements[0];
     const cache = fileCache(join(dir, 'c.json'));
-    fake.next(answer(2), answer(2), nextAnswer('new'));
-    await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache });
-    assert.deepEqual(await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache: fileCache(join(dir, 'c.json')) }), { end: 1, how: 'agreement', answers: [1, 1], next: 'new', uncertain: false });
-    assert.equal(fake.calls.length, 3);
+    fake.next(answer(2), answer(2), nextAnswer('new'), nextAnswer('new'));
+    await decideEnd(ctx, { projectId: P }, { markdown: EXAMPLE, language: 'it', found: f, statement: s, cache });
+    assert.deepEqual(await decideEnd(ctx, { projectId: P }, { markdown: EXAMPLE, language: 'it', found: f, statement: s, cache: fileCache(join(dir, 'c.json')) }), { end: 1, how: 'agreement', answers: [1, 1], next: 'new', uncertain: false });
+    assert.equal(fake.calls.length, 4);
     // A theorem is never checked.
-    const t = findStatements(THEOREMS.replace('Il teorema', 'Il teorema\n\nUn altro paragrafo'), 'it');
+    const tText = THEOREMS.replace('Il teorema', 'Il teorema\n\nUn altro paragrafo');
+    const t = findStatements(tText, 'it');
     fake.next(answer(1), answer(1));
-    assert.equal((await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r9', found: t, statement: t.statements[0] })).next, undefined);
-    assert.equal(fake.calls.length, 5);
+    assert.equal((await decideEnd(ctx, { projectId: P }, { markdown: tText, language: 'it', found: t, statement: t.statements[0] })).next, undefined);
+    assert.equal(fake.calls.length, 6);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -243,14 +247,14 @@ test('a cached decision that does not fit the statement is made again', async ()
     const s = f.statements[0];
     const cache = fileCache(join(dir, 'c.json'));
     fake.next(answer(3), answer(3));
-    const first = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache });
-    // Corrupt the entry: an end outside the statement's blocks, as the twin of a statement elsewhere would have.
+    const first = await decideEnd(ctx, { projectId: P }, { markdown: DEF, language: 'it', found: f, statement: s, cache });
+    // Corrupt the entry: an end outside the question's blocks.
     const path = join(dir, 'c.json');
     const data = JSON.parse(readFileSync(path, 'utf8'));
-    for (const k of Object.keys(data)) data[k] = { ...data[k], end: 9 };
+    for (const k of Object.keys(data)) data[k] = { ...data[k], last: 9 };
     writeFileSync(path, JSON.stringify(data));
     fake.next(answer(3), answer(3));
-    assert.deepEqual(await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache: fileCache(path) }), first);
+    assert.deepEqual(await decideEnd(ctx, { projectId: P }, { markdown: DEF, language: 'it', found: f, statement: s, cache: fileCache(path) }), first);
     assert.equal(fake.calls.length, 4);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -286,24 +290,108 @@ test('a section is not written when another text of its chapter changed after th
   assert.match(currentHead(ctx, P, 's1')!.markdown, /^:::theorem\{id="3\.1"\}/);
 });
 
-test('two identical statements in one section keep their own decisions, so a second run makes no call', async () => {
+test('two identical statements share one decision, and a second run makes no call', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sb-boxes-'));
   try {
     const twin = '**Esempio.** Uno.\n\nA.\n\nB.\n\n### Altro';
-    const f = findStatements(`${twin}\n\n${twin}`, 'it');
+    const text = `${twin}\n\n${twin}`;
+    const f = findStatements(text, 'it');
     const [a, b] = f.statements;
     const path = join(dir, 'c.json');
-    const decide = (statement: typeof a, cache: ReturnType<typeof fileCache>) => decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement, cache });
-    fake.next(answer(3), answer(3), answer(2), answer(2), nextAnswer('new'));
+    const decide = (statement: typeof a, cache: ReturnType<typeof fileCache>) => decideEnd(ctx, { projectId: P }, { markdown: text, language: 'it', found: f, statement, cache });
+    fake.next(answer(3), answer(3));
     const cache = fileCache(path);
     const first = [await decide(a, cache), await decide(b, cache)];
-    assert.equal(fake.calls.length, 5);
-    assert.deepEqual(first.map((d) => d.end), [a.block + 2, b.block + 1]);
+    assert.equal(fake.calls.length, 2);
+    assert.deepEqual(first.map((d) => d.end), [a.block + 2, b.block + 2]);
     const next = fileCache(path);
-    const again = await Promise.all([decide(a, next), decide(b, next)]);
-    assert.equal(fake.calls.length, 5);
-    assert.deepEqual(again, first);
+    assert.deepEqual(await Promise.all([decide(a, next), decide(b, next)]), first);
+    assert.equal(fake.calls.length, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const FIG = ':::image{src="assets/a.svg" alt="a" caption="b"}\n:::';
+
+test('a box cut by a figure is decided again and grows past it, with the figure written after the box', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-boxes-'));
+  try {
+    const old = `:::example\nUn blocco scende.\n:::\n\n${FIG}\n\nSi scrive la legge.\n\nDopo.\n\n### Altro`;
+    seedBook({ s1: old });
+    fake.next(answer(2), answer(2), nextAnswer('new'), nextAnswer('new'));
+    const cache = fileCache(join(dir, 'c.json'));
+    const plans = await planConversion(ctx, P, { cache });
+    const plan = plans.find((p) => p.nodeId === 's1')!;
+    assert.deepEqual([...plan.repairs.values()].map((r) => r.reason), ['figure']);
+    assert.equal(plan.converted, `:::example\nUn blocco scende.\n\nSi scrive la legge.\n:::\n\n${FIG}\n\nDopo.\n\n### Altro`);
+    // The model saw the box as its label in normal form, without the figure.
+    assert.match(fake.calls[0].prompt, /\[1\] \*\*Esempio\*\*\.\nUn blocco scende\.\n\n\[2\] Si scrive la legge\.\n\n\[3\] Dopo\./);
+    assert.match(formatPlan(plans, new Map([[1, 'C']])), /1 boxes decided again \(1 cut by a figure, 0 ending mid-sentence\): 1 grow/);
+    writeConversion(ctx, P, plans);
+    // Planned again with the same cache: nothing is asked and nothing changes.
+    const calls = fake.calls.length;
+    const again = await planConversion(ctx, P, { cache: fileCache(join(dir, 'c.json')) });
+    assert.equal(fake.calls.length, calls);
+    assert.equal(again.find((p) => p.nodeId === 's1')!.converted, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a box that ends mid-sentence grows to the end of the sentence by code, and a shorter answer leaves a box as it was', async () => {
+  seedBook({
+    s1: ':::example\nIl punto ha velocità\n\n$$\nv = 3\n$$\n:::\n\ne le coordinate sono note.\n\nAltro.',
+    s2: `:::remark\nNota.\n:::\n\n${FIG}\n\nUn commento.`,
+  });
+  const plans = await planConversion(ctx, P, { decide: (async (_c: AppContext, _call: unknown, a: { statement: { block: number } }) => ({ end: a.statement.block, how: 'agreement', answers: [0, 0], uncertain: true })) as never });
+  const s1 = plans.find((p) => p.nodeId === 's1')!;
+  assert.equal(s1.converted, ':::example\nIl punto ha velocità\n\n$$\nv = 3\n$$\n\ne le coordinate sono note.\n:::\n\nAltro.');
+  assert.equal(s1.statements[0].decision.how, 'code');
+  // The remark's model answer is shorter than the box: it stays, and is not uncertain.
+  const s2 = plans.find((p) => p.nodeId === 's2')!;
+  assert.equal(s2.converted, null);
+  assert.equal(s2.statements[0].decision.uncertain, false);
+});
+
+test('a book converted by this version and planned again with the same cache asks nothing and changes nothing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-boxes-'));
+  try {
+    seedBook({ s1: `**Esempio svolto** (piano). Un blocco scende.\n\n${FIG}\n\nSi scrive la legge.\n\nDopo.\n\n**Errore tipico:** dimenticare l'attrito.\n\n### Altro` });
+    fake.next(answer(1), answer(1), nextAnswer('new'), nextAnswer('new'));
+    const plans = await planConversion(ctx, P, { cache: fileCache(join(dir, 'c.json')) });
+    writeConversion(ctx, P, plans);
+    const head = currentHead(ctx, P, 's1')!.markdown;
+    assert.match(head, /^:::example\{title="piano"\}\nUn blocco scende\.\n:::\n\n:::image/);
+    assert.match(head, /:::mistake\ndimenticare l'attrito\.\n:::/);
+    const calls = fake.calls.length;
+    const again = await planConversion(ctx, P, { cache: fileCache(join(dir, 'c.json')) });
+    assert.equal(fake.calls.length, calls);
+    assert.equal(again.find((p) => p.nodeId === 's1')!.converted, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a box that would not be read back as a statement is not undone, and keeps its end', async () => {
+  // Its title cites a statement by number, which a label must not carry: undone, it would stay a bold label.
+  const old = `:::example{title="dal Teorema 3.1"}\nUn blocco.\n:::\n\n${FIG}\n\nSi scrive la legge.\n\n**Osservazione.** Nota.`;
+  seedBook({ s1: old });
+  const plans = await planConversion(ctx, P, { decide: (async (_c: AppContext, _call: unknown, a: { statement: { block: number } }) => ({ end: a.statement.block, how: 'agreement', answers: [0, 0], uncertain: false })) as never });
+  const plan = plans.find((p) => p.nodeId === 's1')!;
+  assert.equal(plan.repairs.size, 0);
+  assert.deepEqual(plan.refused, []);
+  // The remark is converted and the box stays as it was.
+  assert.equal(plan.converted, `:::example{title="dal Teorema 3.1"}\nUn blocco.\n:::\n\n${FIG}\n\nSi scrive la legge.\n\n:::remark\nNota.\n:::`);
+});
+
+test('the id of a box decided again counts in the repeated-id check, so a label with the same number stays a label', async () => {
+  const text = `:::theorem{id="8.1" kind="proposition"}\nPrima.\n:::\n\n${FIG}\n\nSegue.\n\n**Teorema 8.1** (fondamentale). Seconda.`;
+  seedBook({ s1: text, s2: 'Per il Teorema 8.1 e la Proposizione 8.1 vale.' });
+  const plans = await planConversion(ctx, P, { decide: (async (_c: AppContext, _call: unknown, a: { statement: { block: number; limit: number } }) => ({ end: a.statement.limit, how: 'agreement', answers: [0, 0], uncertain: false })) as never });
+  const plan = plans.find((p) => p.nodeId === 's1')!;
+  assert.deepEqual(plan.refused, []);
+  assert.match(plan.skipped.map((s) => s.reason).join(), /would repeat the id/);
+  assert.match(plan.converted!, /^:::theorem\{id="8\.1" kind="proposition"\}\nPrima\.\n\nSegue\.\n:::/);
+  assert.match(plan.converted!, /\*\*Teorema 8\.1\*\* \(fondamentale\)\. Seconda\.$/);
 });
