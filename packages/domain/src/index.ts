@@ -579,7 +579,8 @@ export interface UsageSummary {
 
 export type IssueSeverity = 'blocker' | 'major' | 'minor';
 export type IssueStatus = 'open' | 'proposed' | 'fixed' | 'accepted' | 'dismissed';
-export type IssueSource = 'lint' | 'review' | 'verification' | 'program';
+/** Where an issue comes from. `filed`: a person filed it from outside the builder (a review of the published book, a reader's report). */
+export type IssueSource = 'lint' | 'review' | 'verification' | 'program' | 'filed';
 
 export interface ReviewIssue {
   id: string;
