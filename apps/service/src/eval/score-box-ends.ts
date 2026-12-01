@@ -1,11 +1,12 @@
 // Scores where convert-boxes ends statements against a labelled set:
 //   node --import tsx apps/service/src/eval/score-box-ends.ts --data-dir <copy of the data> [--set <json>]
-//     [--samples codex/gpt-6-luna/low,codex/gpt-6-luna/low] [--third codex/gpt-6.1-sol/medium] [--answers <json>]
+//     [--samples codex/gpt-6-luna/low,codex/gpt-6-luna/low] [--third codex/gpt-6.1-sol/medium] [--answers <json>] [--rows <json>]
 // The set (box-ends.json) names each statement by project, section, revision and label line, with the right end as a block
 // number counted from the label's block (1), an optional second defensible end (alt) and the reason. Statements are read from
 // the revision named, so the set keeps working after the books change. Each model answer is kept in the answers file by
 // route, sample and prompt, so another combination of routes reuses the answers already paid for. Without --third the
 // disagreements are not settled: they count as uncertain, which is all the score of wrong and unmarked ends needs.
+// A worked example whose agreed end leaves room for a longer one gets the check of pipeline/boxConvert.ts (--no-check skips it).
 // Use a copy of the data folder (npm run backup, then npm run restore): the calls are logged in its usage table.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,8 +16,8 @@ import { codeEnd, findStatements } from '@smartbuilder/content';
 import type { Route } from '@smartbuilder/domain';
 import { parseArgs, paths } from '../config.ts';
 import { createContext } from '../context.ts';
-import { askEnd, boxEndQuestion, settle, type BoxEndQuestion } from '../pipeline/boxConvert.ts';
-import { boxEndPrompt } from '../pipeline/prompts.ts';
+import { askEnd, askExampleNext, boxEndQuestion, exampleCheckQuestion, needsExampleCheck, settle, type BoxEndQuestion, type ExampleNext } from '../pipeline/boxConvert.ts';
+import { boxEndPrompt, exampleNextPrompt } from '../pipeline/prompts.ts';
 
 export interface LabelledEnd {
   project: string;
@@ -40,6 +41,8 @@ export interface Scored {
   /** The end written, or null when the samples disagreed and no third route was given. */
   last: number | null;
   answers?: [number, number];
+  /** The check of a worked example's agreed end: what it read the next block as. */
+  next?: ExampleNext;
   uncertain: boolean;
   right: boolean;
 }
@@ -80,7 +83,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (samples.length !== 2) throw new Error('--samples takes two routes.');
   const third = value('third') ? parseRoute(value('third')!) : null;
   const answersPath = value('answers') ?? join(paths.scratch(config), 'box-ends-answers.json');
-  const answers: Record<string, number> = existsSync(answersPath) ? JSON.parse(readFileSync(answersPath, 'utf8')) : {};
+  const answers: Record<string, number | string> = existsSync(answersPath) ? JSON.parse(readFileSync(answersPath, 'utf8')) : {};
   const ctx = createContext(config);
   let calls = 0;
   /** An answer from the file, or a new call. The n-th sample of a route is its own answer, so two samples of one route are two calls. */
@@ -91,7 +94,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       calls++;
       writeFileSync(answersPath, JSON.stringify(answers));
     }
-    return answers[key];
+    return answers[key] as number;
+  };
+  /** The check of a worked example's end, from the file or a new call. */
+  const check = async (projectId: string, q: BoxEndQuestion, last: number, route: Route): Promise<ExampleNext> => {
+    const cq = exampleCheckQuestion(q, last);
+    const key = createHash('sha256').update(JSON.stringify({ prompt: exampleNextPrompt(cq), route: routeName(route) })).digest('hex');
+    if (answers[key] === undefined) {
+      answers[key] = await askExampleNext(ctx, { projectId }, cq, route);
+      calls++;
+      writeFileSync(answersPath, JSON.stringify(answers));
+    }
+    return answers[key] as ExampleNext;
   };
   const rows: Scored[] = new Array(set.length);
   let next = 0;
@@ -121,12 +135,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
           continue;
         }
         const r = await settle(x, y, (c) => answer(item.project, q, third!, 0, 'reviewer', c));
-        rows[i] = { item, how: r.how, last: r.last, answers: [x, y], uncertain: r.uncertain, right: isRight(r.last) };
+        const read: ExampleNext | undefined = needsExampleCheck(q, r.last, r.uncertain) && !args.includes('--no-check') ? await check(item.project, q, r.last, samples[0]) : undefined;
+        rows[i] = { item, how: r.how, last: r.last, answers: [x, y], ...(read ? { next: read } : {}), uncertain: r.uncertain || (read !== undefined && read !== 'new'), right: isRight(r.last) };
       }
     }));
   } finally {
     ctx.db.close();
   }
+  if (value('rows')) writeFileSync(value('rows')!, JSON.stringify(rows, null, 1));
   console.log(`Samples: ${samples.map(routeName).join(' + ')}${third ? `, third: ${routeName(third)}` : ', no third route'}. New calls: ${calls}.\n`);
   console.log(scoreTable(rows));
   const uncertain = rows.filter((r) => r.uncertain).length;
@@ -136,5 +152,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   for (const r of bad) console.log(`  ${r.item.kind.padEnd(11)} answered ${r.last}, labelled ${r.item.end}${r.item.alt ? ` (or ${r.item.alt})` : ''}: ${r.item.label.slice(0, 60)}\n${''.padEnd(14)}${r.item.reason}`);
   const marked = rows.filter((r) => r.uncertain);
   if (marked.length) console.log('\nUncertain:');
-  for (const r of marked) console.log(`  ${r.item.kind.padEnd(11)} answers ${r.answers!.join(' and ')}${r.last !== null ? `, settled ${r.last}` : ''}, labelled ${r.item.end}${r.item.alt ? ` (or ${r.item.alt})` : ''}: ${r.item.label.slice(0, 60)}`);
+  for (const r of marked) console.log(`  ${r.item.kind.padEnd(11)} answers ${r.answers!.join(' and ')}${r.last !== null ? `, settled ${r.last}` : ''}${r.next ? `, next block read as ${r.next}` : ''}, labelled ${r.item.end}${r.item.alt ? ` (or ${r.item.alt})` : ''}: ${r.item.label.slice(0, 60)}`);
 }

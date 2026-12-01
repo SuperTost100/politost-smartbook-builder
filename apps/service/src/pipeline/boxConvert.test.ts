@@ -188,3 +188,49 @@ test('a section edited after the plan was made is left alone and listed', async 
   assert.deepEqual(result.written, ['s2']);
   assert.match(currentHead(ctx, P, 's1')!.markdown, /Una riga aggiunta\.$/);
 });
+
+const EXAMPLE = '**Esempio** (un punto isolato). Sia $D$ un disco.\n\n- $D$ è aperto.\n\nSe invece si aggiunge un punto lontano, quel punto è isolato.\n\nIn generale vale altro.';
+const nextAnswer = (next: string) => () => ({ structured: { next } as never, text: JSON.stringify({ next }), usage: usageOf(10, 1) });
+
+test('a worked example whose agreed end leaves room is checked once more, and a variant after it marks the box uncertain', async () => {
+  const f = findStatements(EXAMPLE, 'it');
+  const s = f.statements[0];
+  fake.next(answer(2), answer(2), nextAnswer('variant'));
+  const marked = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s });
+  assert.deepEqual(marked, { end: 1, how: 'agreement', answers: [1, 1], next: 'variant', uncertain: true });
+  assert.equal(fake.calls.length, 3);
+  assert.match(fake.calls[2].prompt, /Title of the worked example: «un punto isolato»/);
+  assert.match(fake.calls[2].prompt, /Paragraph after it:\nSe invece si aggiunge/);
+  assert.doesNotMatch(fake.calls[2].prompt, /In generale vale altro/);
+
+  fake.calls = [];
+  fake.next(answer(3), answer(3), nextAnswer('new'));
+  assert.deepEqual(await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r2', found: f, statement: s }), { end: 2, how: 'agreement', answers: [2, 2], next: 'new', uncertain: false });
+  // An end at the last possible block, or a disagreement, gets no check.
+  fake.calls = [];
+  fake.next(answer(4), answer(4));
+  assert.equal((await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r3', found: f, statement: s })).next, undefined);
+  fake.next(answer(2), answer(3), answer(3));
+  assert.equal((await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r4', found: f, statement: s })).next, undefined);
+  assert.equal(fake.calls.length, 5);
+});
+
+test('the check of an example is cached apart from the decision, so adding it to a cached run costs only the check', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-boxes-'));
+  try {
+    const f = findStatements(EXAMPLE, 'it');
+    const s = f.statements[0];
+    const cache = fileCache(join(dir, 'c.json'));
+    fake.next(answer(2), answer(2), nextAnswer('new'));
+    await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache });
+    assert.deepEqual(await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache: fileCache(join(dir, 'c.json')) }), { end: 1, how: 'agreement', answers: [1, 1], next: 'new', uncertain: false });
+    assert.equal(fake.calls.length, 3);
+    // A theorem is never checked.
+    const t = findStatements(THEOREMS.replace('Il teorema', 'Il teorema\n\nUn altro paragrafo'), 'it');
+    fake.next(answer(1), answer(1));
+    assert.equal((await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r9', found: t, statement: t.statements[0] })).next, undefined);
+    assert.equal(fake.calls.length, 5);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

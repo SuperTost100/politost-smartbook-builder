@@ -38,7 +38,10 @@ export function formatPlan(plans: SectionPlan[], titles: Map<number, string>): s
     out.push(`  ${st.length} statements${st.length ? `: ${KINDS.filter(by).map((k) => `${k} ${by(k)}`).join(', ')}` : ''}`);
     if (st.length) out.push(`  ends decided by code ${how('code')}, by two agreeing answers ${how('agreement')}, uncertain ${uncertain}`);
     for (const p of ps) for (const x of p.statements.filter((y) => y.decision.uncertain)) {
-      out.push(`  uncertain: ${p.title}, line ${x.statement.line + 1}: answers end at blocks ${x.decision.answers!.map((a) => a - x.statement.block + 1).join(' and ')}, box ends at ${x.decision.end - x.statement.block + 1}`);
+      const at = x.decision.end - x.statement.block + 1;
+      out.push(x.decision.next && x.decision.next !== 'new'
+        ? `  uncertain: ${p.title}, line ${x.statement.line + 1}: worked example ends at block ${at}, the check reads block ${at + 1} as a ${x.decision.next}`
+        : `  uncertain: ${p.title}, line ${x.statement.line + 1}: answers end at blocks ${x.decision.answers!.map((a) => a - x.statement.block + 1).join(' and ')}, box ends at ${at}`);
     }
     if (skipped.length) {
       out.push(`  ${skipped.length} labels left as they are:`);

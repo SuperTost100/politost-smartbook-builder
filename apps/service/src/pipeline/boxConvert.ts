@@ -14,7 +14,7 @@ import type { AppContext } from '../context.ts';
 import { runRole } from '../llm/index.ts';
 import { currentHeads, getProject, insertIssue, rewriteHead } from '../repo/index.ts';
 import { bookContext, chapterInput, knownFormulaKeys, relint } from '../routes/views.ts';
-import { boxEndPrompt, boxEndSchema } from './prompts.ts';
+import { boxEndPrompt, boxEndSchema, exampleNextPrompt, exampleNextSchema } from './prompts.ts';
 import { loadOutline } from './util.ts';
 
 /** Bump when the question or the rules of the decision change, so cached decisions are not reused. */
@@ -25,13 +25,17 @@ export interface BoxEndRoutes { samples: [Route, Route]; third: Route }
 
 /**
  * Chosen on the labelled set of 147 statements (src/eval/box-ends.json, scored by src/eval/score-box-ends.ts): two Sonnet
- * samples left 2 wrong ends unmarked and 3 of 147 uncertain. Two GPT-6-Luna samples left 10 and 13 unmarked with the two
- * earlier versions of the question, and one sample of each left 1 unmarked but 22 uncertain.
+ * samples left 2 wrong ends unmarked and 3 of 147 uncertain, and with the check of worked examples (the first sample's
+ * route) none unmarked and 7 uncertain. Two GPT-6-Luna samples left 10 and 13 unmarked with the two earlier versions of
+ * the question, and one sample of each left 1 unmarked but 22 uncertain.
  */
 export const BOX_END_ROUTES: BoxEndRoutes = {
   samples: [{ provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' }, { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' }],
   third: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium' },
 };
+
+/** What a third reading says the block after a worked example's agreed end is (see checkExampleEnd). */
+export type ExampleNext = 'continuation' | 'variant' | 'new';
 
 /** Where a statement ends, and how that was decided. `end` is a block index of the section. */
 export interface EndDecision {
@@ -39,23 +43,25 @@ export interface EndDecision {
   how: 'code' | 'agreement' | 'third';
   /** The two samples, as block indices of the section. */
   answers?: [number, number];
-  /** The two samples disagreed: the owner checks this box. */
+  /** For a worked example whose agreed end leaves room for a longer one: what the check read the next block as. */
+  next?: ExampleNext;
+  /** The two samples disagreed, or the check of an example did not confirm its end: the owner checks this box. */
   uncertain: boolean;
 }
 
-/** Decisions already paid for, by key (see decisionKey). */
+/** Answers already paid for, by key (see decisionKey and checkKey). */
 export interface DecisionCache {
-  get(key: string): EndDecision | undefined;
-  set(key: string, decision: EndDecision): void;
+  get(key: string): unknown;
+  set(key: string, value: unknown): void;
 }
 
-/** A cache in a JSON file, written after every decision so an interrupted run keeps what it paid for. */
+/** A cache in a JSON file, written after every answer so an interrupted run keeps what it paid for. */
 export function fileCache(path: string): DecisionCache {
-  const data: Record<string, EndDecision> = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
+  const data: Record<string, unknown> = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
   return {
     get: (key) => data[key],
-    set: (key, decision) => {
-      data[key] = decision;
+    set: (key, value) => {
+      data[key] = value;
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(`${path}.tmp`, JSON.stringify(data));
       renameSync(`${path}.tmp`, path);
@@ -93,7 +99,33 @@ export async function settle(x: number, y: number, third: (candidates: [number, 
   return { last: await third([x, y]), how: 'third', uncertain: true };
 }
 
-/** Where one statement ends: by code, by two samples that agree, or by the third route when they do not (then uncertain). */
+/** The version of the example check, kept apart from BOX_END_VERSION so adding the check reuses the decisions already made. */
+export const EXAMPLE_CHECK_VERSION = 2;
+
+/**
+ * Whether a worked example's end gets the check: two samples agreed on it and a longer end was possible. The two misses of the
+ * labelled set were such examples, ended before a paragraph that continued them with a variant.
+ */
+export const needsExampleCheck = (q: BoxEndQuestion, last: number, uncertain: boolean) => q.kind === 'example' && !uncertain && last < q.blocks.length;
+
+/** The check's question: the example up to its end (answers count from 1) and the block after it. */
+export const exampleCheckQuestion = (q: BoxEndQuestion, last: number) => ({ language: q.language, example: q.blocks.slice(0, last), next: q.blocks[last] });
+
+export function checkKey(revisionId: string, q: ReturnType<typeof exampleCheckQuestion>, route: Route): string {
+  return createHash('sha256').update(JSON.stringify({ check: EXAMPLE_CHECK_VERSION, revisionId, q, route })).digest('hex');
+}
+
+/** One reading of the block after an example's end, by a sample of a different question. */
+export async function askExampleNext(ctx: AppContext, call: DecideCall, q: ReturnType<typeof exampleCheckQuestion>, route: Route): Promise<ExampleNext> {
+  const r = await runRole(ctx, { role: 'bulk', route, ...exampleNextPrompt(q), schema: exampleNextSchema, projectId: call.projectId, signal: call.signal });
+  return r.data.next;
+}
+
+/**
+ * Where one statement ends: by code, by two samples that agree, or by the third route when they do not (then uncertain). A
+ * worked example whose agreed end leaves room for a longer one is then checked by one more sample that reads the block after
+ * the end; unless that block is "new" text, the box is uncertain.
+ */
 export async function decideEnd(
   ctx: AppContext, call: DecideCall,
   a: { language: string; revisionId: string; found: FoundStatements; statement: FoundStatement; routes?: BoxEndRoutes; cache?: DecisionCache },
@@ -104,14 +136,24 @@ export async function decideEnd(
   const routes = a.routes ?? BOX_END_ROUTES;
   const q = boxEndQuestion(a.language, found, s);
   const key = decisionKey(a.revisionId, q, routes);
-  const cached = a.cache?.get(key);
-  if (cached) return cached;
-  const [x, y] = await Promise.all(routes.samples.map((route) => askEnd(ctx, call, q, route, 'bulk')));
-  const r = await settle(x, y, (c) => askEnd(ctx, call, q, routes.third, 'reviewer', c));
-  const at = (n: number) => s.block + n - 1;
-  const decision: EndDecision = { end: at(r.last), how: r.how, answers: [at(x), at(y)], uncertain: r.uncertain };
-  a.cache?.set(key, decision);
-  return decision;
+  let decision = a.cache?.get(key) as EndDecision | undefined;
+  if (!decision) {
+    const [x, y] = await Promise.all(routes.samples.map((route) => askEnd(ctx, call, q, route, 'bulk')));
+    const r = await settle(x, y, (c) => askEnd(ctx, call, q, routes.third, 'reviewer', c));
+    const at = (n: number) => s.block + n - 1;
+    decision = { end: at(r.last), how: r.how, answers: [at(x), at(y)], uncertain: r.uncertain };
+    a.cache?.set(key, decision);
+  }
+  const last = decision.end - s.block + 1;
+  if (!needsExampleCheck(q, last, decision.uncertain)) return decision;
+  const cq = exampleCheckQuestion(q, last);
+  const ckey = checkKey(a.revisionId, cq, routes.samples[0]);
+  let next = a.cache?.get(ckey) as ExampleNext | undefined;
+  if (!next) {
+    next = await askExampleNext(ctx, call, cq, routes.samples[0]);
+    a.cache?.set(ckey, next);
+  }
+  return { ...decision, next, uncertain: next !== 'new' };
 }
 
 /** A statement of a section and what was decided for it. */
@@ -320,8 +362,17 @@ function uncertainIssue(found: FoundStatements, p: PlannedStatement, language: s
   const rest = labelLine.slice(parseLabel(labelLine, language)?.end ?? 0).trim();
   const body = rest || (found.blocks[s.minEnd].text.split('\n').find((l) => l.trim()) ?? '');
   const other = a === p.decision.end ? b : a;
+  const quote = body.length > 120 ? body.slice(0, 120) : body;
+  if (p.decision.next && p.decision.next !== 'new') {
+    const next = p.decision.end + 1;
+    return {
+      quote,
+      message: `The end of this worked example was uncertain. Two readings end it with the block that starts «${start(p.decision.end)}», but a third reading takes the paragraph after it, «${start(next)}», for ${p.decision.next === 'variant' ? 'a variant' : 'a continuation'} of the same example.`,
+      suggestion: 'Read the box in the editor. If that paragraph belongs to the example, move the closing ::: line after it. Then dismiss this issue.',
+    };
+  }
   return {
-    quote: body.length > 120 ? body.slice(0, 120) : body,
+    quote,
     message: `The end of this box was uncertain. One reading ends it with the block that starts «${start(a)}», the other with the block that starts «${start(b)}». The box now ends with «${start(p.decision.end)}».`,
     suggestion: `Read the box in the editor. If it should end with «${start(other)}», move its closing ::: line there. Then dismiss this issue.`,
   };

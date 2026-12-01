@@ -1,7 +1,7 @@
 // Prompt templates. Instructions are in English; generated book text is always in the book language.
 // Bump PROMPT_VERSION when a template changes meaning, so cached results can be told apart.
 import { z } from 'zod';
-import { ALLOWED_FUNCTIONS, guardRules, langOf, PATCH_MARK, parsePatchAnswer, rewriteLatexNames, sanitizeModelValue, type ParsedPatch } from '@smartbuilder/content';
+import { ALLOWED_FUNCTIONS, guardRules, langOf, parseLabel, PATCH_MARK, parsePatchAnswer, rewriteLatexNames, sanitizeModelValue, type ParsedPatch } from '@smartbuilder/content';
 import { FIGURE_KINDS, SUBJECT_PROFILES, subjectProfileOf, type ExamFormat, type FigureKind, type ProgramItem, type SubjectProfile } from '@smartbuilder/domain';
 import { META_SEPARATOR, bodyFormatRule, bodyParser } from '../llm/body.ts';
 import { codeString, describeIssues, dropOptionalNulls, fillAbsentNulls, rawJsonSchema, toProviderSchema } from '../llm/schema.ts';
@@ -1575,5 +1575,32 @@ A block that starts another topic, introduces another notion or only comments on
 After block ${n} comes ${p.after.reason}${p.after.text ? `:\n[${n + 1}, not part of the statement] ${p.after.text}` : '.'}
 
 ${p.candidates ? `Two readers disagreed: one ended the statement at block ${p.candidates[0]}, the other at block ${p.candidates[1]}. Read the passage yourself and decide.\n\n` : ''}Which block is the last block of the statement? It is a number from ${p.first} to ${n}. Return JSON: last.`,
+  };
+}
+
+/** What the block after a worked example's chosen end is (see pipeline/boxConvert.ts, the check of an example's end). */
+export const exampleNextSchema = z.object({
+  next: z.enum(['continuation', 'variant', 'new']).describe('what the next block is with respect to the worked example'),
+});
+
+/**
+ * A second, differently worded question about a worked example whose end was agreed: the example as it would be boxed, and the
+ * block right after it. The answer only says what that block is; it never rewrites the text.
+ */
+export function exampleNextPrompt(p: { language: string; example: string[]; next: string }) {
+  const title = parseLabel((p.example[0] ?? '').split('\n')[0], p.language)?.title;
+  return {
+    system: `You read a worked example from a textbook in ${languageName(p.language)} and the paragraph that follows it. Say what that paragraph is:
+- "continuation": more of the same example: another step of its solution, its check, its conclusion, the same computation done in software (MATLAB or Python commands).
+- "variant": the same example taken further: another case of the same function, object or reaction, a second value of the same parameter, a contrasting case ("Al contrario …", "Se invece …", "Con … concentrato …"), or the thing the example's title names when the example before it has not shown it yet.
+- "new": text that does not belong to the example: a general rule or remark that does not work on the example's own object ("In generale …", a summary of what happens in every case), a definition, another example with its own problem, a method, another topic.
+Answer with one word. You never rewrite anything.`,
+    prompt: `${title ? `Title of the worked example: «${title}»\n\n` : ''}Worked example:
+${p.example.map((b, i) => `[${i + 1}] ${b}`).join('\n\n')}
+
+Paragraph after it:
+${p.next}
+
+What is the paragraph after the example? Return JSON: next ("continuation", "variant" or "new").`,
   };
 }
