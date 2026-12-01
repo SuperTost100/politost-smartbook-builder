@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { splitBlocks, splitBlockSpans } from './blocks.ts';
+import {
+  codeEnd, dropUnusedNumbers, findStatements, labelNormalForm, parseLabel, splitRepeatedIds, titleValue, unwriteBoxes, writeBoxes,
+  type FoundStatements,
+} from './boxConvert.ts';
+import { compileChapter } from './compile.ts';
+import { lintSection } from './lint.ts';
+
+const SECTION = [
+  'Introduzione alla sezione.',
+  '',
+  '**Definizione 1.1** (palla). Siano $x_0$ e $r>0$. La **palla** è',
+  '',
+  '$$',
+  'B_r(x_0)=\\{x : |x-x_0|<r\\},',
+  '$$',
+  '',
+  'mentre la palla chiusa usa $\\le$.',
+  '',
+  'Due palle con lo stesso centro sono una dentro l\'altra.',
+  '',
+  '**Teorema (di Weierstrass).** Sia $f$ continua su $K$ compatto. Allora $f$ ha massimo e minimo.',
+  '',
+  '*Dimostrazione.* Si prende una successione massimizzante.',
+  '',
+  'Se ne estrae una sottosuccessione convergente. $\\square$',
+  '',
+  'Il teorema non dice dove sono gli estremi.',
+  '',
+  '### Esempi',
+  '',
+  '**Esempio svolto.** Calcoliamo il massimo di $f(x)=x$ su $[0,1]$.',
+  '',
+  '- Il massimo è $1$.',
+  '',
+  '- **Errore tipico:** dimenticare gli estremi.',
+  '',
+  'Un testo con **Esempio.** a metà riga.',
+  '',
+  '> **Osservazione.** In una citazione.',
+  '',
+  '**Metodo.** Si procede così.',
+].join('\n');
+
+const kinds = (f: FoundStatements) => f.statements.map((s) => s.to.kind ?? s.to.box);
+
+test('parseLabel reads the forms the compiler numbers and leaves bold text alone', () => {
+  const p = (line: string) => { const l = parseLabel(line, 'it'); return l && { to: l.to, number: l.number, title: l.title, rest: line.slice(l.end), colon: l.colon, exam: l.examMark }; };
+  assert.deepEqual(p('**Definizione 1.1** (palla). Siano'), { to: { box: 'definition' }, number: '1.1', title: 'palla', rest: 'Siano', colon: false, exam: false });
+  assert.deepEqual(p('**Teorema (di $f(x)$ continua).** Sia'), { to: { box: 'theorem' }, number: undefined, title: 'di $f(x)$ continua', rest: 'Sia', colon: false, exam: false });
+  assert.deepEqual(p('**Proposizione 7.4 (criterio).** Sia'), { to: { box: 'theorem', kind: 'proposition' }, number: '7.4', title: 'criterio', rest: 'Sia', colon: false, exam: false });
+  assert.deepEqual(p('**Esempio svolto.** Calcoliamo'), { to: { box: 'example' }, number: undefined, title: undefined, rest: 'Calcoliamo', colon: false, exam: false });
+  assert.deepEqual(p('*Dimostrazione.* Dalla'), { to: { box: 'proof' }, number: undefined, title: undefined, rest: 'Dalla', colon: false, exam: false });
+  assert.deepEqual(p('**Dim.** Ovvio.'), { to: { box: 'proof' }, number: undefined, title: undefined, rest: 'Ovvio.', colon: false, exam: false });
+  assert.deepEqual(p("**Dimostrazione richiesta all'esame.**"), { to: { box: 'proof' }, number: undefined, title: "richiesta all'esame", rest: '', colon: false, exam: true });
+  assert.deepEqual(p('**Errore tipico**'), { to: { box: 'mistake' }, number: undefined, title: undefined, rest: '', colon: false, exam: false });
+  assert.deepEqual(p('**Teorema 3 (x)**. Sia'), { to: { box: 'theorem' }, number: '3', title: 'x', rest: 'Sia', colon: false, exam: false });
+  assert.equal(p('**Errore tipico:** dimenticare')!.colon, true);
+  assert.equal(p('**Esempi.**')!.to, null);
+  assert.equal(parseLabel('**Esempi.**', 'it')!.otherReason, 'a plural heading of a list');
+  assert.equal(p('**Teorema di Rolle.** Sia'), null);
+  assert.equal(p('**Esempio**ne'), null);
+  assert.equal(p('Il **Teorema** dice'), null);
+});
+
+test('titleValue turns double quotes into « » and keeps math', () => {
+  assert.equal(titleValue('il "limite" di $f$'), 'il «limite» di $f$');
+});
+
+test('splitBlockSpans gives each block of splitBlocks with the lines it spans', () => {
+  const spans = splitBlockSpans(SECTION);
+  assert.deepEqual(spans.map(({ kind, text }) => ({ kind, text })), splitBlocks(SECTION));
+  const lines = SECTION.split('\n');
+  for (const b of spans) assert.equal(lines.slice(b.start, b.end + 1).join('\n'), b.text);
+});
+
+test('findStatements finds the six kinds at the start of a paragraph and lists every other label with its reason', () => {
+  const f = findStatements(SECTION, 'it');
+  assert.deepEqual(kinds(f), ['definition', 'theorem', 'proof', 'example']);
+  const [def, thm, proof, ex] = f.statements;
+  assert.deepEqual([def.number, def.title, def.block, def.limit, def.limitReason], ['1.1', 'palla', 1, 4, 'the next label']);
+  assert.deepEqual([thm.limit, thm.limitReason], [thm.block, 'the next label']);
+  assert.deepEqual([proof.limit - proof.block, proof.limitReason], [2, 'a heading']);
+  assert.deepEqual([ex.limit - ex.block, ex.limitReason], [1, 'the next label']);
+  assert.deepEqual(f.skipped.map((s) => s.reason), ['in a list item', 'in the middle of a paragraph', 'in a quote', 'not a statement label']);
+});
+
+test('a label inside a box or a ::: block is not a statement, and a label with nothing after it is skipped', () => {
+  const md = ':::remark\n**Esempio.** Dentro un box.\n:::\n\n**Errore tipico.**\n\n### Dopo';
+  const f = findStatements(md, 'it');
+  assert.equal(f.statements.length, 0);
+  assert.deepEqual(f.skipped.map((s) => s.reason), ['already inside a box', 'no text after the label before a heading']);
+});
+
+test('a statement stops before a figure', () => {
+  const md = '**Esempio.** Testo.\n\nSegue.\n\n:::image{src="assets/a.svg" alt="a" caption="b"}\n:::\n\nDopo la figura.';
+  const [s] = findStatements(md, 'it').statements;
+  assert.deepEqual([s.limit, s.limitReason], [1, 'a figure']);
+});
+
+test('an exam mark alone goes to the proof after it, or after the theorem it precedes', () => {
+  const direct = "Testo.\n\n**Dimostrazione richiesta all'esame.**\n\n*Dimostrazione.* Si deriva.\n\nFine. $\\blacksquare$";
+  const f = findStatements(direct, 'it');
+  assert.equal(f.statements.length, 1);
+  assert.deepEqual([f.statements[0].to.box, f.statements[0].title, f.statements[0].mark], ['proof', "richiesta all'esame", { line: 2, until: 4 }]);
+  const out = writeBoxes(direct, 'it', f, [{ statement: f.statements[0], end: codeEnd(f, f.statements[0])! }]);
+  assert.equal(out, "Testo.\n\n:::proof{title=\"richiesta all'esame\"}\nSi deriva.\n\nFine. $\\blacksquare$\n:::");
+
+  const before = "**Dimostrazione richiesta all'esame.**\n\n**Teorema** (dell'impulso). Vale $J = \\Delta p$.\n\n**Dimostrazione.** Si integra.";
+  const g = findStatements(before, 'it');
+  assert.deepEqual(kinds(g), ['theorem', 'proof']);
+  assert.equal(g.statements[1].title, "richiesta all'esame");
+  const out2 = writeBoxes(before, 'it', g, g.statements.map((s) => ({ statement: s, end: s.limit })));
+  assert.equal(out2, ":::theorem{title=\"dell'impulso\"}\nVale $J = \\Delta p$.\n:::\n\n:::proof{title=\"richiesta all'esame\"}\nSi integra.\n:::");
+
+  const alone = "**Dimostrazione richiesta all'esame.**\n\n### Altro";
+  assert.deepEqual(findStatements(alone, 'it').skipped.map((s) => s.reason), ['an exam mark with no proof right after it']);
+
+  const withText = "**Dimostrazione richiesta all'esame.**\n\nSi parte dalla definizione.";
+  const h = findStatements(withText, 'it');
+  assert.deepEqual([h.statements[0].minEnd, h.statements[0].limit], [1, 1]);
+  assert.equal(writeBoxes(withText, 'it', h, [{ statement: h.statements[0], end: 1 }]), ":::proof{title=\"richiesta all'esame\"}\nSi parte dalla definizione.\n:::");
+});
+
+test('codeEnd decides a statement with one possible end and a proof that closes with its sign', () => {
+  const f = findStatements(SECTION, 'it');
+  const [def, thm, proof] = f.statements;
+  assert.equal(codeEnd(f, def), null);
+  assert.equal(codeEnd(f, thm), thm.block);
+  assert.equal(codeEnd(f, proof), proof.block + 1);
+  const md = '*Dimostrazione.* Si ha\n\n$$\na = b. \\qquad\\blacksquare\n$$\n\nCommento.';
+  const g = findStatements(md, 'it');
+  assert.equal(codeEnd(g, g.statements[0]), 1);
+});
+
+test('writeBoxes writes each box and changes nothing else; undoing it gives the label normal form back', () => {
+  const f = findStatements(SECTION, 'it');
+  const ends = f.statements.map((s) => ({ statement: s, end: codeEnd(f, s) ?? (s.to.box === 'definition' ? s.block + 2 : s.limit) }));
+  const out = writeBoxes(SECTION, 'it', f, ends);
+  assert.equal(out, [
+    'Introduzione alla sezione.',
+    '',
+    ':::definition{id="1.1" title="palla"}',
+    'Siano $x_0$ e $r>0$. La **palla** è',
+    '',
+    '$$',
+    'B_r(x_0)=\\{x : |x-x_0|<r\\},',
+    '$$',
+    '',
+    'mentre la palla chiusa usa $\\le$.',
+    ':::',
+    '',
+    'Due palle con lo stesso centro sono una dentro l\'altra.',
+    '',
+    ':::theorem{title="di Weierstrass"}',
+    'Sia $f$ continua su $K$ compatto. Allora $f$ ha massimo e minimo.',
+    ':::',
+    '',
+    ':::proof',
+    'Si prende una successione massimizzante.',
+    '',
+    'Se ne estrae una sottosuccessione convergente. $\\square$',
+    ':::',
+    '',
+    'Il teorema non dice dove sono gli estremi.',
+    '',
+    '### Esempi',
+    '',
+    ':::example',
+    'Calcoliamo il massimo di $f(x)=x$ su $[0,1]$.',
+    '',
+    '- Il massimo è $1$.',
+    ':::',
+    '',
+    '- **Errore tipico:** dimenticare gli estremi.',
+    '',
+    'Un testo con **Esempio.** a metà riga.',
+    '',
+    '> **Osservazione.** In una citazione.',
+    '',
+    '**Metodo.** Si procede così.',
+  ].join('\n'));
+  assert.equal(unwriteBoxes(out, 'it'), labelNormalForm(SECTION, 'it', f.statements));
+  assert.ok(unwriteBoxes(out, 'it').includes('**Definizione 1.1** (palla).\nSiano $x_0$'));
+  assert.ok(unwriteBoxes(out, 'it').includes('**Teorema** (di Weierstrass).\nSia $f$'));
+  assert.deepEqual(lintSection(out, { sectionId: 's1', language: 'it' }).filter((x) => x.rule === 'box'), []);
+});
+
+test('the inverse holds for every choice of ends, and a second conversion finds nothing to do', () => {
+  const f = findStatements(SECTION, 'it');
+  const choices = (i: number): number[][] => {
+    if (i === f.statements.length) return [[]];
+    const s = f.statements[i];
+    const ends = Array.from({ length: s.limit - s.minEnd + 1 }, (_, k) => s.minEnd + k);
+    return ends.flatMap((e) => choices(i + 1).map((rest) => [e, ...rest]));
+  };
+  for (const ends of choices(0)) {
+    const out = writeBoxes(SECTION, 'it', f, f.statements.map((s, i) => ({ statement: s, end: ends[i] })));
+    assert.equal(unwriteBoxes(out, 'it'), labelNormalForm(SECTION, 'it', f.statements), `ends ${ends}`);
+    const again = findStatements(out, 'it');
+    assert.equal(again.statements.length, 0, `ends ${ends}`);
+    assert.equal(writeBoxes(out, 'it', again, []), out);
+  }
+});
+
+test('writeBoxes refuses an end outside the statement and overlapping statements', () => {
+  const f = findStatements(SECTION, 'it');
+  const [def, thm] = f.statements;
+  assert.throws(() => writeBoxes(SECTION, 'it', f, [{ statement: def, end: def.limit + 1 }]), /outside/);
+  assert.throws(() => writeBoxes(SECTION, 'it', f, [{ statement: def, end: def.limit }, { statement: { ...thm, block: def.limit, minEnd: def.limit, limit: def.limit }, end: def.limit }]), /overlap/);
+});
+
+test('an unused old number does not become an id, a referenced one does, and a repeated referenced id stays a label', () => {
+  const md = '**Proposizione 8.1.** Prima.\n\n**Teorema 8.1** (fondamentale). Seconda.\n\n**Corollario 8.2.** Terza.';
+  const f = findStatements(md, 'it');
+  dropUnusedNumbers(f.statements, [md, 'Per il Teorema 8.1 e la Proposizione 8.1 vale.'], 'it');
+  assert.deepEqual(f.statements.map((s) => s.number), ['8.1', '8.1', undefined]);
+  f.statements = splitRepeatedIds(f, md.split('\n'));
+  assert.deepEqual(kinds(f), ['proposition', 'corollary']);
+  assert.match(f.skipped[0].reason, /would repeat the id/);
+  const out = writeBoxes(md, 'it', f, f.statements.map((s) => ({ statement: s, end: s.block })));
+  assert.equal(out, ':::theorem{id="8.1" kind="proposition"}\nPrima.\n:::\n\n**Teorema 8.1** (fondamentale). Seconda.\n\n:::theorem{kind="corollary"}\nTerza.\n:::');
+});
+
+test('a reference to an old number follows its box after compile, as it followed the bold label', () => {
+  const s1 = '**Teorema 3.1** (di Rolle). Se $f(a)=f(b)$ esiste $c$ con $f\'(c)=0$.';
+  const s2 = '**Proposizione 3.1.** Una proposizione.';
+  const s3 = 'Per il Teorema 3.1 e la Proposizione 3.1 si conclude.';
+  const chapter = (a: string, b: string) => ({ id: 'c1', slug: 'c', number: 4, title: 'Derivate', intro: '', sections: [{ id: 's1', title: 'A', markdown: a }, { id: 's2', title: 'B', markdown: b }, { id: 's3', title: 'C', markdown: s3 }] });
+  const before = compileChapter(chapter(s1, s2), undefined).markdown;
+  assert.match(before, /\*\*Teorema 4\.1\*\* \(di Rolle\)/);
+  assert.match(before, /Per il Teorema 4\.1 e la Proposizione 4\.1 si conclude/);
+  const convert = (md: string) => {
+    const f = findStatements(md, 'it');
+    dropUnusedNumbers(f.statements, [s1, s2, s3], 'it');
+    return writeBoxes(md, 'it', f, f.statements.map((s) => ({ statement: s, end: s.block })));
+  };
+  const after = compileChapter(chapter(convert(s1), convert(s2)), undefined).markdown;
+  // With boxes, theorems and propositions share one counter: the proposition becomes 4.2, and its reference follows.
+  assert.match(after, /:::theorem\{id="4\.1" title="di Rolle"\}/);
+  assert.match(after, /:::theorem\{id="4\.2" kind="proposition"\}/);
+  assert.match(after, /Per il Teorema 4\.1 e la Proposizione 4\.2 si conclude/);
+});

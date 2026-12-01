@@ -1543,3 +1543,37 @@ INSTRUCTIONS
 - Return JSON: additions.`,
   };
 }
+
+/** Where a statement written before boxes existed ends: the number of its last block (see pipeline/boxConvert.ts). */
+export const boxEndSchema = (first: number, last: number) => z.object({
+  last: z.number().int().min(first).max(last).describe('the number of the last block of the statement'),
+});
+
+const BOX_END_KINDS: Record<string, string> = {
+  definition: 'a definition', theorem: 'a theorem', proposition: 'a proposition', corollary: 'a corollary', lemma: 'a lemma',
+  proof: 'a proof', example: 'a worked example', mistake: 'a typical mistake', remark: 'a remark',
+};
+
+/**
+ * The question for one statement: its numbered blocks from the label to the furthest block it can reach, and the block after
+ * that for context. With `candidates`, two earlier answers that disagree. The model answers with a block number only.
+ */
+export function boxEndPrompt(p: { language: string; kind: string; blocks: string[]; first: number; after: { reason: string; text?: string }; candidates?: [number, number] }) {
+  const n = p.blocks.length;
+  return {
+    system: `You read a passage of a textbook in ${languageName(p.language)}. Block 1 opens with the bold label of ${BOX_END_KINDS[p.kind] ?? 'a statement'}. The book is putting each statement in a box, and the text after the box stays ordinary text, so you decide which block is the last one of the statement. You never rewrite anything: you answer with a block number.
+What belongs to the statement:
+- A definition: the defining sentence, with the formula, list or clause that completes it ("dove …", "cioè …", the meaning of its symbols, a second notion defined in the same breath such as the minimum next to the maximum). It is usually short: the label's paragraph and the formula or list right after it. A paragraph that only uses the definition is outside, even when it talks about the same object: a property or a consequence ("Dalla definizione segue …", "In particolare …"), an equivalent condition, a convention, an example, values or commands in software, or the notions a later paragraph introduces.
+- A theorem, proposition, corollary or lemma: its hypotheses and its thesis, with the formula that states them and a sentence that explains their symbols. Not the explanation of why it holds, the idea of its proof, its consequences or how it is used.
+- A proof: the whole proof, up to the step that reaches the thesis, often marked with ∎ or □. Not the comments after it.
+- A worked example: the problem and all of its solution: the steps, the final check, the conclusion, the part its title announces, a second case of the same function or object ("Al contrario …", "Su $[0,a]$ invece …"), and the same computation done in software (MATLAB or Python commands). It ends where a paragraph turns to a general rule, another example ("Un altro caso …", "Anche …") or another topic.
+- A typical mistake: the mistake and why it is wrong, with a second mistake listed under the same label. Not a general rule, a method or another topic that follows.
+- A remark: the remark itself.
+A block that starts another topic, introduces another notion or only comments on the statement is outside it, and so is everything after it. When unsure whether a paragraph after a definition, theorem, mistake or remark belongs, leave it outside; a paragraph that continues the same worked example belongs to it.`,
+    prompt: `${p.blocks.map((b, i) => `[${i + 1}] ${b}`).join('\n\n')}
+
+After block ${n} comes ${p.after.reason}${p.after.text ? `:\n[${n + 1}, not part of the statement] ${p.after.text}` : '.'}
+
+${p.candidates ? `Two readers disagreed: one ended the statement at block ${p.candidates[0]}, the other at block ${p.candidates[1]}. Read the passage yourself and decide.\n\n` : ''}Which block is the last block of the statement? It is a number from ${p.first} to ${n}. Return JSON: last.`,
+  };
+}

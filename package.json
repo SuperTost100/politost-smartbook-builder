@@ -25,6 +25,7 @@
     "normalize-graphs": "node --import tsx apps/service/src/bin/normalize-graphs.ts",
     "backport": "node --import tsx apps/service/src/bin/backport.ts",
     "check-graphs": "node --import tsx apps/service/src/bin/check-graphs.ts",
+    "convert-boxes": "node --import tsx apps/service/src/bin/convert-boxes.ts",
     "publish-book": "node --import tsx apps/service/src/bin/publish-book.ts",
     "validate-all": "node --import tsx apps/service/src/bin/validate-all.ts",
     "figure-packages": "node scripts/fetch-figure-packages.mjs"

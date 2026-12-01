@@ -126,7 +126,7 @@ function numberChapter(
 // Statement numbering
 // ---------------------------------------------------------------------------------------------
 
-const STATEMENT_KINDS = {
+export const STATEMENT_KINDS = {
   it: ['Esempio svolto', 'Errore tipico', 'Definizione', 'Teorema', 'Proposizione', 'Lemma', 'Corollario', 'Osservazione', 'Esempio', 'Esercizio'],
   en: ['Worked example', 'Common mistake', 'Definition', 'Theorem', 'Proposition', 'Lemma', 'Corollary', 'Remark', 'Example', 'Exercise'],
 };
@@ -135,7 +135,7 @@ const SHARED_COUNTER: Record<string, string> = { 'esempio svolto': 'esempio', 'w
 const counterOf = (kind: string) => { const k = kind.toLowerCase().replace(/\s+/g, ' '); return SHARED_COUNTER[k] ?? k; };
 
 /** The box each label stands for (content format 1.3). "Esercizio" has none and keeps its own counter. */
-const LABEL_BOX: Record<string, string> = {
+export const LABEL_BOX: Record<string, string> = {
   definizione: 'definition', definition: 'definition',
   teorema: 'theorem', theorem: 'theorem',
   proposizione: 'proposition', proposition: 'proposition',
@@ -236,6 +236,17 @@ export function numberStatements(texts: string[], chapter: number, language: str
     for (const e of edits[u].sort((a, b) => b.start - a.start)) ls[e.line] = ls[e.line].slice(0, e.start) + e.text + ls[e.line].slice(e.end);
     return ls.join('\n');
   });
+}
+
+/**
+ * Every "Kind number" a chapter's texts write, labels included, as `kind|number` with the kind a box of that label has
+ * ("Teorema 8.1" gives "theorem|8.1", "Esempio svolto 2.3" gives "example|2.3"): the keys numberStatements matches
+ * references and old numbers by in a chapter with boxes. Math is not masked: a statement name does not appear inside math.
+ */
+export function statementNumberMentions(texts: string[], language: string): string[] {
+  const { ref } = statementPatterns(language);
+  const kind = (word: string) => { const k = word.toLowerCase().replace(/\s+/g, ' '); return LABEL_BOX[k] ?? counterOf(k); };
+  return texts.flatMap((t) => [...t.matchAll(ref)].map((m) => `${kind(m[1])}|${m[2]}`));
 }
 
 // ---------------------------------------------------------------------------------------------

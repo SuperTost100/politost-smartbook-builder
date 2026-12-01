@@ -81,11 +81,12 @@ export function saveHuman(ctx: AppContext, projectId: string, nodeId: string, ma
  * Replaces the current text with a rewrite of it (`fix`): a new current revision with the old head as parent and the block
  * citations carried over. Null when there is no text or nothing changes. The head is read inside the transaction, so a save
  * that lands meanwhile is never overwritten. With `expectedHeadId` (the head the caller read: null when there was no text)
- * a different head is refused with 409. The default origin is 'repair' (a mechanical fix, no model).
+ * a different head is refused with 409. The default origin is 'repair' (a mechanical fix, no model). `citations` replaces the
+ * carrying of block citations, for a caller that knows which old blocks each new block holds.
  */
 export function rewriteHead(
   ctx: AppContext, projectId: string, nodeId: string, fix: (markdown: string) => string,
-  o: { origin?: ContentOrigin; model?: string | null; expectedHeadId?: string | null; taskId?: string | null } = {},
+  o: { origin?: ContentOrigin; model?: string | null; expectedHeadId?: string | null; taskId?: string | null; citations?: (head: ContentRevision, markdown: string) => Record<string, string[]> } = {},
 ): ContentRevision | null {
   return ctx.db.tx(() => {
     const head = currentHead(ctx, projectId, nodeId);
@@ -94,7 +95,7 @@ export function rewriteHead(
     const markdown = fix(head.markdown);
     if (markdown === head.markdown) return null;
     return makeCurrent(ctx, projectId, nodeId, head, {
-      projectId, nodeId, kind: head.kind, markdown, origin: o.origin ?? 'repair', model: o.model ?? null, parentRevId: head.id, status: 'current', citations: carryCitations(head.markdown, markdown, head.citations), taskId: o.taskId,
+      projectId, nodeId, kind: head.kind, markdown, origin: o.origin ?? 'repair', model: o.model ?? null, parentRevId: head.id, status: 'current', citations: o.citations ? o.citations(head, markdown) : carryCitations(head.markdown, markdown, head.citations), taskId: o.taskId,
     });
   });
 }

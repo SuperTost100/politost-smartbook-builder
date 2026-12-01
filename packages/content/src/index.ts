@@ -17,3 +17,4 @@ export * from './displayMath.ts';
 export * from './format.ts';
 export { ALLOWED_FUNCTIONS } from './expr.ts';
 export { captionToPlain } from './plaintext.ts';
+export * from './boxConvert.ts';

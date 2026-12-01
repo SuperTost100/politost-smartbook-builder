@@ -40,13 +40,26 @@ const FENCE_OPEN = /^:::([a-z]+)(\{.*\})?\s*$/;
 const FENCE_CLOSE = /^:::\s*$/;
 
 export function splitBlocks(markdown: string): Block[] {
+  return splitBlockSpans(markdown).map(({ kind, text }) => ({ kind, text }));
+}
+
+/** A block of splitBlocks with the lines it spans in the text (0-based, `end` inclusive; line endings normalized to \n). */
+export interface BlockSpan extends Block {
+  start: number;
+  end: number;
+}
+
+/** splitBlocks with the line range of each block. */
+export function splitBlockSpans(markdown: string): BlockSpan[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
-  const blocks: Block[] = [];
+  const blocks: BlockSpan[] = [];
   let buf: string[] = [];
+  /** Line index of buf[0]. */
+  let from = 0;
 
   const flush = () => {
     while (buf.length && !buf[buf.length - 1].trim()) buf.pop();
-    if (buf.length) blocks.push({ kind: classify(buf), text: buf.join('\n') });
+    if (buf.length) blocks.push({ kind: classify(buf), text: buf.join('\n'), start: from, end: from + buf.length - 1 });
     buf = [];
   };
 
@@ -55,6 +68,7 @@ export function splitBlocks(markdown: string): Block[] {
     if (FENCE_OPEN.test(line.trim())) {
       flush();
       // Consume until the matching close, counting nested fences.
+      from = i;
       const fenced = [line];
       let depth = 1;
       while (++i < lines.length) {
@@ -71,6 +85,7 @@ export function splitBlocks(markdown: string): Block[] {
     // An opening $$ with no closing one is plain text: it must not take the rest of the section with it.
     if (line.trim().startsWith('$$') && !buf.length && (single || lines.slice(i + 1).some((l) => l.trim().endsWith('$$')))) {
       // Display math: keep until the closing $$, even across blank lines.
+      from = i;
       const math = [line];
       if (!single) {
         while (++i < lines.length) {
@@ -83,6 +98,7 @@ export function splitBlocks(markdown: string): Block[] {
       continue;
     }
     if (/^#{1,6}\s/.test(line) && !buf.length) {
+      from = i;
       buf = [line];
       flush();
       continue;
@@ -91,6 +107,7 @@ export function splitBlocks(markdown: string): Block[] {
       flush();
       continue;
     }
+    if (!buf.length) from = i;
     buf.push(line);
   }
   flush();

@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { compileChapter, findStatements, writeBoxes } from '@smartbuilder/content';
+import { DEFAULT_ROUTES } from '@smartbuilder/domain';
+import { formatPlan } from '../bin/convert-boxes.ts';
+import type { AppContext } from '../context.ts';
+import { newId, now } from '../db/db.ts';
+import { resetConnectionsCache, resetLlmState, setFunnel } from '../llm/index.ts';
+import { FakeFunnel, makeCtx, seedProject, usageOf } from '../llm/testkit.ts';
+import { currentHead, listIssues, listRevisions, saveHuman } from '../repo/index.ts';
+import { BOX_END_ROUTES, boxCitations, decideEnd, fileCache, guardSection, planConversion, writeConversion, type EndDecision } from './boxConvert.ts';
+
+let fake: FakeFunnel;
+let kit: ReturnType<typeof makeCtx>;
+let ctx: AppContext;
+const P = 'p1';
+const answer = (last: number) => () => ({ structured: { last } as never, text: JSON.stringify({ last }), usage: usageOf(10, 1) });
+
+beforeEach(() => {
+  fake = new FakeFunnel();
+  setFunnel(fake);
+  resetLlmState();
+  resetConnectionsCache();
+  kit = makeCtx();
+  ctx = kit.ctx;
+  ctx.saveSettings({ routes: DEFAULT_ROUTES });
+  seedProject(ctx, P);
+});
+afterEach(() => {
+  setFunnel(null);
+  kit.cleanup();
+});
+
+const DEF = '**Definizione** (palla). Sia $r>0$. La palla è\n\n$$\nB_r=\\{x : |x|<r\\}\n$$\n\nmentre la palla chiusa usa $\\le$.\n\nLe palle si usano ovunque.';
+
+test('two answers that agree decide the end; a disagreement asks the third route and marks the box uncertain', async () => {
+  const f = findStatements(DEF, 'it');
+  const s = f.statements[0];
+  fake.next(answer(3), answer(3));
+  const agreed = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s });
+  assert.deepEqual(agreed, { end: 2, how: 'agreement', answers: [2, 2], uncertain: false });
+  assert.deepEqual(fake.calls.map((c) => `${c.selection.provider}/${c.selection.model}`), ['claude/claude-sonnet-5-5', 'claude/claude-sonnet-5-5']);
+  assert.match(fake.calls[0].prompt, /\[1\] Sia \$r>0\$|\[1\] \*\*Definizione\*\*/);
+  assert.match(fake.calls[0].prompt, /After block 4 comes the end of the section\./);
+  assert.doesNotMatch(fake.calls[0].prompt, /disagreed/);
+
+  fake.calls = [];
+  fake.next(answer(3), answer(4), answer(4));
+  const split = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r2', found: f, statement: s });
+  assert.deepEqual(split, { end: 3, how: 'third', answers: [2, 3], uncertain: true });
+  assert.equal(fake.calls.length, 3);
+  assert.equal(`${fake.calls[2].selection.provider}/${fake.calls[2].selection.model}`, `${BOX_END_ROUTES.third.provider}/${BOX_END_ROUTES.third.model}`);
+  assert.match(fake.calls[2].prompt, /one ended the statement at block 3, the other at block 4/);
+});
+
+test('a decision in the cache costs no call, and the file cache keeps it for the next run', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-boxes-'));
+  try {
+    const f = findStatements(DEF, 'it');
+    const s = f.statements[0];
+    const path = join(dir, 'c.json');
+    fake.next(answer(2), answer(2));
+    const first = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache: fileCache(path) });
+    const again = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache: fileCache(path) });
+    assert.deepEqual(again, first);
+    assert.equal(fake.calls.length, 2);
+    // Another revision of the section is another question.
+    fake.next(answer(2), answer(2));
+    await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r2', found: f, statement: s, cache: fileCache(path) });
+    assert.equal(fake.calls.length, 4);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an end code can decide makes no call', async () => {
+  const md = '*Dimostrazione.* Vale.\n\nQuindi $a=b$. $\\square$\n\nCommento.';
+  const f = findStatements(md, 'it');
+  assert.deepEqual(await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r', found: f, statement: f.statements[0] }), { end: 1, how: 'code', uncertain: false });
+  assert.equal(fake.calls.length, 0);
+});
+
+test('the guard refuses a conversion that changes a word, ends a box before the formula it announces, or breaks the chapter', () => {
+  const f = findStatements(DEF, 'it');
+  const planned = [{ statement: f.statements[0], decision: { end: 2, how: 'agreement', uncertain: false } as EndDecision }];
+  const compileWith = (markdown: string) => ({ markdown: compileChapter({ id: 'c', slug: 'c', number: 1, title: 'C', intro: '', sections: [{ id: 's1', title: 'S', markdown }] }, undefined).markdown, number: 1 });
+  const base = { original: DEF, language: 'it', found: f, planned, sectionId: 's1', knownFormulaKeys: new Set<string>(), compileWith };
+  const good = writeBoxes(DEF, 'it', f, [{ statement: f.statements[0], end: 2 }]);
+  assert.deepEqual(guardSection({ ...base, converted: good }), []);
+  assert.match(guardSection({ ...base, converted: good.replace('chiusa', 'aperta') }).join(), /undoing the boxes does not give the text back/);
+
+  const colon = '**Definizione.** Si pone:\n\n$$\na=b\n$$\n\nDopo.';
+  const g = findStatements(colon, 'it');
+  const early = writeBoxes(colon, 'it', g, [{ statement: g.statements[0], end: 0 }]);
+  const refused = guardSection({ ...base, original: colon, found: g, planned: [{ statement: g.statements[0], decision: { end: 0, how: 'agreement', uncertain: false } }], converted: early });
+  assert.match(refused.join(), /new lint finding: colon-dangling/);
+
+  const unclosed = good.replace(/\n:::\n/, '\n\n');
+  assert.ok(guardSection({ ...base, converted: unclosed }).length > 0);
+});
+
+test('a box gets the citations of every block it holds, and an exam mark gives its own to its proof', () => {
+  const f = findStatements(DEF, 'it');
+  const planned = [{ statement: f.statements[0], decision: { end: 2, how: 'agreement', uncertain: false } as EndDecision }];
+  assert.deepEqual(boxCitations(f, planned, { '0': ['n1'], '1': ['n2', 'n1'], '2': ['n3'], '3': ['n4'] }), { '0': ['n1', 'n2', 'n3'], '1': ['n4'] });
+  const md = "Prima.\n\n**Dimostrazione richiesta all'esame.**\n\n*Dimostrazione.* Si deriva. $\\square$\n\nDopo.";
+  const g = findStatements(md, 'it');
+  const p = [{ statement: g.statements[0], decision: { end: 2, how: 'code', uncertain: false } as EndDecision }];
+  assert.deepEqual(boxCitations(g, p, { '0': ['a'], '1': ['b'], '2': ['c'], '3': ['d'] }), { '0': ['a'], '1': ['b', 'c'], '2': ['d'] });
+});
+
+/** An approved outline with one chapter: a section, a second section and the exam guide. */
+function seedBook(texts: Record<string, string>) {
+  const outline = {
+    chapters: [{
+      id: 'c1', slug: 'cap-1', title: 'Capitolo 1', objectives: [], prerequisites: [],
+      sections: [
+        { id: 's1', title: 'Palle', objectives: ['o'], topicIds: [], depth: 'standard', subsections: [] },
+        { id: 's2', title: 'Teoremi', objectives: ['o'], topicIds: [], depth: 'standard', subsections: [] },
+        { id: 'g1', title: "Come viene chiesto all'esame", objectives: [], topicIds: [], depth: 'standard', subsections: [], role: 'exam-guide' },
+      ],
+    }],
+    exclusions: [], notation: '',
+  };
+  const id = newId();
+  ctx.db.insert('outline_revisions', { id, project_id: P, outline, origin: 'human', note: '', created_at: now(), approved_at: now() });
+  ctx.db.run('UPDATE projects SET outline_rev_id = ? WHERE id = ?', id, P);
+  const revs: Record<string, string> = {};
+  for (const [node, markdown] of Object.entries(texts)) {
+    revs[node] = newId();
+    ctx.db.insert('content_revisions', { id: revs[node], project_id: P, node_id: node, kind: 'section', markdown, origin: 'ai', model: 'm', parent_rev_id: null, status: 'current', citations: { '0': ['n1'], '1': ['n2'] }, created_at: now() });
+  }
+  return revs;
+}
+
+const THEOREMS = '**Teorema** (di Weierstrass). Sia $f$ continua su $K$ compatto. Allora $f$ ha massimo e minimo.\n\nIl teorema non dice dove.';
+const GUIDE = "**Cosa chiede l'esame.** Un esercizio.\n\n**Errore tipico.** Dimenticare la frontiera.";
+
+test('a dry run plans the conversion, --write saves it as a revision made by code with an issue for an uncertain box, and a second run changes nothing', async () => {
+  const revs = seedBook({ s1: DEF, s2: THEOREMS, g1: GUIDE });
+  // s1: uncertain (the samples disagreed); s2: the theorem ends at its own block.
+  const decide = async (_c: AppContext, _call: unknown, a: { statement: { block: number; limit: number }; found: { blocks: unknown[] } }): Promise<EndDecision> =>
+    a.statement.limit === 3 ? { end: 2, how: 'third', answers: [2, 3], uncertain: true } : { end: a.statement.block, how: 'agreement', answers: [0, 0], uncertain: false };
+  const plans = await planConversion(ctx, P, { decide: decide as never });
+  const byNode = Object.fromEntries(plans.map((p) => [p.nodeId, p]));
+  assert.equal(byNode.s1.statements.length, 1);
+  assert.deepEqual(byNode.s1.refused, []);
+  assert.equal(byNode.g1.converted, null);
+  assert.deepEqual(byNode.g1.skipped.map((s) => s.reason), ['in the exam guide section', 'in the exam guide section']);
+  const report = formatPlan(plans, new Map([[1, 'Capitolo 1']]));
+  assert.match(report, /2 statements: definition 1, theorem 1/);
+  assert.match(report, /uncertain: Palle, line 1: answers end at blocks 3 and 4, box ends at 3/);
+  assert.match(report, /in the exam guide section \(2\)/);
+  // Nothing is written by planning.
+  assert.equal(currentHead(ctx, P, 's1')!.id, revs.s1);
+
+  const result = writeConversion(ctx, P, plans);
+  assert.deepEqual(result, { written: ['s1', 's2'], stale: [], issues: 1 });
+  const head = currentHead(ctx, P, 's1')!;
+  assert.match(head.markdown, /^:::definition\{title="palla"\}\nSia \$r>0\$/);
+  assert.equal(head.origin, 'repair');
+  assert.equal(head.parentRevId, revs.s1);
+  assert.deepEqual(head.citations, { '0': ['n1', 'n2'] });
+  assert.deepEqual(listRevisions(ctx, P, 's1').map((r) => r.status), ['current', 'superseded']);
+  const issue = listIssues(ctx, P, { nodeId: 's1' }).find((i) => i.category === 'box-end')!;
+  assert.equal(issue.source, 'verification');
+  assert.equal(issue.severity, 'minor');
+  assert.equal(issue.revId, head.id);
+  assert.ok(head.markdown.includes(issue.quote), 'the issue quotes text the section still has');
+  assert.match(issue.message, /«mentre la palla chiusa usa \$\\le\$\.»/);
+  assert.equal(currentHead(ctx, P, 'g1')!.id, revs.g1);
+
+  const again = await planConversion(ctx, P, { decide: decide as never });
+  assert.deepEqual(again.flatMap((p) => p.statements), []);
+  assert.deepEqual(writeConversion(ctx, P, again), { written: [], stale: [], issues: 0 });
+});
+
+test('a section edited after the plan was made is left alone and listed', async () => {
+  seedBook({ s1: DEF, s2: THEOREMS });
+  const plans = await planConversion(ctx, P, { decide: (async (_c: AppContext, _call: unknown, a: { statement: { block: number; limit: number } }) => ({ end: Math.min(a.statement.block + 2, a.statement.limit), how: 'agreement', uncertain: false })) as never });
+  const head = currentHead(ctx, P, 's1')!;
+  saveHuman(ctx, P, 's1', `${head.markdown}\n\nUna riga aggiunta.`, head.id);
+  const result = writeConversion(ctx, P, plans);
+  assert.deepEqual(result.stale, ['s1']);
+  assert.deepEqual(result.written, ['s2']);
+  assert.match(currentHead(ctx, P, 's1')!.markdown, /Una riga aggiunta\.$/);
+});
