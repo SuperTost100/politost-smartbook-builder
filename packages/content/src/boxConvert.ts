@@ -530,12 +530,28 @@ export function writeBoxes(markdown: string, language: string, found: FoundState
 }
 
 /**
+ * Lowercase words that are units, symbols or function names rather than the first word of a sentence. A capital would change
+ * them (`kg` is not `Kg`, `sin` is not `Sin`). Words with a capital inside (`pH`, `kPa`, `mL`) never qualify anyway.
+ * shortcut: a fixed list, so a rare lowercase unit not in it gets a capital; extend the list when one shows up.
+ */
+const NOT_A_WORD = new Set([
+  'g', 'kg', 'mg', 'µg', 'm', 'km', 'cm', 'mm', 'µm', 'nm', 's', 'ms', 'µs', 'ns', 'min', 'h', 'l', 'ml', 'dl', 'cl', 'mol', 'mmol',
+  'rad', 'sr', 'cd', 'lm', 'lx', 'eq', 'cal', 'kcal', 'atm', 'bar', 'mbar', 'ppm', 'ppb',
+  'sin', 'cos', 'tan', 'cot', 'sen', 'tg', 'arcsin', 'arccos', 'arctan', 'sinh', 'cosh', 'tanh', 'exp', 'ln', 'log', 'lim', 'max', 'sup', 'inf', 'det', 'dim', 'ker', 'mod',
+]);
+
+/**
  * The text after a label, as the first line of the box body. After a colon ("**Errore tipico:** confondere …") it went on in
- * lowercase, which reads wrong as the start of a box, so its first letter becomes a capital. labelNormalForm does the same,
- * so undoing the box still gives the label normal form back.
+ * lowercase, which reads wrong as the start of a box, so an ordinary first word gets a capital: letters only, all lowercase,
+ * and not a unit, symbol or function name. A single letter qualifies only as a vowel, because "x" or "n" is a symbol and
+ * "e", "è", "a" are words. labelNormalForm and statementWindow do the same, so undoing the box still gives the label normal
+ * form back.
  */
 function bodyStart(rest: string, colon: boolean): string {
-  return colon ? rest.replace(/^\p{Ll}/u, (c) => c.toLocaleUpperCase()) : rest;
+  if (!colon) return rest;
+  const word = /^\p{Ll}+(?![\p{L}\p{N}_$\\^{])/u.exec(rest)?.[0];
+  if (!word || NOT_A_WORD.has(word) || (word.length === 1 && !/[aeiouàèéìòù]/.test(word))) return rest;
+  return word[0].toLocaleUpperCase() + rest.slice(1);
 }
 
 /** The label a box is undone to: `**Word id** (title).` alone on its line. */

@@ -288,6 +288,19 @@ test('a body after a colon label starts with a capital, and the inverse, the win
   assert.deepEqual(statementWindow(undone, 'it', g, g.statements[0]).blocks, statementWindow(md, 'it', f, f.statements[0]).blocks);
 });
 
+test('after a colon label only an ordinary lowercase word gets a capital: a unit or a symbol stays as written', () => {
+  // Review of #165, finding 5.
+  const md = '**Errore tipico:** pH e pOH si confondono.\n\n**Osservazione:** kg e non chilogrammi.\n\n**Osservazione:** x tende a zero.\n\n**Osservazione:** sin x è limitata.\n\n**Errore tipico:** e poi si sbaglia.\n\n**Errore tipico:** usare il segno.';
+  const f = findStatements(md, 'it');
+  const out = writeBoxes(md, 'it', f, f.statements.map((s) => ({ statement: s, end: s.minEnd })));
+  const bodies = out.split('\n').filter((l, i, all) => /^:::(mistake|remark)/.test(all[i - 1] ?? ''));
+  assert.deepEqual(bodies, ['pH e pOH si confondono.', 'kg e non chilogrammi.', 'x tende a zero.', 'sin x è limitata.', 'E poi si sbaglia.', 'Usare il segno.']);
+  assert.equal(unwriteBoxes(out, 'it'), labelNormalForm(md, 'it', f.statements));
+  const undone = unwriteBoxes(out, 'it');
+  const g = findStatements(undone, 'it');
+  g.statements.forEach((s, i) => assert.deepEqual(statementWindow(undone, 'it', g, s).blocks, statementWindow(md, 'it', f, f.statements[i]).blocks));
+});
+
 test('writeBoxes refuses an end outside the statement and overlapping statements', () => {
   const f = findStatements(SECTION, 'it');
   const [def, thm] = f.statements;

@@ -45,6 +45,7 @@ export const LINT_RULES = [
   'box',
   'box-cut',
   'formula-in-link',
+  'formula-unresolved',
   'image-plain-text',
   'exam-stats',
   'label-repeated',
@@ -130,6 +131,7 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   katex: 'blocker',
   'formula-ref-unknown': 'blocker',
   'formula-in-link': 'blocker',
+  'formula-unresolved': 'blocker',
   'section-ref-unknown': 'blocker',
   'meta-leak': 'blocker',
   'code-fence': 'blocker',
@@ -460,8 +462,31 @@ function listStarts(lines: ScannedLine[]): { line: number; first: number; text: 
 
 const REF_HOVER = /\{\{formula:(@?)([^}\s]*)\}\}/g;
 const REF_LINK_FORMULA = /\]\(ref:formula\/(@?)([^)\s]*)\)/g;
-/** A Markdown link whose text holds a hover formula reference, as `[{{formula:@key}}](ref:section/…)`. */
-export const FORMULA_IN_LINK = /\[([^\][]*\{\{formula:[^}]*\}\}[^\][]*)\]\(([^)\s]*)\)/g;
+/**
+ * An internal link (`ref:`) whose text holds a hover formula reference, as `[{{formula:@key}}](ref:section/…)`: the compiler
+ * resolves the link as one token, so the reference inside stays raw. A link to a web address is left to the reader, which
+ * resolves the reference in its text.
+ */
+export const FORMULA_IN_LINK = /\[([^\][]*\{\{formula:[^}]*\}\}[^\][]*)\]\((ref:[^)\s]*)\)/g;
+
+/**
+ * The lines of compiled text that still hold a symbolic formula reference (`{{formula:@key}}`) where the reader reads
+ * references: prose, lists, headings and tables, outside math, inline code, code blocks, formula bodies and the attributes
+ * of ::: blocks. The compiler turns every reference it reaches into a number, so one that is left shows as raw text.
+ */
+export function unresolvedFormulaRefLines(markdown: string): { line: number; quote: string }[] {
+  const lines = scan(markdown).lines;
+  const roles = lineRoles(lines.map((l) => l.raw));
+  const out: { line: number; quote: string }[] = [];
+  lines.forEach((l, i) => {
+    if (roles[i] === 'code' || !(l.kind === 'text' || l.kind === 'list' || l.kind === 'heading' || l.kind === 'table')) return;
+    const at = l.masked.indexOf('{{formula:@');
+    if (at >= 0) out.push({ line: l.n, quote: l.raw.slice(Math.max(0, at - 60), at + 120) });
+  });
+  return out;
+}
+
+export const UNRESOLVED_MESSAGE = 'A formula reference was left unresolved in the compiled text, and the reader would show it as raw text. A reference inside the text of a link is one cause: keep the reference and drop the link.';
 
 function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
   const out: LintFinding[] = [];
@@ -900,6 +925,10 @@ export function lintCompiled(files: Record<string, string | Uint8Array>, opts: L
     for (const p of ['esercizi.md', 'esami.md']) {
       const t = asText(files[p]);
       if (t) out.push(...lintText(t.replace(/^---[\s\S]*?---\n*/, (fm) => fm.replace(/[^\n]/g, ' ')), { file: p, mode: 'exercises' }));
+    }
+    for (const p of [...chapterPaths, 'esercizi.md', 'esami.md']) {
+      const t = asText(files[p]);
+      if (t) for (const u of unresolvedFormulaRefLines(t)) out.push(mk('formula-unresolved', p, UNRESOLVED_MESSAGE, u.line, u.quote));
     }
   }
 

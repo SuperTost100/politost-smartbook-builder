@@ -66,8 +66,10 @@ export function unlinkFormulaRefs(markdown: string): string {
     display = inDisplay;
     let next = '';
     let from = 0;
+    // The link is found on the masked line, so a bracket in math or code cannot start or end it; its text is copied from
+    // the line itself, so math and code inside it stay.
     for (const m of masked.matchAll(FORMULA_IN_LINK)) {
-      next += line.slice(from, m.index) + m[1];
+      next += line.slice(from, m.index) + line.slice(m.index! + 1, m.index! + 1 + m[1].length);
       from = m.index! + m[0].length;
     }
     if (!from) return line;

@@ -656,6 +656,23 @@ test('formula-in-link: a formula reference as the text of a link is a blocker in
   }
 });
 
+test('formula-in-link flags only internal ref: links', () => {
+  // Review of #165, finding 6: an external link with a reference in its text resolves.
+  assert.ok(!has('Vedi [{{formula:@lim}}](https://example.org/).', 'formula-in-link', { keys: ['lim'] }));
+  assert.ok(has('Vedi [{{formula:@lim}}](ref:chapter/1#p2).', 'formula-in-link', { keys: ['lim'] }));
+});
+
+test('lintCompiled reports a symbolic formula reference left where the reader reads references, and not in math, code or attributes', () => {
+  // Review of #165, findings 3 and 4.
+  const chapter = (body: string) => ({ 'chapters/01-a.md': `---\nchapter: 1\ntitle: A\n---\n\n## p1 | A\n\n${body}\n` });
+  const left = (body: string) => lintCompiled(chapter(body)).filter((f) => f.rule === 'formula-unresolved');
+  assert.deepEqual(left('Il limite ([{{formula:@k}}](ref:chapter/1#p2)) vale.').map((f) => [f.severity, f.line]), [['blocker', 8]]);
+  for (const ok of ['Il codice `{{formula:@k}}` resta.', 'In formula $\\verb|{{formula:@k}}|$ resta.', '$$\n\\text{{{formula:@k}}}\n$$', ':::image{src="assets/a.svg" alt="{{formula:@k}}" caption="c"}\n:::']) {
+    assert.deepEqual(left(ok), [], ok);
+  }
+  assert.equal(lintCompiled({ 'esercizi.md': '---\ntitle: E\n---\n\n:::exercise{id="E1"}\nVedi {{formula:@k}}.\n:::\n' }).filter((f) => f.rule === 'formula-unresolved').length, 1);
+});
+
 test('a box inside an exercise text is reported', () => {
   assert.ok(lintQuestionText(':::definition\nX.\n:::', { file: 'q', language: 'it' }).some((f) => f.rule === 'exercise-fence'));
 });
