@@ -189,6 +189,7 @@ test('exam-stats: counts of sessions and talk about the exam papers are flagged 
     'Nel 2020 il capitolo compare solo come etichetta in esercizi di studio di funzione.',
     'Gli integrali impropri sono tra gli argomenti dell\'esercizio.',
     'Con una sola domanda non si può parlare di tipi ricorrenti.',
+    "Una sola volta si è visto lo studio della monotonia di una funzione integrale composta.",
     'Il quesito è **Tema d_esame 15 + soluzione, esercizio 2**.',
     'Non puoi dedurre che non verrà chiesta, ma la sua presenza non è documentata qui.',
   ];
