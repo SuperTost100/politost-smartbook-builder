@@ -15,9 +15,9 @@ import { commitAiRevision, bookFormulaKeys, evidenceText, recordLintIssues } fro
 import { readyProgram } from '../repo/program.ts';
 import { dropDecorative, figurePlaces } from './figureCheck.ts';
 import { isFormatIssue, settleSectionFormatting } from './formatting.ts';
-import { chapterTopicIds, examSymbols } from './exam.ts';
+import { chapterExamStats, chapterTopicIds, examFrequency, examSymbols, frequencyWord } from './exam.ts';
 import { CUT, figureSetupOf, fixCheckPrompt, fixCheckSchema, patchParser, patchPrompt, programItemsText, reviewPrompt, reviewSchema, repairSchema, resolutionCheckPrompt, resolutionCheckSchema, secondOpinionPrompt, secondOpinionSchema } from './prompts.ts';
-import { extractCitations, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, markBlock, revisionForTask, truncate } from './util.ts';
+import { extractCitations, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, markBlock, revisionForTask, sectionRole, truncate } from './util.ts';
 
 const cut = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -539,10 +539,14 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   const settled = settleSectionFormatting(ctx, { projectId, nodeId, language: project.language, head, issues: unrouted.filter((i) => isFormatIssue(i, 'section')), keep: issues.map((i) => i.id) });
   // The model works on the text the formatter left, so it is never asked about a layout the code already fixed.
   if (settled.revId) head = { ...head, id: settled.revId, markdown: settled.markdown };
+  // A note about session counts in an exam guide carries the chapter's frequency word, which the editor cannot know.
+  const guideChapter = issues.some((i) => i.category === 'exam-stats') && outline ? findSection(outline.outline, nodeId)?.chapter : undefined;
+  const stats = guideChapter && chapterExamStats(ctx, projectId, guideChapter);
+  const frequency = stats ? ` The frequency word of this chapter is "${frequencyWord(examFrequency(stats.asked, stats.total), project.language)}".` : '';
   const requests = [
     t.task.input.instruction ? `Author's instruction: ${t.task.input.instruction}` : '',
     t.task.input.selection ? `Apply it to this passage: "${t.task.input.selection}"` : '',
-    ...issues.map((i, n) => `${n + 1}. ${adds(i) ? '[add material] ' : ''}${i.message}${i.quote ? ` (at: "${i.quote}")` : ''}${i.suggestion ? ` Suggested fix: ${i.suggestion}` : ''}`),
+    ...issues.map((i, n) => `${n + 1}. ${adds(i) ? '[add material] ' : ''}${i.message}${i.category === 'exam-stats' ? frequency : ''}${i.quote ? ` (at: "${i.quote}")` : ''}${i.suggestion ? ` Suggested fix: ${i.suggestion}` : ''}`),
   ].filter(Boolean).join('\n');
   if (!requests) {
     if (routed) return { skipped: 'routed', routed, ...(settled.closed ? { resolved: settled.closed } : {}) };
@@ -657,7 +661,8 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   if (instructed || !issues.length) {
     for (const c of data.changes) if (c.block >= 0 && c.block < blocks.length) working[c.block] = c.text.trim();
   } else {
-    const lint = (md: string) => lintSection(extractCitations(md, splitBlocks).markdown, { sectionId: nodeId, language: project.language });
+    const role = sectionRole(ctx, projectId, nodeId);
+    const lint = (md: string) => lintSection(extractCitations(md, splitBlocks).markdown, { sectionId: nodeId, language: project.language, role });
     const guarded = applyGuardedChanges(blocks, fixable.length ? data.changes : [], lint, { figures: issues.some((i) => i.category === 'figure'), removals: issues.some((i) => i.category === 'program-off') });
     working = guarded.blocks;
     reverted = guarded.reverted;
@@ -765,7 +770,7 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   if (stored.length) ctx.events.emit('asset.updated', { nodeId, assetIds: stored }, { projectId });
   if (issues.length) issuesChanged(ctx, projectId, issues.map((i) => i.id));
   if (committed.status === 'current') relint(ctx, projectId, nodeId);
-  const findings = lintSection(committed.markdown, { sectionId: nodeId, language: project.language });
+  const findings = lintSection(committed.markdown, { sectionId: nodeId, language: project.language, role: sectionRole(ctx, projectId, nodeId) });
   return { revId: committed.revId, status: committed.status, findings: findings.length, reverted: reasons, ...(confirmed.size + settled.closed ? { resolved: confirmed.size + settled.closed } : {}), ...(routed ? { routed } : {}), ...(checked === undefined ? {} : { checked }), ...(shrunk ? { shrunk: true } : {}), ...(figureNotes.length ? { figureProblems: figureNotes } : {}) };
 }
 

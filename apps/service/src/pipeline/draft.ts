@@ -12,7 +12,7 @@ import { FollowUpError, runRole, withRole, type RoleConversation } from '../llm/
 import { carryCitations, currentHead, insertProposal } from '../repo/content.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { readyProgram } from '../repo/program.ts';
-import { chapterExamStats, examSessionTotal, examSymbols } from './exam.ts';
+import { chapterExamStats, examFrequency, examLabel, examSessionTotal, examSymbols, frequencyWord, MIN_GUIDE_QUESTIONS } from './exam.ts';
 import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, selfCheckPrompt } from './prompts.ts';
 import { dropDecorative, figurePlaces } from './figureCheck.ts';
 import { chapterPlanText, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, revisionForTask, truncate } from './util.ts';
@@ -166,6 +166,9 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   const head = headRevision(ctx, projectId, nodeId);
   // Never overwrite existing text during a full generation run; regeneration uses section.revise.
   if (head && !t.task.input.force) return { revId: head.id, reused: true };
+  // A rewrite asked for a given revision (the exam-guides route) writes over that one only: an edit saved since stays current
+  // and the new text becomes a proposal.
+  const baseRevId = 'baseRevId' in t.task.input ? (t.task.input.baseRevId as string | null) : head?.id ?? null;
   const project = loadProject(ctx, projectId);
   const outline = loadOutline(ctx, projectId);
   const found = outline && findSection(outline.outline, nodeId);
@@ -195,15 +198,16 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   const photos = project.options.figures && !guide && photosAvailable(ctx);
   const figures = project.options.figures && !guide ? figureSetupOf(project, photos) : null;
   let prompt: { system: string; prompt: string };
+  let frequency = '';
   if (guide) {
     const stats = chapterExamStats(ctx, projectId, chapter);
-    if (!stats.questions.length) return { skipped: 'no exam question on the topics of this chapter' };
+    if (stats.questions.length < MIN_GUIDE_QUESTIONS) return { skipped: stats.questions.length ? 'only one exam question on the topics of this chapter' : 'no exam question on the topics of this chapter' };
     const topicName = new Map(loadTopics(ctx, projectId).map((tp) => [tp.id, tp.name]));
     prompt = examGuidePrompt({
       language: project.language, bookTitle: project.title, audience: project.audience, notation: outline.outline.notation,
       chapterTitle: chapter.title, chapterPlan: chapterPlanText(chapter, nodeId), section: { id: section.id, title: section.title },
-      sessions: { asked: stats.asked, total: stats.total }, exam: program?.examFormat,
-      questions: truncate(stats.questions.slice(0, MAX_GUIDE_QUESTIONS).map((q) => `${q.examGroup} | ${q.examDate ?? '-'} | n. ${q.number ?? '?'} | ${q.topicIds.map((id) => topicName.get(id)).filter(Boolean).join(', ') || '-'} | ${truncate(q.statement.replace(/\s+/g, ' ').trim(), 420)}`).join('\n'), 40_000),
+      frequency: (frequency = frequencyWord(examFrequency(stats.asked, stats.total), project.language)), exam: program?.examFormat,
+      questions: truncate(stats.questions.slice(0, MAX_GUIDE_QUESTIONS).map((q) => `${examLabel(q.examGroup)} | ${q.examDate ?? '-'} | n. ${q.number ?? '?'} | ${q.topicIds.map((id) => topicName.get(id)).filter(Boolean).join(', ') || '-'} | ${truncate(q.statement.replace(/\s+/g, ' ').trim(), 420)}`).join('\n'), 40_000),
       sectionSummaries: chapter.sections.filter((s) => s.id !== nodeId).map((s) => `- ${s.title} [${s.id}]: ${sectionSummary(ctx, projectId, s.id) ?? s.objectives.join('; ')}`).join('\n'),
       knownFormulas: known.map((k) => `${k.key}: ${k.label}`).join('\n'), sectionIds,
     });
@@ -212,7 +216,7 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
       language: project.language, bookTitle: project.title, audience: project.audience, notation: outline.outline.notation,
       chapterTitle: chapter.title, chapterPlan: chapterPlanText(chapter),
       section: { id: section.id, title: section.title, objectives: section.objectives, depth: section.depth, subsections: section.subsections.map((s) => `${s.title} (${s.objectives.join('; ')})`).join(' | ') },
-      topics: topics.map((tp) => `- ${tp.name}: ${tp.examSessions} of ${sessions} exam sessions${tp.priority === 'high' ? ' (high priority)' : ''}`).join('\n') || '(none)',
+      topics: topics.map((tp) => `- ${tp.name}: ${tp.examSessions ? `asked ${frequencyWord(examFrequency(tp.examSessions, sessions), 'en')} at the exam` : 'not asked at the exam'}${tp.priority === 'high' ? ' (high priority)' : ''}`).join('\n') || '(none)',
       examSymbols: examSymbols(ctx, projectId, section.topicIds),
       earlier: earlier.join('\n'), knownFormulas: known.map((k) => `${k.key}: ${k.label}`).join('\n'), sectionIds,
       evidence: ev.notes, pages: ev.pages, summary: ev.summary, figures, outside: project.options.outsideMaterial,
@@ -257,17 +261,18 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
 
   // A stray ** is dropped here, so it does not cost a repair round. One repair round for problems that break rendering or meaning.
   markdown = dropUnpairedBold(markdown);
-  let findings = lintSection(markdown, { sectionId: nodeId, language: project.language, knownFormulaKeys: knownKeys });
+  let findings = lintSection(markdown, { sectionId: nodeId, language: project.language, knownFormulaKeys: knownKeys, role: section.role });
   // A finding the formatter settles never goes to a model: the commit below formats the text and the issues are linted on what is stored.
   const seriousOf = (all: LintFinding[]) => all.filter((f) => f.severity !== 'minor' && !formatterHandles(f.rule, f.severity, 'section'));
   const serious = seriousOf(findings);
   if (serious.length) {
     t.progress(`Fixing ${serious.length} formatting problems`);
-    const listing = serious.map((f) => `${f.rule}: ${f.message}${f.line ? ` (line ${f.line})` : ''}${f.quote ? ` — "${truncate(f.quote, 160)}"` : ''}`).join('\n');
+    // The editor does not know the chapter's frequency word, so a note about session counts carries it.
+    const listing = serious.map((f) => `${f.rule}: ${f.message}${f.rule === 'exam-stats' && frequency ? ` The frequency word of this chapter is "${frequency}".` : ''}${f.line ? ` (line ${f.line})` : ''}${f.quote ? ` — "${truncate(f.quote, 160)}"` : ''}`).join('\n');
     try {
       const fix = await runRole(ctx, { role: 'editor', ...repairPrompt({ language: project.language, markdown: withMarkers(markdown, citations), findings: listing }), parse: repairParser, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal });
       const repaired = extractCitations(fix.data.markdown, splitBlocks);
-      const after = lintSection(repaired.markdown, { sectionId: nodeId, language: project.language, knownFormulaKeys: new Set([...known.map((k) => k.key), ...formulaKeyLabels(repaired.markdown).map((k) => k.key)]) });
+      const after = lintSection(repaired.markdown, { sectionId: nodeId, language: project.language, role: section.role, knownFormulaKeys: new Set([...known.map((k) => k.key), ...formulaKeyLabels(repaired.markdown).map((k) => k.key)]) });
       if (seriousOf(after).length < serious.length) {
         markdown = repaired.markdown;
         citations = repaired.citations;
@@ -285,12 +290,13 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   try {
     ctx.db.tx(() => {
       // Text that becomes a proposal must not change the figures of the current text: its figures get names of their own.
-      const applies = (currentHead(ctx, projectId, nodeId)?.id ?? null) === (head?.id ?? null);
+      const applies = (currentHead(ctx, projectId, nodeId)?.id ?? null) === baseRevId;
       ({ markdown, stored } = commitFigures(ctx, { projectId, nodeId, built, markdown, replace: applies, replaced }));
-      committed = commitAiRevision(ctx, { projectId, nodeId, kind: 'section', markdown, baseRevId: head?.id ?? null, model: route.model, citations, runId: t.task.runId, taskId: t.task.id });
+      committed = commitAiRevision(ctx, { projectId, nodeId, kind: 'section', markdown, baseRevId, model: route.model, citations, runId: t.task.runId, taskId: t.task.id });
       // The commit fixes the text (layout, formula keys, section links), so the issues come from the stored text and never from the writer's answer.
-      findings = lintSection(committed.markdown, { sectionId: nodeId, language: project.language, knownFormulaKeys: knownKeys });
-      recordLintIssues(ctx, projectId, nodeId, committed.revId, findings);
+      findings = lintSection(committed.markdown, { sectionId: nodeId, language: project.language, knownFormulaKeys: knownKeys, role: section.role });
+      // A proposal leaves the issues of the current text alone.
+      if (committed.status === 'current') recordLintIssues(ctx, projectId, nodeId, committed.revId, findings);
     });
   } catch (err) {
     discardUnstored(built, []);

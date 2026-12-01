@@ -31,6 +31,12 @@ export function findSection(outline: Outline, nodeId: string): { chapter: Outlin
   return null;
 }
 
+/** The role of a node in the outline (the approved one, else the latest): 'content' for a chapter introduction or a node it lacks. */
+export function sectionRole(ctx: AppContext, projectId: string, nodeId: string): 'content' | 'exam-guide' {
+  const outline = loadOutline(ctx, projectId, true)?.outline;
+  return (outline && findSection(outline, nodeId)?.section.role) || 'content';
+}
+
 export function loadTopics(ctx: AppContext, projectId: string): Topic[] {
   return ctx.db.all('SELECT * FROM topics WHERE project_id = ? ORDER BY rowid', projectId).map((t) => ({
     id: t.id as string, projectId, name: t.name as string, aliases: json(t.aliases, []), description: t.description as string,

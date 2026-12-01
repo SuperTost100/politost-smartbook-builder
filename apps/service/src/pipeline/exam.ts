@@ -58,19 +58,50 @@ export function chapterExamStats(ctx: AppContext, projectId: string, chapter: Ou
   return { total: new Set(all.map((q) => q.examGroup)).size, asked: new Set(questions.map((q) => q.examGroup)).size, questions };
 }
 
+/** A chapter with fewer exam questions than this gets no closing exam guide: one question shows no kind of exercise. */
+export const MIN_GUIDE_QUESTIONS = 2;
+
+export type ExamFrequency = 'almost-always' | 'often' | 'sometimes' | 'rarely';
+
+/**
+ * How often the exam asks something, as a word: the share of the sessions with at least one question on it. The bounds
+ * spread the chapters of the four published books over the four words (Analisi 1 runs from 11% to 89% of 83 sessions).
+ */
+export function examFrequency(asked: number, total: number): ExamFrequency {
+  const share = total > 0 ? asked / total : 0;
+  return share >= 0.8 ? 'almost-always' : share >= 0.35 ? 'often' : share >= 0.15 ? 'sometimes' : 'rarely';
+}
+
+/** The frequency word in the book's language. English is used for every language but Italian. */
+export function frequencyWord(f: ExamFrequency, language: string): string {
+  const it = { 'almost-always': 'quasi sempre', often: 'spesso', sometimes: 'a volte', rarely: 'raramente' };
+  const en = { 'almost-always': 'almost always', often: 'often', sometimes: 'sometimes', rarely: 'rarely' };
+  return (language === 'it' ? it : en)[f];
+}
+
+/**
+ * The name of an exam session as a reader can read it: the file-name words some sessions inherit ("d_esame", "+ soluzione")
+ * are written as words or dropped, and a name in capitals gets sentence case.
+ */
+export function examLabel(group: string): string {
+  const label = group.replace(/(\p{L})_(\p{L})/gu, "$1'$2").replace(/\s*\+\s*(?:soluzion[ei]|solutions?)\b/giu, '').replace(/\s+/g, ' ').trim();
+  // A name written all in capitals ("APPELLO 2") is written in sentence case.
+  return /\p{Lu}/u.test(label) && label === label.toUpperCase() ? label.charAt(0) + label.slice(1).toLowerCase() : label;
+}
+
 /** The closing section of a chapter: written from the chapter's exam questions, linked to its sections. */
 export function examGuideSection(language: string): OutlineSection {
   const { title, objectives } = examGuideText(language);
   return outlineSectionSchema.parse({ id: newId(), title, objectives, topicIds: [], depth: 'standard', subsections: [], programItems: [], role: 'exam-guide' });
 }
 
-/** Chapters with exam questions and no closing exam guide yet. */
+/** Chapters with at least MIN_GUIDE_QUESTIONS exam questions and no closing exam guide yet. */
 export function chaptersMissingGuide(ctx: AppContext, projectId: string, outline: Outline) {
   return outline.chapters.filter((c) => c.sections.length && !c.sections.some((s) => s.role === 'exam-guide'))
-    .map((c) => ({ chapter: c, stats: chapterExamStats(ctx, projectId, c) })).filter((x) => x.stats.asked > 0);
+    .map((c) => ({ chapter: c, stats: chapterExamStats(ctx, projectId, c) })).filter((x) => x.stats.questions.length >= MIN_GUIDE_QUESTIONS);
 }
 
-/** Planner step: every chapter whose topics the exams ask about gets its exam guide as the last section. */
+/** Planner step: every chapter with enough exam questions on its topics gets its exam guide as the last section. */
 export function appendExamGuides(ctx: AppContext, projectId: string, outline: Outline, language: string): number {
   const missing = chaptersMissingGuide(ctx, projectId, outline);
   for (const { chapter } of missing) chapter.sections.push(examGuideSection(language));

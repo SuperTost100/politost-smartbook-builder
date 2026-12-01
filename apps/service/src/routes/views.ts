@@ -7,6 +7,7 @@ import {
   activeIssuesByNode, currentHead, currentHeads, effectiveOutline, findNode, getProject, latestEvidenceByNode, pendingProposals, listAssets, replaceLintIssues,
 } from '../repo/index.ts';
 import { deps } from './deps.ts';
+import { sectionRole } from '../pipeline/util.ts';
 
 type Known = Record<string, { chapter: number; paragraph: number }>;
 type CompileOpts = { language?: string; knownFormulas?: Record<string, string>; assets?: Set<string>; assetMeta?: Record<string, { caption?: string; alt?: string }> };
@@ -133,7 +134,7 @@ export function relint(ctx: AppContext, projectId: string, nodeId: string, keepI
   const head = currentHead(ctx, projectId, nodeId);
   if (!head) return;
   try {
-    const findings = deps.lintSection(head.markdown, { sectionId: nodeId, language: getProject(ctx, projectId).language, knownFormulaKeys: knownFormulaKeys(ctx, projectId) });
+    const findings = deps.lintSection(head.markdown, { sectionId: nodeId, language: getProject(ctx, projectId).language, knownFormulaKeys: knownFormulaKeys(ctx, projectId), role: sectionRole(ctx, projectId, nodeId) });
     replaceLintIssues(ctx, projectId, nodeId, head.id, findings, keepIds, (quote) => formatModelText(quote));
   } catch {
     // The lints are advisory; the text is already saved.

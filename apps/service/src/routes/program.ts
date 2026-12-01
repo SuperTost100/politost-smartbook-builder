@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { examFormatSchema, programInputSchema, programItemSchema } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
-import { applyBlocker, checkBlocker, restoreRemoved } from '../pipeline/align.ts';
+import { applyBlocker, checkBlocker, examGuideRun, restoreRemoved } from '../pipeline/align.ts';
 import { referencedProgramKeys, reserveNewKeys } from '../pipeline/program.ts';
 import { activeRun } from '../pipeline/runs.ts';
 import { deleteProgram, getProgram, getReport, latestReport, saveProgramInput, saveProgramItems, setProgramStatus } from '../repo/index.ts';
@@ -76,6 +76,13 @@ export function registerProgramRoutes(app: FastifyInstance, ctx: AppContext) {
     // Order problems are only reported: Align book does not reorder.
     if (!picked.some((i) => report.findings[i].kind !== 'order')) throw new HttpError(400, 'nothing_to_apply', 'The selected findings cannot be applied.', 'Order problems are reported only. Fix them in the Outline tab.');
     return deps.startRun(ctx, id, 'align', { align: { reportId: report.id, findings: body.findings ?? [] } });
+  });
+
+  // Writes the exam guides again, adds the missing ones and reviews their chapters. Maintenance call with no button yet.
+  app.post('/api/projects/:id/exam-guides', async (req) => {
+    const id = projectOf(ctx, req);
+    const body = parse(z.object({ chapterIds: z.array(z.string().min(1)).max(500).optional(), removeSmall: z.boolean().optional(), dryRun: z.boolean().optional() }), req.body ?? {});
+    return examGuideRun(ctx, id, body);
   });
 
   app.post('/api/projects/:id/alignment/restore', async (req) => {

@@ -160,3 +160,68 @@ test('stray-digit-wrap: a size written as $2x2$ is not a copied digit', () => {
   assert.deepEqual(hits('Una matrice $2x2$ e una $3x3$.', 'stray-digit-wrap'), []);
   assert.equal(hits('Gli orbitali $4sp^24$ sono ibridi.', 'stray-digit-wrap').length, 1);
 });
+
+test('exam-stats: counts of sessions and talk about the exam papers are flagged in an exam guide only', () => {
+  const guide = (md: string, language = 'it') => lintSection(md, { sectionId: 'g', language, role: 'exam-guide' }).filter((f) => f.rule === 'exam-stats');
+  // Sentences from the exam guides of the four books before the rewrite, one or two per kind.
+  const bad = [
+    "Questo capitolo è comparso in 20 delle 83 sessioni d'esame passate.",
+    'Il caso più frequente compare in 14 di queste 20 sessioni.',
+    "Il capitolo sulle equazioni differenziali è comparso in 18 sessioni d'esame su 83.",
+    'Questo capitolo compare in **1 sessione su 4**.',
+    'Compare in due sessioni, sempre con una reazione tutta in fase gassosa.',
+    'Due sessioni (3 luglio 2017, esercizio 2) usano la continuità solo come ipotesi.',
+    "Il capitolo è comparso in tutte e 6 le sessioni d'esame passate che ho a disposizione.",
+    'Il tipo più frequente è l\'esercizio con forze di attrito, presente in tutte le sessioni.',
+    'Nella sola sessione del 2024 il testo apre con una domanda di statica.',
+    'In entrambe il compito era lo stesso: calcolare le moli all\'equilibrio.',
+    'Il tipo compare nel 24 % delle sessioni.',
+    'Lo studio di funzione esce tre volte su dieci.',
+    '### Tipi che compaiono in una sola sessione',
+    '### Altri tipi, citati una volta sola',
+    "Nell'archivio delle prove passate compaiono domande su questo capitolo.",
+    'Nelle sessioni elencate compare anche il teorema fondamentale.',
+    'I tipi qui sotto descrivono solo ciò che i testi mostrano.',
+    'Il test a risposta multipla è fuori da questa analisi, perché non abbiamo i suoi testi.',
+    'Nei testi disponibili si leggono soltanto le richieste sullo studio di funzione.',
+    'Il testo disponibile è troncato, quindi le richieste finali non sono qui descritte.',
+    "Dall'elenco emergono due situazioni ricorrenti.",
+    'Nel 2020 il capitolo compare solo come etichetta in esercizi di studio di funzione.',
+    'Gli integrali impropri sono tra gli argomenti dell\'esercizio.',
+    'Con una sola domanda non si può parlare di tipi ricorrenti.',
+    "Una sola volta si è visto lo studio della monotonia di una funzione integrale composta.",
+    'Il quesito è **Tema d_esame 15 + soluzione, esercizio 2**.',
+    'Non puoi dedurre che non verrà chiesta, ma la sua presenza non è documentata qui.',
+  ];
+  for (const md of bad) assert.equal(guide(md).length, 1, md);
+  assert.equal(guide(bad[0])[0].severity, 'major');
+  for (const md of ['The chapter came up in 13 of the 83 past exam sessions.', 'The chapter appears in 13 exams.', 'It appears in every session.', 'Only the questions available to me show this.', 'It is asked in 40% of the exams.']) assert.equal(guide(md, 'en').length, 1, md);
+
+  // Near misses: dated examples, exercise numbers, the exam format and the subject's own words.
+  const ok = [
+    "Questo capitolo è chiesto spesso all'esame.",
+    "Esame del 13 giugno 2025, esercizio 1: si chiede il dominio e i limiti agli estremi.",
+    'Nella sessione del 22 gennaio 2025 - turno 1 (versioni 1-4) l\'esercizio 1 propone funzioni con un parametro.',
+    'Il problema compare nelle due tracce dello scritto del 25 giugno 2026 (2A e 2B).',
+    'Appello 2, esercizio 3: un integrale doppio su un dominio normale.',
+    'Prova scritta - TEMA ESAME 2 - 2024, esercizio 3A: gli stessi dati, con compressione reversibile.',
+    "Il test iniziale ha 15 domande a risposta multipla; l'esercizio 1 vale 8 o 9 punti su 15.",
+    'Le definizioni vanno sapute a memoria per entrambe le prove.',
+    'Nello scritto hai a disposizione solo il formulario. Il formulario è disponibile, ma non sostituisce il metodo.',
+    'Il risultato è compatibile con le 2 mol disponibili di idrogeno.',
+    'Sia $f$ derivabile due volte su un intervallo $I$; integra entrambi i membri.',
+    "L'equazione ha una sola soluzione e l'elemento compare una sola volta nella formula.",
+    'Le geometrie sono associate alle etichette $sp^3d$ e $sp^3d^2$. Queste etichette vengono dalla VSEPR.',
+    'In alcune sessioni chiede anche le simmetrie; più di rado compare un integrale improprio.',
+    'Una soluzione al 37,0 % in massa di HCl.',
+    'Con questa analisi del segno si trovano gli intervalli di monotonia.',
+    'Non possiamo dire che la funzione sia derivabile senza controllare le derivate laterali.',
+    'Non descriviamo qui la dimostrazione, che si trova nella sezione sui limiti.',
+    'La prova scritta si apre con un solo esercizio di calcolo, che vale 10 punti.',
+  ];
+  for (const md of ok) assert.deepEqual(guide(md), [], md);
+  for (const md of ['Exam of 25 January 2023, exercise 2: the domain and the limits.', 'The exam asks about this chapter often.', 'In both exams the formula sheet is allowed.']) assert.deepEqual(guide(md, 'en'), [], md);
+  // Math is masked, and an ordinary section is never checked.
+  assert.deepEqual(guide('Vale $20 delle 83 sessioni$ come stringa.'), []);
+  assert.deepEqual(lintSection(bad[0], { sectionId: 's', language: 'it' }).filter((f) => f.rule === 'exam-stats'), []);
+});
