@@ -454,9 +454,9 @@ export function dropUnusedNumbers(statements: FoundStatement[], chapterTexts: st
  * The statements whose box would repeat the id of an earlier box of the same name in the section, or of a box it already has,
  * which content-core refuses: they stay bold labels, and the rest of the section is converted. Call after dropUnusedNumbers.
  */
-export function splitRepeatedIds(found: FoundStatements, lines: string[]): FoundStatement[] {
-  // The boxes the section already has count too.
-  const seen = new Set<string>(lines.flatMap((l) => { const b = boxOpening(l); const id = b?.attrs.find(([k]) => k === 'id')?.[1]; return b && id ? [`${b.name}|${id}`] : []; }));
+export function splitRepeatedIds(found: FoundStatements, lines: string[], taken: string[] = []): FoundStatement[] {
+  // The boxes the section already has count too, and so do the ids in `taken` (`box|number`): boxes undone to be decided again.
+  const seen = new Set<string>([...taken, ...lines.flatMap((l) => { const b = boxOpening(l); const id = b?.attrs.find(([k]) => k === 'id')?.[1]; return b && id ? [`${b.name}|${id}`] : []; })]);
   const kept: FoundStatement[] = [];
   for (const s of found.statements) {
     const id = s.number && s.to.box !== 'proof' ? `${s.to.box}|${s.number}` : null;

@@ -341,7 +341,7 @@ async function pool<T, R>(items: T[], n: number, fn: (item: T) => Promise<R>): P
  * The text with the given boxes undone (unwriteBoxes), and for each the line of its label in that text, its opening line
  * and the line of its last body line.
  */
-type Undone = { reason: RedecideReason; opening: string; lastLine: number; closeLine: number };
+type Undone = { reason: RedecideReason; opening: string; openLine: number; lastLine: number; closeLine: number };
 function undoBoxes(markdown: string, language: string, which: Map<number, RedecideReason>): { source: string; repairs: Map<number, Undone> } {
   const repairs = new Map<number, Undone>();
   if (!which.size) return { source: markdown, repairs };
@@ -353,7 +353,7 @@ function undoBoxes(markdown: string, language: string, which: Map<number, Redeci
     if (roles[i] === 'box-open') open = i;
     if (roles[i] !== 'box-close') return;
     if (which.has(open)) {
-      repairs.set(open - removed, { reason: which.get(open)!, opening: lines[open], lastLine: i - 1 - removed, closeLine: i });
+      repairs.set(open - removed, { reason: which.get(open)!, opening: lines[open], openLine: open, lastLine: i - 1 - removed, closeLine: i });
       removed++;
     }
     open = -1;
@@ -407,8 +407,16 @@ export async function planConversion(ctx: AppContext, projectId: string, opts: C
       if (!head) continue;
       // Boxes written before this version that a figure cut or that end mid-sentence are undone and decided again.
       const redecide = node.guide ? new Map<number, RedecideReason>() : boxesToRedecide(head.markdown, language);
-      const { source, repairs: undone } = undoBoxes(head.markdown, language, redecide);
-      const f = findStatements(source, language);
+      let { source, repairs: undone } = undoBoxes(head.markdown, language, redecide);
+      let f = findStatements(source, language);
+      // A box whose undone label is not read back as a statement (its title cites a number, say) would stay a bold label:
+      // it is not undone, and keeps its end.
+      const lost = [...undone].filter(([line]) => !f.statements.some((x) => x.line === line)).map(([, r]) => r.openLine);
+      if (lost.length) {
+        for (const line of lost) redecide.delete(line);
+        ({ source, repairs: undone } = undoBoxes(head.markdown, language, redecide));
+        f = findStatements(source, language);
+      }
       const repairs = new Map<number, BoxRepair>();
       for (const [line, r] of undone) {
         const s = f.statements.find((x) => x.line === line);
@@ -416,7 +424,8 @@ export async function planConversion(ctx: AppContext, projectId: string, opts: C
       }
       const fresh = f.statements.filter((x) => !repairs.has(x.line));
       dropUnusedNumbers(fresh, chapterTexts, language);
-      const kept = splitRepeatedIds({ ...f, statements: fresh }, source.split('\n'));
+      const taken = f.statements.filter((x) => repairs.has(x.line) && x.number && x.to.box !== 'proof').map((x) => `${x.to.box}|${x.number}`);
+      const kept = splitRepeatedIds({ ...f, statements: fresh }, source.split('\n'), taken);
       f.statements = f.statements.filter((x) => repairs.has(x.line) || kept.includes(x));
       const plan: SectionPlan = { nodeId: node.id, title: node.title, chapter: ci + 1, revisionId: head.id, chapterRevisions, skipped: f.skipped, statements: [], converted: null, refused: [], citations: {}, source, repairs };
       plans.push(plan);

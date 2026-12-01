@@ -107,6 +107,10 @@ test('a bold label line repeated right after itself is reported and the formatte
   // A label in a ::: block or code is not text.
   const fenced = '```\n**Metodo.**\n\n**Metodo.**\n```';
   assert.equal(formatModelText(fenced), fenced);
+  // A line repeated inside display math is a formula, not a label.
+  const math = 'Vale\n\n$$\n*x*\n*x*\n$$\n\nFine.';
+  assert.equal(formatModelText(math), math);
+  assert.deepEqual(lintSection(math, { sectionId: 's', language: 'it' }).filter((f) => f.rule === 'label-repeated'), []);
 });
 
 test('code fences, ::: blocks and an unclosed $$ are not touched', () => {

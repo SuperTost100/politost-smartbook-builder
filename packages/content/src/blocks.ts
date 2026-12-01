@@ -1,4 +1,5 @@
 import { BOX_NAMES, type BoxName } from '@politost/content-core';
+import { maskMath } from './scan.ts';
 
 /**
  * Editor blocks: a section split at blank lines, keeping ::: fenced blocks (including nested
@@ -185,11 +186,20 @@ const LABEL_LINE = /^\s*(\*\*|\*)[^*\n]+\1\s*$/;
 export function repeatedLabelLines(markdown: string): number[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const prose = proseLines(lines);
+  // A line of display math is not a label, whatever it looks like: "*x*" twice in a $$ block is a formula.
+  const math: boolean[] = [];
+  let display = false;
+  lines.forEach((line, i) => {
+    if (!prose[i]) { display = false; math.push(false); return; }
+    const r = maskMath(line, display);
+    math.push(r.startedInDisplay || r.inDisplay || line.includes('$$'));
+    display = r.inDisplay;
+  });
   const out: number[] = [];
   let prev = -1;
   lines.forEach((line, i) => {
     if (!line.trim()) return;
-    if (prev >= 0 && prose[i] && prose[prev] && LABEL_LINE.test(line) && line.trim() === lines[prev].trim()) out.push(i);
+    if (prev >= 0 && prose[i] && prose[prev] && !math[i] && !math[prev] && LABEL_LINE.test(line) && line.trim() === lines[prev].trim()) out.push(i);
     prev = i;
   });
   return out;

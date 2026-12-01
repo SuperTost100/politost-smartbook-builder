@@ -407,4 +407,7 @@ test('a rewrite that starts with a copy of the label line above it loses the cop
   // A block that already began with that line keeps it.
   const same = applyGuardedChanges(['**A.**', '**A.**\nTesto.'], [{ block: 1, text: '**A.**\nTesto nuovo.' }], () => []);
   assert.deepEqual(same.blocks, ['**A.**', '**A.**\nTesto nuovo.']);
+  // A block whose first line only starts with the label still loses the copied label line.
+  const inline = applyGuardedChanges(['**Metodo.**', '**Metodo.** Si usa $x$.'], [{ block: 1, text: '**Metodo.**\n\n**Metodo.** Si usa $y$.' }], () => []);
+  assert.deepEqual(inline.blocks, ['**Metodo.**', '**Metodo.** Si usa $y$.']);
 });
