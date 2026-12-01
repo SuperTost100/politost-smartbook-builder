@@ -426,7 +426,7 @@ describe('exam guide', () => {
       assert.deepEqual(o.chapters.slice(3).map((c) => c.sections.length), [1, 1]);
       assert.deepEqual(keysAndInputs(plan.runId!), [
         ['draft:g1', { nodeId: 'g1', force: true, baseRevId: g1 }], ['review:c1', { chapterId: 'c1' }],
-        [`draft:${added.id}`, { nodeId: added.id, force: true }], ['review:c2', { chapterId: 'c2' }],
+        [`draft:${added.id}`, { nodeId: added.id, force: true, baseRevId: null }], ['review:c2', { chapterId: 'c2' }],
       ]);
       const review = ctx.db.get<{ id: string }>(`SELECT id FROM tasks WHERE run_id = ? AND key LIKE 'review:c1:%'`, plan.runId)!.id;
       assert.deepEqual(ctx.db.all<{ key: string }>('SELECT t.key FROM task_deps d JOIN tasks t ON t.id = d.dep_id WHERE d.task_id = ?', review).map((r) => r.key), ['draft:g1']);
@@ -449,11 +449,22 @@ describe('exam guide', () => {
       const task = ctx.db.get<{ input: string }>(`SELECT input FROM tasks WHERE run_id = ? AND key = 'draft:g1'`, plan.runId)!;
       const input = JSON.parse(task.input);
       assert.equal(input.baseRevId, head('g1')!.id);
-      seedRevision('g1', "Questo capitolo è chiesto spesso all'esame. Testo corretto a mano.");
+      seedRevision('g1', "Il capitolo è comparso in 2 delle 3 sessioni. Testo corretto a mano.");
+      relint(ctx, P, 'g1');
       fake.next(written({ markdown: "Questo capitolo è chiesto spesso all'esame.\n\n### Tipo\n\nVedi [la sezione](ref:section/s1)." }));
       const r = await sectionDraft(ctx, startTask('section.draft', input));
       assert.equal(r.status, 'proposal');
       assert.match(head('g1')!.markdown, /Testo corretto a mano/);
+      assert.equal(listIssues(ctx, P, { nodeId: 'g1' }).filter((i) => i.category === 'exam-stats' && i.status === 'open').length, 1, 'the issue of the current text stays');
+
+      // A guide the call adds is pinned to "no text yet": a first draft the author saves meanwhile is kept too.
+      const added = examGuideRun(ctx, P, { chapterIds: ['c2'] });
+      const newGuide = approved().chapters[1].sections.at(-1)!.id;
+      const addedInput = JSON.parse(ctx.db.get<{ input: string }>(`SELECT input FROM tasks WHERE run_id = ? AND key = ?`, added.runId, `draft:${newGuide}`)!.input);
+      seedRevision(newGuide, 'Bozza scritta a mano.');
+      fake.next(written({ markdown: "Questo capitolo è chiesto spesso all'esame.\n\n### Tipo\n\nVedi [la sezione](ref:section/s2)." }));
+      assert.equal((await sectionDraft(ctx, startTask('section.draft', addedInput))).status, 'proposal');
+      assert.equal(head(newGuide)!.markdown, 'Bozza scritta a mano.');
     });
 
     test('an outline edit not approved yet is refused, not overwritten', () => {

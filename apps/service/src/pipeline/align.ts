@@ -522,7 +522,7 @@ export function examGuideRun(ctx: AppContext, projectId: string, opts: { chapter
   if (!current) throw new HttpError(409, 'outline_not_approved', 'The outline is not approved yet.', 'Approve the outline in the Outline tab first.');
   const outline: Outline = structuredClone(current.outline);
   const plan: ExamGuidePlan = { rewrite: [], add: [], small: [], removed: [], runId: null };
-  const toWrite: { chapterId: string; nodeId: string; title: string; baseRevId: string | null }[] = [];
+  const toWrite: { chapterId: string; nodeId: string; title: string; added: boolean }[] = [];
   const removedIds: string[] = [];
   for (const chapter of outline.chapters.filter((c) => !opts.chapterIds?.length || opts.chapterIds.includes(c.id))) {
     if (!chapter.sections.some((s) => s.role === 'content' && headRevision(ctx, projectId, s.id))) continue;
@@ -546,10 +546,10 @@ export function examGuideRun(ctx: AppContext, projectId: string, opts: { chapter
     if (at < 0) {
       const guide = examGuideSection(project.language);
       chapter.sections.push(guide);
-      toWrite.push({ chapterId: chapter.id, nodeId: guide.id, title: guide.title, baseRevId: null });
+      toWrite.push({ chapterId: chapter.id, nodeId: guide.id, title: guide.title, added: true });
       plan.add.push(row);
     } else {
-      toWrite.push({ chapterId: chapter.id, nodeId: chapter.sections[at].id, title: chapter.sections[at].title, baseRevId: headRevision(ctx, projectId, chapter.sections[at].id)?.id ?? null });
+      toWrite.push({ chapterId: chapter.id, nodeId: chapter.sections[at].id, title: chapter.sections[at].title, added: false });
       plan.rewrite.push(row);
     }
   }
@@ -584,10 +584,11 @@ export function examGuideRun(ctx: AppContext, projectId: string, opts: { chapter
       }
     }
     if (!toWrite.length) return;
-    // The draft writes over the current guide (force), and the chapter review that follows reads what changed.
+    // The draft writes over the current guide (force), and the chapter review that follows reads what changed. Each draft is
+    // pinned to the guide's revision as it is now, after the link clean-up above (a new guide has none).
     const stamp = Date.now().toString(36);
     const specs: TaskSpec[] = toWrite.flatMap((w) => [
-      { kind: 'section.draft', key: `draft:${w.nodeId}`, label: `Write "${w.title}"`, input: { nodeId: w.nodeId, force: true, ...(w.baseRevId ? { baseRevId: w.baseRevId } : {}) }, pool: 'writer' },
+      { kind: 'section.draft', key: `draft:${w.nodeId}`, label: `Write "${w.title}"`, input: { nodeId: w.nodeId, force: true, baseRevId: w.added ? null : headRevision(ctx, projectId, w.nodeId)?.id ?? null }, pool: 'writer' },
       { kind: 'chapter.review', key: `review:${w.chapterId}:${stamp}`, label: `Review "${outline.chapters.find((c) => c.id === w.chapterId)!.title}"`, input: { chapterId: w.chapterId }, deps: [`draft:${w.nodeId}`], pool: 'reviewer' },
     ]);
     plan.runId = ctx.queue.createRun(projectId, 'generate', specs, { nodeIds: toWrite.map((w) => w.nodeId) });

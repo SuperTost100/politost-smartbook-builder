@@ -168,7 +168,7 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   if (head && !t.task.input.force) return { revId: head.id, reused: true };
   // A rewrite asked for a given revision (the exam-guides route) writes over that one only: an edit saved since stays current
   // and the new text becomes a proposal.
-  const baseRevId = typeof t.task.input.baseRevId === 'string' ? t.task.input.baseRevId : head?.id ?? null;
+  const baseRevId = 'baseRevId' in t.task.input ? (t.task.input.baseRevId as string | null) : head?.id ?? null;
   const project = loadProject(ctx, projectId);
   const outline = loadOutline(ctx, projectId);
   const found = outline && findSection(outline.outline, nodeId);
@@ -295,7 +295,8 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
       committed = commitAiRevision(ctx, { projectId, nodeId, kind: 'section', markdown, baseRevId, model: route.model, citations, runId: t.task.runId, taskId: t.task.id });
       // The commit fixes the text (layout, formula keys, section links), so the issues come from the stored text and never from the writer's answer.
       findings = lintSection(committed.markdown, { sectionId: nodeId, language: project.language, knownFormulaKeys: knownKeys, role: section.role });
-      recordLintIssues(ctx, projectId, nodeId, committed.revId, findings);
+      // A proposal leaves the issues of the current text alone.
+      if (committed.status === 'current') recordLintIssues(ctx, projectId, nodeId, committed.revId, findings);
     });
   } catch (err) {
     discardUnstored(built, []);
