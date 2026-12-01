@@ -15,7 +15,7 @@ import { readyProgram } from '../repo/program.ts';
 import { chapterExamStats, examSessionTotal, examSymbols } from './exam.ts';
 import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, selfCheckPrompt } from './prompts.ts';
 import { dropDecorative, figurePlaces } from './figureCheck.ts';
-import { chapterPlanText, extractCitations, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, revisionForTask, truncate } from './util.ts';
+import { chapterPlanText, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, revisionForTask, truncate } from './util.ts';
 
 const MAX_TRANSCRIBED_PAGES = 4;
 /** The writer gets the clean text of at most this many cited pages. The quotes already carry the rest. */
@@ -380,7 +380,7 @@ async function checkOwnDraft(talk: RoleConversation<DraftAnswer>, parse: ReturnT
 
 /** Puts [[nX]] citation markers back after their blocks (inverse of extractCitations). */
 export function withMarkers(markdown: string, citations: Record<string, string[]>) {
-  return splitBlocks(markdown).map((b, i) => (citations[String(i)]?.length ? `${b.text} [[${citations[String(i)].join(',')}]]` : b.text)).join('\n\n');
+  return splitBlocks(markdown).map((b, i) => markBlock(b.text, citations[String(i)])).join('\n\n');
 }
 
 

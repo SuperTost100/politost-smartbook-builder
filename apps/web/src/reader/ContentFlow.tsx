@@ -1,6 +1,7 @@
 // Adapted from politost-smartbook (AGPL-3.0), screen variant only.
-import { Fragment, useMemo } from 'react';
-import { parseContentBlocks, type ContentBlock, type FormulaRef, type InlineSegment } from '@politost/content-core';
+import { Fragment, useId, useMemo } from 'react';
+import { ChevronDown, Landmark, ListChecks, MessageSquareText, Pencil, Tag, TriangleAlert } from 'lucide-react';
+import { parseContentBlocks, type BoxBlock, type BoxName, type ContentBlock, type FormulaRef, type InlineSegment } from '@politost/content-core';
 import { Formula } from './Formula';
 import { FormulaTooltip } from './FormulaTooltip';
 import { SmartbookFigure } from './SmartbookFigure';
@@ -15,6 +16,8 @@ interface ContentFlowProps {
 interface RenderContext {
   formulaIndex?: Map<string, FormulaRef>;
   resolveAsset?: (src: string) => string | undefined;
+  /** Inside a box with a title: the title as boxTitleKey gives it, so a formula label repeating it is hidden. */
+  boxTitle?: string;
 }
 
 function InlineFlow({ segments, ctx }: { segments: InlineSegment[]; ctx: RenderContext }) {
@@ -49,6 +52,103 @@ function InlineFlow({ segments, ctx }: { segments: InlineSegment[]; ctx: RenderC
         }
       })}
     </>
+  );
+}
+
+// ---- boxes (content format 1.3), as the reader draws them on screen: src/lib/boxes.ts and BoxView in its ContentFlow.tsx ----
+
+/** The word of the label. The reader writes them in Italian whatever the book's language, and the preview shows what it shows. */
+const BOX_WORDS = {
+  definition: 'Definizione', theorem: 'Teorema', proposition: 'Proposizione', corollary: 'Corollario', lemma: 'Lemma',
+  proof: 'Dimostrazione', example: 'Esempio', mistake: 'Errore tipico', remark: 'Osservazione',
+} as const;
+/** The prefix of a box's element id: numbers repeat across kinds, and theorems of every kind share one numbering. */
+const BOX_ID_PREFIX: Record<BoxName, string | undefined> = { definition: 'definizione', theorem: 'teorema', proof: undefined, example: 'esempio', mistake: 'errore', remark: 'osservazione' };
+const BOX_ICONS: Record<BoxName, typeof Tag> = { definition: Tag, theorem: Landmark, proof: ListChecks, example: Pencil, mistake: TriangleAlert, remark: MessageSquareText };
+
+const boxWord = (box: Pick<BoxBlock, 'box' | 'kind'>) => (box.box === 'theorem' && box.kind ? BOX_WORDS[box.kind] : BOX_WORDS[box.box]);
+/** Definitions and theorems are tinted, mistakes are red, the other kinds plain. */
+const boxTone = (box: BoxName) => (box === 'definition' || box === 'theorem' || box === 'mistake' ? box : 'plain');
+
+const comparable = (text: string) => text.trim().replace(/\s+/g, ' ').toLocaleLowerCase('it');
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
+/** The plain text of a title: tags dropped and the entities the renderer writes decoded. */
+function segmentsText(segments: InlineSegment[]): string {
+  return segments.map((seg) => {
+    if (seg.type === 'text') return seg.html.replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, e: string) => ENTITIES[e]);
+    if (seg.type === 'hover') return `(${seg.formulaId})`;
+    return 'children' in seg ? segmentsText(seg.children) : '';
+  }).join('');
+}
+/** The box title as it compares with a formula label, or undefined for a box without a title. */
+const boxTitleKey = (title: InlineSegment[] | undefined) => (title?.length ? comparable(segmentsText(title)) || undefined : undefined);
+
+/** "Teorema 1.2 · di Weierstrass": icon, word and number, then the name. A box of the editor's source has no number yet. */
+function BoxLabel({ block, title, labelId, ctx }: { block: Pick<BoxBlock, 'box' | 'kind' | 'id'>; title?: InlineSegment[]; labelId?: string; ctx: RenderContext }) {
+  const Icon = BOX_ICONS[block.box];
+  return (
+    <div className="sb-box-head" id={labelId}>
+      <span className="sb-box-label">
+        <Icon className="sb-box-icon" size={15} strokeWidth={1.75} aria-hidden />
+        {boxWord(block)}
+        {block.id && <> <span className="sb-box-num">{block.id}</span></>}
+      </span>
+      {title && title.length > 0 && (
+        <>
+          {' '}<span className="sb-box-sep" aria-hidden="true">·</span>{' '}
+          <span className="sb-box-name"><InlineFlow segments={title} ctx={ctx} /></span>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A proof under its theorem: a <details>, open at first, whose label row opens and closes it. */
+function BoxProofView({ proof, ctx }: { proof: NonNullable<BoxBlock['proof']>; ctx: RenderContext }) {
+  return (
+    <details className="sb-box-proof" open>
+      <summary className="sb-box-proof-toggle">
+        <ListChecks className="sb-box-icon" size={15} strokeWidth={1.75} aria-hidden />
+        <span className="sb-box-word">Dimostrazione</span>
+        {proof.title && proof.title.length > 0 && <>{' '}<span className="sb-box-proof-qual"><InlineFlow segments={proof.title} ctx={ctx} /></span></>}
+        <span className="sb-box-proof-act" aria-hidden="true">
+          <span className="sb-box-proof-act-open">Nascondi</span>
+          <span className="sb-box-proof-act-closed">Mostra</span>
+        </span>
+        <ChevronDown className="sb-box-chev" size={16} strokeWidth={1.75} aria-hidden />
+      </summary>
+      <div className="sb-box-proof-body">
+        <Blocks blocks={proof.blocks} ctx={ctx} />
+      </div>
+    </details>
+  );
+}
+
+/** A definition, theorem, proof, example, typical mistake or remark: a group named by its label. */
+function BoxView({ block, ctx }: { block: BoxBlock; ctx: RenderContext }) {
+  const labelId = useId();
+  const titleKey = boxTitleKey(block.title);
+  const inner = useMemo(() => ({ ...ctx, boxTitle: titleKey }), [ctx, titleKey]);
+  const tone = boxTone(block.box);
+  const tinted = tone === 'definition' || tone === 'theorem';
+  const prefix = BOX_ID_PREFIX[block.box];
+  return (
+    <div
+      className={`sb-box ${tinted ? 'sb-box--tinted' : 'sb-box--line'}${block.proof ? ' has-proof' : ''}`}
+      data-box={block.box}
+      data-tone={tone}
+      id={prefix && block.id ? `${prefix}-${block.id}` : undefined}
+      role="group"
+      aria-labelledby={labelId}
+    >
+      <div className="sb-box-main">
+        <BoxLabel block={block} title={block.title} labelId={labelId} ctx={inner} />
+        <div className="sb-box-body">
+          <Blocks blocks={block.blocks} ctx={inner} />
+        </div>
+      </div>
+      {block.proof && <BoxProofView proof={block.proof} ctx={ctx} />}
+    </div>
   );
 }
 
@@ -104,7 +204,7 @@ function renderBlock(block: ContentBlock, ctx: RenderContext) {
       return <hr className="content-rule" />;
     case 'formula': {
       const f = ctx.formulaIndex?.get(block.formulaId);
-      if (f) return <Formula formula={f} />;
+      if (f) return <Formula formula={f} showLabel={ctx.boxTitle === undefined || comparable(f.label) !== ctx.boxTitle} />;
       return (
         <p className="formula-missing" data-formula-id={block.formulaId}>
           Formula ({block.formulaId}) non disponibile
@@ -113,15 +213,18 @@ function renderBlock(block: ContentBlock, ctx: RenderContext) {
     }
     case 'image':
       return <SmartbookFigure src={block.src} alt={block.alt} caption={block.caption} resolveAsset={ctx.resolveAsset} />;
+    case 'box':
+      return <BoxView block={block} ctx={ctx} />;
   }
 }
 
 /** Renders smartbook text with inline refs, links and block formulas. */
 export function ContentFlow({ content, formulaIndex, resolveAsset, onRefClick }: ContentFlowProps) {
   const blocks = useMemo(() => parseContentBlocks(content), [content]);
+  const ctx = useMemo(() => ({ formulaIndex, resolveAsset }), [formulaIndex, resolveAsset]);
   return (
     <div className="content-flow sb-prose" onClick={onRefClick}>
-      <Blocks blocks={blocks} ctx={{ formulaIndex, resolveAsset }} />
+      <Blocks blocks={blocks} ctx={ctx} />
     </div>
   );
 }

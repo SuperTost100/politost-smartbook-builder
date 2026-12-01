@@ -101,6 +101,22 @@ describe('planBackport', () => {
     for (const [file, bytes] of Object.entries(target)) assert.equal(str(compileBook(next).files[file]), str(bytes), file);
   });
 
+  test('boxes: a fix inside a box and a bold label turned into a box by hand go back to the source without the compiled id', () => {
+    const input = book();
+    input.chapters[0].sections[1].markdown = `${S2}\n\n:::theorem{title="A"}\nEnunciato vero.\n:::\n\n**Definizione** (velocità). Il rapporto fra spazio e tempo.`;
+    const target = published(input, {
+      [CH]: (s) => s
+        .replace('Enunciato vero.', 'Enunciato corretto.')
+        .replace(':::theorem{id="1.1" title="A"}', ':::theorem{id="1.1" title="di Rolle"}')
+        .replace('**Definizione 1.1** (velocità). Il rapporto fra spazio e tempo.', ':::definition{id="1.1" title="velocità"}\nIl rapporto fra spazio e tempo.\n:::'),
+    });
+    const plan = planBackport(input, target);
+    assert.equal(statusOf(plan, `${CH}#p2`), 'mapped');
+    const next = applyChanges(input, plan.changes);
+    assert.equal(next.chapters[0].sections[1].markdown, `${S2}\n\n:::theorem{title="di Rolle"}\nEnunciato corretto.\n:::\n\n:::definition{title="velocità"}\nIl rapporto fra spazio e tempo.\n:::`);
+    assert.equal(str(compileBook(next).files[CH]), str(target[CH]));
+  });
+
   test('a section reference rewritten by hand goes back to the section id', () => {
     const input = book();
     const plan = planBackport(input, published(input, { [CH]: (s) => s.replace('la [sezione precedente]', 'la [sezione sulla velocità]') }));

@@ -2,7 +2,8 @@ import { proseLines } from './blocks.ts';
 import { maskMath } from './scan.ts';
 
 /**
- * Fixes the layout of display math ($$) without a model. Code fences and ::: blocks are not touched. Idempotent.
+ * Fixes the layout of display math ($$) without a model. Code fences and ::: blocks are not touched, except the body of a box,
+ * which is text (see lineRoles). Idempotent.
  *
  * - In every block that has both display and inline ($) math, display math moves to blocks of its own, or, inside lists,
  *   tables and quotes, becomes inline "$\displaystyle ...$" (the math-mixed lint).

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { figureNumber, imageFilename, joinBlocks, proseLines, splitBlocks } from './blocks.ts';
+import { figureNumber, imageFilename, joinBlocks, proseLines, splitBlocks, boxOpening, hasBox, lineRoles } from './blocks.ts';
 
 const NESTED = `Testo introduttivo.
 
@@ -107,4 +107,23 @@ test('proseLines: a fence is closed by the same character, at least as long, wit
   // a longer fence closes, and so does one with trailing spaces
   assert.deepEqual(flags('~~~\n# x\n~~~~~  \nfine'), [false, false, false, true]);
   assert.deepEqual(flags('```\n# x\n```\nfine'), [false, false, false, true]);
+});
+
+test('a box is one block of kind box, with its body, a formula and a figure inside; its proof is the next block', () => {
+  const md = 'Testo.\n\n:::theorem{title="T"}\nEnunciato.\n\n:::formula{key="k" label="L"}\n$$x$$\n:::\n\n:::image{src="assets/a.svg" alt="A"}\n:::\n\nAncora.\n:::\n\n:::proof\nDim.\n:::\n\n:::exercise{id="E"}\nX\n:::';
+  const blocks = splitBlocks(md);
+  assert.deepEqual(blocks.map((b) => b.kind), ['paragraph', 'box', 'box', 'other']);
+  assert.ok(blocks[1].text.endsWith('Ancora.\n:::'));
+  assert.equal(joinBlocks(blocks), md);
+});
+
+test('lineRoles: a box body is prose, its fences are box-open and box-close, and code and other blocks inside stay apart', () => {
+  const lines = ':::definition{title="a"}\nTesto.\n```\n:::\n```\n:::formula{key="k" label="L"}\n$$x$$\n:::\n:::\n:::remark\n:::hint\nH\n:::\nR\n:::\n:::\nfuori'.split('\n');
+  assert.deepEqual(lineRoles(lines), ['box-open', 'prose', 'code', 'code', 'code', 'block', 'block', 'block', 'box-close', 'box-open', 'block', 'block', 'block', 'prose', 'box-close', 'block', 'prose']);
+  assert.deepEqual(boxOpening(':::theorem{kind="lemma" title="di $x$ {a}" kind="x"}'), { name: 'theorem', attrs: [['kind', 'lemma'], ['title', 'di $x$ {a}']], valid: true });
+  assert.equal(boxOpening(':::theorem{title=a}')?.valid, false);
+  assert.equal(boxOpening(':::theorem{id="1"} Sia'), null);
+  assert.equal(boxOpening(' :::proof'), null);
+  assert.equal(hasBox('```\n:::proof\n```'), false);
+  assert.equal(hasBox('Testo\n:::proof\nX\n:::'), true);
 });

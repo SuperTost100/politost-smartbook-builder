@@ -599,3 +599,37 @@ test('unclosed $$ in a question keeps naming the line of its text', () => {
   const f = lintQuestionText('Calcolare\n$$ x^2 + y', { file: 'q1', language: 'it' }).find((x) => x.rule === 'katex' && /Unclosed/.test(x.message))!;
   assert.match(f.message, /opened on line 2/);
 });
+
+// ---- boxes (content format 1.3) -------------------------------------------------------------------
+
+test('a well-formed box passes lint, with display math, a formula and a figure inside', () => {
+  const md = `Vale il teorema seguente:\n\n:::theorem{title="di Weierstrass" kind="proposition"}\nSia $f$ continua su $[a,b]$. Allora\n\n${GOOD_FORMULA}\n\n:::image{src="assets/a.svg" alt="Grafico" caption="Il massimo"}\n:::\n:::\n\n:::proof{title="richiesta all'esame"}\nSi usa il teorema di Bolzano.\n:::`;
+  assert.deepEqual(lint(md).map((f) => `${f.rule}: ${f.message}`), []);
+});
+
+test('the box problems content-core finds are lint issues on the section, at their line', () => {
+  const at = (md: string) => lint(md).filter((f) => f.rule === 'box').map((f) => [f.line, f.severity, f.message]);
+  assert.deepEqual(at('Prima.\n\n:::definition{title="palla"}\nUna palla.'), [[3, 'blocker', 'Box block: :::definition non chiuso: manca la riga ::: prima del paragrafo successivo']]);
+  assert.deepEqual(at(':::theorem{kind="teorema"}\nX.\n:::').map(([line, severity]) => [line, severity]), [[1, 'blocker']]);
+  assert.deepEqual(at(':::remark{kind="lemma"}\nX.\n:::').map(([, s]) => s), ['blocker']);
+  assert.deepEqual(at(':::example\n\n:::').map(([, s, m]) => [s, /corpo vuoto/.test(String(m))]), [['blocker', true]]);
+  assert.deepEqual(at(':::example\nUno.\n\n:::remark\nDue.\n:::\n:::').map(([line, s]) => [line, s]), [[4, 'blocker']]);
+  assert.deepEqual(at(':::example\n:::exercise{id="E1"}\nX\n:::\n:::').map(([line, s]) => [line, s]), [[2, 'blocker']]);
+  assert.deepEqual(at(':::definition{title=palla}\nX.\n:::').map(([, s]) => s), ['blocker']);
+  assert.deepEqual(at(':::theorem{id="1.2"} Sia f.\nX.').map(([line, s]) => [line, s]), [[1, 'blocker']]);
+  assert.deepEqual(at(':::theorem\n**Teorema** (doppio). X.\n:::').map(([, s]) => s), ['major'], 'a label that repeats the box');
+  assert.deepEqual(at(':::remark{colour="red"}\nX.\n:::').map(([, s]) => s), ['minor']);
+  // A box name inside code is not a box, and text without boxes skips the check.
+  assert.deepEqual(at('```\n:::definition\n```'), []);
+});
+
+test('a box inside an exercise text is reported', () => {
+  assert.ok(lintQuestionText(':::definition\nX.\n:::', { file: 'q', language: 'it' }).some((f) => f.rule === 'exercise-fence'));
+});
+
+test('image-plain-text: LaTeX or $ in the caption or alt of an image is a major issue', () => {
+  const img = (attrs: string) => `:::image{src="assets/a.svg" ${attrs}}\n:::`;
+  assert.equal(find(img('alt="Curva" caption="Zeri in x=\\pm 1"'), 'image-plain-text')?.severity, 'major');
+  assert.ok(has(img('alt="La curva $y=x^2$" caption="C"'), 'image-plain-text'));
+  for (const ok of [img('alt="Curva y = x²" caption="Zeri in x = ±1"'), img('alt="Costo 5 €" caption="Prezzi"')]) assert.ok(!has(ok, 'image-plain-text'), ok);
+});

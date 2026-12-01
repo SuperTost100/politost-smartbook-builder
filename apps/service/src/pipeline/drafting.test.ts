@@ -10,8 +10,10 @@ import { Queue, TaskError, type TaskContext } from '../queue/queue.ts';
 import type { AppContext } from '../context.ts';
 import { evidenceText, sectionDraft } from './draft.ts';
 import { symbolsIn } from './exam.ts';
-import { draftPrompt, selfCheckPrompt } from './prompts.ts';
+import { draftPrompt, formatRules, selfCheckPrompt } from './prompts.ts';
 import { generateSpecs } from './runs.ts';
+import { extractCitations, markBlock } from './util.ts';
+import { splitBlocks } from '@smartbuilder/content/blocks';
 
 let fake: FakeFunnel;
 let kit: ReturnType<typeof makeCtx>;
@@ -405,10 +407,20 @@ describe('no padding, and examples only where they teach', () => {
   test('the worked example and the typical-mistake box are for sections that teach a method, and padding is forbidden once', () => {
     const p = draftPrompt(input('standard'));
     const all = `${p.system}\n${p.prompt}`;
-    assert.match(p.system, /When the section teaches a method or a computation, add at least one fully worked example and a typical-mistake box \("Errore tipico"\); when it does not, leave both out/);
-    assert.match(draftPrompt(input('standard', 'en')).system, /typical-mistake box \("Common mistake"\)/);
+    assert.match(p.system, /When the section teaches a method or a computation, add at least one fully worked :::example box and a :::mistake box with the typical mistake; when it does not, leave both out/);
     assert.doesNotMatch(all, /at least one fully worked example, typical mistakes|give worked examples with every step, and point out the mistakes students usually make/);
     assert.equal(all.match(/Never add sentences to reach a length/g)?.length, 1);
+  });
+
+  test('a section writes the six kinds of statement as boxes, in the book language; exercise text keeps bold labels', () => {
+    const it = draftPrompt(input('standard')).system;
+    assert.match(it, /Definitions, theorems, proofs, examples, typical mistakes and remarks are boxes/);
+    assert.match(it, /:::definition\{title="palla aperta"\}\nSiano \$x_0 \\in \\mathbb\{R\}\^n\$/);
+    assert.match(it, /"Metodo", "Cosa chiede l'esame", "Errori tipici" as the heading of a list/);
+    assert.match(draftPrompt(input('standard', 'en')).system, /:::theorem\{title="Weierstrass"\}\nLet \$K/);
+    assert.doesNotMatch(it, /Write statement labels/);
+    assert.match(formatRules('it', 'exercise'), /Write statement labels \(Definizione, Teorema, Esempio, Errore tipico, \.\.\.\) without numbers, e\.g\. \*\*Teorema\*\* \(di Weierstrass\)/);
+    assert.doesNotMatch(formatRules('it', 'exercise'), /:::definition|:::theorem/);
   });
 
   test('the writer is told once, in the static part of the prompt, never to speak of its sources to the reader', () => {
@@ -532,4 +544,26 @@ describe('the writer gets page text only where the quotes are not enough', () =>
     seedPage(ctx, 'r1', 0, 'Testo buono.');
     assert.equal(evidenceText(ctx, packet([note('n1', 0)])).pages, '');
   });
+});
+
+test('citation markers of a box stay inside it, and a marker a model writes after the closing ::: keeps the blocks apart', () => {
+  const box = ':::definition{title="palla"}\nUna palla.\n:::';
+  assert.equal(markBlock(box, ['n1', 'n2']), ':::definition{title="palla"}\nUna palla. [[n1,n2]]\n:::');
+  assert.equal(markBlock(':::image{src="assets/a.svg" alt="A"}\n:::', ['n1']), ':::image{src="assets/a.svg" alt="A"}\n::: [[n1]]');
+  assert.equal(markBlock('Testo.', ['n3']), 'Testo. [[n3]]');
+  const written = `${box} [[n1]]\n\nDopo. [[n2]]\n\n:::theorem\nT. [[n3]]\n:::\n\n:::proof\nP.\n\n::: [[n4]]\n\nFine.`;
+  const { markdown, citations } = extractCitations(written, splitBlocks);
+  assert.equal(markdown, `${box}\n\nDopo.\n\n:::theorem\nT.\n:::\n\n:::proof\nP.\n\n:::\n\nFine.`);
+  assert.deepEqual(splitBlocks(markdown).map((b) => b.kind), ['box', 'paragraph', 'box', 'box', 'paragraph']);
+  assert.deepEqual(citations, { 0: ['n1'], 1: ['n2'], 2: ['n3'], 3: ['n4'] });
+  // A box that ends with a formula block: the marker goes on the formula, never on a ::: line.
+  const withFormula = ':::theorem\nVale\n\n:::formula{key="k" label="L"}\n$$x$$\n:::\n:::';
+  assert.equal(markBlock(withFormula, ['n5']), ':::theorem\nVale\n\n:::formula{key="k" label="L"}\n$$x$$ [[n5]]\n:::\n:::');
+  const back = extractCitations(`${withFormula} [[n5]]\n\nFine.`, splitBlocks);
+  assert.equal(back.markdown, `${withFormula}\n\nFine.`);
+  assert.deepEqual(back.citations, { 0: ['n5'] });
+  // A figure keeps the marker written after its closing line, also as the last block.
+  const fig = extractCitations('Testo. [[n1]]\n\n:::image{src="assets/a.svg" alt="A"}\n::: [[n2]]', splitBlocks);
+  assert.equal(fig.markdown, 'Testo.\n\n:::image{src="assets/a.svg" alt="A"}\n:::');
+  assert.deepEqual(fig.citations, { 0: ['n1'], 1: ['n2'] });
 });

@@ -1,5 +1,6 @@
 // Alignment of a written book with the course program: a report (Check) and its deterministic application (Align book).
 import { dropReferences, quoteInBlock, splitBlocks } from '@smartbuilder/content';
+import { boxOpening } from '@smartbuilder/content/blocks';
 import type { z } from 'zod';
 import { outlineSchema, type AlignmentFinding, type AlignmentReport, type Outline, type OutlineSection, type ProgramItem } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
@@ -11,7 +12,7 @@ import { approveOutline, getReport, insertIssue, insertReport, readyProgram, rep
 import { programFingerprint } from './program.ts';
 import { HttpError } from '../server.ts';
 import { chapterExamStats, chaptersMissingGuide, examGuideSection, examSessionTotal } from './exam.ts';
-import { alignPrompt, alignSchema, examFormatText, programItemsText } from './prompts.ts';
+import { alignPrompt, alignSchema, examFormatText, programItemsText, proofMark } from './prompts.ts';
 import { generateSpecs, regenerateSpecs } from './runs.ts';
 import { findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics } from './util.ts';
 
@@ -20,11 +21,21 @@ type Raw = z.infer<typeof alignSchema>;
 // ---------- what the checker reads ----------
 
 const DIGEST_LINES = 12;
-/** A line that opens with a bold label: **Teorema** (di Weierstrass), **Definizione** ... */
-const labelLines = (md: string) => md.split('\n').map((l) => l.trim()).filter((l) => /^\*\*[^*\n]{1,60}\*\*/.test(l)).map((l) => l.slice(0, 160));
+/**
+ * The statements of a section: a line that opens with a bold label (**Teorema** (di Weierstrass), **Definizione** ...), or a
+ * box opening with the first line of its body, so two untitled boxes of one kind still read differently and a quote of one is
+ * found in its block.
+ */
+const labelLines = (md: string) => {
+  const lines = md.split('\n');
+  return lines.flatMap((l, i) => {
+    if (boxOpening(l)) return [`${l.trim()} ${lines.slice(i + 1).find((x) => x.trim())?.trim() ?? ''}`.trim().slice(0, 160)];
+    return /^\*\*[^*\n]{1,60}\*\*/.test(l.trim()) ? [l.trim().slice(0, 160)] : [];
+  });
+};
 const headingLines = (md: string) => md.split('\n').map((l) => l.trim()).filter((l) => /^###\s+\S/.test(l)).map((l) => l.slice(0, 160));
-// shortcut: a proof is recognised by its label ("Dimostrazione", "Proof"), not by reading the argument; upgrade if books label them differently.
-const hasProof = (md: string) => /^\s*(\*\*)?\s*(Dimostrazione|Dim\.|Proof)\b/im.test(md);
+// shortcut: a proof is recognised by its box or its label ("Dimostrazione", "Proof"), not by reading the argument; upgrade if books label them differently.
+const hasProof = (md: string) => md.split('\n').some((l) => boxOpening(l)?.name === 'proof') || /^\s*(\*\*)?\s*(Dimostrazione|Dim\.|Proof)\b/im.test(md);
 
 /** One compact description of every section: enough to judge coverage, nowhere near the section texts. */
 export function bookDigest(ctx: AppContext, projectId: string, outline: Outline, total: number): string {
@@ -214,7 +225,6 @@ export function applyBlocker(ctx: AppContext, projectId: string, report: Alignme
 const markNote = (language: string, part: 'section' | 'passage') => language === 'it'
   ? (part === 'section' ? "*Questa sezione va oltre il programma del corso: all'esame non viene chiesta.*" : "*Questo passaggio va oltre il programma del corso: all'esame non viene chiesto.*")
   : (part === 'section' ? '*This section goes beyond the course program: it is not asked at the exam.*' : '*This passage goes beyond the course program: it is not asked at the exam.*');
-const proofMark = (language: string) => (language === 'it' ? "**Dimostrazione richiesta all'esame.**" : '**Proof asked at the exam.**');
 
 const q = (s: string) => `"${s}"`;
 
@@ -357,7 +367,7 @@ export async function alignApply(ctx: AppContext, t: TaskContext) {
           const category = f.kind === 'thin' ? 'program-thin' : 'program-proof';
           const suggestion = f.kind === 'thin'
             ? teach(it)
-            : `Add the complete proof of ${it.proofs.length ? it.proofs.join('; ') : `the main results of ${q(it.title)}`}, and put the line ${proofMark(language)} on its own immediately before it.`;
+            : `Add the complete proof of ${it.proofs.length ? it.proofs.join('; ') : `the main results of ${q(it.title)}`} as a proof box right after its theorem box, opened with the line ${proofMark(language)}.`;
           programIssue(f.nodeId, head.id, category, f.message, suggestion);
           lines.push(f.kind === 'thin'
             ? `Asked the fixer to teach ${q(it.title)} in more depth in ${q(found.section.title)}.`

@@ -3,7 +3,7 @@ import { isValidAssetPath, validateBundle, withChapterFrontmatter } from '@polit
 import type { Question } from '@smartbuilder/domain';
 import type { BookInput, ChapterInput, CompiledBook, LintFinding } from './types.ts';
 import { lintCompiled, lintQuestionText, lintSection, langOf } from './lint.ts';
-import { proseLines } from './blocks.ts';
+import { boxOpening, hasBox, lineRoles } from './blocks.ts';
 import { lintGraph, lintKey } from './graphLint.ts';
 import { dropUnclosedDisplay, maskMath, parseAttrs, scan, type FormulaBlock } from './scan.ts';
 
@@ -134,6 +134,21 @@ const STATEMENT_KINDS = {
 const SHARED_COUNTER: Record<string, string> = { 'esempio svolto': 'esempio', 'worked example': 'example' };
 const counterOf = (kind: string) => { const k = kind.toLowerCase().replace(/\s+/g, ' '); return SHARED_COUNTER[k] ?? k; };
 
+/** The box each label stands for (content format 1.3). "Esercizio" has none and keeps its own counter. */
+const LABEL_BOX: Record<string, string> = {
+  definizione: 'definition', definition: 'definition',
+  teorema: 'theorem', theorem: 'theorem',
+  proposizione: 'proposition', proposition: 'proposition',
+  lemma: 'lemma',
+  corollario: 'corollary', corollary: 'corollary',
+  osservazione: 'remark', remark: 'remark',
+  esempio: 'example', 'esempio svolto': 'example', example: 'example', 'worked example': 'example',
+  'errore tipico': 'mistake', 'common mistake': 'mistake',
+};
+/** In box form proposition, corollary and lemma are theorems with a `kind`, and they share the theorems' numbering. */
+const THEOREM_FAMILY = new Set(['theorem', 'proposition', 'corollary', 'lemma']);
+const THEOREM_KIND = new Set(['proposition', 'corollary', 'lemma']);
+
 function statementPatterns(language: string) {
   const lang = langOf(language);
   const kinds = (lang ? STATEMENT_KINDS[lang] : [...STATEMENT_KINDS.it, ...STATEMENT_KINDS.en]).map((k) => k.replace(/ /g, '[ \\t]+')).sort((a, b) => b.length - a.length).join('|');
@@ -146,37 +161,63 @@ function statementPatterns(language: string) {
 }
 
 /**
- * Numbers the statement labels of a chapter's texts (introduction first, then sections) per kind: "**Teorema 8.1** (name)." becomes
- * "**Teorema 4.2** (name)." in chapter 4. References to an old number ("Teorema 8.1", "teorema 8.1") follow their label: the label of
- * the same text wins, else the nearest earlier text, else the first later one; an old number that no label carries stays as written.
- * Code, ::: blocks and math are left alone.
+ * Numbers the statements of a chapter's texts (introduction first, then sections) per kind: "**Teorema 8.1** (name)." becomes
+ * "**Teorema 4.2** (name)." in chapter 4, and a box opening such as `:::theorem{title="name"}` gets its number as `id`
+ * (`:::theorem{id="4.2" title="name"}`; an id written in the source is replaced, and a proof has none). Boxes and bold labels
+ * count together. In a chapter that has a box, theorems, propositions, corollaries and lemmas share one numbering, as boxes
+ * require; a chapter without boxes numbers each label on its own, as before boxes existed.
+ * References to an old number ("Teorema 8.1", "teorema 8.1") follow their statement: the one of the same text wins, else the
+ * nearest earlier text, else the first later one; an old number that no statement carries stays as written, and so does any
+ * reference when the statement had no number in the source. Code, other ::: blocks and math are left alone.
  */
 export function numberStatements(texts: string[], chapter: number, language: string): string[] {
   const { label, ref } = statementPatterns(language);
   const lines = texts.map((t) => t.split('\n'));
+  const roles = lines.map(lineRoles);
+  const boxed = roles.some((r) => r.includes('box-open'));
+  /** The statement kind references and old numbers are matched by. */
+  const kindOf = (labelText: string) => (boxed ? LABEL_BOX[labelText.toLowerCase().replace(/\s+/g, ' ')] ?? counterOf(labelText) : counterOf(labelText));
+  const counterKey = (kind: string) => (boxed && THEOREM_FAMILY.has(kind) ? 'theorem' : kind);
   const masked: string[][] = [];
   const labelEnd = new Map<string, number>();
   const edits: { line: number; start: number; end: number; text: string }[][] = texts.map(() => []);
   const renamed = new Map<string, { unit: number; to: string }[]>();
   const counters = new Map<string, number>();
+  const next = (kind: string, old: string | undefined, unit: number) => {
+    const key = counterKey(kind);
+    const n = (counters.get(key) ?? 0) + 1;
+    counters.set(key, n);
+    const to = `${chapter}.${n}`;
+    if (old?.includes('.')) renamed.set(`${kind}|${old}`, [...(renamed.get(`${kind}|${old}`) ?? []), { unit, to }]);
+    return to;
+  };
   lines.forEach((ls, u) => {
-    const prose = proseLines(ls);
+    const role = roles[u];
     let display = false;
     masked.push(ls.map((raw, i) => {
-      if (!prose[i]) { display = false; return ''; }
+      if (role[i] === 'box-open') {
+        const box = boxOpening(raw);
+        // A box whose attributes do not parse keeps its line, and the lint reports it.
+        if (box?.valid) {
+          const rest = box.attrs.filter(([k]) => k !== 'id');
+          const kind = box.name === 'theorem' ? rest.find(([k, v]) => k === 'kind' && THEOREM_KIND.has(v))?.[1] ?? 'theorem' : box.name;
+          const id = box.name === 'proof' ? [] : [['id', next(kind, box.attrs.find(([k]) => k === 'id')?.[1], u)]];
+          const attrs = [...id, ...rest].map(([k, v]) => `${k}="${v}"`).join(' ');
+          edits[u].push({ line: i, start: 0, end: raw.length, text: `:::${box.name}${attrs ? `{${attrs}}` : ''}` });
+        }
+      }
+      if (role[i] !== 'prose') { display = false; return ''; }
       const r = maskMath(raw, display);
       display = r.inDisplay;
       const item = /^\s*([-*+]|\d+[.)])\s/.test(raw);
-      const m = !r.startedInDisplay && (item || i === 0 || !prose[i - 1] || !ls[i - 1].trim() || /^#{1,6}\s/.test(ls[i - 1])) ? label.exec(raw) : null;
+      // A label that opens the body of a box repeats the box's own label: it gets no number of its own, and the lint reports it.
+      const start = item || i === 0 || (role[i - 1] !== 'prose' && role[i - 1] !== 'box-open') || !ls[i - 1].trim() || /^#{1,6}\s/.test(ls[i - 1]);
+      const m = !r.startedInDisplay && start ? label.exec(raw) : null;
       if (m) {
-        const key = counterOf(m[3]);
-        const n = (counters.get(key) ?? 0) + 1;
-        counters.set(key, n);
-        const to = `${chapter}.${n}`;
-        const start = m[1].length + m[2].length;
-        edits[u].push({ line: i, start, end: m[0].length, text: `${m[3]} ${to}` });
+        const to = next(kindOf(m[3]), m[4], u);
+        const at = m[1].length + m[2].length;
+        edits[u].push({ line: i, start: at, end: m[0].length, text: `${m[3]} ${to}` });
         labelEnd.set(`${u}:${i}`, m[0].length);
-        if (m[4]?.includes('.')) renamed.set(`${key}|${m[4]}`, [...(renamed.get(`${key}|${m[4]}`) ?? []), { unit: u, to }]);
       }
       return r.masked;
     }));
@@ -184,7 +225,7 @@ export function numberStatements(texts: string[], chapter: number, language: str
   masked.forEach((ms, u) => ms.forEach((line, i) => {
     for (const m of line.matchAll(ref)) {
       if (m.index < (labelEnd.get(`${u}:${i}`) ?? 0)) continue;
-      const cands = renamed.get(`${counterOf(m[1])}|${m[2]}`);
+      const cands = renamed.get(`${kindOf(m[1])}|${m[2]}`);
       const to = cands && (cands.find((c) => c.unit === u) ?? [...cands].reverse().find((c) => c.unit < u) ?? cands[0]).to;
       if (to && to !== m[2]) edits[u].push({ line: i, start: m.index + m[0].length - m[2].length, end: m.index + m[0].length, text: to });
     }
@@ -725,7 +766,8 @@ export function compileBook(input: BookInput): CompiledBook {
   };
   if (meta.authors.length) config.authors = meta.authors;
   config.version = meta.version;
-  config.specVersion = '1.1';
+  // A book with boxes is written for content format 1.3; one without keeps 1.1, so its export does not change.
+  config.specVersion = numberings.some((n) => n.units.some((u) => hasBox(u.markdown))) ? '1.3' : '1.1';
   config.sections = {
     smartbook: { enabled: true, label: labels.smartbook },
     formulario: { enabled: formulaCount > 0, label: labels.formulario },
@@ -767,6 +809,7 @@ const COVERED_BY_LINT: { re: RegExp; rule: string }[] = [
   { re: /testo meta LLM/, rule: 'meta-leak' },
   { re: /asset mancante|percorso immagine non valido|senza attributo (src|alt)|immagini markdown/, rule: 'image' },
   { re: /riferimento hover|link ref:/, rule: 'formula-ref-unknown' },
+  { re: /^Riga \d+: (?:apertura "|:::[a-z]+)/, rule: 'box' },
 ];
 
 function runContentCore(config: Record<string, unknown>, files: Record<string, string | Uint8Array>, assetNames: Set<string>, haveRules: Set<string>): LintFinding[] {

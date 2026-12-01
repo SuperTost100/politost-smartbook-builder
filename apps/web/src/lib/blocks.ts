@@ -51,7 +51,7 @@ export function blockOfIssue(issue: ReviewIssue, blocks: MappedBlock[]): number 
 export const OPEN_ISSUE = new Set(['open', 'proposed']);
 
 export const BLOCK_LABEL: Record<Block['kind'], string> = {
-  heading: 'heading', paragraph: 'paragraph', formula: 'numbered formula', math: 'display math', image: 'figure', list: 'list', other: 'block',
+  heading: 'heading', paragraph: 'paragraph', formula: 'numbered formula', math: 'display math', image: 'figure', list: 'list', box: 'box', other: 'block',
 };
 
 export function superscript(n: number): string {

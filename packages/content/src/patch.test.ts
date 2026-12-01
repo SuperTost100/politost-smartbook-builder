@@ -383,3 +383,19 @@ test('the end-of-proof sign may be written as a LaTeX command, so the guard does
   for (const name of ['blacksquare', 'square', 'Box', 'qed', 'qedsymbol']) assert.equal(changedWords('fine. ∎', `fine. $\\${name}$`), null, name);
   assert.notEqual(changedWords('fine. ∎', 'fine. $\\triangle$'), null);
 });
+
+test('boxes: a fix keeps them; a change that turns one into plain text, leaves it open or deletes it is reverted', () => {
+  const box = ':::theorem{title="di Rolle"}\nSia $f$ continua.\n:::';
+  const r = applyGuardedChanges(['Prima.', box, 'Dopo.'], [
+    { block: 1, text: '**Teorema** (di Rolle). Sia $f$ continua.' },
+    { block: 0, text: ':::remark\nPrima corretta.' },
+  ], lint);
+  assert.deepEqual(r.blocks, ['Prima.', box, 'Dopo.']);
+  assert.deepEqual(r.reverted.map((x) => x.reason), ['it turns a box into plain text', 'it leaves a ::: fence open']);
+  assert.deepEqual(applyGuardedChanges(['Prima.', box], [{ block: 1, text: '' }], lint).reverted.length, 1);
+  const fixed = applyGuardedChanges(['Prima.', box], [{ block: 1, text: ':::theorem{title="di Rolle"}\nSia $f$ continua e derivabile.\n:::' }, { block: 0, text: ':::definition\nPrima.\n:::' }], lint);
+  assert.deepEqual(fixed.kept, [0, 1]);
+  assert.equal(lostStructure(`Prima.\n\n${box}`, 'Prima.\n\n**Teorema** (di Rolle). Sia $f$ continua.'), 'it drops a :::theorem block');
+  assert.equal(lostStructure(`Prima.\n\n${box}`, `Prima.\n\n${box}\n\n:::proof\nOvvio.\n:::`), null);
+  assert.match(guardRules(), /stays a box/);
+});

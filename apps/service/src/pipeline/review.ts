@@ -17,7 +17,7 @@ import { dropDecorative, figurePlaces } from './figureCheck.ts';
 import { isFormatIssue, settleSectionFormatting } from './formatting.ts';
 import { chapterTopicIds, examSymbols } from './exam.ts';
 import { CUT, figureSetupOf, fixCheckPrompt, fixCheckSchema, patchParser, patchPrompt, programItemsText, reviewPrompt, reviewSchema, repairSchema, resolutionCheckPrompt, resolutionCheckSchema, secondOpinionPrompt, secondOpinionSchema } from './prompts.ts';
-import { extractCitations, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, revisionForTask, truncate } from './util.ts';
+import { extractCitations, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, markBlock, revisionForTask, truncate } from './util.ts';
 
 const cut = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -554,7 +554,7 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   // One string per block, marker included. withMarkers joins the blocks and splits them again, and a marker after a closing ":::"
   // keeps that fence open, so the rest of the section became one block (30 of 243 live sections), the fix model saw too few
   // blocks and its change was reverted for an open fence.
-  const blocks = splitBlocks(head.markdown).map((b, i) => (baseCitations[String(i)]?.length ? `${b.text} [[${baseCitations[String(i)].join(',')}]]` : b.text));
+  const blocks = splitBlocks(head.markdown).map((b, i) => markBlock(b.text, baseCitations[String(i)]));
   // Blockers and the author's own instructions get the strongest writer; everything else the cheaper editor.
   const instructed = !!t.task.input.instruction;
   const grows = issues.some(adds);

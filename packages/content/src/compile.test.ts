@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFormulaIndex, parseChapterMarkdown, parseExercises, validateExercises } from '@politost/content-core';
+import { createHash } from 'node:crypto';
+import { buildFormulaIndex, parseChapterMarkdown, parseExercises, validateBundle, validateChapter, validateExercises } from '@politost/content-core';
 import { compileBook, compileChapter, numberChapters, numberStatements } from './compile.ts';
-import { enrichment, fixtureBook, question } from './fixtures.ts';
+import { compatBooks, enrichment, fixtureBook, question, SEC_VEL } from './fixtures.ts';
 import type { BookInput, CompiledBook } from './types.ts';
 
 const text = (b: CompiledBook, p: string): string => {
@@ -639,4 +640,105 @@ test('a $$ inside fenced code is left as written', () => {
   ch.sections[0].markdown = 'Prima.\n\n```python\nprint("$$")\n```\n\nDopo.';
   const { markdown } = compileChapter(ch, undefined, { language: 'it' });
   assert.ok(markdown.includes('print("$$")'), markdown);
+});
+
+// ---- boxes (content format 1.3) -------------------------------------------------------------------
+
+test('a book without boxes compiles to the same bytes as before boxes existed, and keeps specVersion 1.1', () => {
+  // SHA-256 (first 16 hex digits) of every file, from the compiler of commit 9925183, the last one without boxes.
+  const before: Record<string, Record<string, string>> = {
+  'fixture': {
+    'assets/fig-vel.svg': '337d6e3518251685',
+    'chapters/01-cinematica.md': '165517f47732cb0e',
+    'chapters/02-dinamica.md': '552636b2272fb344',
+    'esami.md': 'f83e7f477b92888d',
+    'esercizi.md': 'b272b60b8e1cd06b',
+    'grafici.json': 'df290e20cb99ffa8',
+    'ide.json': 'ec36394bb2a6baab',
+    'smartbook.json': '37496715952e6040'
+  },
+  'esempio': {
+    'assets/cosa-trovi.svg': '5ddd9e1680babe0a',
+    'chapters/01-benvenuto.md': '265bdc1134bc5f13',
+    'chapters/02-nel-libro.md': '02f728bed43d1cbf',
+    'chapters/03-prova-tu.md': '48cdb607c735cb48',
+    'smartbook.json': '71332dcf63ddbf92'
+  },
+  'labels': {
+    'chapters/04-quattro.md': 'df58f713b000f2ac',
+    'chapters/05-cinque.md': '7a40bda1ed2556ea',
+    'smartbook.json': 'b9e908537fa46cc4'
+  },
+  'english': {
+    'chapters/03-three.md': 'ce594b1a29287a84',
+    'smartbook.json': 'e7c7676335a849d3'
+  }
+};
+  for (const [name, book] of Object.entries(compatBooks())) {
+    const files = compileBook(book).files;
+    const now = Object.fromEntries(Object.keys(files).sort().map((p) => [p, createHash('sha256').update(files[p]).digest('hex').slice(0, 16)]));
+    assert.deepEqual(now, before[name], name);
+    assert.equal(JSON.parse(files['smartbook.json'] as string).specVersion, '1.1', name);
+  }
+});
+
+test('boxes get their numbers as id, counted together with bold labels, and theorems of every kind share one numbering', () => {
+  const md = body(4,
+    ':::definition{title="palla"}\nUna palla.\n:::\n\n**Definizione** (sfera). Una sfera.\n\n:::theorem{title="di Weierstrass"}\nEnunciato.\n:::\n\n:::proof\nPerché sì.\n:::',
+    '**Proposizione** (bold). Tesi.\n\n:::theorem{kind="lemma" id="9.9"}\nLemma.\n:::\n\n:::proof{title="richiesta all\'esame" id="2"}\nDim.\n:::\n\n:::example\nUn esempio.\n:::\n\n**Esempio svolto.** Due.\n\n:::mistake\nSbaglio.\n:::\n\n:::remark{title="nota"}\nNota.\n:::',
+  );
+  for (const want of [
+    ':::definition{id="4.1" title="palla"}', '**Definizione 4.2** (sfera).', ':::theorem{id="4.1" title="di Weierstrass"}', ':::proof\nPerché sì.',
+    '**Proposizione 4.2** (bold).', ':::theorem{id="4.3" kind="lemma"}', ':::proof{title="richiesta all\'esame"}', ':::example{id="4.1"}', '**Esempio svolto 4.2.** Due.',
+    ':::mistake{id="4.1"}', ':::remark{id="4.1" title="nota"}',
+  ]) assert.ok(md.includes(want), `${want}\n${md}`);
+});
+
+test('a reference to the id a box had in the source follows the box, as for bold labels; a box without an id is cited by name', () => {
+  const [a, b] = numberStatements([
+    ':::theorem{id="8.1" title="A"}\nTesto.\n:::\n\nPer il Teorema 8.1 e la Proposizione 8.1.',
+    ':::theorem{kind="proposition" id="8.1"}\nP.\n:::\n\n:::definition\nD.\n:::\n\nVedi la Proposizione 8.1, il teorema 8.1 e la Definizione 8.2.',
+  ], 2, 'it');
+  assert.equal(a, ':::theorem{id="2.1" title="A"}\nTesto.\n:::\n\nPer il Teorema 2.1 e la Proposizione 2.2.');
+  assert.equal(b, ':::theorem{id="2.2" kind="proposition"}\nP.\n:::\n\n:::definition{id="2.1"}\nD.\n:::\n\nVedi la Proposizione 2.2, il teorema 2.1 e la Definizione 8.2.');
+});
+
+test('a label that opens a box body takes no number, code and other ::: blocks inside a box are left alone, and bad attributes stay as written', () => {
+  const md = body(1,
+    ':::theorem\n**Teorema** (doppio). Testo.\n\n```\n:::definition\n```\n:::\n\n:::definition{title=palla}\nX.\n:::\n\n**Teorema.** Dopo.\n\n:::exercise{id="E1"}\n:::definition\nnon un box\n:::\n:::',
+  );
+  assert.ok(md.includes(':::theorem{id="1.1"}\n**Teorema** (doppio). Testo.'), md);
+  assert.ok(md.includes('```\n:::definition\n```'), md);
+  assert.ok(md.includes(':::definition{title=palla}'), md);
+  assert.ok(md.includes('**Teorema 1.2.** Dopo.'), md);
+  assert.ok(md.includes(':::exercise{id="E1"}\n:::definition\nnon un box'), md);
+});
+
+test('a section saved with CRLF line endings numbers its boxes as one with LF', () => {
+  const lf = ':::theorem{title="A"}\nX.\n:::\n\n**Lemma.** Y.';
+  assert.equal(body(1, lf.replace(/\n/g, '\r\n')), body(1, lf));
+  assert.ok(body(1, lf).includes('**Lemma 1.2.** Y.'));
+});
+
+test('an English book numbers boxes with the English labels', () => {
+  const md = compileChapter(chapterOf(3, ':::theorem{title="Weierstrass"}\nText.\n:::\n\n**Proposition.** P, see Theorem 3.1.\n\n**Worked example.** One.\n\n:::example\nTwo.\n:::'), undefined, { language: 'en' }).markdown;
+  for (const want of [':::theorem{id="3.1" title="Weierstrass"}', '**Proposition 3.2.** P', '**Worked example 3.1.** One.', ':::example{id="3.2"}']) assert.ok(md.includes(want), `${want}\n${md}`);
+});
+
+test('a book with boxes declares specVersion 1.3, and the reader parses and validates the compiled boxes', () => {
+  const input = fixtureBook();
+  input.chapters[0].sections[0].markdown = `:::definition{title="velocità media"}\nIl rapporto fra spazio e tempo:\n\n:::formula{key="vm" label="Velocità media"}\n$$v = \\frac{s}{t}$$\n:::\n:::\n\n:::theorem{kind="corollary" title="moto $x(t)$"}\nCon la {{formula:@vm}} vale tutto. Vedi la [sezione](ref:section/sec-acc).\n:::\n\n:::proof\nOvvio.\n:::\n\n${SEC_VEL}`;
+  const book = compileBook(input);
+  assert.deepEqual(blockers(book), [], JSON.stringify(book.findings, null, 1));
+  assert.equal(JSON.parse(text(book, 'smartbook.json')).specVersion, '1.3');
+  const ch = text(book, 'chapters/01-cinematica.md');
+  assert.ok(ch.includes(':::definition{id="1.1" title="velocità media"}'), ch);
+  assert.ok(ch.includes('Con la {{formula:1.2}} vale tutto. Vedi la [sezione](ref:chapter/1#p3).'), ch);
+  const parsed = parseChapterMarkdown(ch, 1);
+  assert.ok(parsed.formulas.some((f) => f.id === "1.2" && f.label === "Velocità media"));
+  assert.deepEqual(validateChapter(ch, 1).boxes.map((b) => [b.name, b.id]), [['definition', '1.1'], ['theorem', '1.1'], ['proof', undefined]]);
+  const chapters = Object.fromEntries(Object.entries(book.files).filter(([k]) => k.startsWith('chapters/')).map(([k, v]) => [k.slice(9), v as string]));
+  const v = validateBundle(JSON.parse(text(book, 'smartbook.json')), chapters, { 'assets/fig-vel.svg': new Uint8Array() }, {});
+  assert.deepEqual(v.errors, []);
+  assert.deepEqual(v.warnings.filter((w) => /:::|specVersion/.test(w)), []);
 });

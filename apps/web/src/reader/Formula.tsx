@@ -1,8 +1,11 @@
 // Adapted from politost-smartbook (AGPL-3.0)
 import { renderFormulaLatex, sanitizeHtml, type FormulaRef } from '@politost/content-core';
 
-/** A numbered display formula: math centred, number chip right, label below. */
-export function Formula({ formula }: { formula: FormulaRef }) {
+/**
+ * A numbered display formula: math centred, number chip right, label below. `showLabel` false leaves the label out where the
+ * text around already names the formula (a box with the same title).
+ */
+export function Formula({ formula, showLabel = true }: { formula: FormulaRef; showLabel?: boolean }) {
   return (
     <div className="sb-formula" data-formula-id={formula.id}>
       <div
@@ -13,7 +16,7 @@ export function Formula({ formula }: { formula: FormulaRef }) {
         dangerouslySetInnerHTML={{ __html: sanitizeHtml(renderFormulaLatex(formula.latex)) }}
       />
       <span className="sb-formula-num">({formula.id})</span>
-      {formula.label && <div className="sb-formula-label">{formula.label}</div>}
+      {showLabel && formula.label && <div className="sb-formula-label">{formula.label}</div>}
     </div>
   );
 }

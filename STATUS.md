@@ -136,7 +136,7 @@ Not working or not tested:
 - **The new plain-text exam reader has not read a real session yet.** Its parser and its guard have tests, but the acceptance run used sessions read before the change.
 - **The NotebookLM login** on the owner's server lives in a Chrome profile that a cron job refreshes every 6 hours. If Google forces a new sign-in, repeat the steps in [Setup](docs/SETUP.md#notebooklm).
 
-Small shortcuts, each with a comment in the code that says how to upgrade it: a proof is recognised by its label (`pipeline/align.ts`), a symbol without a subscript is left out of the exam symbols (`pipeline/exam.ts`), a heading of an unusual shape is not shown to Split with AI (`pipeline/examSplit.ts`), a figure issue that quotes a paragraph counts as asking for a missing figure (`pipeline/review.ts`), and enrichment edits are told apart by comparing stored texts (`pipeline/enrich.ts`).
+Small shortcuts, each with a comment in the code that says how to upgrade it: a proof is recognised by its box or its label (`pipeline/align.ts`), a symbol without a subscript is left out of the exam symbols (`pipeline/exam.ts`), a heading of an unusual shape is not shown to Split with AI (`pipeline/examSplit.ts`), a figure issue that quotes a paragraph counts as asking for a missing figure (`pipeline/review.ts`), and enrichment edits are told apart by comparing stored texts (`pipeline/enrich.ts`).
 
 ## Tests and CI
 
@@ -152,7 +152,7 @@ The figure renderers have a snapshot test, and every code block in the drawing c
 | TypeScript | 7.0 |
 | Fastify | 5.12 |
 | React, Vite | 19.3 and 8.3 |
-| content-core | 0.6.0 |
+| content-core | 0.7.2 |
 | KaTeX | 0.19 |
 | cli-funnel | 1.0.0 |
 | numbl | 0.4.22 (the reader pins the same version) |

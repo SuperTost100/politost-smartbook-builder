@@ -1,4 +1,4 @@
-// Copy of content-core 0.6.0 src/decimalComma.ts from the type DigitCommaKind on (lines 36 to 469 of that file). Content-core does not export
+// Copy of content-core 0.7.2 src/decimalComma.ts from the type DigitCommaKind on (lines 52 to 485 of that file). Content-core does not export
 // digitCommas, and its package.json exports only the index, so the decimal-comma lint rule reads it from here.
 // shortcut: a copy that must follow content-core, replace it with the import once content-core exports digitCommas. decimalComma.test.ts fails when the copy and the installed file differ.
 /**
