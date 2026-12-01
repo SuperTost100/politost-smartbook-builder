@@ -44,6 +44,7 @@ export const LINT_RULES = [
   'same-data-exercise',
   'box',
   'box-cut',
+  'formula-in-link',
   'image-plain-text',
   'exam-stats',
   'label-repeated',
@@ -128,6 +129,7 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'formula-malformed': 'blocker',
   katex: 'blocker',
   'formula-ref-unknown': 'blocker',
+  'formula-in-link': 'blocker',
   'section-ref-unknown': 'blocker',
   'meta-leak': 'blocker',
   'code-fence': 'blocker',
@@ -458,6 +460,8 @@ function listStarts(lines: ScannedLine[]): { line: number; first: number; text: 
 
 const REF_HOVER = /\{\{formula:(@?)([^}\s]*)\}\}/g;
 const REF_LINK_FORMULA = /\]\(ref:formula\/(@?)([^)\s]*)\)/g;
+/** A Markdown link whose text holds a hover formula reference, as `[{{formula:@key}}](ref:section/…)`. */
+export const FORMULA_IN_LINK = /\[([^\][]*\{\{formula:[^}]*\}\}[^\][]*)\]\(([^)\s]*)\)/g;
 
 function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
   const out: LintFinding[] = [];
@@ -733,6 +737,7 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
       if (!prose(l.kind)) continue;
       for (const m of l.raw.matchAll(REF_HOVER)) checkFormulaRef(m[1] === '@', m[2], m[0], l.n);
       for (const m of l.raw.matchAll(REF_LINK_FORMULA)) checkFormulaRef(m[1] === '@', m[2], m[0], l.n);
+      for (const m of l.masked.matchAll(FORMULA_IN_LINK)) add(mk('formula-in-link', file, 'A formula reference is the text of a link, where the compiler cannot resolve it and the reader shows it raw. Keep the reference and drop the link: write {{formula:@key}} on its own.', l.n, m[0]));
     }
   }
   function checkFormulaRef(at: boolean, key: string, text: string, line: number) {

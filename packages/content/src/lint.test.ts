@@ -643,6 +643,19 @@ test('box-cut: a box closed in the middle of a sentence is a major issue at the 
   assert.ok(!lintQuestionText(`${box}\n\ne poi.`, { file: 'q', language: 'it' }).some((f) => f.rule === 'box-cut'));
 });
 
+test('formula-in-link: a formula reference as the text of a link is a blocker in sections and questions', () => {
+  const md = 'Si usa la definizione ([{{formula:@o-piccolo}}](ref:section/30e1b09e)) e la [regola {{formula:@lim}}](ref:formula/@lim).';
+  const found = lint(md, { keys: ['o-piccolo', 'lim'] }).filter((f) => f.rule === 'formula-in-link');
+  assert.deepEqual(found.map((f) => [f.line, f.severity, f.quote]), [
+    [1, 'blocker', '[{{formula:@o-piccolo}}](ref:section/30e1b09e)'],
+    [1, 'blocker', '[regola {{formula:@lim}}](ref:formula/@lim)'],
+  ]);
+  assert.ok(lintQuestionText('Vedi [{{formula:@lim}}](ref:section/s1).', { file: 'q', language: 'it' }).some((f) => f.rule === 'formula-in-link'));
+  for (const ok of ['Vedi {{formula:@lim}} e il [paragrafo](ref:section/s1).', 'La [formula](ref:formula/@lim) vale.', '`[{{formula:@lim}}](ref:section/s1)` in code.']) {
+    assert.ok(!has(ok, 'formula-in-link', { keys: ['lim'] }), ok);
+  }
+});
+
 test('a box inside an exercise text is reported', () => {
   assert.ok(lintQuestionText(':::definition\nX.\n:::', { file: 'q', language: 'it' }).some((f) => f.rule === 'exercise-fence'));
 });

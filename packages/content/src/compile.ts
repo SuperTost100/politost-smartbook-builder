@@ -564,7 +564,22 @@ export function compileChapter(
     language,
   };
   const markdown = emitChapter(chapter, number, numbering, env);
+  findings.push(...unresolvedFormulaRefs(`chapters/${chapterFileName(chapter, number)}`, markdown));
   return { markdown, formulaNumbers, sectionNumbers, findings };
+}
+
+/**
+ * A symbolic formula reference (`{{formula:@key}}`) left in compiled text: the reader shows it as raw text. The resolver
+ * turns every reference it reaches into a number or plain words, so one that is left was out of its reach, as a reference
+ * written as the text of a link is. Whatever the cause, it is a blocker on the compiled file, so it cannot ship unseen.
+ */
+function unresolvedFormulaRefs(file: string, markdown: string): LintFinding[] {
+  const out: LintFinding[] = [];
+  markdown.split('\n').forEach((line, i) => {
+    const at = line.indexOf('{{formula:@');
+    if (at >= 0) out.push(finding('formula-unresolved', 'blocker', file, 'A formula reference was left unresolved in the compiled text, and the reader would show it as raw text. A reference inside the text of a link is one cause: keep the reference and drop the link.', i + 1, line.slice(Math.max(0, at - 60), at + 120)));
+  });
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -821,6 +836,7 @@ export function compileBook(input: BookInput): CompiledBook {
   config.chapters = chapterMeta;
   files['smartbook.json'] = `${JSON.stringify(config, null, 2)}\n`;
 
+  for (const [path, v] of Object.entries(files)) if (typeof v === 'string' && path.endsWith('.md')) findings.push(...unresolvedFormulaRefs(path, v));
   // Reader validators on the compiled output.
   findings.push(...runContentCore(config, files, assetNames, new Set(findings.map((f) => f.rule))));
   // Cross-chapter rules; per-text rules already ran on the sources.
