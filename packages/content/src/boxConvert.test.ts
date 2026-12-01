@@ -266,3 +266,15 @@ test('a number declared in two sections and cited nowhere becomes no id', () => 
   dropUnusedNumbers(g.statements, [a, b, 'Per il Teorema 3.1.'], 'it');
   assert.equal(g.statements[0].number, '3.1');
 });
+
+test('a bold reference that continues a paragraph is a reference, as for the compiler, so the number it cites stays the id', () => {
+  const s1 = '**Teorema 3.7** (di Rolle). Vale.';
+  const s2 = 'Si usa il risultato\n**Teorema 3.7.** citato in grassetto.';
+  const chapter = (a: string) => ({ id: 'c1', slug: 'c', number: 4, title: 'Derivate', intro: '', sections: [{ id: 's1', title: 'A', markdown: a }, { id: 's2', title: 'B', markdown: s2 }] });
+  assert.match(compileChapter(chapter(s1), undefined).markdown, /\*\*Teorema 4\.1\.\*\* citato/);
+  const f = findStatements(s1, 'it');
+  dropUnusedNumbers(f.statements, [s1, s2], 'it');
+  assert.equal(f.statements[0].number, '3.7');
+  const converted = writeBoxes(s1, 'it', f, [{ statement: f.statements[0], end: 0 }]);
+  assert.match(compileChapter(chapter(converted), undefined).markdown, /\*\*Teorema 4\.1\.\*\* citato/);
+});

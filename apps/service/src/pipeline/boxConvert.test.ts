@@ -285,3 +285,25 @@ test('a section is not written when another text of its chapter changed after th
   writeConversion(ctx, P, again);
   assert.match(currentHead(ctx, P, 's1')!.markdown, /^:::theorem\{id="3\.1"\}/);
 });
+
+test('two identical statements in one section keep their own decisions, so a second run makes no call', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-boxes-'));
+  try {
+    const twin = '**Esempio.** Uno.\n\nA.\n\nB.\n\n### Altro';
+    const f = findStatements(`${twin}\n\n${twin}`, 'it');
+    const [a, b] = f.statements;
+    const path = join(dir, 'c.json');
+    const decide = (statement: typeof a, cache: ReturnType<typeof fileCache>) => decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement, cache });
+    fake.next(answer(3), answer(3), answer(2), answer(2), nextAnswer('new'));
+    const cache = fileCache(path);
+    const first = [await decide(a, cache), await decide(b, cache)];
+    assert.equal(fake.calls.length, 5);
+    assert.deepEqual(first.map((d) => d.end), [a.block + 2, b.block + 1]);
+    const next = fileCache(path);
+    const again = await Promise.all([decide(a, next), decide(b, next)]);
+    assert.equal(fake.calls.length, 5);
+    assert.deepEqual(again, first);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

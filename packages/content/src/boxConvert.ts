@@ -3,7 +3,7 @@
 // done here, in code. Where a statement ends is decided by the caller (see apps/service/src/pipeline/boxConvert.ts).
 import { validateChapter, type BoxName } from '@politost/content-core';
 import { boxOpening, lineRoles, splitBlockSpans, type BlockSpan } from './blocks.ts';
-import { LABEL_BOX, STATEMENT_KINDS, statementNumberMentions } from './compile.ts';
+import { LABEL_BOX, STATEMENT_KINDS, statementNumberDeclarations, statementNumberMentions } from './compile.ts';
 import { langOf } from './lint.ts';
 
 export type TheoremKind = 'proposition' | 'corollary' | 'lemma';
@@ -341,15 +341,10 @@ export interface StatementEnd {
 export function dropUnusedNumbers(statements: FoundStatement[], chapterTexts: string[], language: string): void {
   const mentions = new Map<string, number>();
   for (const k of statementNumberMentions(chapterTexts, language)) mentions.set(k, (mentions.get(k) ?? 0) + 1);
-  const key = (s: Pick<FoundStatement, 'to' | 'number'>) => `${s.to.kind ?? s.to.box}|${s.number}`;
-  // Every label of the chapter written with a number is one mention of it; any other mention is a reference.
+  const key = (s: FoundStatement) => `${s.to.kind ?? s.to.box}|${s.number}`;
+  // Every label of the chapter the compiler reads as one, with a number, is one mention of it; any other mention is a reference.
   const labels = new Map<string, number>();
-  for (const text of chapterTexts) {
-    for (const line of text.split('\n')) {
-      const l = parseLabel(line, language);
-      if (l?.to && l.number) labels.set(key({ to: l.to, number: l.number }), (labels.get(key({ to: l.to, number: l.number })) ?? 0) + 1);
-    }
-  }
+  for (const k of statementNumberDeclarations(chapterTexts, language)) labels.set(k, (labels.get(k) ?? 0) + 1);
   for (const s of statements) if (s.number && (mentions.get(key(s)) ?? 0) <= (labels.get(key(s)) ?? 0)) delete s.number;
 }
 

@@ -136,13 +136,17 @@ export async function decideEnd(
   const routes = a.routes ?? BOX_END_ROUTES;
   const q = boxEndQuestion(a.language, found, s);
   const key = decisionKey(a.revisionId, q, routes);
-  let decision = validDecision(a.cache?.get(key), s);
+  // Two identical statements of a section ask the same question. The first one decided owns the key; for the other, whose
+  // blocks the stored ends do not fit, the key also holds its position, so neither overwrites the other's decision.
+  const twinKey = createHash('sha256').update(`${key}|${s.block}`).digest('hex');
+  const owner = (k: string) => { const v = a.cache?.get(k); return v === undefined || validDecision(v, s) !== undefined || !isDecision(v); };
+  let decision = validDecision(a.cache?.get(key), s) ?? validDecision(a.cache?.get(twinKey), s);
   if (!decision) {
     const [x, y] = await Promise.all(routes.samples.map((route) => askEnd(ctx, call, q, route, 'bulk')));
     const r = await settle(x, y, (c) => askEnd(ctx, call, q, routes.third, 'reviewer', c));
     const at = (n: number) => s.block + n - 1;
     decision = { end: at(r.last), how: r.how, answers: [at(x), at(y)], uncertain: r.uncertain };
-    a.cache?.set(key, decision);
+    a.cache?.set(owner(key) ? key : twinKey, decision);
   }
   const last = decision.end - s.block + 1;
   if (!needsExampleCheck(q, last, decision.uncertain)) return decision;
@@ -162,6 +166,13 @@ export async function decideEnd(
  * model read but not where they sit, so the twin of a statement elsewhere in the same section shares it; its ends lie outside
  * this statement's blocks, because statements do not overlap.
  */
+/** A stored decision of any statement: the shape of EndDecision with whole-number ends. */
+function isDecision(v: unknown): boolean {
+  const d = v as Partial<EndDecision> | null;
+  return typeof d === 'object' && d !== null && Number.isInteger(d.end) && (d.how === 'agreement' || d.how === 'third') && typeof d.uncertain === 'boolean'
+    && Array.isArray(d.answers) && d.answers.length === 2 && d.answers.every((n) => Number.isInteger(n));
+}
+
 function validDecision(v: unknown, s: FoundStatement): EndDecision | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
   const d = v as Partial<EndDecision>;
