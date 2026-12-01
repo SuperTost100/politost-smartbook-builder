@@ -243,3 +243,26 @@ test('a reference to an old number follows its box after compile, as it followed
   assert.match(after, /:::theorem\{id="4\.2" kind="proposition"\}/);
   assert.match(after, /Per il Teorema 4\.1 e la Proposizione 4\.2 si conclude/);
 });
+
+test('a label whose title cites a statement by number stays, because a box title is not renumbered', () => {
+  const f = findStatements('**Definizione** (dal Teorema 3.1). Testo.\n\n**Definizione** (palla). Altro.', 'it');
+  assert.equal(f.statements.length, 1);
+  assert.match(f.skipped[0].reason, /title cites a statement by number/);
+});
+
+test('an exam mark stays listed when the proof after it has no text of its own', () => {
+  const f = findStatements("**Dimostrazione richiesta all'esame.**\n\n*Dimostrazione.*\n\n### Dopo", 'it');
+  assert.equal(f.statements.length, 0);
+  assert.deepEqual(f.skipped.map((s) => s.reason), ['an exam mark with no proof right after it', 'no text after the label before a heading']);
+});
+
+test('a number declared in two sections and cited nowhere becomes no id', () => {
+  const a = '**Teorema 3.1.** Primo.';
+  const b = '**Teorema 3.1.** Secondo.';
+  const f = findStatements(a, 'it');
+  dropUnusedNumbers(f.statements, [a, b], 'it');
+  assert.equal(f.statements[0].number, undefined);
+  const g = findStatements(a, 'it');
+  dropUnusedNumbers(g.statements, [a, b, 'Per il Teorema 3.1.'], 'it');
+  assert.equal(g.statements[0].number, '3.1');
+});

@@ -12,7 +12,7 @@ import {
 import type { ContentRevision, Outline, Route } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { runRole } from '../llm/index.ts';
-import { currentHeads, getProject, insertIssue, rewriteHead } from '../repo/index.ts';
+import { currentHead, currentHeads, getProject, insertIssue, rewriteHead } from '../repo/index.ts';
 import { bookContext, chapterInput, knownFormulaKeys, relint } from '../routes/views.ts';
 import { boxEndPrompt, boxEndSchema, exampleNextPrompt, exampleNextSchema } from './prompts.ts';
 import { loadOutline } from './util.ts';
@@ -136,7 +136,7 @@ export async function decideEnd(
   const routes = a.routes ?? BOX_END_ROUTES;
   const q = boxEndQuestion(a.language, found, s);
   const key = decisionKey(a.revisionId, q, routes);
-  let decision = a.cache?.get(key) as EndDecision | undefined;
+  let decision = validDecision(a.cache?.get(key), s);
   if (!decision) {
     const [x, y] = await Promise.all(routes.samples.map((route) => askEnd(ctx, call, q, route, 'bulk')));
     const r = await settle(x, y, (c) => askEnd(ctx, call, q, routes.third, 'reviewer', c));
@@ -148,12 +148,27 @@ export async function decideEnd(
   if (!needsExampleCheck(q, last, decision.uncertain)) return decision;
   const cq = exampleCheckQuestion(q, last);
   const ckey = checkKey(a.revisionId, cq, routes.samples[0]);
-  let next = a.cache?.get(ckey) as ExampleNext | undefined;
+  const stored = a.cache?.get(ckey);
+  let next: ExampleNext | undefined = stored === 'continuation' || stored === 'variant' || stored === 'new' ? stored : undefined;
   if (!next) {
     next = await askExampleNext(ctx, call, cq, routes.samples[0]);
     a.cache?.set(ckey, next);
   }
   return { ...decision, next, uncertain: next !== 'new' };
+}
+
+/**
+ * A cached decision when it fits the statement, else undefined, so the decision is made again. The key holds the blocks the
+ * model read but not where they sit, so the twin of a statement elsewhere in the same section shares it; its ends lie outside
+ * this statement's blocks, because statements do not overlap.
+ */
+function validDecision(v: unknown, s: FoundStatement): EndDecision | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const d = v as Partial<EndDecision>;
+  const inRange = (n: unknown) => Number.isInteger(n) && (n as number) >= s.minEnd && (n as number) <= s.limit;
+  if (!inRange(d.end) || (d.how !== 'agreement' && d.how !== 'third') || typeof d.uncertain !== 'boolean') return undefined;
+  if (!Array.isArray(d.answers) || d.answers.length !== 2 || !d.answers.every(inRange)) return undefined;
+  return { end: d.end!, how: d.how, answers: [d.answers[0], d.answers[1]], uncertain: d.uncertain };
 }
 
 /** A statement of a section and what was decided for it. */
@@ -165,6 +180,8 @@ export interface SectionPlan {
   title: string;
   chapter: number;
   revisionId: string;
+  /** The revision of every text of the chapter when the plan was made: which old numbers are referenced depends on them. */
+  chapterRevisions: Record<string, string | null>;
   skipped: SkippedLabel[];
   statements: PlannedStatement[];
   /** The converted text; null when there is nothing to convert or the guard refused it. */
@@ -275,8 +292,13 @@ export interface ConvertOptions {
 async function pool<T, R>(items: T[], n: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
+  let failed = false;
+  // After a failure no new item starts, so a run that stops on a usage limit makes no more calls; running ones finish.
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
-    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
+    while (!failed && next < items.length) {
+      const i = next++;
+      try { out[i] = await fn(items[i]); } catch (err) { failed = true; throw err; }
+    }
   }));
   return out;
 }
@@ -296,7 +318,9 @@ export async function planConversion(ctx: AppContext, projectId: string, opts: C
   const plans: SectionPlan[] = [];
   for (const [ci, chapter] of outline.chapters.entries()) {
     if (opts.chapter !== undefined && opts.chapter !== ci + 1) continue;
-    const chapterTexts = [chapter.id, ...chapter.sections.map((s) => s.id)].map((id) => heads.get(id)?.markdown ?? '');
+    const chapterNodes = [chapter.id, ...chapter.sections.map((s) => s.id)];
+    const chapterTexts = chapterNodes.map((id) => heads.get(id)?.markdown ?? '');
+    const chapterRevisions = Object.fromEntries(chapterNodes.map((id) => [id, heads.get(id)?.id ?? null]));
     const nodes = [{ id: chapter.id, title: `Introduction of ${chapter.title}`, guide: false }, ...chapter.sections.map((s) => ({ id: s.id, title: s.title, guide: s.role === 'exam-guide' }))];
     for (const node of nodes) {
       const head = heads.get(node.id);
@@ -304,7 +328,7 @@ export async function planConversion(ctx: AppContext, projectId: string, opts: C
       const f = findStatements(head.markdown, language);
       dropUnusedNumbers(f.statements, chapterTexts, language);
       f.statements = splitRepeatedIds(f, head.markdown.split('\n'));
-      const plan: SectionPlan = { nodeId: node.id, title: node.title, chapter: ci + 1, revisionId: head.id, skipped: f.skipped, statements: [], converted: null, refused: [], citations: {} };
+      const plan: SectionPlan = { nodeId: node.id, title: node.title, chapter: ci + 1, revisionId: head.id, chapterRevisions, skipped: f.skipped, statements: [], converted: null, refused: [], citations: {} };
       plans.push(plan);
       if (node.guide) {
         plan.skipped = [...f.statements.map((s) => ({ line: s.line, text: head.markdown.split('\n')[s.line].slice(0, 70), reason: 'in the exam guide section' })), ...f.skipped.map((s) => ({ ...s, reason: 'in the exam guide section' }))].sort((x, y) => x.line - y.line);
@@ -360,7 +384,9 @@ function uncertainIssue(found: FoundStatements, p: PlannedStatement, language: s
   const s = p.statement;
   const labelLine = found.blocks[s.block].text.split('\n')[s.line - found.blocks[s.block].start];
   const rest = labelLine.slice(parseLabel(labelLine, language)?.end ?? 0).trim();
-  const body = rest || (found.blocks[s.minEnd].text.split('\n').find((l) => l.trim()) ?? '');
+  // A label alone on its line: the body starts on the next line of its block, or in the next block.
+  const after = found.blocks[s.block].text.split('\n').slice(s.line - found.blocks[s.block].start + 1).find((l) => l.trim());
+  const body = rest || after || (found.blocks[s.block + 1]?.text.split('\n').find((l) => l.trim()) ?? '');
   const other = a === p.decision.end ? b : a;
   const quote = body.length > 120 ? body.slice(0, 120) : body;
   if (p.decision.next && p.decision.next !== 'new') {
@@ -386,12 +412,19 @@ function uncertainIssue(found: FoundStatements, p: PlannedStatement, language: s
 export function writeConversion(ctx: AppContext, projectId: string, plans: SectionPlan[]): WriteResult {
   const language = getProject(ctx, projectId).language;
   const out: WriteResult = { written: [], stale: [], issues: 0 };
+  /** The revision each section written by this run got. */
+  const wrote = new Map<string, string>();
   for (const plan of plans) {
     if (!plan.converted) continue;
     const converted = plan.converted;
     let revision: ContentRevision | null = null;
     try {
       revision = ctx.db.tx(() => {
+        // Another text of the chapter may now cite an old number the plan dropped: the section waits for a new plan. A section
+        // this run converted counts as unchanged, because a conversion changes no reference.
+        for (const [node, rev] of Object.entries(plan.chapterRevisions)) {
+          if ((currentHead(ctx, projectId, node)?.id ?? null) !== (wrote.get(node) ?? rev)) throw Object.assign(new Error('The chapter changed.'), { status: 409 });
+        }
         const rev = rewriteHead(ctx, projectId, plan.nodeId, () => converted, { expectedHeadId: plan.revisionId, citations: () => plan.citations });
         if (!rev) return null;
         const found = findStatements(ctx.db.get<{ markdown: string }>('SELECT markdown FROM content_revisions WHERE id = ?', plan.revisionId)!.markdown, language);
@@ -406,6 +439,7 @@ export function writeConversion(ctx: AppContext, projectId: string, plans: Secti
       throw err;
     }
     if (!revision) continue;
+    wrote.set(plan.nodeId, revision.id);
     relint(ctx, projectId, plan.nodeId);
     out.written.push(plan.nodeId);
   }

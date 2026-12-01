@@ -266,6 +266,7 @@ export function findStatements(markdown: string, language: string): FoundStateme
         else if (!first) skip(i, 'in the middle of a paragraph');
         else if (!label.to) skip(i, label.otherReason ?? 'not a statement label');
         else if (label.colon) skip(i, 'a colon after the label, which the compiler does not read as a statement');
+        else if (label.title && statementNumberMentions([label.title], language).length) skip(i, 'its title cites a statement by number, which the compiler does not renumber in a box title');
         else {
           let limit = bi;
           let limitReason = 'the end of the section';
@@ -295,7 +296,8 @@ export function findStatements(markdown: string, language: string): FoundStateme
     if (s.minEnd <= s.limit) { kept.push(s); continue; }
     const next = statements[k + 1];
     const after = statements[k + 2];
-    const bare = (p: FoundStatement | undefined) => p && p.to.box === 'proof' && p.title === undefined && !p.examMark && !p.mark;
+    // The proof must have text of its own: a mark moved onto a proof that is then skipped would vanish from the report.
+    const bare = (p: FoundStatement | undefined) => p && p.to.box === 'proof' && p.title === undefined && !p.examMark && !p.mark && p.minEnd <= p.limit;
     const proof = s.examMark && next?.block === s.block + 1
       ? bare(next) ? next : next.to.box === 'theorem' && bare(after) && after!.block === next.limit + 1 ? after : undefined
       : undefined;
@@ -339,10 +341,15 @@ export interface StatementEnd {
 export function dropUnusedNumbers(statements: FoundStatement[], chapterTexts: string[], language: string): void {
   const mentions = new Map<string, number>();
   for (const k of statementNumberMentions(chapterTexts, language)) mentions.set(k, (mentions.get(k) ?? 0) + 1);
-  const key = (s: FoundStatement) => `${s.to.kind ?? s.to.box}|${s.number}`;
-  // A label written with a number is one mention of it; any other mention is a reference.
+  const key = (s: Pick<FoundStatement, 'to' | 'number'>) => `${s.to.kind ?? s.to.box}|${s.number}`;
+  // Every label of the chapter written with a number is one mention of it; any other mention is a reference.
   const labels = new Map<string, number>();
-  for (const s of statements) if (s.number) labels.set(key(s), (labels.get(key(s)) ?? 0) + 1);
+  for (const text of chapterTexts) {
+    for (const line of text.split('\n')) {
+      const l = parseLabel(line, language);
+      if (l?.to && l.number) labels.set(key({ to: l.to, number: l.number }), (labels.get(key({ to: l.to, number: l.number })) ?? 0) + 1);
+    }
+  }
   for (const s of statements) if (s.number && (mentions.get(key(s)) ?? 0) <= (labels.get(key(s)) ?? 0)) delete s.number;
 }
 

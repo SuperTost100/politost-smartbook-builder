@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -178,14 +178,15 @@ test('a dry run plans the conversion, --write saves it as a revision made by cod
   assert.deepEqual(writeConversion(ctx, P, again), { written: [], stale: [], issues: 0 });
 });
 
-test('a section edited after the plan was made is left alone and listed', async () => {
+test('a section edited after the plan was made is left alone and listed, with the other sections of its chapter', async () => {
   seedBook({ s1: DEF, s2: THEOREMS });
   const plans = await planConversion(ctx, P, { decide: (async (_c: AppContext, _call: unknown, a: { statement: { block: number; limit: number } }) => ({ end: Math.min(a.statement.block + 2, a.statement.limit), how: 'agreement', uncertain: false })) as never });
   const head = currentHead(ctx, P, 's1')!;
   saveHuman(ctx, P, 's1', `${head.markdown}\n\nUna riga aggiunta.`, head.id);
   const result = writeConversion(ctx, P, plans);
-  assert.deepEqual(result.stale, ['s1']);
-  assert.deepEqual(result.written, ['s2']);
+  // s2 waits too: the edit of s1 could cite a number that the plan of s2 dropped.
+  assert.deepEqual(result.stale, ['s1', 's2']);
+  assert.deepEqual(result.written, []);
   assert.match(currentHead(ctx, P, 's1')!.markdown, /Una riga aggiunta\.$/);
 });
 
@@ -233,4 +234,54 @@ test('the check of an example is cached apart from the decision, so adding it to
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a cached decision that does not fit the statement is made again', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-boxes-'));
+  try {
+    const f = findStatements(DEF, 'it');
+    const s = f.statements[0];
+    const cache = fileCache(join(dir, 'c.json'));
+    fake.next(answer(3), answer(3));
+    const first = await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache });
+    // Corrupt the entry: an end outside the statement's blocks, as the twin of a statement elsewhere would have.
+    const path = join(dir, 'c.json');
+    const data = JSON.parse(readFileSync(path, 'utf8'));
+    for (const k of Object.keys(data)) data[k] = { ...data[k], end: 9 };
+    writeFileSync(path, JSON.stringify(data));
+    fake.next(answer(3), answer(3));
+    assert.deepEqual(await decideEnd(ctx, { projectId: P }, { language: 'it', revisionId: 'r1', found: f, statement: s, cache: fileCache(path) }), first);
+    assert.equal(fake.calls.length, 4);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('after a failed decision no further statement of the section is asked', async () => {
+  seedBook({ s1: `${THEOREMS}\n\n**Esempio.** Uno.\n\nA.\n\n**Esempio.** Due.\n\nB.\n\n**Esempio.** Tre.\n\nC.` });
+  let started = 0;
+  const decide = (async () => { started++; throw new Error('limit'); }) as never;
+  await assert.rejects(planConversion(ctx, P, { decide, concurrency: 1 }), /limit/);
+  assert.equal(started, 1);
+});
+
+test('the issue of an uncertain box whose label stands alone on its line quotes the first line of the body', async () => {
+  const md = '**Definizione.**\nSia $x$ un elemento.\n\nCommento.\n\nAltro commento.';
+  seedBook({ s1: md });
+  const plans = await planConversion(ctx, P, { decide: (async () => ({ end: 0, how: 'third', answers: [0, 1], uncertain: true })) as never });
+  writeConversion(ctx, P, plans);
+  const issue = listIssues(ctx, P, { nodeId: 's1' }).find((i) => i.category === 'box-end')!;
+  assert.equal(issue.quote, 'Sia $x$ un elemento.');
+});
+
+test('a section is not written when another text of its chapter changed after the plan', async () => {
+  seedBook({ s1: '**Teorema 3.1.** Vale.\n\nCommento.', s2: 'Testo.' });
+  const plans = await planConversion(ctx, P, { decide: (async (_c: AppContext, _call: unknown, a: { statement: { block: number } }) => ({ end: a.statement.block, how: 'agreement', answers: [0, 0], uncertain: false })) as never });
+  const s2 = currentHead(ctx, P, 's2')!;
+  saveHuman(ctx, P, 's2', 'Per il Teorema 3.1 vale.', s2.id);
+  assert.deepEqual(writeConversion(ctx, P, plans), { written: [], stale: ['s1'], issues: 0 });
+  // A new plan keeps the number the new reference uses.
+  const again = await planConversion(ctx, P, { decide: (async (_c: AppContext, _call: unknown, a: { statement: { block: number } }) => ({ end: a.statement.block, how: 'agreement', answers: [0, 0], uncertain: false })) as never });
+  writeConversion(ctx, P, again);
+  assert.match(currentHead(ctx, P, 's1')!.markdown, /^:::theorem\{id="3\.1"\}/);
 });

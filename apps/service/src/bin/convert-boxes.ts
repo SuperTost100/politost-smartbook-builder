@@ -7,10 +7,12 @@
 // what it would do and writes nothing but its cache of decisions and the usage log. --write saves each converted section as
 // a new revision (shown in History), and an uncertain box opens an issue on its section.
 // The decisions are cached in <data dir>/convert-boxes/<project>.json by section revision and block text, so --write after
-// a dry run pays for nothing again and writes what the dry run showed. A section whose guard fails is left as it is.
+// a dry run pays nothing again for the sections that did not change since, and writes for them what the dry run showed. A
+// section whose guard fails is left as it is.
 // Safe while the service runs, as check-graphs: the model calls take minutes, so no lock is held while they run; each
-// section is written in one short transaction and only if it is still the text the plan read, so an edit made meanwhile
-// is never overwritten (the section is listed as changed, and a new run converts it). A model that reaches its usage limit
+// section is written in one short transaction and only if it and the other texts of its chapter are still the revisions
+// this run planned from, so an edit made meanwhile is never overwritten (the section is listed as changed, and a new run
+// converts it). A model that reaches its usage limit
 // stops the run; the decisions made so far stay in the cache.
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -71,7 +73,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const args = process.argv.slice(2);
   const value = (name: string) => { const i = args.indexOf(`--${name}`); const v = i >= 0 ? args[i + 1] : undefined; return v && !v.startsWith('--') ? v : undefined; };
   const projectId = value('project');
-  const chapter = value('chapter') !== undefined ? Number(value('chapter')) : undefined;
+  // --chapter without a positive whole number is refused: read as absent, it would convert the whole book.
+  const chapter = args.includes('--chapter') ? Number(value('chapter')) : undefined;
   if (!projectId || (chapter !== undefined && !(Number.isInteger(chapter) && chapter > 0))) {
     console.log('Usage: npm run convert-boxes -- --project <id> [--chapter <n>] [--write] [--data-dir dir]');
     process.exit(1);
