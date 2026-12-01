@@ -86,7 +86,7 @@ test('decimal-comma: a list that content-core 0.6.0 reads as a decimal, and a pa
 
 test('the decimal-comma copy of digitCommas is the file content-core ships', () => {
   const ours = readFileSync(new URL('./decimalComma.ts', import.meta.url), 'utf8').split('\n').slice(3).join('\n');
-  const theirs = readFileSync(new URL('../../../node_modules/@politost/content-core/src/decimalComma.ts', import.meta.url), 'utf8').split('\n').slice(35).join('\n');
+  const theirs = readFileSync(new URL('../../../node_modules/@politost/content-core/src/decimalComma.ts', import.meta.url), 'utf8').split('\n').slice(51).join('\n');
   assert.equal(ours, theirs, 'content-core changed: copy src/decimalComma.ts from the type DigitCommaKind on, and re-measure the decimal-comma rule');
 });
 
