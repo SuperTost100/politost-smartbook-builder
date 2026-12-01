@@ -64,6 +64,12 @@ export function formulaKeyLabels(markdown: string): { key: string; label: string
 
 /** A closing ":::" with citation markers after it: "::: [[n1]]". */
 const MARKED_CLOSE = /^:::[ \t]*((?:\[\[[^\]]+\]\][ \t]*)+)$/;
+/** The last line before `end` that can carry a marker: not blank and not a ::: fence, which must stay alone on its line. */
+function markableLine(lines: string[], end: number): number {
+  let k = end - 1;
+  while (k >= 0 && (!lines[k].trim() || /^\s*:::/.test(lines[k]))) k--;
+  return k;
+}
 
 /**
  * Strips [[n1,n2]] citation markers and returns citations keyed by block index
@@ -75,8 +81,7 @@ export function extractCitations(markdown: string, splitBlocks: (md: string) => 
   for (const [i, line] of lines.entries()) {
     const m = MARKED_CLOSE.exec(line);
     if (!m) continue;
-    let k = i - 1;
-    while (k >= 0 && !lines[k].trim()) k--;
+    const k = markableLine(lines, i);
     if (k < 0) continue;
     lines[k] = `${lines[k]} ${m[1].trim()}`;
     lines[i] = ':::';
@@ -101,8 +106,11 @@ export function extractCitations(markdown: string, splitBlocks: (md: string) => 
 export function markBlock(text: string, ids: string[] | undefined): string {
   if (!ids?.length) return text;
   const marker = ` [[${ids.join(',')}]]`;
-  const close = boxOpening(text.split('\n', 1)[0]) ? /\n:::[ \t]*$/.exec(text) : null;
-  return close ? `${text.slice(0, close.index)}${marker}${text.slice(close.index)}` : `${text}${marker}`;
+  const lines = text.split('\n');
+  const k = boxOpening(lines[0]) ? markableLine(lines, lines.length) : -1;
+  if (k <= 0) return `${text}${marker}`;
+  lines[k] += marker;
+  return lines.join('\n');
 }
 
 export function chapterPlanText(chapter: OutlineChapter, current?: string) {

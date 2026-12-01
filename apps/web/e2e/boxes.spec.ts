@@ -91,6 +91,14 @@ for (const size of [{ name: '1440', width: 1440, height: 900 }, { name: '390', w
       await page.screenshot({ path: `e2e/screenshots/boxes-preview-${size.name}-light.png`, fullPage: true });
     });
 
+    test('the dark theme keeps every box readable', async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem('smartbuilder.theme', 'dark'));
+      await page.goto(`/books/${book}/preview/c1`);
+      await expect(page.locator('.reader-preview .sb-box')).toHaveCount(6);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `e2e/screenshots/boxes-preview-${size.name}-dark.png`, fullPage: true });
+    });
+
     test('the manuscript shows a box as one block with its number, and the editor preview without one', async ({ page }) => {
       await page.goto(`/books/${book}/manuscript/s1`);
       const block = page.locator('.ms-block').filter({ has: page.locator('.sb-box[data-box="theorem"]') }).first();

@@ -556,4 +556,10 @@ test('citation markers of a box stay inside it, and a marker a model writes afte
   assert.equal(markdown, `${box}\n\nDopo.\n\n:::theorem\nT.\n:::\n\n:::proof\nP.\n\n:::\n\nFine.`);
   assert.deepEqual(splitBlocks(markdown).map((b) => b.kind), ['box', 'paragraph', 'box', 'box', 'paragraph']);
   assert.deepEqual(citations, { 0: ['n1'], 1: ['n2'], 2: ['n3'], 3: ['n4'] });
+  // A box that ends with a formula block: the marker goes on the formula, never on a ::: line.
+  const withFormula = ':::theorem\nVale\n\n:::formula{key="k" label="L"}\n$$x$$\n:::\n:::';
+  assert.equal(markBlock(withFormula, ['n5']), ':::theorem\nVale\n\n:::formula{key="k" label="L"}\n$$x$$ [[n5]]\n:::\n:::');
+  const back = extractCitations(`${withFormula} [[n5]]\n\nFine.`, splitBlocks);
+  assert.equal(back.markdown, `${withFormula}\n\nFine.`);
+  assert.deepEqual(back.citations, { 0: ['n5'] });
 });
