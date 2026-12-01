@@ -44,6 +44,7 @@ export const LINT_RULES = [
   'same-data-exercise',
   'box',
   'image-plain-text',
+  'exam-stats',
 ] as const;
 export type LintRule = (typeof LINT_RULES)[number];
 
@@ -54,6 +55,8 @@ export interface LintSectionOptions {
   knownFormulaKeys?: Set<string>;
   /** Rule ids to skip (used by the compiler, which reports reference problems itself). */
   skipRules?: string[];
+  /** The section's role in the outline. The exam-stats rule runs only on a chapter's closing 'exam-guide' section. */
+  role?: 'content' | 'exam-guide';
 }
 
 /** Quality lints on source-dialect Markdown for one section. language: book language code. */
@@ -64,6 +67,7 @@ export function lintSection(markdown: string, opts: LintSectionOptions): LintFin
     language: opts.language,
     knownKeys: opts.knownFormulaKeys,
     skip: new Set(opts.skipRules ?? []),
+    examGuide: opts.role === 'exam-guide',
   });
 }
 
@@ -114,6 +118,8 @@ interface TextLintOptions {
   language?: string;
   knownKeys?: Set<string>;
   skip?: Set<string>;
+  /** The text is a chapter's exam guide: the exam-stats rule applies. */
+  examGuide?: boolean;
 }
 
 const SEVERITY: Record<string, LintFinding['severity']> = {
@@ -150,6 +156,7 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'double-period': 'minor',
   'duplicate-exercise': 'minor',
   'same-data-exercise': 'minor',
+  'exam-stats': 'major',
 };
 
 function quoteOf(s: string, max = 200): string {
@@ -213,6 +220,71 @@ const META_INLINE_CODE = /`[^`]*(?:## p\d+|:::formula|:::exercise|\{\{formula)[^
 
 /** A LaTeX command that starts with n or t, at the start of the text: a backslash followed by it is no escaped line break or tab. */
 export const LATEX_COMMAND_N_T = /^\\(?:nu|neq?|nabla|ni|notin|not|nless|ngtr|nleq|ngeq|nmid|nparallel|nsim|ncong|nexists|nrightarrow|nleftarrow|text(?:bf|it|rm|sf|tt|normal|up)?|tau|theta|times|to|top|tan|tanh|tilde|therefore|triangle\w*|tag|tbinom|tfrac)(?![A-Za-z])/;
+
+// -- exam statistics and archive talk ----------------------------------------------------------
+
+// The exam guide says how often the exam asks a chapter with one word the builder computes. A count of sessions, a share of
+// them, or a sentence about the exam papers the author collected tells the reader about the archive, not about the exam.
+// Dated examples ("Esame del 13 giugno 2025, esercizio 1") and exercise numbers are fine: no pattern counts those.
+const NUM_IT = String.raw`(?:\d+|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove|(?:vent|trent|quarant|cinquant|sessant|settant|ottant|novant)\p{L}*|cento)`;
+const NUM_EN = String.raw`(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty(?:-\p{L}+)?|hundred)`;
+/** Sessions and their synonyms: what a count of the archive counts. "prove" is left out: "le due prove" is the exam format. */
+const SESSIONS_IT = String.raw`(?:sessioni|sessione|tracce|traccia|appelli|appello|temi\s+d['’]esame|tema\s+d['’]esame|esami|esame)`;
+/** What a sentence about the archive talks about: its sessions, papers and questions. */
+const PAPERS_IT = String.raw`(?:sessioni|sessione|tracce|traccia|testi|testo|enunciati|enunciato|domande|domanda|quesiti|quesito|esercizi|prove|temi|esami|appelli|argomenti)`;
+const PAPERS_EN = String.raw`(?:sessions|session|papers|paper|texts|text|statements|questions|exercises|exams|sittings)`;
+const W = String.raw`[\p{L}'’]+`;
+const B = String.raw`(?<![\p{L}\d])`;
+const E = String.raw`(?![\p{L}\d])`;
+const rx = (s: string) => new RegExp(s, 'iu');
+
+const EXAM_STATS: { re: RegExp; why: string }[] = [
+  // Counts: "20 delle 83 sessioni", "14 di queste 20 sessioni", "18 sessioni d'esame su 83", "tre volte su dieci", "3 su 4 sessioni".
+  { re: rx(`${B}${NUM_IT}\\s+(?:delle|degli|dei|di\\s+queste|di\\s+questi)\\s+${NUM_IT}\\s+(?:${W}\\s+)?(?:${SESSIONS_IT}|esercizi|domande|quesiti|prove)${E}`), why: 'counts sessions' },
+  { re: rx(`${B}${NUM_IT}\\s+(?:${SESSIONS_IT}|esercizi|domande|quesiti|volte|casi)\\s+(?:${W}\\s+){0,3}?su\\s+${NUM_IT}${E}`), why: 'counts sessions' },
+  { re: rx(`${B}${NUM_IT}\\s+su\\s+${NUM_IT}\\s+(?:${SESSIONS_IT}|prove)${E}`), why: 'counts sessions' },
+  // "in 13 sessioni", "Due sessioni (3 luglio 2017 ...)", "in una sola sessione", "entrambe le sessioni", "tutte e quattro le sessioni".
+  { re: rx(`${B}(?:${NUM_IT}|una\\s+sola|un\\s+solo|una\\s+volta\\s+sola|entramb[ei](?:\\s+(?:le|gli|i))?|tutt[ei]\\s+e\\s+${NUM_IT}(?:\\s+(?:le|gli|i))?)\\s+${SESSIONS_IT}${E}(?!\\s+(?:all['’]anno|per\\s+anno|ogni\\s+anno|per\\s+sessione|(?:dello\\s+scritto\\s+|della\\s+prova\\s+|dell['’]esame\\s+)?del(?:l['’]|\\s+)\\d))`), why: 'counts sessions' },
+  { re: rx(`${B}(?:in\\s+|a\\s+)?(?:tutt[ei]\\s+(?:le|gli|i)\\s+(?:sessioni|tracce|appelli|temi\\s+d['’]esame|esami)|ogni\\s+(?:sessione|traccia))${E}`), why: 'gives the share of sessions ("in every session")' },
+  { re: rx(`${B}\\d+(?:[.,]\\d+)?\\s*(?:%|per\\s*cento)\\s+(?:delle|degli|dei)\\s+(?:sessioni|tracce|temi|appelli|esami|prove|casi|volte|esercizi|domande)${E}`), why: 'gives a percentage of sessions' },
+  { re: rx(`${B}(?:metà|terzo|quarto|maggior\\s+parte|maggioranza|minoranza)\\s+(?:delle|degli|dei)\\s+(?:sessioni|tracce|temi|appelli|esami|prove)${E}`), why: 'gives a share of sessions' },
+  // Not "compare una sola volta": an element appears once in a formula.
+  { re: rx(`${B}(?:emers\\p{L}*|vist[oaie]|appars\\p{L}*|uscit\\p{L}*|chiest[oaie])\\s+(?:${W}\\s+)?(?:una\\s+sola\\s+volta|una\\s+volta\\s+sola|solo\\s+una\\s+volta)${E}`), why: 'counts how many times something came up' },
+  { re: rx(`${B}(?:tipi|tipo|casi|caso|domande|domanda|esercizi|esercizio|quesiti|quesito|richieste|richiesta)[\\s,]+(?:${W}[\\s,]+){0,5}?(?:compai\\p{L}*|compar\\p{L}*|citat\\p{L}*|vist\\p{L}*|emers\\p{L}*|appars\\p{L}*)\\s+(?:invece\\s+)?(?:una\\s+sola\\s+volta|una\\s+volta\\s+sola|solo\\s+una\\s+volta)${E}`), why: 'counts how many times something came up' },
+  { re: rx(`(?:^|[.!?]\\s+)(?:una\\s+sola\\s+volta|una\\s+volta)[,\\s]+(?:invece[,\\s]+)?(?:${W}\\s+)?ha\\s+(?:richiest|chiest|propost)\\p{L}*`), why: 'counts how many times something came up' },
+  { re: rx(`${B}(?:un\\s+solo|un\\s+unico|l['’]unic[oa])\\s+(?:caso|esempio|testo|quesito|esercizio|domanda)\\s+(?:a\\s+disposizione|disponibile)${E}|${B}con\\s+(?:una\\s+sola|un\\s+solo)\\s+(?:domanda|esercizio|quesito|caso)\\s+(?:a\\s+disposizione|disponibile|non\\s+si\\s+pu)`), why: 'counts the exam questions available' },
+  // "Nella sola sessione del 2024": only one session. "In entrambe il compito era lo stesso": both sessions.
+  { re: rx(`${B}(?:nella|in\\s+una|la|una)\\s+sola\\s+${SESSIONS_IT}${E}|(?:^|[.!?:]\\s+)in\\s+entramb[ei][\\s,]+(?:il|lo|l['’]|un|una|si|c['’]è|compar\\p{L}*|è|era|viene|chiede)${E}`), why: 'counts sessions' },
+  { re: rx(`${B}(?:sessioni|tracce|temi|appelli|esami)\\s+vist[ei]${E}|${B}le\\s+altre\\s+(?:sessioni\\s+|tracce\\s+)?non\\s+(?:mostrano|propongono|chiedono|contengono)${E}|${B}dalle\\s+tracce\\s+emerg\\p{L}*|${B}documentat\\p{L}*\\s+qui${E}|${B}non\\s+(?:è|sono)\\s+documentat\\p{L}*`), why: 'describes the exam papers the book was made from' },
+  // The archive and what the author has: "nell'archivio", "le sessioni elencate", "i testi disponibili", "che ho a disposizione".
+  { re: rx(`${B}archivi[oa]?${E}`), why: 'mentions the archive' },
+  { re: rx(`${B}(?:richieste|parte|parti|domande|testo|testi)\\s+visibil\\p{L}*`), why: 'talks about what the exam papers show' },
+  { re: rx(`${B}${PAPERS_IT}\\s+(?:${W}\\s+){0,2}?(?:disponibil\\p{L}*|a\\s+disposizione|elencat\\p{L}*|analizzat\\p{L}*|esaminat\\p{L}*|raccolt\\p{L}*|caricat\\p{L}*|documentat\\p{L}*|vist[ei]\\s+(?:qui|finora|dall\\p{L}*)|qui\\s+(?:riportat|elencat|esaminat|analizzat)\\p{L}*|riportat\\p{L}*\\s+qui)${E}`), why: 'describes the exam papers the book was made from' },
+  { re: rx(`${B}(?:ho|abbiamo|avevo|avevamo)\\s+(?:a\\s+disposizione|(?:i|gli|le)\\s+(?:suoi\\s+|loro\\s+)?(?:testi|enunciati|tracce|soluzioni)|raccolto|esaminato|analizzato)${E}`), why: 'says what the author has' },
+  { re: rx(`${B}(?:testo|testi)\\s+che\\s+(?:ho|abbiamo)${E}`), why: 'says what the author has' },
+  { re: rx(`${B}ciò\\s+che\\s+(?:i\\s+testi|il\\s+testo|le\\s+tracce|gli\\s+enunciati)\\s+mostr\\p{L}*|${B}i\\s+testi\\s+mostrano${E}|${B}quest[ie]\\s+testi${E}|${B}testi\\s+complet\\p{L}*|${B}parte\\s+visibile${E}`), why: 'talks about what the exam papers show' },
+  { re: rx(`${B}(?:testo|testi|enunciat\\p{L}*|tracc\\p{L}*|domand\\p{L}*|quesit\\p{L}*)\\s+(?:${W}\\s+){0,6}?(?:troncat\\p{L}*|incomplet\\p{L}*|si\\s+interromp\\p{L}*|riportat\\p{L}*\\s+solo\\s+in\\s+parte|non\\s+riport\\p{L}*\\s+per\\s+intero)`), why: 'says an exam text is incomplete' },
+  { re: rx(`${B}(?:nell|dall|dell)['’]elenco${E}|${B}elenco\\s+(?:delle|degli|dei)\\s+(?:domande|argomenti|sessioni|quesiti|esercizi|temi|prove)${E}`), why: 'mentions the list of questions' },
+  // A tag, not a chemistry label: "compare solo come etichetta", "l'etichetta del teorema fondamentale".
+  { re: rx(`${B}come\\s+etichett\\p{L}*|${B}etichett\\p{L}*\\s+(?:del|della|dei|degli|delle)\\s+(?:teorem\\p{L}*|capitol\\p{L}*|argoment\\p{L}*|tem[ai])${E}|${B}argomenti\\s+(?:indicati|associati)${E}|${B}riport\\p{L}*\\s+tra\\s+gli\\s+argomenti${E}|${B}tra\\s+i\\s+suoi\\s+argomenti${E}|${B}tra\\s+gli\\s+argomenti\\s+(?:dell['’]\\p{L}+|compar\\p{L}*|c['’]è|figur\\p{L}*)|${B}etichett\\p{L}*\\s+di\\s+argoment\\p{L}*|${B}tra\\s+queste\\s+etichett\\p{L}*|${B}l[ae]\\s+etichett[ae]\\s+indic\\p{L}*|${B}l['’]etichetta\\s+indica${E}`), why: 'mentions how the questions were tagged' },
+  { re: rx(`${B}quest[ao]\\s+analisi${E}(?!\\s+(?:del|della|dello|dei|delle|di)${E})|${B}su\\s+cui\\s+si\\s+basa\\s+(?:questo\\s+libro|il\\s+libro|questa\\s+sezione)${E}`), why: 'talks about the analysis behind the section' },
+  { re: rx(`${B}questa\\s+sezione\\s+(?:non\\s+)?(?:dice|descrive|copre|riporta|considera|include)${E}`), why: 'talks about what the section covers' },
+  { re: rx(`\\+\\s*soluzion\\p{L}*|${B}d_esame${E}`), why: 'names an exam by its file' },
+  // English.
+  { re: rx(`${B}${NUM_EN}\\s+(?:of\\s+the|out\\s+of\\s+(?:the\\s+)?)\\s*${NUM_EN}\\s+(?:past\\s+)?(?:exam\\s+)?(?:sessions|exams|papers|sittings)${E}`), why: 'counts sessions' },
+  { re: rx(`${B}${NUM_EN}\\s+(?:times|cases|sessions|papers|exams|sittings)\\s+(?:out\\s+of|in|of)\\s+${NUM_EN}${E}`), why: 'counts sessions' },
+  { re: rx(`${B}(?:in|across|of)\\s+(?:${NUM_EN}|both|all|every|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions?|papers?|sittings?)${E}`), why: 'counts sessions' },
+  { re: rx(`${B}(?:in|across|of)\\s+(?:${NUM_EN}|all|every|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?(?:past\\s+)?exams?${E}`), why: 'counts sessions' },
+  { re: rx(`${B}\\d+(?:\\.\\d+)?\\s*(?:%|per\\s*cent|percent)\\s+of\\s+(?:the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions|exams|papers|cases|times)${E}`), why: 'gives a percentage of sessions' },
+  { re: rx(`${B}(?:half|a\\s+third|a\\s+quarter|most|the\\s+majority)\\s+of\\s+(?:the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions|papers|sittings)${E}`), why: 'gives a share of sessions' },
+  { re: rx(`${B}archives?${E}|${B}available\\s+to\\s+(?:me|us)${E}|${B}(?:I|we)\\s+have\\s+(?:the\\s+)?(?:texts?|papers|statements|access)${E}|${B}the\\s+texts\\s+show${E}|${B}in\\s+the\\s+list${E}`), why: 'mentions the archive' },
+  { re: rx(`${B}${PAPERS_EN}\\s+(?:\\p{L}+\\s+){0,2}?(?:available|listed|provided|supplied|examined|analy[sz]ed|collected|at\\s+(?:my|our)\\s+disposal)${E}`), why: 'describes the exam papers the book was made from' },
+];
+
+/** Why a prose line of an exam guide reports archive statistics, or null. Runs on the masked line: math cannot match. */
+export function examStatsReason(masked: string): string | null {
+  return EXAM_STATS.find((p) => p.re.test(masked))?.why ?? null;
+}
 
 // -- unicode math ------------------------------------------------------------------------------
 
@@ -477,6 +549,10 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
       }
       if (!hit && META_INLINE_CODE.test(t)) hit = 'format directives quoted in code';
       if (hit) add(mk('meta-leak', file, `Model commentary leaked into the content (${hit}).`, l.n, t));
+    }
+    if (o.examGuide && prose(l.kind)) {
+      const why = examStatsReason(l.masked);
+      if (why) add(mk('exam-stats', file, `The exam guide ${why}. Say how often the exam asks with the section's frequency word, and name examples by their exam and exercise number only.`, l.n, t));
     }
 
     if (prose(l.kind)) {

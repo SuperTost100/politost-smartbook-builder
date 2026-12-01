@@ -128,7 +128,11 @@ A pull request on politost-books that edits a book the builder published is carr
 
 ### Exam guide
 
-Every chapter whose topics appear in past exams closes with an exam guide, "Come viene chiesto all'esame" in an Italian book and "How the exam asks it" in an English one, written from its classified exam questions. The builder computes the session counts in it ("N of M sessions"), not the model.
+Every chapter with at least two past exam questions on its topics closes with an exam guide, "Come viene chiesto all'esame" in an Italian book and "How the exam asks it" in an English one, written from its classified exam questions. An exam question is an authentic question of kind `exam` with a session, from a source that is still included and holds questions. The guide gives the kinds of exercise, with what the exam asks, a method, the typical mistakes and examples named by their exam and exercise number.
+
+How often the exam asks the chapter is one word the builder computes from the share of sessions with a question on its topics, and the writer is given only that word: *quasi sempre* (80% or more), *spesso* (35% or more), *a volte* (15% or more) or *raramente*, and *almost always*, *often*, *sometimes* or *rarely* in English. The writer of an ordinary section gets the same words for its topics. The guide never counts sessions and never mentions the archive or the papers the book was made from: the lint rule `exam-stats` (major) flags such a sentence in an exam guide, and a draft that has one gets the usual repair request.
+
+To write the guides of a written book again with the current prompt, and to add the ones it lacks, call `POST /api/projects/<id>/exam-guides`. It starts a run that writes each guide over its current text and then reviews each chapter. With `{"dryRun": true}` it only returns the chapters it would rewrite, add and leave alone. A chapter that has a guide but fewer than two questions keeps it and is listed under `small`, and `{"removeSmall": true}` takes those guides out of the outline, with their text kept in the history, their open issues dismissed and links and formula uses pointing at them turned into plain text. A guide that an exercise of the book links to stays, with the reason in `kept`. A guide you edit after the call keeps your edit, and the new text waits as a proposal. The call is refused while a guide of the book is being written, and while an outline edit waits for approval.
 
 ### Introduction, practice, extras and review
 

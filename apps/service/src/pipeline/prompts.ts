@@ -490,8 +490,8 @@ export interface ExamGuidePromptInput {
   chapterTitle: string;
   chapterPlan: string;
   section: { id: string; title: string };
-  /** Computed by the builder: how many of the sessions asked about the chapter's topics. */
-  sessions: { asked: number; total: number };
+  /** Computed by the builder from the sessions that asked about the chapter's topics: "spesso", "a volte"... in the book's language. */
+  frequency: string;
   /** Exam questions of the chapter, one block each, already cut to a readable length. */
   questions: string;
   /** What the sections of the chapter say, for linking and for not repeating them. */
@@ -504,8 +504,15 @@ export interface ExamGuidePromptInput {
 export function examGuidePrompt(p: ExamGuidePromptInput) {
   const lang = languageName(p.language);
   const it = p.language === 'it';
+  const labels = it
+    ? { asks: "Cosa chiede l'esame.", method: 'Metodo.', mistakes: 'Errori tipici.', examples: 'Esempi.' }
+    : { asks: 'What the exam asks.', method: 'Method.', mistakes: 'Common mistakes.', examples: 'Examples.' };
+  // The builder has the words in Italian and English; a book in another language gets the English word to translate.
+  const native = /^(it|en)/i.test(p.language);
+  const opening = it ? `"Questo capitolo è chiesto ${p.frequency} all'esame."` : `"The exam asks about this chapter ${p.frequency}."`;
+  const example = it ? '"Esame del 25 gennaio 2023, esercizio 2"' : '"Exam of 25 January 2023, exercise 2"';
   return {
-    system: `You write the closing section of a chapter of a university textbook in ${lang}: "${p.bookTitle}". Audience: ${p.audience || 'university students preparing the exam'}. The section tells the student how the exam really asks the chapter's topics, using the past exam questions you are given. You describe only what those questions show; you never invent sessions, dates or exercises.
+    system: `You write the closing section of a chapter of a university textbook in ${lang}: "${p.bookTitle}". Audience: ${p.audience || 'university students preparing the exam'}. The section teaches the student how the exam asks the chapter's topics: the kinds of exercise, how to solve each one, the usual mistakes, and real exam exercises as examples. It reads like the rest of the textbook, written by an author who knows the exam well. It never reads like a report on a collection of exam papers. You draw only on the past exam questions you are given and never invent exams, dates or exercises.
 
 ${formatRules(p.language)}`,
     prompt: `CHAPTER: ${p.chapterTitle}
@@ -515,7 +522,7 @@ ${p.chapterPlan}
 YOUR SECTION: ${p.section.title}  (section id ${p.section.id})
 ${p.exam ? `Exam format: ${examFormatText(p.exam)}
 ` : ''}
-FACT, computed by the builder (state it exactly, in your own words): ${p.sessions.asked} of the ${p.sessions.total} past exam sessions included questions on this chapter's topics.
+HOW OFTEN THE EXAM ASKS THIS CHAPTER, decided by the builder: "${p.frequency}". Use this word once, in the opening sentence${native ? `, for example ${opening}` : `, translated into ${lang}.`} Never replace it with another frequency word and never give a number for it.
 
 Notation to follow:
 ${p.notation || '(standard notation of the field)'}
@@ -529,14 +536,17 @@ ${p.knownFormulas || '(none)'}
 Section ids you may link to:
 ${p.sectionIds}
 
-PAST EXAM QUESTIONS ON THIS CHAPTER (session | date | number | topics | statement):
+PAST EXAM QUESTIONS ON THIS CHAPTER (exam | date | number | topics | statement). The topics are the builder's tags, there to help you group the questions. Statements may be cut short.
 ${p.questions}
 
 INSTRUCTIONS
-- Open with the fact above in one or two sentences: in how many sessions the chapter came up, and which kind of exercise comes up most.
-- Group the questions into the recurring types of exercise (3-6 types). For each type, a ### subsection with: what the exam asks, a step-by-step method as a numbered list, the typical mistakes as a list under the bold label ${it ? '**Errori tipici**' : '**Common mistakes**'}, and one or two named examples. This section has no boxes. Name an example by its session and number exactly as the list gives them, e.g. ${it ? '"Esame del 25 gennaio 2023, esercizio 2"' : '"Exam of 25 January 2023, exercise 2"'}, and say in one sentence what it asks and how the method solves it. Do not copy the full statement.
-- Link each method to the chapter section that teaches the underlying result with [testo](ref:section/<sectionId>), using only the ids above.
-- A type that appears in one session only is mentioned briefly, not given a subsection.
+- Open with one short paragraph: the sentence with the frequency word, then which kind of exercise comes up most and where the chapter appears in the exam: which exercise of the paper and how many points it is worth when the questions or the exam format say so, inside a longer exercise or as a theory question.
+- Group the questions into the recurring kinds of exercise: one kind for a short list, up to five for a long one. Give each kind a ### subsection whose title names the kind. Inside it write four bold paragraph labels, in this order: **${labels.asks}** what the exam asks, in a short paragraph. **${labels.method}** a step-by-step method as a numbered list, each step linked to the section that teaches it with [testo](ref:section/<sectionId>), using only the ids above. **${labels.mistakes}** the typical mistakes, as a short list. **${labels.examples}** one or two exercises named by their exam and number, e.g. ${example}, each with one sentence on what it asks and how the method solves it. Do not copy the full statement. This section has no boxes: the four labels are bold paragraphs, and the mistakes and the examples are lists, never :::mistake or :::example.
+- Name an exam the way the list writes it, followed by the exercise number. Never describe how the exam is stored, labelled or supplied.
+- A kind that shows up once gets one or two sentences in a closing paragraph without a heading: no ### for it, and no ### such as "Other questions" to collect such kinds.
+- If the questions suggest how to prepare (for example, versions of the same exam that differ only in signs and constants, so the method matters more than the single function), end with a short paragraph of advice.
+- Compare kinds with words only: "most common", "often", "sometimes", "more rarely". Never count anything about past exams: no number of sessions, exams, papers or times, no percentages, no fractions such as "three times out of ten", "half of the sessions", "in every session", "in a single session", "in both sessions".
+- Write as if you knew the exam, not as if you were reading a list. Never mention the list, the archive, the collection of past exams, the tags, which texts or questions you have, which are complete or cut short, or what they do or do not show. If a statement is cut short, describe only what it asks and say nothing about the cut. No first person (${it ? '"ho a disposizione", "abbiamo i testi"' : '"I have", "we have the texts"'}), and no sentence about what this section covers or leaves out.
 - Do not add figures. Return an empty "figures" array and null "noFigureReason".
 - ${draftAnswerFormat(null)}`,
   };

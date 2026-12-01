@@ -8,10 +8,11 @@ import { ExtractError } from '../extract/errors.ts';
 import { resetConnectionsCache, resetLlmState, setFunnel } from '../llm/index.ts';
 import { FakeFunnel, makeCtx, patchAnswer, seedProject, seedResource, usageOf, written } from '../llm/testkit.ts';
 import type { TaskContext } from '../queue/queue.ts';
-import { getProgram, getReport, insertReport, reportInputs, saveProgramInput, saveProgramItems } from '../repo/index.ts';
-import { alignApply, restoreRemoved, alignCheck, applyBlocker, bookDigest, checkBlocker, guideFindings, validateAlignment } from './align.ts';
+import { getProgram, getReport, insertReport, listIssues, reportInputs, saveProgramInput, saveProgramItems } from '../repo/index.ts';
+import { relint } from '../routes/views.ts';
+import { alignApply, restoreRemoved, alignCheck, applyBlocker, bookDigest, checkBlocker, examGuideRun, guideFindings, validateAlignment } from './align.ts';
 import { commitAiRevision, sectionDraft } from './draft.ts';
-import { chapterExamStats, examSessionTotal } from './exam.ts';
+import { chapterExamStats, examFrequency, examLabel, examSessionTotal, frequencyWord } from './exam.ts';
 import { outlinePlan } from './plan.ts';
 import { assignKeys, programDeps, programFingerprint, programParse, referencedProgramKeys, reserveNewKeys } from './program.ts';
 import { alignPrompt, alignSchema } from './prompts.ts';
@@ -258,6 +259,7 @@ describe('outline.plan with a program', () => {
 
   test('without a program the planning is as before: no program text, no program keys, exam guides still follow the exams', async () => {
     seedExam('Esame del 12 gennaio 2023', ['limiti']);
+    seedExam('Esame del 25 gennaio 2023', ['limiti']);
     fake.next(plan([chapter('limiti', [planned('Limiti', { topics: ['limiti'], programItems: ['limiti'] })])], { programExclusions: [{ item: 'x', reason: 'y' }] }));
     await outlinePlan(ctx, startTask('outline.plan', {}, 'plan'));
     assert.doesNotMatch(fake.calls[0].prompt, /COURSE PROGRAM \(official/);
@@ -270,6 +272,7 @@ describe('outline.plan with a program', () => {
   test('English books get the English title', async () => {
     ctx.db.run(`UPDATE projects SET language = 'en' WHERE id = ?`, P);
     seedExam('Exam of 12 January 2023', ['limiti']);
+    seedExam('Exam of 25 January 2023', ['limiti']);
     fake.next(plan([chapter('limits', [planned('Limits', { topics: ['limiti'] })])]));
     await outlinePlan(ctx, startTask('outline.plan', {}, 'plan'));
     assert.equal(lastOutline().chapters[0].sections.at(-1)!.title, 'How the exam asks it');
@@ -313,27 +316,192 @@ describe('exam guide', () => {
     seedExam('Esame del 25 gennaio 2023', ['limiti'], { number: '2', exam_date: '2023-01-25', statement: 'Calcolare il limite $\\lim_{x\\to 0} \\frac{\\sin x}{x}$.' });
     seedExam('Esame del 3 giugno 2023', ['serie'], { number: '1' });
     seedExam('Esame del 5 luglio 2023', ['limiti'], { number: '4', exam_date: '2023-07-05' });
-    fake.next(written({ markdown: 'Il capitolo è uscito in 2 appelli su 3.\n\n### Limiti notevoli\n\nVedi [i limiti](ref:section/s1).', figures: [{ key: 'inutile', kind: 'plot', caption: 'c', alt: 'a', plot: { xRange: [-1, 1], yRange: [-1, 1], xLabel: null, yLabel: null, functions: [{ expr: 'x^2', label: null, domain: null, style: null }], points: null, asymptotes: null }, structure: null, photo: null, levels: null, orbitals: null, cell: null, periodic: null }], noFigureReason: null, summary: 'Guida.' }));
+    fake.next(written({ markdown: "Questo capitolo è chiesto spesso all'esame.\n\n### Limiti notevoli\n\nVedi [i limiti](ref:section/s1).", figures: [{ key: 'inutile', kind: 'plot', caption: 'c', alt: 'a', plot: { xRange: [-1, 1], yRange: [-1, 1], xLabel: null, yLabel: null, functions: [{ expr: 'x^2', label: null, domain: null, style: null }], points: null, asymptotes: null }, structure: null, photo: null, levels: null, orbitals: null, cell: null, periodic: null }], noFigureReason: null, summary: 'Guida.' }));
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 'g1' }));
     assert.equal(r.status, 'current');
     assert.equal(fake.calls.length, 1, 'no evidence call, no repair and no self-check turn');
     assert.equal(r.selfCheck, 'skipped');
     const { prompt, system } = fake.calls[0];
-    assert.match(prompt, /2 of the 3 past exam sessions/);
+    // Two of three sessions asked: the writer gets the word, never the numbers.
+    assert.match(prompt, /HOW OFTEN THE EXAM ASKS THIS CHAPTER, decided by the builder: "spesso"\. Use this word once, in the opening sentence, for example "Questo capitolo è chiesto spesso all'esame\."/);
+    assert.doesNotMatch(prompt, /\b[23] of the\b|past exam sessions/);
+    assert.match(prompt, /\*\*Cosa chiede l'esame\.\*\*[\s\S]*\*\*Metodo\.\*\*[\s\S]*\*\*Errori tipici\.\*\*[\s\S]*\*\*Esempi\.\*\*/);
     assert.match(prompt, /Esame del 25 gennaio 2023 \| 2023-01-25 \| n\. 2 \| Limiti \| Calcolare il limite/);
     assert.doesNotMatch(prompt, /Esame del 3 giugno 2023/, 'a question on other topics is not shown');
     assert.match(prompt, /\[s1\]/);
     assert.match(prompt, /"Esame del 25 gennaio 2023, esercizio 2"/);
-    assert.match(system!, /you never invent sessions/);
+    assert.match(system!, /never invent exams, dates or exercises/);
+    assert.equal(listIssues(ctx, P, { nodeId: 'g1' }).filter((i) => i.category === 'exam-stats').length, 0);
     assert.equal(ctx.db.get('SELECT 1 FROM assets'), undefined, 'figures are ignored in an exam guide');
     assert.match(head('g1')!.markdown, /ref:section\/s1/);
   });
 
-  test('an exam guide with no question left is skipped instead of invented', async () => {
+  test('an exam guide with no question left, or with one, is skipped instead of invented', async () => {
     seedOutline([['c1', [section('s1', { topicIds: [topicId('limiti')] }), section('g1', { role: 'exam-guide' })]]]);
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 'g1' }));
     assert.match(String(r.skipped), /no exam question/);
+    seedExam('Esame A', ['limiti']);
+    const one = await sectionDraft(ctx, startTask('section.draft', { nodeId: 'g1' }));
+    assert.match(String(one.skipped), /only one exam question/);
     assert.equal(fake.calls.length, 0);
+  });
+
+  test('a session count in a written guide gets one repair turn that knows the frequency word, and an exam is named without its file words', async () => {
+    seedOutline([['c1', [section('s1', { topicIds: [topicId('limiti')] }), section('g1', { role: 'exam-guide' })]]]);
+    seedExam('Tema d_esame 15 + soluzione', ['limiti']);
+    seedExam('Tema d_esame 3 + soluzione', ['limiti']);
+    seedExam('Tema d_esame 4 + soluzione', []);
+    fake.next(
+      written({ markdown: "Questo capitolo è comparso in 2 delle 3 sessioni d'esame passate.\n\n### Limiti\n\nVedi [i limiti](ref:section/s1)." }),
+      () => ({ text: "Questo capitolo è chiesto spesso all'esame.\n\n### Limiti\n\nVedi [i limiti](ref:section/s1).", usage: usageOf(10, 10) }),
+    );
+    await sectionDraft(ctx, startTask('section.draft', { nodeId: 'g1' }));
+    assert.match(fake.calls[0].prompt, /\nTema d'esame 15 \| - \| n\. \d+ \|/);
+    assert.doesNotMatch(fake.calls[0].prompt, /^(?:[^|\n]*soluzione|Tema d_esame) \|/m, 'the exam column has no file words');
+    assert.equal(fake.calls.length, 2);
+    assert.match(fake.calls[1].prompt, /exam-stats: The exam guide counts sessions\.[^\n]*The frequency word of this chapter is "spesso"\./);
+    assert.equal(head('g1')!.markdown.split('\n')[0], "Questo capitolo è chiesto spesso all'esame.");
+    assert.equal(listIssues(ctx, P, { nodeId: 'g1' }).filter((i) => i.category === 'exam-stats').length, 0);
+  });
+
+  test('the frequency word comes from the share of sessions, and an exam is named without its file words', () => {
+    const words = [[9, 10], [8, 10], [79, 100], [35, 100], [34, 100], [15, 100], [14, 100], [0, 83], [0, 0], [5, 6], [3, 4], [74, 83], [9, 83]].map(([a, t]) => frequencyWord(examFrequency(a, t), 'it'));
+    assert.deepEqual(words, ['quasi sempre', 'quasi sempre', 'spesso', 'spesso', 'a volte', 'a volte', 'raramente', 'raramente', 'raramente', 'quasi sempre', 'spesso', 'quasi sempre', 'raramente']);
+    assert.equal(frequencyWord('sometimes', 'en'), 'sometimes');
+    assert.equal(examLabel('Tema d_esame 16 + soluzione (Savorani)'), "Tema d'esame 16 (Savorani)");
+    assert.equal(examLabel('Esame del 13 giugno 2025 - turno U'), 'Esame del 13 giugno 2025 - turno U');
+    assert.deepEqual(['APPELLO 2', 'Prova scritta - TEMA ESAME 1 - 2024'].map(examLabel), ['Appello 2', 'Prova scritta - TEMA ESAME 1 - 2024']);
+  });
+
+  test('lint after a save checks session counts in the exam guide only', () => {
+    seedOutline([['c1', [section('s1'), section('g1', { role: 'exam-guide' })]]]);
+    const count = "Il capitolo è comparso in 20 delle 83 sessioni d'esame passate.";
+    seedRevision('s1', count);
+    seedRevision('g1', count);
+    relint(ctx, P, 's1');
+    relint(ctx, P, 'g1');
+    const stats = (nodeId: string) => listIssues(ctx, P, { nodeId }).filter((i) => i.category === 'exam-stats').length;
+    assert.deepEqual([stats('s1'), stats('g1')], [0, 1]);
+  });
+
+  describe('writing the exam guides of a book again', () => {
+    // c1 has a guide and two questions, c2 two questions and no guide, c3 a guide and one question, c4 one question and no
+    // guide, c5 two questions and no text.
+    function guidedBook() {
+      for (const k of ['a', 'b', 'c', 'd', 'e']) seedTopic(k);
+      const { revId } = seedOutline([
+        ['c1', [section('s1', { topicIds: [topicId('a')] }), section('g1', { role: 'exam-guide' })]],
+        ['c2', [section('s2', { topicIds: [topicId('b')] })]],
+        ['c3', [section('s3', { topicIds: [topicId('c')] }), section('g3', { role: 'exam-guide' })]],
+        ['c4', [section('s4', { topicIds: [topicId('d')] })]],
+        ['c5', [section('s5', { topicIds: [topicId('e')] })]],
+      ]);
+      for (const [group, topic] of [['A', 'a'], ['B', 'a'], ['A', 'b'], ['B', 'b'], ['C', 'c'], ['C', 'd'], ['A', 'e'], ['D', 'e']]) seedExam(group, [topic]);
+      for (const id of ['s1', 'g1', 's2', 's3', 's4']) seedRevision(id, `Testo di ${id}.`);
+      seedRevision('g3', 'Guida breve.\n\n:::formula{key="solo-guida" label="Solo nella guida"}\n$$\na = b\n$$\n:::');
+      seedRevision('c1', 'Introduzione; la guida del capitolo 3 è in [questa sezione](ref:section/g3).');
+      seedRevision('c4', 'Il capitolo 4 usa {{formula:@solo-guida}}.');
+      return revId;
+    }
+    const keysAndInputs = (runId: string) => ctx.db.all<{ key: string; input: string }>('SELECT key, input FROM tasks WHERE run_id = ? ORDER BY rowid', runId).map((t) => [t.key.replace(/^(review:[^:]+):.*$/, '$1'), JSON.parse(t.input)]);
+
+    test('a dry run lists what would happen and changes nothing', () => {
+      const revId = guidedBook();
+      const plan = examGuideRun(ctx, P, { dryRun: true });
+      assert.deepEqual([plan.rewrite, plan.add, plan.small, plan.removed].map((rows) => rows.map((r) => r.chapterId)), [['c1'], ['c2'], ['c3'], []]);
+      assert.deepEqual(plan.rewrite[0], { chapterId: 'c1', chapter: 'Capitolo 1', questions: 2, frequency: 'spesso' });
+      assert.equal(plan.runId, null);
+      assert.equal(ctx.db.get<{ id: string }>('SELECT outline_rev_id AS id FROM projects')!.id, revId);
+      assert.equal(ctx.db.get('SELECT 1 FROM runs'), undefined);
+    });
+
+    test('the guides are written over, a missing one is added, a guide with one question stays, and each chapter is reviewed', () => {
+      guidedBook();
+      const g1 = head('g1')!.id;
+      const plan = examGuideRun(ctx, P);
+      const o = approved();
+      const added = o.chapters[1].sections.at(-1)!;
+      assert.equal(added.role, 'exam-guide');
+      assert.deepEqual(o.chapters[2].sections.map((s) => s.id), ['s3', 'g3'], 'kept without removeSmall');
+      assert.deepEqual(o.chapters.slice(3).map((c) => c.sections.length), [1, 1]);
+      assert.deepEqual(keysAndInputs(plan.runId!), [
+        ['draft:g1', { nodeId: 'g1', force: true, baseRevId: g1 }], ['review:c1', { chapterId: 'c1' }],
+        [`draft:${added.id}`, { nodeId: added.id, force: true }], ['review:c2', { chapterId: 'c2' }],
+      ]);
+      const review = ctx.db.get<{ id: string }>(`SELECT id FROM tasks WHERE run_id = ? AND key LIKE 'review:c1:%'`, plan.runId)!.id;
+      assert.deepEqual(ctx.db.all<{ key: string }>('SELECT t.key FROM task_deps d JOIN tasks t ON t.id = d.dep_id WHERE d.task_id = ?', review).map((r) => r.key), ['draft:g1']);
+      assert.throws(() => examGuideRun(ctx, P), (e: Error & { code?: string }) => e.code === 'guide_running');
+    });
+
+    test('removeSmall takes out a guide with one question, its links become text, and its text stays in the history', () => {
+      guidedBook();
+      const plan = examGuideRun(ctx, P, { removeSmall: true });
+      assert.deepEqual(plan.removed.map((r) => [r.chapterId, r.questions]), [['c3', 1]]);
+      assert.deepEqual(approved().chapters[2].sections.map((s) => s.id), ['s3']);
+      assert.match(head('g3')!.markdown, /^Guida breve\./);
+      assert.doesNotMatch(head('c1')!.markdown, /ref:section\/g3/);
+      assert.doesNotMatch(head('c4')!.markdown, /solo-guida/, 'a formula only the removed guide defines is no longer referenced');
+    });
+
+    test('an edit saved after the rewrite was asked for stays current, and the new guide waits as a proposal', async () => {
+      guidedBook();
+      const plan = examGuideRun(ctx, P, { chapterIds: ['c1'] });
+      const task = ctx.db.get<{ input: string }>(`SELECT input FROM tasks WHERE run_id = ? AND key = 'draft:g1'`, plan.runId)!;
+      const input = JSON.parse(task.input);
+      assert.equal(input.baseRevId, head('g1')!.id);
+      seedRevision('g1', "Questo capitolo è chiesto spesso all'esame. Testo corretto a mano.");
+      fake.next(written({ markdown: "Questo capitolo è chiesto spesso all'esame.\n\n### Tipo\n\nVedi [la sezione](ref:section/s1)." }));
+      const r = await sectionDraft(ctx, startTask('section.draft', input));
+      assert.equal(r.status, 'proposal');
+      assert.match(head('g1')!.markdown, /Testo corretto a mano/);
+    });
+
+    test('an outline edit not approved yet is refused, not overwritten', () => {
+      guidedBook();
+      const pending = outlineSchema.parse({ ...approved(), chapters: approved().chapters.map((c, i) => (i === 0 ? { ...c, title: 'Rinominato' } : c)) });
+      ctx.db.insert('outline_revisions', { id: newId(), project_id: P, outline: pending, origin: 'human', note: '', created_at: new Date(Date.now() + 1000).toISOString(), approved_at: null });
+      assert.throws(() => examGuideRun(ctx, P), (e: Error & { status?: number }) => e.status === 409);
+      assert.deepEqual(approved().chapters[1].sections.map((s) => s.id), ['s2'], 'no guide was added');
+      assert.equal(ctx.db.get('SELECT 1 FROM runs'), undefined);
+    });
+
+    test('removeSmall keeps a guide an exercise links to, and dismisses the open issues of a guide it removes', () => {
+      guidedBook();
+      ctx.db.insert('review_issues', { id: 'gi', project_id: P, node_id: 'g3', source: 'lint', severity: 'blocker', category: 'katex', quote: '', message: 'm', suggestion: '', status: 'open', resolution: '', created_at: now() });
+      seedExam('Z', ['c'], { kind: 'exercise', origin: 'generated', exam_group: null, chapter_id: 'c3', solution: 'Vedi [la guida](ref:section/g3).' });
+      const kept = examGuideRun(ctx, P, { removeSmall: true, chapterIds: ['c3'] });
+      assert.deepEqual([kept.removed.length, kept.small[0].kept], [0, 'an exercise of the book links to it']);
+      assert.deepEqual(approved().chapters[2].sections.map((s) => s.id), ['s3', 'g3']);
+      ctx.db.run(`DELETE FROM questions WHERE kind = 'exercise'`);
+      examGuideRun(ctx, P, { removeSmall: true, chapterIds: ['c3'] });
+      assert.equal(ctx.db.get<{ status: string }>(`SELECT status FROM review_issues WHERE id = 'gi'`)!.status, 'dismissed');
+    });
+
+    test('Fix selected issues tells the editor the frequency word of the chapter for a session count', async () => {
+      guidedBook();
+      ctx.db.insert('review_issues', { id: 'gs', project_id: P, node_id: 'g1', source: 'lint', severity: 'major', category: 'exam-stats', quote: '', message: 'The exam guide counts sessions.', suggestion: '', status: 'open', resolution: '', created_at: now() });
+      fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: "Questo capitolo è chiesto spesso all'esame." }] }), answer({ changes: [{ block: 0, verdict: 'good', reason: '' }], issues: [{ index: 1, fixed: true, reason: '' }] }));
+      await sectionRevise(ctx, startTask('section.revise', { nodeId: 'g1', issueIds: ['gs'] }));
+      assert.match(fake.calls[0].prompt, /1\. The exam guide counts sessions\. The frequency word of this chapter is "spesso"\./);
+    });
+
+    test('a guide whose draft is still running, or cancelling, is neither written again nor removed', () => {
+      guidedBook();
+      const busy = (status: string, nodeId: string) => {
+        const runId = newId();
+        ctx.db.insert('runs', { id: runId, project_id: P, kind: 'generate', status, snapshot: {}, created_at: now() });
+        ctx.db.insert('tasks', { id: newId(), run_id: runId, project_id: P, kind: 'section.draft', label: 'x', key: `draft:${nodeId}`, input: { nodeId }, state: 'running', pool: 'writer', attempts: 1, max_attempts: 3, created_at: now() });
+        return runId;
+      };
+      const refused = (o: { removeSmall?: boolean; chapterIds?: string[] }) => assert.throws(() => examGuideRun(ctx, P, o), (e: Error & { code?: string }) => e.code === 'guide_running');
+      const run = busy('cancelling', 'g3');
+      refused({ removeSmall: true, chapterIds: ['c3'] });
+      assert.deepEqual(approved().chapters[2].sections.map((s) => s.id), ['s3', 'g3'], 'nothing changed');
+      ctx.db.run(`UPDATE tasks SET state = 'cancelled' WHERE run_id = ?`, run);
+      busy('running', 'g1');
+      refused({ chapterIds: ['c1'] });
+      assert.equal(examGuideRun(ctx, P, { removeSmall: true, chapterIds: ['c3'] }).removed.length, 1);
+    });
   });
 
   test('generate specs: no evidence task for a guide, and its draft waits for the other drafts of the chapter', () => {
@@ -545,24 +713,29 @@ describe('alignment check', () => {
     assert.equal(getReport(ctx, P, r.reportId).outlineRevId, revId);
   });
 
-  test('exam-guide findings come from the exam questions, only for chapters with written text and no guide yet', () => {
+  test('exam-guide findings come from the exam questions, only for chapters with two questions or more, written text and no guide yet', () => {
     const { outline } = seedOutline([
       ['c1', [section('s1', { topicIds: [topicId('limiti')] })]],
       ['c2', [section('s2', { topicIds: [topicId('serie')] })]],
       ['c3', [section('s3', { topicIds: [topicId('limiti')] }), section('g3', { role: 'exam-guide' })]],
+      ['c4', [section('s4', { topicIds: [topicId('derivate')] })]],
     ]);
     seedTopic('limiti');
     seedTopic('serie');
+    seedTopic('derivate');
     seedExam('A', ['limiti']);
     seedExam('B', ['limiti']);
     seedExam('B', ['serie']);
+    seedExam('B', ['serie']);
+    seedExam('C', ['derivate']);
     seedRevision('s1', 'Scritta.');
     seedRevision('s2', 'Scritta.');
     seedRevision('s3', 'Scritta.');
+    seedRevision('s4', 'Scritta.');
     const f = guideFindings(ctx, P, outline);
-    assert.deepEqual(f.map((x) => x.kind === 'exam-guide' && x.chapterId), ['c1', 'c2']);
-    assert.match(f[0].message, /2 of 2 past exam sessions/);
-    assert.match(f[1].message, /1 of 2/);
+    assert.deepEqual(f.map((x) => x.kind === 'exam-guide' && x.chapterId), ['c1', 'c2'], 'one question on c4 is not enough');
+    assert.match(f[0].message, /2 of 3 past exam sessions/);
+    assert.match(f[1].message, /1 of 3/);
     // A chapter without any written section waits.
     ctx.db.run(`DELETE FROM content_revisions WHERE node_id = 's2'`);
     assert.deepEqual(guideFindings(ctx, P, outline).map((x) => x.kind === 'exam-guide' && x.chapterId), ['c1']);
@@ -594,9 +767,10 @@ describe('Align book', () => {
 
   function book(extra: Record<string, unknown> = {}) {
     seedProgram([item('limiti', { title: 'Limiti', details: 'unicità del limite', proofs: ['unicità del limite'] }), item('derivate', { title: 'Derivate' }), item('serie', { title: 'Serie' })]);
-    // Chapter 1 has a past exam question on its topics, so it can get an exam guide.
+    // Chapter 1 has two past exam questions on its topics, so it can get an exam guide.
     seedTopic('t-limiti', 'Limiti');
     seedExam('Esame A', ['t-limiti']);
+    seedExam('Esame B', ['t-limiti']);
     const seeded = seedOutline([
       ['c1', [section('s1', { programItems: ['limiti'], topicIds: [topicId('t-limiti')] }), section('s2', { title: 'Cenni di topologia' })]],
       ['c2', [section('s3', { programItems: ['derivate'] })]],
@@ -760,13 +934,13 @@ describe('Align book', () => {
     assert.ok(!keys.some((k) => k.startsWith('figures:g9:')), keys.join());
   });
 
-  test('an exam guide is not added when no exam question is on the chapter any more', async () => {
+  test('an exam guide is not added when fewer than two exam questions are on the chapter now', async () => {
     const { revId } = book();
     const report = reportOf(revId, [{ kind: 'exam-guide', chapterId: 'c1', message: 'g' }]);
-    ctx.db.run(`DELETE FROM questions WHERE project_id = ?`, P);
+    ctx.db.run(`DELETE FROM questions WHERE project_id = ? AND exam_group = 'Esame B'`, P);
     await apply(report.id);
     assert.ok(!approved().chapters[0].sections.some((s) => s.role === 'exam-guide'));
-    assert.match(getReport(ctx, P, report.id).applied[0], /no past exam question is on its topics any more/);
+    assert.match(getReport(ctx, P, report.id).applied[0], /fewer than 2 past exam questions are on its topics now/);
   });
 
   test('Put back restores a removed section where it was, with its text, once', async () => {

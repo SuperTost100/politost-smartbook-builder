@@ -443,9 +443,9 @@ describe('the writer gets the symbols the exam papers use for the section\'s top
     id: newId(), project_id: P, kind: 'exam', origin: 'authentic', resource_id: null, exam_group: 'Appello del 12 febbraio 2024', exam_date: '2024-02-12', number: '1',
     statement, hint: '', solution: '', difficulty: 'medio', topic_ids: [T], status: 'draft', checks: [], rev: 1, created_at: now(), updated_at: now(), ...o,
   });
-  const section = async () => {
+  const section = async (sessions = 1) => {
     seedOutline([['c1', ['s1']]]);
-    ctx.db.insert('topics', { id: T, project_id: P, name: 'Filtro RC', aliases: [], description: '', prerequisites: [], sources: [], exam_sessions: 1, priority: 'high' });
+    ctx.db.insert('topics', { id: T, project_id: P, name: 'Filtro RC', aliases: [], description: '', prerequisites: [], sources: [], exam_sessions: sessions, priority: sessions ? 'high' : 'normal' });
     ctx.db.run(`UPDATE outline_revisions SET outline = json_set(outline, '$.chapters[0].sections[0].topicIds', json_array(?))`, T);
     fake.next(written({ markdown: 'Il filtro.' }));
     await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
@@ -458,9 +458,15 @@ describe('the writer gets the symbols the exam papers use for the section\'s top
     exam('Calcolare $|H|$ alla frequenza di taglio $f_c$ e la tensione $v_{out}$.', { number: '2' });
     exam('Una domanda su un altro argomento con $q_p$.', { topic_ids: ['altro'], number: '3' });
     const prompt = await section();
-    assert.match(prompt, /Topics and how often the exams test them:\n- Filtro RC: 1 of 1 exam sessions \(high priority\)\nSymbols used in the exam papers on these topics: f_c, R_1, v_\{out\}\. Use them for the same quantities, unless they conflict with the book's notation above\./);
+    assert.match(prompt, /Topics and how often the exams test them:\n- Filtro RC: asked almost always at the exam \(high priority\)\nSymbols used in the exam papers on these topics: f_c, R_1, v_\{out\}\. Use them for the same quantities, unless they conflict with the book's notation above\./);
     assert.doesNotMatch(prompt, /q_p/, 'a question of another topic does not count');
     assert.ok(prompt.indexOf('Symbols used in the exam papers') > prompt.indexOf('Known formula keys'), 'it is in the part that differs between sections');
+  });
+
+  test('a topic no session asked about is "not asked at the exam", with no count', async () => {
+    exam('Una domanda su un altro argomento.', { topic_ids: ['altro'] });
+    const prompt = await section(0);
+    assert.match(prompt, /\n- Filtro RC: not asked at the exam\n/);
   });
 
   test('without exam questions on the topics there is no such line, and a question of an excluded source does not count', async () => {

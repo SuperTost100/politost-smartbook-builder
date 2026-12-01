@@ -7,11 +7,12 @@ import type { AppContext } from '../context.ts';
 import { newId, now } from '../db/db.ts';
 import { runRole } from '../llm/index.ts';
 import { TaskError, type TaskContext, type TaskSpec } from '../queue/queue.ts';
+import { issuesChanged } from '../repo/issues.ts';
 import { questionsChanged } from '../repo/questions.ts';
 import { approveOutline, getReport, insertIssue, insertReport, readyProgram, repairHead, reportInputs, saveOutline } from '../repo/index.ts';
 import { programFingerprint } from './program.ts';
 import { HttpError } from '../server.ts';
-import { chapterExamStats, chaptersMissingGuide, examGuideSection, examSessionTotal } from './exam.ts';
+import { chapterExamStats, chaptersMissingGuide, examFrequency, examGuideSection, examSessionTotal, frequencyWord, MIN_GUIDE_QUESTIONS } from './exam.ts';
 import { alignPrompt, alignSchema, examFormatText, programItemsText, proofMark } from './prompts.ts';
 import { generateSpecs, regenerateSpecs } from './runs.ts';
 import { findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics } from './util.ts';
@@ -350,7 +351,7 @@ export async function alignApply(ctx: AppContext, t: TaskContext) {
           if (!chapter) { lines.push('Skipped an exam guide: the chapter is gone.'); break; }
           if (chapter.sections.some((s) => s.role === 'exam-guide')) { lines.push(`Skipped the exam guide of chapter ${q(chapter.title)}: it has one already.`); break; }
           // The exam questions can change after the check without touching the outline; a guide with none would never be written.
-          if (chapterExamStats(ctx, projectId, chapter).asked === 0) { lines.push(`Skipped the exam guide of chapter ${q(chapter.title)}: no past exam question is on its topics any more.`); break; }
+          if (chapterExamStats(ctx, projectId, chapter).questions.length < MIN_GUIDE_QUESTIONS) { lines.push(`Skipped the exam guide of chapter ${q(chapter.title)}: fewer than ${MIN_GUIDE_QUESTIONS} past exam questions are on its topics now.`); break; }
           const guide = examGuideSection(language);
           chapter.sections.push(guide);
           newNodes.push(guide.id);
@@ -495,4 +496,101 @@ export function restoreRemoved(ctx: AppContext, projectId: string, reportId: str
     ctx.events.emit('outline.created', { revId: rev.id, origin: 'human', restore: nodeId }, { projectId });
     return getReport(ctx, projectId, reportId);
   });
+}
+
+export interface ExamGuidePlanRow { chapterId: string; chapter: string; questions: number; frequency: string; /** Why a small guide stays although `removeSmall` was asked. */ kept?: string }
+export interface ExamGuidePlan {
+  /** Chapters whose guide is written again. */
+  rewrite: ExamGuidePlanRow[];
+  /** Chapters with enough exam questions and written text that get a guide for the first time. */
+  add: ExamGuidePlanRow[];
+  /** Chapters with a guide and fewer than MIN_GUIDE_QUESTIONS exam questions: kept as they are unless `removeSmall`. */
+  small: ExamGuidePlanRow[];
+  /** The guides of `small` taken out of the outline (only with `removeSmall`). Their text stays in the history. */
+  removed: ExamGuidePlanRow[];
+  runId: string | null;
+}
+
+/**
+ * Writes the exam guides of a written book again with the current prompt, adds the guides that are missing, and reviews each
+ * chapter afterwards. A chapter whose guide no longer has MIN_GUIDE_QUESTIONS questions keeps it and is listed in `small`;
+ * `removeSmall` takes those guides out of the outline. `dryRun` returns the plan and changes nothing.
+ */
+export function examGuideRun(ctx: AppContext, projectId: string, opts: { chapterIds?: string[]; removeSmall?: boolean; dryRun?: boolean } = {}): ExamGuidePlan {
+  const project = loadProject(ctx, projectId);
+  const current = loadOutline(ctx, projectId);
+  if (!current) throw new HttpError(409, 'outline_not_approved', 'The outline is not approved yet.', 'Approve the outline in the Outline tab first.');
+  const outline: Outline = structuredClone(current.outline);
+  const plan: ExamGuidePlan = { rewrite: [], add: [], small: [], removed: [], runId: null };
+  const toWrite: { chapterId: string; nodeId: string; title: string; baseRevId: string | null }[] = [];
+  const removedIds: string[] = [];
+  for (const chapter of outline.chapters.filter((c) => !opts.chapterIds?.length || opts.chapterIds.includes(c.id))) {
+    if (!chapter.sections.some((s) => s.role === 'content' && headRevision(ctx, projectId, s.id))) continue;
+    const stats = chapterExamStats(ctx, projectId, chapter);
+    const row: ExamGuidePlanRow = { chapterId: chapter.id, chapter: chapter.title, questions: stats.questions.length, frequency: frequencyWord(examFrequency(stats.asked, stats.total), project.language) };
+    const at = chapter.sections.findIndex((s) => s.role === 'exam-guide');
+    if (stats.questions.length < MIN_GUIDE_QUESTIONS) {
+      if (at < 0) continue;
+      plan.small.push(row);
+      if (!opts.removeSmall) continue;
+      // An exercise of the book that links to the guide would point at nothing: the guide stays until the link is edited.
+      if (ctx.db.get(`SELECT 1 FROM questions WHERE project_id = ? AND chapter_id IS NOT NULL AND instr(statement || ' ' || hint || ' ' || solution, ?) > 0`, projectId, `ref:section/${chapter.sections[at].id})`)) {
+        row.kept = 'an exercise of the book links to it';
+        continue;
+      }
+      removedIds.push(chapter.sections[at].id);
+      chapter.sections.splice(at, 1);
+      plan.removed.push(row);
+      continue;
+    }
+    if (at < 0) {
+      const guide = examGuideSection(project.language);
+      chapter.sections.push(guide);
+      toWrite.push({ chapterId: chapter.id, nodeId: guide.id, title: guide.title, baseRevId: null });
+      plan.add.push(row);
+    } else {
+      toWrite.push({ chapterId: chapter.id, nodeId: chapter.sections[at].id, title: chapter.sections[at].title, baseRevId: headRevision(ctx, projectId, chapter.sections[at].id)?.id ?? null });
+      plan.rewrite.push(row);
+    }
+  }
+  if (opts.dryRun) return plan;
+  ctx.db.tx(() => {
+    // A draft still running for a guide this call writes or removes would land after it. A cancelling run counts until its task exits.
+    const guarded = [...toWrite.map((w) => w.nodeId), ...removedIds];
+    const busy = guarded.length && ctx.db.get<{ id: string }>(
+      `SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id WHERE r.project_id = ? AND r.status IN ('running', 'pausing', 'paused', 'waiting', 'cancelling') AND t.kind = 'section.draft' AND t.state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped') AND json_extract(t.input, '$.nodeId') IN (${guarded.map(() => '?').join(',')})`,
+      projectId, ...guarded);
+    if (busy) throw new HttpError(409, 'guide_running', 'An exam guide of this book is already being written.', 'Wait for that run to finish, or open it from the Run panel.');
+    if (plan.add.length || plan.removed.length) {
+      // Based on the approved outline: an outline edit saved but not approved yet is refused as a conflict, not overwritten.
+      const rev = saveOutline(ctx, projectId, { outline, baseRevId: current.revId, origin: 'human', note: 'exam-guides' });
+      approveOutline(ctx, projectId, rev.id);
+      ctx.events.emit('outline.created', { revId: rev.id, origin: 'human' }, { projectId });
+      // Links to a removed guide, and uses of a formula only it defines, become plain text; the guide's own text stays in the history.
+      const inBook = new Set(outline.chapters.flatMap((c) => [c.id, ...c.sections.map((s) => s.id)]));
+      const heads = ctx.db.all<{ node_id: string; markdown: string }>(`SELECT node_id, markdown FROM content_revisions WHERE project_id = ? AND status = 'current'`, projectId);
+      const others = heads.filter((h) => inBook.has(h.node_id));
+      const kept = new Set(others.flatMap((h) => formulaKeyLabels(h.markdown).map((f) => f.key)));
+      for (const id of removedIds) {
+        // The removed guide's open issues would hold back an approved export of a book it is no longer in.
+        const open = ctx.db.all<{ id: string }>(`SELECT id FROM review_issues WHERE project_id = ? AND node_id = ? AND status IN ('open', 'proposed')`, projectId, id).map((r) => r.id);
+        ctx.db.run(`UPDATE review_issues SET status = 'dismissed', resolution = 'The exam guide left the book: its chapter has fewer than ${MIN_GUIDE_QUESTIONS} exam questions.' WHERE project_id = ? AND node_id = ? AND status IN ('open', 'proposed')`, projectId, id);
+        issuesChanged(ctx, projectId, open);
+        const gone = formulaKeyLabels(heads.find((h) => h.node_id === id)?.markdown ?? '').filter((f) => !kept.has(f.key));
+        for (const h of others) {
+          const refers = h.markdown.includes(`ref:section/${id})`) || gone.some((f) => h.markdown.includes(`formula:@${f.key}}}`) || h.markdown.includes(`ref:formula/@${f.key})`));
+          if (refers) repairHead(ctx, projectId, h.node_id, (md) => dropReferences(md, id, gone));
+        }
+      }
+    }
+    if (!toWrite.length) return;
+    // The draft writes over the current guide (force), and the chapter review that follows reads what changed.
+    const stamp = Date.now().toString(36);
+    const specs: TaskSpec[] = toWrite.flatMap((w) => [
+      { kind: 'section.draft', key: `draft:${w.nodeId}`, label: `Write "${w.title}"`, input: { nodeId: w.nodeId, force: true, ...(w.baseRevId ? { baseRevId: w.baseRevId } : {}) }, pool: 'writer' },
+      { kind: 'chapter.review', key: `review:${w.chapterId}:${stamp}`, label: `Review "${outline.chapters.find((c) => c.id === w.chapterId)!.title}"`, input: { chapterId: w.chapterId }, deps: [`draft:${w.nodeId}`], pool: 'reviewer' },
+    ]);
+    plan.runId = ctx.queue.createRun(projectId, 'generate', specs, { nodeIds: toWrite.map((w) => w.nodeId) });
+  });
+  return plan;
 }

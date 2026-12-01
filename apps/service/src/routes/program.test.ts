@@ -177,3 +177,19 @@ describe('alignment', () => {
     assert.deepEqual((await t.req('GET', `/api/projects/${projectId}/alignment`)).body.applied, ['x']);
   });
 });
+
+describe('exam guides', () => {
+  it('returns the plan of a dry run, and refuses a bad body, an unknown book and a book without an approved outline', async () => {
+    const { projectId } = await projectWithOutline(t, 'guides-1');
+    saveHuman(t.ctx, projectId, 's1', 'Testo.', null);
+    const dry = await t.req('POST', `/api/projects/${projectId}/exam-guides`, { dryRun: true });
+    assert.equal(dry.status, 200);
+    assert.deepEqual(dry.body, { rewrite: [], add: [], small: [], removed: [], runId: null }, 'no exam question: nothing to write');
+    assert.equal((await t.req('POST', `/api/projects/${projectId}/exam-guides`, { removeSmall: 'yes' })).status, 400);
+    assert.equal((await t.req('POST', '/api/projects/nope/exam-guides', {})).status, 404);
+    const bare = await newProject('guides-2');
+    const refused = await t.req('POST', `/api/projects/${bare}/exam-guides`, {});
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.error.code, 'outline_not_approved');
+  });
+});
