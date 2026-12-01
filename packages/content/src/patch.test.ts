@@ -399,3 +399,12 @@ test('boxes: a fix keeps them; a change that turns one into plain text, leaves i
   assert.equal(lostStructure(`Prima.\n\n${box}`, `Prima.\n\n${box}\n\n:::proof\nOvvio.\n:::`), null);
   assert.match(guardRules(), /stays a box/);
 });
+
+test('a rewrite that starts with a copy of the label line above it loses the copy', () => {
+  const blocks = ['**Metodo.**', '1. Primo.\n2. Secondo.'];
+  const r = applyGuardedChanges(blocks, [{ block: 1, text: '**Metodo.**\n\n1. Primo, corretto.\n2. Secondo.' }], () => []);
+  assert.deepEqual(r.blocks, ['**Metodo.**', '1. Primo, corretto.\n2. Secondo.']);
+  // A block that already began with that line keeps it.
+  const same = applyGuardedChanges(['**A.**', '**A.**\nTesto.'], [{ block: 1, text: '**A.**\nTesto nuovo.' }], () => []);
+  assert.deepEqual(same.blocks, ['**A.**', '**A.**\nTesto nuovo.']);
+});

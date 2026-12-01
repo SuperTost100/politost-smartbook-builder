@@ -2,7 +2,7 @@ import katex from 'katex';
 import { BOX_NAMES, isValidAssetPath, parseChapterMarkdown, validateChapter } from '@politost/content-core';
 import { digitCommas } from './decimalComma.ts';
 import type { LintFinding } from './types.ts';
-import { boxOpening, splitBlocks } from './blocks.ts';
+import { boxOpening, repeatedLabelLines, splitBlocks } from './blocks.ts';
 import { GENERATOR_MARKUP } from './sanitize.ts';
 import { extractMath, isTableSeparator, parseAttrs, scan, type LineKind, type Scan, type ScannedLine } from './scan.ts';
 
@@ -45,6 +45,7 @@ export const LINT_RULES = [
   'box',
   'image-plain-text',
   'exam-stats',
+  'label-repeated',
 ] as const;
 export type LintRule = (typeof LINT_RULES)[number];
 
@@ -157,6 +158,7 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'duplicate-exercise': 'minor',
   'same-data-exercise': 'minor',
   'exam-stats': 'major',
+  'label-repeated': 'major',
 };
 
 function quoteOf(s: string, max = 200): string {
@@ -464,6 +466,9 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
   const { lines } = sc;
   const file = o.file;
   const prose = (k: LineKind) => k === 'text' || k === 'list' || k === 'heading' || k === 'table';
+
+  // a bold label line written twice in a row ("**Metodo.**", blank, "**Metodo.**") ---------------------------------------
+  for (const i of repeatedLabelLines(markdown)) add(mk('label-repeated', file, 'This bold label repeats the line just above it. Delete one of the two.', i + 1, markdown.split('\n')[i]));
 
   // formula blocks -------------------------------------------------------------------------
   const localKeys = new Set<string>();

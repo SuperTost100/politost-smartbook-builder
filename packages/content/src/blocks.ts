@@ -175,6 +175,39 @@ export function lineRoles(lines: string[]): LineRole[] {
   return out;
 }
 
+/** A line that is only a bold or italic label: "**Metodo.**". */
+const LABEL_LINE = /^\s*(\*\*|\*)[^*\n]+\1\s*$/;
+
+/**
+ * The lines (0-based) that repeat, word for word, the label line just above them with only blank lines between:
+ * "**Metodo.**", blank, "**Metodo.**". A fix that rewrote the block after a label used to write the label again.
+ */
+export function repeatedLabelLines(markdown: string): number[] {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const prose = proseLines(lines);
+  const out: number[] = [];
+  let prev = -1;
+  lines.forEach((line, i) => {
+    if (!line.trim()) return;
+    if (prev >= 0 && prose[i] && prose[prev] && LABEL_LINE.test(line) && line.trim() === lines[prev].trim()) out.push(i);
+    prev = i;
+  });
+  return out;
+}
+
+/** The text without the label lines that repeat the one above them (repeatedLabelLines), each with the blank lines before it. */
+export function dropRepeatedLabels(markdown: string): string {
+  const repeated = repeatedLabelLines(markdown);
+  if (!repeated.length) return markdown;
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const drop = new Set<number>();
+  for (const i of repeated) {
+    drop.add(i);
+    for (let k = i - 1; k >= 0 && !lines[k].trim(); k--) drop.add(k);
+  }
+  return lines.filter((_, i) => !drop.has(i)).join('\n');
+}
+
 /** One flag per line: true for plain Markdown, the body of a box included (see lineRoles). */
 export function proseLines(lines: string[]): boolean[] {
   return lineRoles(lines).map((role) => role === 'prose');

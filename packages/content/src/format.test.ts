@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { formatForRules, formatModelText, formatterHandles } from './format.ts';
+import { dropRepeatedLabels } from './blocks.ts';
 import { lintQuestionText, lintSection } from './lint.ts';
 
 /** Passages of the owner's "Analisi Matematica 2" revisions: d2a8b8fe (####), 997962f6 and 7c33a051 (the fix model's damage), 3f099707 and 7ee9e029 (correct drafts). */
@@ -91,8 +92,21 @@ test('display math in a list or a quote loses its blank lines and stays where it
   assert.equal(formatModelText('> Vale\n> $$\n>\n> c\n> $$'), '> Vale\n> $$\n> c\n> $$');
 });
 
-test('the correct drafts of 3f099707 and 7ee9e029, and the fix model\'s output of 7c33a051, are left as they are', () => {
-  for (const name of ['3f099707-inline-in-list.md', '7ee9e029-clean.md', '7c33a051-display-after-list.md']) assert.equal(formatModelText(fixture(name)), fixture(name), name);
+test('the correct drafts of 3f099707 and 7ee9e029 are left as they are, and the fix model\'s output of 7c33a051 loses only its repeated label', () => {
+  for (const name of ['3f099707-inline-in-list.md', '7ee9e029-clean.md']) assert.equal(formatModelText(fixture(name)), fixture(name), name);
+  // The fix that wrote this text repeated the "**Metodo.**" line above the list it rewrote.
+  const fixed = fixture('7c33a051-display-after-list.md');
+  assert.equal(formatModelText(fixed), fixed.replace('**Metodo.**\n\n**Metodo.**', '**Metodo.**'));
+});
+
+test('a bold label line repeated right after itself is reported and the formatter keeps one', () => {
+  const md = 'Testo.\n\n**Metodo.**\n\n**Metodo.**\n\n1. Primo passo.\n\n**Errori tipici.**\n\nAltro **Metodo.**';
+  assert.deepEqual(lintSection(md, { sectionId: 's', language: 'it' }).filter((f) => f.rule === 'label-repeated').map((f) => f.line), [5]);
+  assert.equal(formatModelText(md), 'Testo.\n\n**Metodo.**\n\n1. Primo passo.\n\n**Errori tipici.**\n\nAltro **Metodo.**');
+  assert.ok(formatterHandles('label-repeated', 'major', 'section'));
+  // A label in a ::: block or code is not text.
+  const fenced = '```\n**Metodo.**\n\n**Metodo.**\n```';
+  assert.equal(formatModelText(fenced), fenced);
 });
 
 test('code fences, ::: blocks and an unclosed $$ are not touched', () => {
@@ -111,7 +125,7 @@ test('on a corpus: no word, number or formula changes, a second run changes noth
   for (const md of CORPUS) {
     const out = formatModelText(md);
     assert.equal(formatModelText(out), out, `idempotent on ${JSON.stringify(md.slice(0, 40))}`);
-    assert.equal(words(out), words(md.replace(/\s?<\/markdown>/, '').replace(/\\cotan x/, '\\operatorname{cotan} x')), `same words in ${JSON.stringify(md.slice(0, 40))}`);
+    assert.equal(words(out), words(dropRepeatedLabels(md).replace(/\s?<\/markdown>/, '').replace(/\\cotan x/, '\\operatorname{cotan} x')), `same words in ${JSON.stringify(md.slice(0, 40))}`);
     // The lint also reports headings and blank lines inside code and ::: blocks, which the formatter leaves alone on purpose.
     if (md.includes('aperto senza chiusura') || md.includes('```')) continue;
     const left = lintSection(out, { sectionId: 's', language: 'it' }).filter((f) => formatterHandles(f.rule, f.severity, 'section'));

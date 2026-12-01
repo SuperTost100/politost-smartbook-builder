@@ -76,7 +76,11 @@ export function applyGuardedChanges(blocks: string[], changes: BlockChange[], li
   for (const c of changes) {
     if (!Number.isInteger(c.block) || c.block < 0 || c.block >= out.length) continue;
     const old = out[c.block];
-    const text = c.text.trim();
+    let text = c.text.trim();
+    // A rewrite that starts with a copy of the one-line block just before it ("**Metodo.**" above a rewritten list) loses the
+    // copy: the model saw that block as context and wrote it again, and the label showed twice in the book.
+    const above = out[c.block - 1]?.trim();
+    if (above && !above.includes('\n') && text.startsWith(`${above}\n`) && !old.trim().startsWith(above)) text = text.slice(above.length).trim();
     const drop = (reason: string) => { reverted.push({ block: c.block, reason }); };
     if (!text) {
       if (!old.trim()) continue;
