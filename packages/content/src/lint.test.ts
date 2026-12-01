@@ -623,6 +623,26 @@ test('the box problems content-core finds are lint issues on the section, at the
   assert.deepEqual(at('```\n:::definition\n```'), []);
 });
 
+test('box-cut: a box closed in the middle of a sentence is a major issue at the line that goes on', () => {
+  const cuts = (md: string) => lint(md).filter((f) => f.rule === 'box-cut').map((f) => [f.line, f.severity]);
+  const box = ':::definition{title="coordinate polari"}\nUn punto del piano si scrive\n\n$$\nx = \\rho\\cos\\theta, \\quad y = \\rho\\sin\\theta\n$$\n:::';
+  assert.deepEqual(cuts(`${box}\n\ne le coordinate cartesiane del punto sono note.`), [[9, 'major']]);
+  assert.deepEqual(cuts(`${box}\n\nformula valida ogniqualvolta $\\rho > 0$.`), [[9, 'major']]);
+  assert.deepEqual(cuts(':::remark\nVale\n\n$$\nc_p = c_V + R\n$$\n:::\n\nche mostra perché $c_p > c_V$.'), [[9, 'major']]);
+  assert.match(find(`${box}\n\ne poi.`, 'box-cut')!.message, /middle of a sentence/);
+  // What may follow a box.
+  for (const next of ['Il punto è quindi noto.', '### Esempi', '- primo caso', 'a) primo caso', '(b) secondo caso', '$$\nx = 1\n$$', `${GOOD_FORMULA}`, ':::proof\nSi verifica.\n:::', '3 casi.', '{{formula:@polari}} vale ancora.', '$\\rho$ è il raggio.']) {
+    assert.deepEqual(cuts(`${box}\n\n${next}`), [], next);
+  }
+  assert.deepEqual(cuts(box), [], 'the end of the text');
+  assert.deepEqual(cuts(`${box}\n\n`), [], 'blank lines at the end');
+  // A closing ::: of another block, and box names inside code, are not boxes.
+  assert.deepEqual(cuts(':::image{src="assets/a.svg" alt="A" caption="B"}\n:::\n\ne poi.'), []);
+  assert.deepEqual(cuts('```\n:::remark\nX\n:::\n```\n\ne poi.'), []);
+  // Only section text: an exercise or a question is not checked.
+  assert.ok(!lintQuestionText(`${box}\n\ne poi.`, { file: 'q', language: 'it' }).some((f) => f.rule === 'box-cut'));
+});
+
 test('a box inside an exercise text is reported', () => {
   assert.ok(lintQuestionText(':::definition\nX.\n:::', { file: 'q', language: 'it' }).some((f) => f.rule === 'exercise-fence'));
 });

@@ -2,7 +2,7 @@ import katex from 'katex';
 import { BOX_NAMES, isValidAssetPath, parseChapterMarkdown, validateChapter } from '@politost/content-core';
 import { digitCommas } from './decimalComma.ts';
 import type { LintFinding } from './types.ts';
-import { boxOpening, repeatedLabelLines, splitBlocks } from './blocks.ts';
+import { boxOpening, lineRoles, repeatedLabelLines, splitBlocks } from './blocks.ts';
 import { GENERATOR_MARKUP } from './sanitize.ts';
 import { extractMath, isTableSeparator, parseAttrs, scan, type LineKind, type Scan, type ScannedLine } from './scan.ts';
 
@@ -43,6 +43,7 @@ export const LINT_RULES = [
   'duplicate-exercise',
   'same-data-exercise',
   'box',
+  'box-cut',
   'image-plain-text',
   'exam-stats',
   'label-repeated',
@@ -146,6 +147,7 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'bold-unpaired': 'major',
   'difficulty-decoration': 'major',
   'image-plain-text': 'major',
+  'box-cut': 'major',
   'language-drift': 'major',
   'duplicate-ide': 'major',
   'duplicate-graph': 'major',
@@ -517,6 +519,7 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
   // boxes: content-core's own checks, on the section read as a chapter of one paragraph -----------------
   if (o.mode === 'source') {
     for (const b of boxProblems(markdown)) add(mk('box', file, `Box block: ${b.message}`, b.line, lines[b.line - 1]?.raw ?? '', b.severity));
+    for (const n of boxCuts(markdown)) add(mk('box-cut', file, 'The box seems to end in the middle of a sentence: the paragraph after its closing ::: starts with a lowercase letter. Move the closing ::: after the end of the sentence.', n, lines[n - 1]?.raw ?? ''));
   }
 
   // line rules -----------------------------------------------------------------------------
@@ -806,6 +809,27 @@ function boxProblems(markdown: string): { line: number; message: string; severit
     return [{ line: Math.max(1, Number(m[1]) - 1), message: m[2], severity }];
   });
   return [...pick(r.errors, true), ...pick(r.warnings, false)];
+}
+
+/**
+ * The lines (1-based) where the text after a box goes on in lowercase: the first non-blank line after a box's closing :::
+ * is prose that starts with a lowercase letter, so the box was closed before its sentence ended. A list item, including
+ * one numbered "a)" or "(b)", is not a finding; headings, math, ::: blocks, capitals, digits and formula references do not
+ * start with a lowercase letter.
+ */
+function boxCuts(markdown: string): number[] {
+  const raw = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const roles = lineRoles(raw);
+  const out: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (roles[i] !== 'box-close') continue;
+    let j = i + 1;
+    while (j < raw.length && !raw[j].trim()) j++;
+    if (j >= raw.length || roles[j] !== 'prose') continue;
+    const t = raw[j].trimStart();
+    if (/^\p{Ll}/u.test(t) && !/^\(?[a-z]\)\s/.test(t)) out.push(j + 1);
+  }
+  return out;
 }
 
 /** Group consecutive lines of the given kinds (a block ends at any other kind). */
