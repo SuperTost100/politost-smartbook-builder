@@ -369,7 +369,7 @@ test('a book converted by this version and planned again with the same cache ask
     writeConversion(ctx, P, plans);
     const head = currentHead(ctx, P, 's1')!.markdown;
     assert.match(head, /^:::example\{title="piano"\}\nUn blocco scende\.\n:::\n\n:::image/);
-    assert.match(head, /:::mistake\ndimenticare l'attrito\.\n:::/);
+    assert.match(head, /:::mistake\nDimenticare l'attrito\.\n:::/, 'the body after a colon label starts with a capital');
     const calls = fake.calls.length;
     const again = await planConversion(ctx, P, { cache: fileCache(join(dir, 'c.json')) });
     assert.equal(fake.calls.length, calls);

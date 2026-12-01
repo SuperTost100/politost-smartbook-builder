@@ -269,6 +269,25 @@ test('the inverse holds for every choice of ends, and a second conversion finds 
   }
 });
 
+test('a body after a colon label starts with a capital, and the inverse, the window and a second run still hold', () => {
+  const md = 'Prima.\n\n**Errore tipico:** confondere $\\le$ con $<$.\n\nSi verifica sempre il caso limite.\n\n**Errore tipico 2.1**: è sbagliato dividere per zero.\n\n**Osservazione:** $x$ resta positivo.\n\n**Esempio.** calcoliamo.\n\nDopo.';
+  const f = findStatements(md, 'it');
+  assert.equal(f.statements.length, 4);
+  const out = writeBoxes(md, 'it', f, f.statements.map((s) => ({ statement: s, end: s.minEnd })));
+  assert.match(out, /:::mistake\nConfondere \$\\le\$ con \$<\$\./);
+  assert.match(out, /:::mistake\{id="2\.1"\}\nÈ sbagliato dividere per zero\./, 'a capital accent too');
+  assert.match(out, /:::remark\n\$x\$ resta positivo\./, 'math stays as it is');
+  assert.match(out, /:::example\ncalcoliamo\./, 'no colon, no change');
+  assert.equal(unwriteBoxes(out, 'it'), labelNormalForm(md, 'it', f.statements));
+  const again = findStatements(out, 'it');
+  assert.equal(again.statements.length, 0);
+  assert.equal(writeBoxes(out, 'it', again, []), out, 'idempotent');
+  // The model reads the same window for the label and for its box undone.
+  const undone = unwriteBoxes(out, 'it');
+  const g = findStatements(undone, 'it');
+  assert.deepEqual(statementWindow(undone, 'it', g, g.statements[0]).blocks, statementWindow(md, 'it', f, f.statements[0]).blocks);
+});
+
 test('writeBoxes refuses an end outside the statement and overlapping statements', () => {
   const f = findStatements(SECTION, 'it');
   const [def, thm] = f.statements;
@@ -347,7 +366,7 @@ test('the context after a window is the next statement in normal form, label or 
   const md = '**Esempio.** Uno.\n\nDue.\n\n**Errore tipico 2.1:** dimenticare il segno.\n\nAltro.';
   const f = findStatements(md, 'it');
   const w = statementWindow(md, 'it', f, f.statements[0]);
-  assert.deepEqual([w.after, w.reason], ['**Errore tipico 2.1**.\ndimenticare il segno.', 'the next statement']);
+  assert.deepEqual([w.after, w.reason], ['**Errore tipico 2.1**.\nDimenticare il segno.', 'the next statement']);
   const boxed = writeBoxes(md, 'it', f, f.statements.map((s) => ({ statement: s, end: s.limit })));
   const undone = unwriteBoxes(boxed, 'it', new Set([0]));
   const g = findStatements(undone, 'it');
