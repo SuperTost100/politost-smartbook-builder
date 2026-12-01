@@ -714,6 +714,12 @@ test('a label that opens a box body takes no number, code and other ::: blocks i
   assert.ok(md.includes(':::exercise{id="E1"}\n:::definition\nnon un box'), md);
 });
 
+test('a section saved with CRLF line endings numbers its boxes as one with LF', () => {
+  const lf = ':::theorem{title="A"}\nX.\n:::\n\n**Lemma.** Y.';
+  assert.equal(body(1, lf.replace(/\n/g, '\r\n')), body(1, lf));
+  assert.ok(body(1, lf).includes('**Lemma 1.2.** Y.'));
+});
+
 test('an English book numbers boxes with the English labels', () => {
   const md = compileChapter(chapterOf(3, ':::theorem{title="Weierstrass"}\nText.\n:::\n\n**Proposition.** P, see Theorem 3.1.\n\n**Worked example.** One.\n\n:::example\nTwo.\n:::'), undefined, { language: 'en' }).markdown;
   for (const want of [':::theorem{id="3.1" title="Weierstrass"}', '**Proposition 3.2.** P', '**Worked example 3.1.** One.', ':::example{id="3.2"}']) assert.ok(md.includes(want), `${want}\n${md}`);

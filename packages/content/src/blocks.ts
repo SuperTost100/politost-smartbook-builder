@@ -12,7 +12,8 @@ export interface Block {
 }
 
 /** The opening line of a box as content-core reads it: at the start of the line and alone on it, the attributes running to the last brace. */
-const BOX_OPEN = new RegExp(`^:::(${BOX_NAMES.join('|')})(?:\\{(.*)\\})?[ \\t]*$`);
+// A carriage return is allowed at the end: a section saved with CRLF line endings reads as content-core reads it after normalizing.
+const BOX_OPEN = new RegExp(`^:::(${BOX_NAMES.join('|')})(?:\\{(.*)\\})?[ \\t\\r]*$`);
 const BOX_ATTRS = /^(?:[ \t]*[A-Za-z][\w-]*="[^"\n]*")*[ \t]*$/;
 
 export interface BoxOpening {

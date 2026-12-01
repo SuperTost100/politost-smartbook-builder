@@ -562,4 +562,8 @@ test('citation markers of a box stay inside it, and a marker a model writes afte
   const back = extractCitations(`${withFormula} [[n5]]\n\nFine.`, splitBlocks);
   assert.equal(back.markdown, `${withFormula}\n\nFine.`);
   assert.deepEqual(back.citations, { 0: ['n5'] });
+  // A figure keeps the marker written after its closing line, also as the last block.
+  const fig = extractCitations('Testo. [[n1]]\n\n:::image{src="assets/a.svg" alt="A"}\n::: [[n2]]', splitBlocks);
+  assert.equal(fig.markdown, 'Testo.\n\n:::image{src="assets/a.svg" alt="A"}\n:::');
+  assert.deepEqual(fig.citations, { 0: ['n1'], 1: ['n2'] });
 });

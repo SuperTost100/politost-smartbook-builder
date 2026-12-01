@@ -826,8 +826,8 @@ describe('Align book', () => {
     seedRevision('s1', 'Il limite.\n\n:::theorem{title="unicità del limite"}\nSe esiste, il limite è unico.\n:::\n\n:::proof{title="richiesta all\'esame"}\nPer assurdo.\n:::');
     seedRevision('s2', 'Le derivate.\n\n:::definition{title="derivata"}\nIl limite del rapporto incrementale.\n:::');
     const digest = bookDigest(ctx, P, outlineSchema.parse(outline), 0);
-    assert.match(digest, /\[s1\][^\n]*proof: yes[\s\S]*?statements: :::theorem\{title="unicità del limite"\} ; :::proof\{title="richiesta all'esame"\}/);
-    assert.match(digest, /\[s2\][^\n]*proof: no[\s\S]*?statements: :::definition\{title="derivata"\}/);
+    assert.match(digest, /\[s1\][^\n]*proof: yes[\s\S]*?statements: :::theorem\{title="unicità del limite"\} Se esiste, il limite è unico\. ; :::proof\{title="richiesta all'esame"\} Per assurdo\./);
+    assert.match(digest, /\[s2\][^\n]*proof: no[\s\S]*?statements: :::definition\{title="derivata"\} Il limite del rapporto incrementale\./);
   });
 
   test('the digest tells the checker which sections rely on each section', () => {

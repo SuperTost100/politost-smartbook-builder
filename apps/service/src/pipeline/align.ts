@@ -21,8 +21,18 @@ type Raw = z.infer<typeof alignSchema>;
 // ---------- what the checker reads ----------
 
 const DIGEST_LINES = 12;
-/** A line that opens a box, :::theorem{title="di Weierstrass"}, or opens with a bold label: **Teorema** (di Weierstrass), **Definizione** ... */
-const labelLines = (md: string) => md.split('\n').filter((l) => boxOpening(l) || /^\*\*[^*\n]{1,60}\*\*/.test(l.trim())).map((l) => l.trim().slice(0, 160));
+/**
+ * The statements of a section: a line that opens with a bold label (**Teorema** (di Weierstrass), **Definizione** ...), or a
+ * box opening with the first line of its body, so two untitled boxes of one kind still read differently and a quote of one is
+ * found in its block.
+ */
+const labelLines = (md: string) => {
+  const lines = md.split('\n');
+  return lines.flatMap((l, i) => {
+    if (boxOpening(l)) return [`${l.trim()} ${lines.slice(i + 1).find((x) => x.trim())?.trim() ?? ''}`.trim().slice(0, 160)];
+    return /^\*\*[^*\n]{1,60}\*\*/.test(l.trim()) ? [l.trim().slice(0, 160)] : [];
+  });
+};
 const headingLines = (md: string) => md.split('\n').map((l) => l.trim()).filter((l) => /^###\s+\S/.test(l)).map((l) => l.slice(0, 160));
 // shortcut: a proof is recognised by its box or its label ("Dimostrazione", "Proof"), not by reading the argument; upgrade if books label them differently.
 const hasProof = (md: string) => md.split('\n').some((l) => boxOpening(l)?.name === 'proof') || /^\s*(\*\*)?\s*(Dimostrazione|Dim\.|Proof)\b/im.test(md);

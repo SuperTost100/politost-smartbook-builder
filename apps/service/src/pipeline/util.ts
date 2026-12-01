@@ -74,28 +74,33 @@ function markableLine(lines: string[], end: number): number {
 /**
  * Strips [[n1,n2]] citation markers and returns citations keyed by block index
  * (indices match splitBlocks on the returned markdown). A marker written after a closing ":::" would keep that fence open
- * for splitBlocks, which would then read the rest of the section as one block, so it moves to the line before the fence first.
+ * for splitBlocks, which would then read the rest of the section as one block, so the fence is split as a bare ":::" and its
+ * marker goes to the block that fence closes.
  */
 export function extractCitations(markdown: string, splitBlocks: (md: string) => { text: string }[]): { markdown: string; citations: Record<string, string[]> } {
-  const lines = markdown.split('\n');
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const onFence = new Map<number, string>();
   for (const [i, line] of lines.entries()) {
     const m = MARKED_CLOSE.exec(line);
     if (!m) continue;
-    const k = markableLine(lines, i);
-    if (k < 0) continue;
-    lines[k] = `${lines[k]} ${m[1].trim()}`;
+    onFence.set(i, m[1]);
     lines[i] = ':::';
   }
-  const marked = splitBlocks(lines.join('\n'));
   const citations: Record<string, string[]> = {};
   const clean: string[] = [];
-  marked.forEach((b) => {
-    const ids = [...b.text.matchAll(/\[\[([^\]]+)\]\]/g)].flatMap((m) => m[1].split(/[,\s]+/).filter(Boolean));
+  // Each block is a run of the lines, in order, so the line a fence marker sat on tells its block.
+  let at = 0;
+  for (const b of splitBlocks(lines.join('\n'))) {
+    const own = b.text.split('\n');
+    while (at < lines.length && lines[at] !== own[0]) at++;
+    const fence = [...onFence].filter(([i]) => i >= at && i < at + own.length).map(([, ids]) => ids).join(' ');
+    at += own.length;
+    const ids = [...`${b.text} ${fence}`.matchAll(/\[\[([^\]]+)\]\]/g)].flatMap((m) => m[1].split(/[,\s]+/).filter(Boolean));
     const text = b.text.replace(/\s*\[\[[^\]]+\]\]/g, '').replace(/[ \t]+$/gm, '');
-    if (!text.trim()) return;
+    if (!text.trim()) continue;
     if (ids.length) citations[String(clean.length)] = [...new Set(ids)];
     clean.push(text);
-  });
+  }
   return { markdown: clean.join('\n\n'), citations };
 }
 
