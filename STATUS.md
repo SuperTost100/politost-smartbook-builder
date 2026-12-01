@@ -1,6 +1,6 @@
 # Status
 
-Smart Builder 0.6.0 alpha, as of 20 November 2026.
+Smart Builder 0.7.0 alpha, as of 1 December 2026.
 
 ## What works today
 
@@ -102,7 +102,17 @@ The four published books (Analisi 1, Fisica 1, Chimica di base and Analisi Matem
 
 **On the four books.** All 929 exercises and exam questions were checked again with the new check, and 38 were flagged. Every real defect among them was corrected by the builder's own fix and passed the check afterwards. The books were republished from the builder (politost-books PR #35) with no hand edit of an exercise.
 
-**Known and open.** The reviewer model's weekly limit can pause the second opinion. Chimica still writes some formulas with plain digits. Boxes for definitions and theorems and a new exam section are the next round.
+**Known and open.** The reviewer model's weekly limit can pause the second opinion. Chimica still writes some formulas with plain digits.
+
+## What 0.7.0 added
+
+Definitions, theorems and the other statements of a book are now boxes, as the reader draws them, and the exam section of a chapter no longer counts sessions.
+
+- **Boxes** (#163). The builder reads, numbers, lints, previews and writes the box blocks of content format 1.3 (`:::definition`, `:::theorem`, `:::proof`, `:::example`, `:::mistake`, `:::remark`), with content-core 0.7.2. A box is written without a number, and the compiler numbers it with the bold labels of its kind in the chapter. In a chapter with a box, theorems, propositions, corollaries and lemmas share one counter. A book with no box compiles to the same bytes as before and keeps format 1.1. Section prompts ask for boxes, so new and regenerated sections come out boxed, while exercises and the exam section keep bold labels. The preview and the Manuscript draw the six boxes as the reader does.
+- **Lint for boxes.** Rule `box` reports what content-core finds in a section's boxes (unclosed, bad attributes or kind, empty, nested, an exercise inside, a body that repeats the label): errors are blockers, a repeated label is major. Rule `image-plain-text` (major) flags a `$` or a LaTeX command in the caption or alt text of an image, which the reader shows as plain text (#163). Rule `box-cut` (major) flags a box whose closing `:::` is followed by a paragraph that starts with a lowercase letter, the sign of a box closed in the middle of a sentence. Three such boxes in a converted book were found by reading and fixed by hand. On a copy of the live data the rule finds nothing in the 353 current sections of the five books, which have 832 box endings followed by text.
+- **Converting the existing books** (#164). `npm run convert-boxes -- --project <id> [--chapter <n>] [--write]` turns bold-label statements into boxes. Code finds the labels and writes the boxes, and Sonnet only says where a statement ends when code cannot. On a labelled set of 147 statements, 145 ends were right and both wrong ones were marked uncertain. A section is written only if undoing its boxes gives the text back and it gains no lint finding and no content-core problem. It is a dry run without `--write`, and with it each uncertain box opens a minor issue. See [How a book is made](docs/WORKFLOW.md).
+- **The exam section** (#162). "Come viene chiesto all'esame" says how often the exam asks the chapter with one word computed in code (*quasi sempre*, *spesso*, *a volte*, *raramente*) and never counts sessions or mentions the papers the book was made from. Rule `exam-stats` (major) flags such sentences in an exam section. A chapter needs at least two exam questions to get the section. `POST /api/projects/:id/exam-guides` writes the exam sections of a book again.
+- **Numeric check fixes** (#161), from CodeRabbit's review after 0.6.0. A unit written with spaces (`m / s`) is compared, `1{,}500` no longer recurses without end, a rounded print matches only if every value its digits allow does, and each stated value of a name counts on its own. On the exercise check's set of 304 cases no verdict changed.
 
 ## Decisions that still explain the design
 
@@ -134,13 +144,16 @@ Not working or not tested:
 - **The number of rounds to a clean review** was measured on Analisi (three rounds after the fix change) and on the small Elettrotecnica chapter (one fix round), and is not known for the other books yet.
 - **The exam header clean-up knows a fixed list of labels**: Corso, Corso di Laurea, Prova, Durata, Nome e cognome, Matricola, Data, Docente and Anno accademico. A paper whose header table uses other labels keeps those cells at the end of the previous paper's last solution.
 - **The new plain-text exam reader has not read a real session yet.** Its parser and its guard have tests, but the acceptance run used sessions read before the change.
+- **The box converter finds labels only.** An unlabelled proof, such as a paragraph that starts "L'idea: …", stays a paragraph.
+- **A converted statement can keep its bold label.** When two referenced statements of a section would get the same `:::theorem` number, the second stays a label, and `convert-boxes` lists it.
+- **Validate does not run `exam-stats`.** Validate and `npm run validate-all` lint the compiled book, which does not record which section is the exam section. The rule runs when a section is drafted, saved or fixed.
 - **The NotebookLM login** on the owner's server lives in a Chrome profile that a cron job refreshes every 6 hours. If Google forces a new sign-in, repeat the steps in [Setup](docs/SETUP.md#notebooklm).
 
 Small shortcuts, each with a comment in the code that says how to upgrade it: a proof is recognised by its box or its label (`pipeline/align.ts`), a symbol without a subscript is left out of the exam symbols (`pipeline/exam.ts`), a heading of an unusual shape is not shown to Split with AI (`pipeline/examSplit.ts`), a figure issue that quotes a paragraph counts as asking for a missing figure (`pipeline/review.ts`), and enrichment edits are told apart by comparing stored texts (`pipeline/enrich.ts`).
 
 ## Tests and CI
 
-`npm test` runs 294 content tests (292 pass and 2 are skipped because they need two real books that are not in the repository) and 1,098 service tests and 22 web tests. `npm run test:e2e` runs 239 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
+`npm test` runs 328 content tests (326 pass and 2 are skipped because they need two real books that are not in the repository) and 1,129 service tests and 22 web tests. `npm run test:e2e` runs 245 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
 
 The figure renderers have a snapshot test, and every code block in the drawing cheat sheets is compiled by a test, so a sheet cannot go stale.
 
