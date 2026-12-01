@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
-  chapterProblems, codeEnd, compileChapter, dropUnusedNumbers, findStatements, splitRepeatedIds, labelNormalForm, lintSection, parseLabel, splitBlocks, unwriteBoxes, writeBoxes,
+  boxesToRedecide, chapterProblems, codeEnd, compileChapter, lineRoles, settleEnd, splitBlockSpans, statementWindow, type RedecideReason, dropUnusedNumbers, findStatements, splitRepeatedIds, labelNormalForm, lintSection, parseLabel, splitBlocks, unwriteBoxes, writeBoxes,
   type FoundStatement, type FoundStatements, type SkippedLabel,
 } from '@smartbuilder/content';
 import type { ContentRevision, Outline, Route } from '@smartbuilder/domain';
@@ -18,7 +18,7 @@ import { boxEndPrompt, boxEndSchema, exampleNextPrompt, exampleNextSchema } from
 import { loadOutline } from './util.ts';
 
 /** Bump when the question or the rules of the decision change, so cached decisions are not reused. */
-export const BOX_END_VERSION = 3;
+export const BOX_END_VERSION = 4;
 
 /** The routes of the decision: two independent samples, and the stronger model that settles a disagreement. */
 export interface BoxEndRoutes { samples: [Route, Route]; third: Route }
@@ -71,18 +71,22 @@ export function fileCache(path: string): DecisionCache {
 
 const MAX_CONTEXT = 600;
 
-/** The question as the model sees it: the blocks from the label to the limit, the block after them, and the first possible answer. */
-export function boxEndQuestion(language: string, found: FoundStatements, s: FoundStatement) {
-  const blocks = found.blocks.slice(s.block, s.limit + 1).map((b) => b.text);
-  const next = found.blocks[s.limit + 1]?.text;
-  const after = { reason: s.limitReason, text: next && (next.length > MAX_CONTEXT ? `${next.slice(0, MAX_CONTEXT)} …` : next) };
-  return { language, kind: s.to.kind ?? s.to.box, blocks, first: s.minEnd - s.block + 1, after };
+/**
+ * The question as the model sees it, built from statementWindow: the label in its normal form with the text after it, the
+ * blocks up to the statement's reach with figures left out, and the block after them. It is the same for a label and for its
+ * box undone, so a book converted with this version and then repaired asks nothing again. `map` gives each block's index in
+ * the section; it is not part of the question.
+ */
+export function boxEndQuestion(markdown: string, language: string, found: FoundStatements, s: FoundStatement) {
+  const w = statementWindow(markdown, language, found, s);
+  const after = { reason: w.reason, text: w.after && (w.after.length > MAX_CONTEXT ? `${w.after.slice(0, MAX_CONTEXT)} …` : w.after) };
+  return { q: { language, kind: s.to.kind ?? s.to.box, blocks: w.blocks, first: 1, after }, map: w.map };
 }
-export type BoxEndQuestion = ReturnType<typeof boxEndQuestion>;
+export type BoxEndQuestion = ReturnType<typeof boxEndQuestion>['q'];
 
-/** The key of a decision: the section revision, the blocks the model reads, the routes and the version of the question. */
-export function decisionKey(revisionId: string, q: BoxEndQuestion, routes: BoxEndRoutes): string {
-  return createHash('sha256').update(JSON.stringify({ v: BOX_END_VERSION, revisionId, q, routes })).digest('hex');
+/** The key of a decision: what the model reads, the routes and the version of the question. A section's revision is not in it. */
+export function decisionKey(q: BoxEndQuestion, routes: BoxEndRoutes): string {
+  return createHash('sha256').update(JSON.stringify({ v: BOX_END_VERSION, q, routes })).digest('hex');
 }
 
 export interface DecideCall { projectId: string; signal?: AbortSignal }
@@ -99,8 +103,8 @@ export async function settle(x: number, y: number, third: (candidates: [number, 
   return { last: await third([x, y]), how: 'third', uncertain: true };
 }
 
-/** The version of the example check, kept apart from BOX_END_VERSION so adding the check reuses the decisions already made. */
-export const EXAMPLE_CHECK_VERSION = 2;
+/** The version of the example check, kept apart from BOX_END_VERSION. */
+export const EXAMPLE_CHECK_VERSION = 3;
 
 /**
  * Whether a worked example's end gets the check: two samples agreed on it and a longer end was possible. The two misses of the
@@ -111,9 +115,13 @@ export const needsExampleCheck = (q: BoxEndQuestion, last: number, uncertain: bo
 /** The check's question: the example up to its end (answers count from 1) and the block after it. */
 export const exampleCheckQuestion = (q: BoxEndQuestion, last: number) => ({ language: q.language, example: q.blocks.slice(0, last), next: q.blocks[last] });
 
-export function checkKey(revisionId: string, q: ReturnType<typeof exampleCheckQuestion>, route: Route): string {
-  return createHash('sha256').update(JSON.stringify({ check: EXAMPLE_CHECK_VERSION, revisionId, q, route })).digest('hex');
+/** The key of the `n`-th reading of an example check (0 or 1). */
+export function checkKey(q: ReturnType<typeof exampleCheckQuestion>, route: Route, n = 0): string {
+  return createHash('sha256').update(JSON.stringify({ check: EXAMPLE_CHECK_VERSION, q, route, ...(n ? { n } : {}) })).digest('hex');
 }
+
+/** Two readings agree that the block after the end is new text, or the first one that does not (see decideEnd). */
+export const combineReadings = (a: ExampleNext, b: ExampleNext): ExampleNext => (a !== 'new' ? a : b);
 
 /** One reading of the block after an example's end, by a sample of a different question. */
 export async function askExampleNext(ctx: AppContext, call: DecideCall, q: ReturnType<typeof exampleCheckQuestion>, route: Route): Promise<ExampleNext> {
@@ -121,65 +129,56 @@ export async function askExampleNext(ctx: AppContext, call: DecideCall, q: Retur
   return r.data.next;
 }
 
+/** A decision as the cache keeps it: answers count from 1 over the blocks of the question, so it holds wherever the statement sits. */
+interface StoredDecision { last: number; how: 'agreement' | 'third'; answers: [number, number]; uncertain: boolean }
+
+/** A cached decision when it fits the question, else undefined, so the decision is made again. */
+function storedDecision(v: unknown, q: BoxEndQuestion): StoredDecision | undefined {
+  const d = v as Partial<StoredDecision> | null;
+  const inRange = (n: unknown) => Number.isInteger(n) && (n as number) >= q.first && (n as number) <= q.blocks.length;
+  if (typeof d !== 'object' || d === null || !inRange(d.last) || (d.how !== 'agreement' && d.how !== 'third') || typeof d.uncertain !== 'boolean') return undefined;
+  if (!Array.isArray(d.answers) || d.answers.length !== 2 || !d.answers.every(inRange)) return undefined;
+  return { last: d.last!, how: d.how, answers: [d.answers[0], d.answers[1]], uncertain: d.uncertain };
+}
+
 /**
  * Where one statement ends: by code, by two samples that agree, or by the third route when they do not (then uncertain). A
- * worked example whose agreed end leaves room for a longer one is then checked by one more sample that reads the block after
- * the end; unless that block is "new" text, the box is uncertain.
+ * worked example whose agreed end leaves room for a longer one is then checked by two more samples that read the block after
+ * the end; unless both read it as "new" text, the box is uncertain. An end in the middle of a sentence (see allowedEnd) moves to
+ * the end of that sentence.
  */
 export async function decideEnd(
   ctx: AppContext, call: DecideCall,
-  a: { language: string; revisionId: string; found: FoundStatements; statement: FoundStatement; routes?: BoxEndRoutes; cache?: DecisionCache },
+  a: { markdown: string; language: string; found: FoundStatements; statement: FoundStatement; routes?: BoxEndRoutes; cache?: DecisionCache },
 ): Promise<EndDecision> {
   const { found, statement: s } = a;
   const byCode = codeEnd(found, s);
   if (byCode !== null) return { end: byCode, how: 'code', uncertain: false };
   const routes = a.routes ?? BOX_END_ROUTES;
-  const q = boxEndQuestion(a.language, found, s);
-  const key = decisionKey(a.revisionId, q, routes);
-  // Two identical statements of a section ask the same question. The first one decided owns the key; for the other, whose
-  // blocks the stored ends do not fit, the key also holds its position, so neither overwrites the other's decision.
-  const twinKey = createHash('sha256').update(`${key}|${s.block}`).digest('hex');
-  const owner = (k: string) => { const v = a.cache?.get(k); return v === undefined || validDecision(v, s) !== undefined || !isDecision(v); };
-  let decision = validDecision(a.cache?.get(key), s) ?? validDecision(a.cache?.get(twinKey), s);
-  if (!decision) {
+  const { q, map } = boxEndQuestion(a.markdown, a.language, found, s);
+  const key = decisionKey(q, routes);
+  let d = storedDecision(a.cache?.get(key), q);
+  if (!d) {
     const [x, y] = await Promise.all(routes.samples.map((route) => askEnd(ctx, call, q, route, 'bulk')));
     const r = await settle(x, y, (c) => askEnd(ctx, call, q, routes.third, 'reviewer', c));
-    const at = (n: number) => s.block + n - 1;
-    decision = { end: at(r.last), how: r.how, answers: [at(x), at(y)], uncertain: r.uncertain };
-    a.cache?.set(owner(key) ? key : twinKey, decision);
+    d = { last: r.last, how: r.how, answers: [x, y], uncertain: r.uncertain };
+    a.cache?.set(key, d);
   }
-  const last = decision.end - s.block + 1;
-  if (!needsExampleCheck(q, last, decision.uncertain)) return decision;
-  const cq = exampleCheckQuestion(q, last);
-  const ckey = checkKey(a.revisionId, cq, routes.samples[0]);
-  const stored = a.cache?.get(ckey);
-  let next: ExampleNext | undefined = stored === 'continuation' || stored === 'variant' || stored === 'new' ? stored : undefined;
-  if (!next) {
-    next = await askExampleNext(ctx, call, cq, routes.samples[0]);
-    a.cache?.set(ckey, next);
-  }
+  const at = (n: number) => map[n - 1];
+  const decision: EndDecision = { end: settleEnd(found, s, at(d.last)), how: d.how, answers: [at(d.answers[0]), at(d.answers[1])], uncertain: d.uncertain };
+  if (!needsExampleCheck(q, d.last, d.uncertain)) return decision;
+  // Two independent readings: one of them missed a variant now and then, two together did not on the labelled set.
+  const cq = exampleCheckQuestion(q, d.last);
+  const reading = async (n: number): Promise<ExampleNext> => {
+    const ckey = checkKey(cq, routes.samples[0], n);
+    const stored = a.cache?.get(ckey);
+    if (stored === 'continuation' || stored === 'variant' || stored === 'new') return stored;
+    const read = await askExampleNext(ctx, call, cq, routes.samples[0]);
+    a.cache?.set(ckey, read);
+    return read;
+  };
+  const next = combineReadings(...(await Promise.all([reading(0), reading(1)])) as [ExampleNext, ExampleNext]);
   return { ...decision, next, uncertain: next !== 'new' };
-}
-
-/**
- * A cached decision when it fits the statement, else undefined, so the decision is made again. The key holds the blocks the
- * model read but not where they sit, so the twin of a statement elsewhere in the same section shares it; its ends lie outside
- * this statement's blocks, because statements do not overlap.
- */
-/** A stored decision of any statement: the shape of EndDecision with whole-number ends. */
-function isDecision(v: unknown): boolean {
-  const d = v as Partial<EndDecision> | null;
-  return typeof d === 'object' && d !== null && Number.isInteger(d.end) && (d.how === 'agreement' || d.how === 'third') && typeof d.uncertain === 'boolean'
-    && Array.isArray(d.answers) && d.answers.length === 2 && d.answers.every((n) => Number.isInteger(n));
-}
-
-function validDecision(v: unknown, s: FoundStatement): EndDecision | undefined {
-  if (typeof v !== 'object' || v === null) return undefined;
-  const d = v as Partial<EndDecision>;
-  const inRange = (n: unknown) => Number.isInteger(n) && (n as number) >= s.minEnd && (n as number) <= s.limit;
-  if (!inRange(d.end) || (d.how !== 'agreement' && d.how !== 'third') || typeof d.uncertain !== 'boolean') return undefined;
-  if (!Array.isArray(d.answers) || d.answers.length !== 2 || !d.answers.every(inRange)) return undefined;
-  return { end: d.end!, how: d.how, answers: [d.answers[0], d.answers[1]], uncertain: d.uncertain };
 }
 
 /** A statement of a section and what was decided for it. */
@@ -201,6 +200,19 @@ export interface SectionPlan {
   refused: string[];
   /** The citations of the converted text, by block index. */
   citations: Record<string, string[]>;
+  /** The text the statements were found in: the section, with the boxes decided again undone. */
+  source: string;
+  /** The boxes decided again, by the label line of each in `source`. */
+  repairs: Map<number, BoxRepair>;
+}
+
+/** A box written earlier and decided again (see boxesToRedecide). */
+export interface BoxRepair {
+  reason: RedecideReason;
+  /** The opening line the box had: it is written again as it was. */
+  opening: string;
+  /** The last block the box had, as an index of the blocks of `source`. */
+  oldEnd: number;
 }
 
 /** The block index each block of the original text has in the converted one. */
@@ -215,8 +227,14 @@ function blockTargets(found: FoundStatements, planned: PlannedStatement[]): numb
     const p = planned.find((x) => x.statement.block === i);
     if (p) {
       boxOf.set(p, next);
-      for (let k = i; k <= p.decision.end; k++) target[k] = next;
+      // A figure inside the statement is written right after the box.
+      const figures: number[] = [];
+      for (let k = i; k <= p.decision.end; k++) {
+        if (found.blocks[k].kind === 'image') figures.push(k);
+        else target[k] = next;
+      }
       next++;
+      for (const k of figures) target[k] = next++;
       i = p.decision.end + 1;
     } else target[i++] = next++;
   }
@@ -254,19 +272,24 @@ function added(before: string[], after: string[]): string[] {
 
 /**
  * Why a converted section must not be written, or an empty list. Undoing the boxes must give the original text back byte for
- * byte, up to the label normal form (labelNormalForm); the section must have no box lint finding and no finding of another
+ * byte, up to the label normal form (labelNormalForm) and to the figures moved after their box, which may only change place;
+ * `source` is the text the statements were found in when it is not `original`. The section must have no box lint finding and no finding of another
  * rule that it did not have before; its blocks must be the ones the citations were mapped to; and the chapter, compiled with
  * it, must not get a content-core error or warning it did not have.
  */
 export function guardSection(a: {
-  original: string; converted: string; language: string; found: FoundStatements; planned: PlannedStatement[]; sectionId: string;
+  original: string; source?: string; converted: string; language: string; found: FoundStatements; planned: PlannedStatement[]; sectionId: string;
   knownFormulaKeys: Set<string>; compileWith: (markdown: string) => { markdown: string; number: number };
 }): string[] {
   const out: string[] = [];
   const statements = a.planned.map((p) => p.statement);
   const back = unwriteBoxes(a.converted, a.language);
-  const normal = unwriteBoxes(labelNormalForm(a.original, a.language, statements), a.language);
-  if (back !== normal) {
+  const normal = unwriteBoxes(labelNormalForm(a.source ?? a.original, a.language, statements), a.language);
+  // A figure inside a statement is written after its box, so only figure blocks may change place: without figures the
+  // text is the same block for block, and the figures are the same.
+  const blocksOf = (t: string, figures: boolean) => splitBlocks(t).filter((b) => (b.kind === 'image') === figures).map((b) => b.text);
+  const sameFigures = blocksOf(back, true).sort().join('\n\u0000') === blocksOf(normal, true).sort().join('\n\u0000');
+  if (back !== normal && !(sameFigures && blocksOf(back, false).join('\n\n') === blocksOf(normal, false).join('\n\n'))) {
     const at = [...back.split('\n').keys()].find((i) => back.split('\n')[i] !== normal.split('\n')[i]) ?? 0;
     out.push(`undoing the boxes does not give the text back (first difference at line ${at + 1})`);
   }
@@ -315,6 +338,52 @@ async function pool<T, R>(items: T[], n: number, fn: (item: T) => Promise<R>): P
 }
 
 /**
+ * The text with the given boxes undone (unwriteBoxes), and for each the line of its label in that text, its opening line
+ * and the line of its last body line.
+ */
+type Undone = { reason: RedecideReason; opening: string; lastLine: number; closeLine: number };
+function undoBoxes(markdown: string, language: string, which: Map<number, RedecideReason>): { source: string; repairs: Map<number, Undone> } {
+  const repairs = new Map<number, Undone>();
+  if (!which.size) return { source: markdown, repairs };
+  const lines = markdown.split('\n');
+  const roles = lineRoles(lines);
+  let removed = 0;
+  let open = -1;
+  lines.forEach((line, i) => {
+    if (roles[i] === 'box-open') open = i;
+    if (roles[i] !== 'box-close') return;
+    if (which.has(open)) {
+      repairs.set(open - removed, { reason: which.get(open)!, opening: lines[open], lastLine: i - 1 - removed, closeLine: i });
+      removed++;
+    }
+    open = -1;
+  });
+  return { source: unwriteBoxes(markdown, language, new Set(which.keys())), repairs };
+}
+
+/**
+ * The citations of `source` (the section with some boxes undone), from those of the section: an undone box was one block
+ * and is now several, and each of them gets the box's citations, which the box written again collects.
+ */
+function sourceCitations(markdown: string, source: string, undone: Map<number, Undone>, citations: Record<string, string[]>): Record<string, string[]> {
+  if (!undone.size) return citations;
+  const before = splitBlockSpans(markdown);
+  const after = splitBlockSpans(source);
+  // The line of `source` each line of the section became: a closing ::: of an undone box is gone.
+  const closes = [...undone.values()].map((u) => u.closeLine);
+  const shift = (line: number) => line - closes.filter((c) => c < line).length;
+  const out: Record<string, string[]> = {};
+  before.forEach((b, i) => {
+    const ids = citations[String(i)];
+    if (!ids?.length) return;
+    const from = shift(b.start);
+    const to = shift(b.end);
+    after.forEach((x, j) => { if (x.start >= from && x.start <= to) out[String(j)] = [...new Set([...(out[String(j)] ?? []), ...ids])]; });
+  });
+  return out;
+}
+
+/**
  * What the conversion would write, section by section: the statements found and where each ends, the labels left alone and
  * why, and the converted text or the reasons the guard refused it. Model calls are made here (cached); nothing is written.
  * The closing section of a chapter that guides to the exam is left alone, and its labels are listed as skipped.
@@ -336,30 +405,47 @@ export async function planConversion(ctx: AppContext, projectId: string, opts: C
     for (const node of nodes) {
       const head = heads.get(node.id);
       if (!head) continue;
-      const f = findStatements(head.markdown, language);
-      dropUnusedNumbers(f.statements, chapterTexts, language);
-      f.statements = splitRepeatedIds(f, head.markdown.split('\n'));
-      const plan: SectionPlan = { nodeId: node.id, title: node.title, chapter: ci + 1, revisionId: head.id, chapterRevisions, skipped: f.skipped, statements: [], converted: null, refused: [], citations: {} };
+      // Boxes written before this version that a figure cut or that end mid-sentence are undone and decided again.
+      const redecide = node.guide ? new Map<number, RedecideReason>() : boxesToRedecide(head.markdown, language);
+      const { source, repairs: undone } = undoBoxes(head.markdown, language, redecide);
+      const f = findStatements(source, language);
+      const repairs = new Map<number, BoxRepair>();
+      for (const [line, r] of undone) {
+        const s = f.statements.find((x) => x.line === line);
+        if (s) repairs.set(line, { reason: r.reason, opening: r.opening, oldEnd: f.blocks.findIndex((b) => b.start <= r.lastLine && r.lastLine <= b.end) });
+      }
+      const fresh = f.statements.filter((x) => !repairs.has(x.line));
+      dropUnusedNumbers(fresh, chapterTexts, language);
+      const kept = splitRepeatedIds({ ...f, statements: fresh }, source.split('\n'));
+      f.statements = f.statements.filter((x) => repairs.has(x.line) || kept.includes(x));
+      const plan: SectionPlan = { nodeId: node.id, title: node.title, chapter: ci + 1, revisionId: head.id, chapterRevisions, skipped: f.skipped, statements: [], converted: null, refused: [], citations: {}, source, repairs };
       plans.push(plan);
       if (node.guide) {
-        plan.skipped = [...f.statements.map((s) => ({ line: s.line, text: head.markdown.split('\n')[s.line].slice(0, 70), reason: 'in the exam guide section' })), ...f.skipped.map((s) => ({ ...s, reason: 'in the exam guide section' }))].sort((x, y) => x.line - y.line);
+        plan.skipped = [...f.statements.map((s) => ({ line: s.line, text: source.split('\n')[s.line].slice(0, 70), reason: 'in the exam guide section' })), ...f.skipped.map((s) => ({ ...s, reason: 'in the exam guide section' }))].sort((x, y) => x.line - y.line);
         continue;
       }
       if (!f.statements.length) continue;
-      opts.onProgress?.(`Chapter ${ci + 1}: ${node.title} (${f.statements.length} statements)`);
+      opts.onProgress?.(`Chapter ${ci + 1}: ${node.title} (${f.statements.length - repairs.size} statements, ${repairs.size} boxes to decide again)`);
       const decide = opts.decide ?? decideEnd;
-      const decisions = await pool(f.statements, opts.concurrency ?? 4, (statement) =>
-        decide(ctx, { projectId, signal: opts.signal }, { language, revisionId: head.id, found: f, statement, routes: opts.routes, cache: opts.cache }));
+      const decisions = await pool(f.statements, opts.concurrency ?? 4, async (statement) => {
+        const r = repairs.get(statement.line);
+        // A box that ends mid-sentence only needs the rest of its sentence, which code finds.
+        if (r?.reason === 'sentence') return { end: settleEnd(f, statement, r.oldEnd), how: 'code' as const, uncertain: false };
+        const d = await decide(ctx, { projectId, signal: opts.signal }, { markdown: source, language, found: f, statement, routes: opts.routes, cache: opts.cache });
+        // A box decided again only grows: a shorter answer leaves it as it was.
+        return r && d.end <= r.oldEnd ? { ...d, end: settleEnd(f, statement, r.oldEnd), uncertain: false } : d;
+      });
       plan.statements = f.statements.map((statement, i) => ({ statement, decision: decisions[i] }));
-      const converted = writeBoxes(head.markdown, language, f, plan.statements.map((p) => ({ statement: p.statement, end: p.decision.end })));
+      const converted = writeBoxes(source, language, f, plan.statements.map((p) => ({ statement: p.statement, end: p.decision.end, ...(repairs.has(p.statement.line) ? { opening: repairs.get(p.statement.line)!.opening } : {}) })));
+      if (converted === head.markdown) continue;
       const compileWith = (markdown: string) => {
         const input = chapterInput(outline, ci, new Map([...heads, [node.id, { ...head, markdown }]]));
         return { markdown: compileChapter(input, known, compileOpts).markdown, number: ci + 1 };
       };
-      plan.refused = guardSection({ original: head.markdown, converted, language, found: f, planned: plan.statements, sectionId: node.id, knownFormulaKeys: formulaKeys, compileWith });
+      plan.refused = guardSection({ original: head.markdown, source, converted, language, found: f, planned: plan.statements, sectionId: node.id, knownFormulaKeys: formulaKeys, compileWith });
       if (!plan.refused.length) {
         plan.converted = converted;
-        plan.citations = boxCitations(f, plan.statements, head.citations);
+        plan.citations = boxCitations(f, plan.statements, sourceCitations(head.markdown, source, undone, head.citations));
       }
     }
     // Each section was checked with the rest of the chapter as it is; the chapter with all its boxes is checked once more.
@@ -438,7 +524,7 @@ export function writeConversion(ctx: AppContext, projectId: string, plans: Secti
         }
         const rev = rewriteHead(ctx, projectId, plan.nodeId, () => converted, { expectedHeadId: plan.revisionId, citations: () => plan.citations });
         if (!rev) return null;
-        const found = findStatements(ctx.db.get<{ markdown: string }>('SELECT markdown FROM content_revisions WHERE id = ?', plan.revisionId)!.markdown, language);
+        const found = findStatements(plan.source, language);
         for (const p of plan.statements.filter((x) => x.decision.uncertain)) {
           insertIssue(ctx, { projectId, nodeId: plan.nodeId, revId: rev.id, source: 'verification', severity: 'minor', category: 'box-end', ...uncertainIssue(found, p, language) });
           out.issues++;
