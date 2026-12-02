@@ -201,6 +201,11 @@ export default function ManuscriptPage() {
     // An editor that is already open on this block keeps its place and does not autofocus again, and the drawer's button is gone.
     if (editingIdx === i) requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${i}"] .cm-content`)?.focus());
   }, [startEdit, editingIdx]);
+  // From the block itself (Enter, double click): on a narrow screen the evidence sheet the click opened would cover the editor too.
+  const editBlock = useCallback((i: number) => {
+    if (narrow) { setSel(null); setFocusNote(undefined); }
+    startEdit(i);
+  }, [narrow, startEdit]);
   const onRegenerate = useCallback((i: number) => setRegen({ selection: blocks[i]?.source }), [blocks]);
   const [compareOpen, setCompareOpen] = useState(false);
   // Leaving a block whose section changed elsewhere does nothing but point the author at the notice's choices.
@@ -377,7 +382,7 @@ export default function ManuscriptPage() {
                       tabbable={focusIdx === b.index}
                       edit={editingIdx === b.index ? editProps : undefined}
                       onSelect={select}
-                      onEdit={startEdit}
+                      onEdit={editBlock}
                       onRegenerate={onRegenerate}
                       onFocusBlock={focusBlock}
                       figure={figureOf.get(b.index)}

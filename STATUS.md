@@ -119,7 +119,8 @@ Definitions, theorems and the other statements of a book are now boxes, as the r
   - Two new major notes. `box-indented` flags a box line with spaces before `:::`, which the reader shows as text. `fence-stray` flags a closing `:::` that closes nothing. An indented `:::formula` or `:::image` needs no note, because the compiler writes those fences at the start of the line.
   - The Manuscript shows such an indented box as text, as the preview does.
   - The Manuscript shows the numbers the preview gives, also in a chapter that mixes boxes and bold labels: each chapter is compiled once and cut at its paragraphs.
-  - A display formula can take keyboard focus and scrolls as a whole, so a wide formula in a box on a phone can be scrolled with the arrow keys.
+  - A display formula, numbered or not, scrolls as a whole and takes keyboard focus, so a wide formula on a phone, in a box or not, can be scrolled with the arrow keys. Before, a numbered one took focus but its inner KaTeX element was the one that scrolled.
+  - On a phone, Enter on a block closes the evidence sheet the click opened, so the editor is not under it.
   - Review says "Select the minor note" when there is one.
 - **The exam section** (#162). "Come viene chiesto all'esame" says how often the exam asks the chapter with one word computed in code (*quasi sempre*, *spesso*, *a volte*, *raramente*) and never counts sessions or mentions the papers the book was made from. Rule `exam-stats` (major) flags such sentences in an exam section. A chapter needs at least two exam questions to get the section. `POST /api/projects/:id/exam-guides` writes the exam sections of a book again.
 - **Numeric check fixes** (#161), from CodeRabbit's review after 0.6.0. A unit written with spaces (`m / s`) is compared, `1{,}500` no longer recurses without end, a rounded print matches only if every value its digits allow does, and each stated value of a name counts on its own. On the exercise check's set of 304 cases no verdict changed.
@@ -164,7 +165,7 @@ Small shortcuts, each with a comment in the code that says how to upgrade it: a 
 
 ## Tests and CI
 
-`npm test` runs 346 content tests (344 pass and 2 are skipped because they need two real books that are not in the repository) and 1,137 service tests and 22 web tests. `npm run test:e2e` runs 249 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
+`npm test` runs 346 content tests (344 pass and 2 are skipped because they need two real books that are not in the repository) and 1,137 service tests and 22 web tests. `npm run test:e2e` runs 250 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
 
 The figure renderers have a snapshot test, and every code block in the drawing cheat sheets is compiled by a test, so a sheet cannot go stale.
 

@@ -124,6 +124,10 @@ test.describe('boxes the release check found', () => {
 
 **Proposizione.** Il limite è unico.
 
+:::formula{key="larga" label="Formula larga"}
+$$\\frac{a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8}{b_1 + b_2 + b_3 + b_4 + b_5 + b_6 + b_7 + b_8} = \\frac{c_1 + c_2 + c_3 + c_4 + c_5 + c_6 + c_7 + c_8}{d_1 + d_2 + d_3 + d_4 + d_5 + d_6 + d_7 + d_8}$$
+:::
+
    :::remark
 Corpo di prova.
    :::
@@ -134,6 +138,10 @@ Vale
 $$
 \\frac{a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8}{b_1 + b_2 + b_3 + b_4 + b_5 + b_6 + b_7 + b_8} = \\frac{c_1 + c_2 + c_3 + c_4 + c_5 + c_6 + c_7 + c_8}{d_1 + d_2 + d_3 + d_4 + d_5 + d_6 + d_7 + d_8}
 $$
+
+:::formula{key="larga-box" label="Formula larga nel box"}
+$$\\frac{a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8}{b_1 + b_2 + b_3 + b_4 + b_5 + b_6 + b_7 + b_8} = \\frac{c_1 + c_2 + c_3 + c_4 + c_5 + c_6 + c_7 + c_8}{d_1 + d_2 + d_3 + d_4 + d_5 + d_6 + d_7 + d_8}$$
+:::
 :::`;
   let mixed = '';
   test.beforeAll(async ({ request }) => {
@@ -168,19 +176,36 @@ $$
 
   test.describe('at 375px', () => {
     test.use({ viewport: { width: 375, height: 812 } });
-    test('a wide display formula in a box scrolls inside the box and can be reached from the keyboard', async ({ page }) => {
+    test('a wide formula, numbered or not, in a box or not, scrolls from the keyboard', async ({ page }) => {
       await page.goto(`/books/${mixed}/preview/c1`);
-      const math = page.getByRole('group', { name: 'Teorema 1.3 lungo' }).locator('.content-math');
-      await expect(math).toHaveAttribute('tabindex', '0');
-      await expect(math).toHaveAttribute('role', 'group');
-      await math.focus();
-      await expect(math).toBeFocused();
-      const before = await math.evaluate((el) => el.scrollLeft);
-      expect(await math.evaluate((el) => el.scrollWidth > el.clientWidth)).toBeTruthy();
-      await page.keyboard.press('ArrowRight');
-      await page.keyboard.press('ArrowRight');
-      await expect.poll(() => math.evaluate((el) => el.scrollLeft)).toBeGreaterThan(before);
+      const box = page.getByRole('group', { name: 'Teorema 1.3 lungo' });
+      const cases = [
+        ['display formula in a box', box.locator('.content-math')],
+        ['numbered formula in a box', box.locator('.sb-formula-math')],
+        ['numbered formula outside a box', page.getByRole('group', { name: 'Formula 1.1: Formula larga' })],
+      ] as const;
+      for (const [name, math] of cases) {
+        await expect(math, name).toHaveAttribute('tabindex', '0');
+        await expect(math, name).toHaveAttribute('role', 'group');
+        await math.focus();
+        await expect(math, name).toBeFocused();
+        expect(await math.evaluate((el) => el.scrollWidth > el.clientWidth), `${name} overflows and is the element that scrolls`).toBeTruthy();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowRight');
+        await expect.poll(() => math.evaluate((el) => el.scrollLeft), name).toBeGreaterThan(0);
+      }
       expect(await overflow(page)).toBeLessThanOrEqual(1);
+    });
+
+    test('Enter on a block opens the editor without the evidence sheet over it', async ({ page }) => {
+      await page.goto(`/books/${mixed}/manuscript/s1`);
+      const block = page.locator('.ms-block').filter({ hasText: 'Il limite è unico.' });
+      await block.click();
+      await expect(page.locator('.ev-drawer')).toBeVisible();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.cm-editor')).toBeVisible();
+      await expect(page.locator('.ev-drawer')).toHaveCount(0);
+      await expect(page.locator('.cm-content')).toBeFocused();
     });
   });
 });
