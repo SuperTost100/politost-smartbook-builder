@@ -22,6 +22,9 @@ button.sb-link, .smartbook-ref.sb-link { display: inline; padding: 0; border: 0;
 .sb-prose > .content-subheading:first-child { margin-top: 0; }
 .sb-prose .katex { font-size: 1.05em; }
 .sb-prose .katex-block, .sb-prose .katex-display { display: block; margin: var(--space-4) 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+/* A display formula, numbered or not, scrolls as a whole: the focusable element (Formula.tsx, ContentFlow) is the one that
+   scrolls, so the arrow keys move a formula wider than its column. The KaTeX element inside it cannot take focus. */
+.sb-prose :is(.content-math, .sb-formula-math) :is(.katex-block, .katex-display) { overflow: visible; }
 .sb-prose .katex-error { color: var(--danger); font-family: var(--font-mono); font-size: 14px; }
 .sb-prose mark { background: var(--star-soft); color: inherit; border-radius: 3px; padding: 0 2px; }
 .sb-prose > :last-child { margin-bottom: 0; }

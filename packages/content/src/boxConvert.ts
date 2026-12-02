@@ -231,7 +231,7 @@ const snippet = (line: string) => (line.length > 70 ? `${line.slice(0, 70)}…` 
  * The statements of a section that can become boxes, and every other label with the reason it stays. A statement opens a
  * paragraph with the label of a definition, theorem (proposition, corollary, lemma), proof, example, typical mistake or
  * remark. A label in a list item, a quote, a table or the middle of a paragraph stays, and so does a label inside a box or
- * another ::: block, a label followed by a colon, and a label with no text after it before the next block that ends it.
+ * another ::: block, and a label with no text after it before the next block that ends it.
  */
 export function findStatements(markdown: string, language: string): FoundStatements {
   const t = tableFor(language);
@@ -396,7 +396,7 @@ export function statementWindow(markdown: string, language: string, found: Found
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const block = found.blocks[s.block];
   const label = parseLabel(lines[s.line], language);
-  const head = [canonicalLabel(s.to, s.to.box === 'proof' ? undefined : s.number, s.title, language), lines[s.line].slice(label?.end ?? 0)].filter((x) => x.trim());
+  const head = [canonicalLabel(s.to, s.to.box === 'proof' ? undefined : s.number, s.title, language), bodyStart(lines[s.line].slice(label?.end ?? 0), !!label?.colon)].filter((x) => x.trim());
   const restOfBlock = lines.slice(s.line + 1, block.end + 1);
   const blocks: string[] = [];
   const map: number[] = [];
@@ -421,7 +421,7 @@ export function statementWindow(markdown: string, language: string, found: Found
   const first = parseLabel(text.split('\n')[0], language);
   if (!box && !first?.to) return { blocks, map, after: text, reason: s.limitReason };
   const rest = text.split('\n');
-  const normal = first?.to ? [canonicalLabel(first.to, first.to.box === 'proof' ? undefined : first.number, first.title, language), rest[0].slice(first.end), ...rest.slice(1)].filter((x) => x.trim()).join('\n') : text;
+  const normal = first?.to ? [canonicalLabel(first.to, first.to.box === 'proof' ? undefined : first.number, first.title, language), bodyStart(rest[0].slice(first.end), first.colon), ...rest.slice(1)].filter((x) => x.trim()).join('\n') : text;
   return { blocks, map, after: normal, reason: 'the next statement' };
 }
 
@@ -497,7 +497,7 @@ export function writeBoxes(markdown: string, language: string, found: FoundState
     if (isFigure(found.blocks[e.end])) throw new Error(`The statement at line ${s.line + 1} cannot end with a figure.`);
     const label = parseLabel(lines[s.line], language);
     if (!label?.to) throw new Error(`Line ${s.line + 1} has no statement label.`);
-    const rest = lines[s.line].slice(label.end);
+    const rest = bodyStart(lines[s.line].slice(label.end), label.colon);
     const block = found.blocks[s.block];
     const opening = e.opening ?? boxOpeningFor(s);
     if (rest.trim()) {
@@ -527,6 +527,33 @@ export function writeBoxes(markdown: string, language: string, found: FoundState
     if (close) out.push(close);
   });
   return out.join('\n');
+}
+
+/**
+ * Lowercase words that are units, symbols or function names rather than the first word of a sentence. A capital would change
+ * them (`kg` is not `Kg`, `sin` is not `Sin`). Words with a capital inside (`pH`, `kPa`, `mL`) never qualify anyway.
+ * shortcut: a fixed list, so a rare lowercase unit not in it gets a capital; extend the list when one shows up.
+ */
+const NOT_A_WORD = new Set([
+  'g', 'kg', 'mg', 'µg', 'm', 'km', 'cm', 'mm', 'µm', 'nm', 's', 'ms', 'µs', 'ns', 'min', 'h', 'l', 'ml', 'dl', 'cl', 'mol', 'mmol',
+  'rad', 'sr', 'cd', 'lm', 'lx', 'eq', 'cal', 'kcal', 'atm', 'bar', 'mbar', 'ppm', 'ppb',
+  'sin', 'cos', 'tan', 'cot', 'sen', 'tg', 'arcsin', 'arccos', 'arctan', 'sinh', 'cosh', 'tanh', 'exp', 'ln', 'log', 'lim', 'max', 'sup', 'inf', 'det', 'dim', 'ker', 'mod',
+]);
+
+/**
+ * The text after a label, as the first line of the box body. After a colon ("**Errore tipico:** confondere …") it went on in
+ * lowercase, which reads wrong as the start of a box, so an ordinary first word gets a capital: an elided article or
+ * preposition ("l’integrale"), or letters only, all lowercase, and not a unit, symbol or function name. A single letter qualifies only as a vowel, because "x" or "n" is a symbol and
+ * "e", "è", "a" are words. labelNormalForm and statementWindow do the same, so undoing the box still gives the label normal
+ * form back.
+ */
+function bodyStart(rest: string, colon: boolean): string {
+  if (!colon) return rest;
+  // An elided article or preposition ("l’integrale", "dell'area", "un'idea") is a word, whatever the letters before the apostrophe.
+  if (/^\p{Ll}+['’]\p{L}/u.test(rest)) return rest[0].toLocaleUpperCase() + rest.slice(1);
+  const word = /^\p{Ll}+(?![\p{L}\p{N}_$\\^{])/u.exec(rest)?.[0];
+  if (!word || NOT_A_WORD.has(word) || (word.length === 1 && !/[aeiouàèéìòù]/.test(word))) return rest;
+  return word[0].toLocaleUpperCase() + rest.slice(1);
 }
 
 /** The label a box is undone to: `**Word id** (title).` alone on its line. */
@@ -613,7 +640,7 @@ export function labelNormalForm(markdown: string, language: string, statements: 
     const label = s && parseLabel(line, language);
     if (!s || !label) { out.push(line); return; }
     out.push(canonicalLabel(s.to, s.to.box === 'proof' ? undefined : s.number, s.title, language));
-    const rest = line.slice(label.end);
+    const rest = bodyStart(line.slice(label.end), label.colon);
     if (rest.trim()) out.push(rest);
     else dropBlank = true;
   });

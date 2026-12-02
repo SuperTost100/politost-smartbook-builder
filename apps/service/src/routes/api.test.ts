@@ -338,6 +338,43 @@ describe('sections', () => {
   });
 });
 
+describe('filing a finding from outside', () => {
+  it('stores an open issue on the section that the list shows and the fix takes', async () => {
+    const { projectId } = await projectWithOutline(t, 'filed-issue');
+    const head = saveHuman(t.ctx, projectId, 's1', 'Il limite vale $0$.\n\nOgni   successione convergente è limitata.\nNe segue il teorema.', null);
+    const filed = await t.req('POST', `/api/projects/${projectId}/issues`, { nodeId: 's1', quote: 'Ogni successione convergente è limitata.', message: 'Manca la dimostrazione.', suggestion: 'Aggiungere la dimostrazione.' });
+    assert.equal(filed.status, 201);
+    assert.deepEqual(
+      [filed.body.source, filed.body.status, filed.body.severity, filed.body.category, filed.body.nodeId, filed.body.revId, filed.body.suggestion],
+      ['filed', 'open', 'major', 'correctness', 's1', head.id, 'Aggiungere la dimostrazione.'],
+    );
+    const minor = await t.req('POST', `/api/projects/${projectId}/issues`, { nodeId: 's1', quote: 'Il limite vale $0$.', message: 'Simbolo.', severity: 'minor', category: 'notation' });
+    assert.deepEqual([minor.body.severity, minor.body.category], ['minor', 'notation']);
+    const open = (await t.req('GET', `/api/projects/${projectId}/issues?status=open&nodeId=s1`)).body as { id: string }[];
+    assert.deepEqual(open.map((i) => i.id), [filed.body.id, minor.body.id]);
+    await t.req('POST', `/api/projects/${projectId}/issues/fix`, { issueIds: [filed.body.id] });
+    assert.deepEqual(fakes.calls.startRun.at(-1), { projectId, kind: 'regenerate', scope: { issueIds: [filed.body.id] } });
+    assert.equal((await t.req('PATCH', `/api/issues/${minor.body.id}`, { status: 'dismissed' })).body.status, 'dismissed');
+  });
+
+  it('refuses a node of another book, a quote that is not in the section, and a category the review does not use', async () => {
+    const { projectId } = await projectWithOutline(t, 'filed-issue-refused');
+    const other = (await t.req('POST', '/api/projects', projectBody('filed-issue-other'))).body.id as string;
+    saveHuman(t.ctx, projectId, 's1', 'Primo paragrafo.\n\nSecondo paragrafo.', null);
+    const foreign = await t.req('POST', `/api/projects/${other}/issues`, { nodeId: 's1', quote: 'Primo paragrafo.', message: 'm' });
+    assert.equal(foreign.status, 404);
+    assert.equal(foreign.body.error.item, 'nodeId');
+    const missing = await t.req('POST', `/api/projects/${projectId}/issues`, { nodeId: 's1', quote: 'Terzo paragrafo.', message: 'm' });
+    assert.equal(missing.status, 422);
+    assert.equal(missing.body.error.code, 'quote_not_found');
+    // A quote across two blocks cannot be located by the fix either.
+    assert.equal((await t.req('POST', `/api/projects/${projectId}/issues`, { nodeId: 's1', quote: 'Primo paragrafo. Secondo paragrafo.', message: 'm' })).status, 422);
+    assert.equal((await t.req('POST', `/api/projects/${projectId}/issues`, { nodeId: 's2', quote: 'Primo paragrafo.', message: 'm' })).status, 422, 'a section with no text');
+    assert.equal((await t.req('POST', `/api/projects/${projectId}/issues`, { nodeId: 's1', quote: 'Primo paragrafo.', message: 'm', category: 'math' })).status, 400);
+    assert.equal(t.ctx.db.all('SELECT 1 FROM review_issues WHERE project_id IN (?, ?)', projectId, other).length, 0);
+  });
+});
+
 describe('questions and issues', () => {
   it('rejects a PATCH with a stale rev and bumps rev otherwise', async () => {
     const { body: p } = await t.req('POST', '/api/projects', projectBody('questions'));

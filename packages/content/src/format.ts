@@ -1,5 +1,5 @@
 import { dropRepeatedLabels, proseLines } from './blocks.ts';
-import type { LintRule } from './lint.ts';
+import { FORMULA_IN_LINK, type LintRule } from './lint.ts';
 import { separateDisplayMath } from './displayMath.ts';
 import { rewriteLatexNames, stripGeneratorMarkup } from './sanitize.ts';
 import { maskMath } from './scan.ts';
@@ -17,7 +17,7 @@ export interface FormatOptions {
 /**
  * The mechanical fixes for text a model wrote, in one place and in this order: tool-call markup goes, function names KaTeX
  * lacks are rewritten (`\cotan`), formula blocks that reuse another section's key are unwrapped, every heading of a section
- * becomes `###`, and display math gets its layout (see `separateDisplayMath`).
+ * becomes `###`, a link whose text is a formula reference becomes the reference, and display math gets its layout (see `separateDisplayMath`).
  *
  * It never changes a word, a number or the content of a formula (it only drops a bold label line that repeats the one just
  * above it), leaves code fences and ::: blocks alone, and gives the same
@@ -32,7 +32,7 @@ export function formatModelText(markdown: string, opts: FormatOptions = {}): str
   if (opts.kind === 'question') text = unwrapFormulaBlocks(text);
   else if (opts.takenFormulaKeys) text = unwrapFormulaKeys(text, opts.takenFormulaKeys);
   if (opts.kind !== 'question') text = headingsToThree(text);
-  return separateDisplayMath(dropRepeatedLabels(text));
+  return separateDisplayMath(unlinkFormulaRefs(dropRepeatedLabels(text)));
 }
 
 /**
@@ -46,7 +46,37 @@ export function formatForRules(markdown: string, rules: Iterable<string>, kind: 
   if (kind === 'question' && names.has('formula-malformed')) text = unwrapFormulaBlocks(text);
   if (names.has('math-mixed') || names.has('math-blank-line')) text = separateDisplayMath(text);
   if (names.has('label-repeated')) text = dropRepeatedLabels(text);
+  if (names.has('formula-in-link')) text = unlinkFormulaRefs(text);
   return text;
+}
+
+/**
+ * A link whose text holds a formula reference (`[{{formula:@key}}](ref:section/…)`) becomes its text: the reference already
+ * points at the formula, and the reader cannot show a reference inside a link. No word changes; only the link markup and its
+ * target go. Code, ::: blocks and math are left alone.
+ */
+export function unlinkFormulaRefs(markdown: string): string {
+  const lines = markdown.split('\n');
+  const prose = proseLines(lines);
+  let display = false;
+  let changed = false;
+  const out = lines.map((line, i) => {
+    if (!prose[i]) return line;
+    const { masked, inDisplay } = maskMath(line, display);
+    display = inDisplay;
+    let next = '';
+    let from = 0;
+    // The link is found on the masked line, so a bracket in math or code cannot start or end it; its text is copied from
+    // the line itself, so math and code inside it stay.
+    for (const m of masked.matchAll(FORMULA_IN_LINK)) {
+      next += line.slice(from, m.index) + line.slice(m.index! + 1, m.index! + 1 + m[1].length);
+      from = m.index! + m[0].length;
+    }
+    if (!from) return line;
+    changed = true;
+    return next + line.slice(from);
+  });
+  return changed ? out.join('\n') : markdown;
 }
 
 /** Every heading of a section is `###`. `## pN | Title` is the compiler's own heading, and headings in code, ::: blocks and display math are not headings. */
@@ -70,12 +100,14 @@ function headingsToThree(markdown: string): string {
 /**
  * Lint rules the formatter settles, by the kind of text. A finding of one of these rules is never sent to a model: the
  * formatter runs, the text is linted again, and what is gone is closed. `heading-level` of a section is handled except the
- * blocker "## pN | ..." (a compiler heading in the source), which needs the author's or a model's decision. In a question the formula-malformed note is about a numbered formula block, which has no place in an exercise.
+ * blocker "## pN | ..." (a compiler heading in the source), which needs the author's or a model's decision. In a question the formula-malformed note is about a numbered formula block, which has no place in an exercise. A
+ * `formula-in-link` note loses the link and keeps the reference, in both kinds of text.
  */
 export function formatterHandles(rule: string, severity: string, kind: TextKind): boolean {
   const name = rule.replace(/^compile:/, '') as LintRule;
   if (name === 'math-mixed' || name === 'math-blank-line' || name === 'label-repeated') return true;
   // A finding the unwrap cannot remove stays open with the formatter's reason (see unwrapFormulaBlocks).
   if (kind === 'question' && name === 'formula-malformed') return true;
+  if (name === 'formula-in-link') return true;
   return kind === 'section' && name === 'heading-level' && severity !== 'blocker';
 }

@@ -4,7 +4,7 @@ import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, statSync, 
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { sameQuote, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
+import { sameQuote, splitBlocks, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
 import type { ExportRow, ReportFile, ValidationReport } from '@smartbuilder/domain';
 import { newId, now } from '../db/db.ts';
 import { loadOutline } from '../pipeline/util.ts';
@@ -12,7 +12,7 @@ import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  countUnresolvedBlockers, getExport, getIssue, getProject, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
+  countUnresolvedBlockers, currentHead, getExport, getIssue, getProject, insertIssue, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
 } from '../repo/index.ts';
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
@@ -185,12 +185,45 @@ export function storeExport(ctx: AppContext, projectId: string, prepared: Prepar
   return row;
 }
 
+/** The categories a filed finding may have: the chapter review's own, so it is fixed as a review finding of that kind is. */
+const FILED_CATEGORIES = ['correctness', 'missing-hypothesis', 'unsupported', 'coverage', 'notation', 'figure', 'language'] as const;
+
 export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
   // ---------- issues ----------
 
   app.get('/api/projects/:id/issues', async (req) => {
     const q = parse(z.object({ status: z.enum(['open', 'proposed', 'fixed', 'accepted', 'dismissed']).optional(), nodeId: z.string().optional() }), req.query);
     return listIssues(ctx, projectOf(ctx, req), q);
+  });
+
+  // A finding filed from outside the builder (a review of the published book, a reader's report). It is an open issue like
+  // any other: the list shows it, and "Fix selected issues" fixes it with the same checks. Its quote must be text of the
+  // section as it is now, inside one block, because the fix finds the passage by it.
+  app.post('/api/projects/:id/issues', async (req, reply) => {
+    const projectId = projectOf(ctx, req);
+    const body = parse(z.object({
+      nodeId: z.string().min(1),
+      quote: z.string().trim().min(1).max(2000),
+      message: z.string().trim().min(1).max(4000),
+      suggestion: z.string().trim().max(4000).optional(),
+      severity: z.enum(['blocker', 'major', 'minor']).optional(),
+      category: z.enum(FILED_CATEGORIES).optional(),
+    }), req.body);
+    const chapters = loadOutline(ctx, projectId)?.outline.chapters ?? [];
+    if (!chapters.some((c) => c.id === body.nodeId || c.sections.some((s) => s.id === body.nodeId))) {
+      throw new HttpError(404, 'not_found', 'This section is not in this book.', 'Use the id of a section or chapter introduction of this book.', 'nodeId');
+    }
+    const head = currentHead(ctx, projectId, body.nodeId);
+    const flat = (x: string) => x.replace(/\s+/g, ' ').trim();
+    if (!head || !splitBlocks(head.markdown).some((b) => flat(b.text).includes(flat(body.quote)))) {
+      throw new HttpError(422, 'quote_not_found', 'The quote is not in the current text of this section.', 'Copy one sentence of the section from the builder, as it is now, without text from the paragraph before or after it.', 'quote');
+    }
+    const issue = insertIssue(ctx, {
+      projectId, nodeId: body.nodeId, revId: head.id, source: 'filed', severity: body.severity ?? 'major', category: body.category ?? 'correctness',
+      quote: body.quote, message: body.message, suggestion: body.suggestion ?? '',
+    });
+    ctx.events.emit('issue.created', { nodeId: body.nodeId, severity: issue.severity }, { projectId });
+    return reply.code(201).send(issue);
   });
 
   app.patch('/api/issues/:iid', async (req) => {

@@ -100,6 +100,12 @@ test('the guard refuses a conversion that changes a word, ends a box before the 
   const refused = guardSection({ ...base, original: colon, found: g, planned: [{ statement: g.statements[0], decision: { end: 0, how: 'agreement', uncertain: false } }], converted: early });
   assert.match(refused.join(), /new lint finding: colon-dangling/);
 
+  const cut = '**Definizione.** Si pone\n\n$$\na=b\n$$\n\ne si dice che $a$ è uguale a $b$.\n\nDopo.';
+  const h = findStatements(cut, 'it');
+  const midSentence = writeBoxes(cut, 'it', h, [{ statement: h.statements[0], end: 1 }]);
+  const cutRefused = guardSection({ ...base, original: cut, found: h, planned: [{ statement: h.statements[0], decision: { end: 1, how: 'agreement', uncertain: false } }], converted: midSentence });
+  assert.match(cutRefused.join(), /new lint finding: box-cut/);
+
   const unclosed = good.replace(/\n:::\n/, '\n\n');
   assert.ok(guardSection({ ...base, converted: unclosed }).length > 0);
 });
@@ -363,7 +369,7 @@ test('a book converted by this version and planned again with the same cache ask
     writeConversion(ctx, P, plans);
     const head = currentHead(ctx, P, 's1')!.markdown;
     assert.match(head, /^:::example\{title="piano"\}\nUn blocco scende\.\n:::\n\n:::image/);
-    assert.match(head, /:::mistake\ndimenticare l'attrito\.\n:::/);
+    assert.match(head, /:::mistake\nDimenticare l'attrito\.\n:::/, 'the body after a colon label starts with a capital');
     const calls = fake.calls.length;
     const again = await planConversion(ctx, P, { cache: fileCache(join(dir, 'c.json')) });
     assert.equal(fake.calls.length, calls);

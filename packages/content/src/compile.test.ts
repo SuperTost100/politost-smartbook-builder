@@ -147,6 +147,44 @@ test('unresolvable references: blocker finding and plain text instead of a broke
   assert.ok(f.every((x) => x.file === 'sec-rotta' && x.line === 1 && x.quote));
 });
 
+test('a formula reference left in the compiled text is a blocker, whatever left it there', () => {
+  // A reference with a space in its key is out of the resolver's reach and ships as "{{formula:@vel media}}".
+  const input = fixtureBook();
+  input.chapters[1].sections.push({ id: 'sec-raw', title: 'Raw', markdown: 'Si usa la {{formula:@vel media}} del primo capitolo.' });
+  const book = compileBook(input);
+  assert.ok(text(book, 'chapters/02-dinamica.md').includes('{{formula:@vel media}}'));
+  const left = blockers(book).filter((f) => f.rule === 'formula-unresolved');
+  assert.equal(left.length, 1);
+  // On the section that wrote it, so the chapter review stores it there and the fix opens that text (review of #165, finding 2);
+  // the message keeps where it is in the compiled file.
+  assert.equal(left[0].file, 'sec-raw');
+  assert.match(left[0].message, /chapters\/02-dinamica\.md, line \d+/);
+  assert.match(left[0].quote ?? '', /\{\{formula:@vel media\}\}/);
+  const preview = compileChapter(input.chapters[1], book.sectionNumbers, { knownFormulas: book.formulaNumbers }).findings.filter((f) => f.rule === 'formula-unresolved');
+  assert.deepEqual(preview.map((f) => [f.file, f.severity]), [['sec-raw', 'blocker']]);
+  // Text the reader does not read as a reference is not a finding (finding 4): an image's alt text.
+  const alt = fixtureBook();
+  alt.chapters[1].sections.push({ id: 'sec-alt', title: 'Alt', markdown: ':::image{src="assets/fig-vel.svg" alt="{{formula:@vel-media}}" caption="Fig"}\n:::' });
+  assert.ok(!compileBook(alt).findings.some((f) => f.rule === 'formula-unresolved'));
+  // A book without such a reference has no such finding.
+  assert.ok(!compileBook(fixtureBook()).findings.some((f) => f.rule === 'formula-unresolved'));
+});
+
+test('a reference left inside an internal link is reported once, as formula-in-link, which the formatter fixes', () => {
+  // Analisi 1: a hover reference used as the text of a section link. The link is one token of the resolver, so the
+  // reference inside it was never resolved and shipped as "[{{formula:@key}}](ref:chapter/1#p2)". A second blocker on the
+  // same passage would reach the writer after the formatter fixed it (review of #165 at a00cc3a, finding 1).
+  const input = fixtureBook();
+  input.chapters[1].sections.push({ id: 'sec-link', title: 'Link', markdown: 'Si usa la definizione ([{{formula:@vel-media}}](ref:section/sec-vel)) del primo capitolo.' });
+  const book = compileBook(input);
+  assert.ok(text(book, 'chapters/02-dinamica.md').includes('[{{formula:@vel-media}}](ref:chapter/1#p2)'));
+  assert.deepEqual(book.findings.filter((f) => f.file === 'sec-link').map((f) => [f.rule, f.severity]), [['formula-in-link', 'blocker']]);
+  assert.ok(!compileChapter(input.chapters[1], book.sectionNumbers, { knownFormulas: book.formulaNumbers }).findings.some((f) => f.rule === 'formula-unresolved'));
+  // Another reference on the same line that no link explains is still reported.
+  input.chapters[1].sections.at(-1)!.markdown += ' Vedi anche {{formula:@vel media}}.';
+  assert.equal(compileBook(input).findings.filter((f) => f.rule === 'formula-unresolved' && f.file === 'sec-link').length, 1);
+});
+
 test('image blocks must reference an existing asset', () => {
   const book = compileBook(fixtureBook({ assets: [] }));
   const f = blockers(book).filter((x) => x.rule === 'image');

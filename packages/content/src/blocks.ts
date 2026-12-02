@@ -135,11 +135,12 @@ function classify(lines: string[]): Block['kind'] {
  * What each line of a text is: plain Markdown (`prose`), code (a fenced code block, its fences included), a line of a :::
  * directive block other than a box (`block`, its fences included), or the opening or closing line of a box. The body of a
  * box is prose: it holds paragraphs, lists and display math like the text around it, and its :::formula and :::image blocks
- * are `block` lines. Text that must stay byte-identical (code, formulas, hints, figures) is the code and block lines.
+ * are `block` lines. Text that must stay byte-identical (code, formulas, hints, figures) is the code and block lines. A
+ * closing ::: that closes nothing is a `block` line too; when `stray` is given, its index is added to it.
  */
 export type LineRole = 'prose' | 'code' | 'block' | 'box-open' | 'box-close';
 
-export function lineRoles(lines: string[]): LineRole[] {
+export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
   const out: LineRole[] = [];
   /** The fence that is open: its character and its length. */
   let code: { char: string; len: number } | null = null;
@@ -170,6 +171,8 @@ export function lineRoles(lines: string[]): LineRole[] {
       out.push('box-close');
     } else if (depth > 0 || /^:::\s*$/.test(t)) {
       if (/^:::\s*$/.test(t) && depth > 0) depth--;
+      // A closing ::: with no block open: the reader shows it as text. `stray` collects these lines.
+      else if (/^:::\s*$/.test(t)) stray?.push(i);
       out.push('block');
     } else out.push('prose');
   }

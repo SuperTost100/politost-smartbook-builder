@@ -198,3 +198,23 @@ test('the body of a box is formatted like the text around it; its opening and cl
   assert.equal(formatModelText(out), out);
   assert.deepEqual(lintSection(out, { sectionId: 's', language: 'it' }).filter((f) => f.severity !== 'minor'), []);
 });
+
+test('formula-in-link: the formatter drops the link and keeps the reference, and the note is gone', () => {
+  const md = 'Si usa la definizione ([{{formula:@o-piccolo}}](ref:section/s1)) e la [regola {{formula:@lim}}](ref:formula/@lim).\n\nIn codice: `[{{formula:@x}}](ref:section/s1)`.\n\n$$\n[a,b]\n$$';
+  const fixed = formatForRules(md, ['formula-in-link']);
+  assert.equal(fixed, md.replace('([{{formula:@o-piccolo}}](ref:section/s1))', '({{formula:@o-piccolo}})').replace('[regola {{formula:@lim}}](ref:formula/@lim)', 'regola {{formula:@lim}}'));
+  assert.ok(!lintSection(fixed, { sectionId: 's', language: 'it', knownFormulaKeys: new Set(['o-piccolo', 'lim', 'x']) }).some((f) => f.rule === 'formula-in-link'));
+  assert.equal(formatForRules(fixed, ['formula-in-link']), fixed, 'idempotent');
+  assert.equal(formatForRules('Vedi [qui](ref:section/s1).', ['formula-in-link']), 'Vedi [qui](ref:section/s1).');
+  assert.ok(formatterHandles('formula-in-link', 'blocker', 'section') && formatterHandles('compile:formula-in-link', 'blocker', 'question'));
+});
+
+test('formula-in-link keeps the math and code of the link text, and leaves other lines and external links byte for byte', () => {
+  // Review of #165, findings 1 and 6.
+  const md = 'Vale [il caso $x=0$ e `k` con {{formula:@k}}](ref:section/s1) qui.';
+  assert.equal(formatForRules(md, ['formula-in-link']), 'Vale il caso $x=0$ e `k` con {{formula:@k}} qui.');
+  for (const same of ['Un testo con $[a,b]$ e [un link](ref:section/s1) e {{formula:@k}}.', 'Vedi [{{formula:@k}}](https://example.org/).', 'Riga  con  spazi\t e $x$ .']) {
+    assert.equal(formatForRules(same, ['formula-in-link']), same, same);
+    assert.equal(formatModelText(same), same, same);
+  }
+});

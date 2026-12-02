@@ -207,7 +207,7 @@ export default function ReviewPage() {
           <div className="rv-minor__body">
             {minorOpenShown.length > 0 && (
               <div className="rv-minor__bar">
-                <button type="button" className="ui-btn ui-btn--link" onClick={() => setGroup(minorOpenShown, minorPicked < minorOpenShown.length)}>{minorPicked < minorOpenShown.length ? `Select all ${minorOpenShown.length} minor notes` : `Clear all ${minorOpenShown.length} minor notes`}</button>
+                <button type="button" className="ui-btn ui-btn--link" onClick={() => setGroup(minorOpenShown, minorPicked < minorOpenShown.length)}>{minorOpenShown.length === 1 ? (minorPicked < 1 ? 'Select the minor note' : 'Clear the minor note') : minorPicked < minorOpenShown.length ? `Select all ${minorOpenShown.length} minor notes` : `Clear all ${minorOpenShown.length} minor notes`}</button>
                 <span className="ui-muted">{minorPicked} of {minorOpenShown.length} selected</span>
               </div>
             )}

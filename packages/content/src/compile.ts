@@ -2,7 +2,7 @@ import { captionToPlain, latexToPlain } from './plaintext.ts';
 import { isValidAssetPath, validateBundle, withChapterFrontmatter } from '@politost/content-core';
 import type { Question } from '@smartbuilder/domain';
 import type { BookInput, ChapterInput, CompiledBook, LintFinding } from './types.ts';
-import { lintCompiled, lintQuestionText, lintSection, langOf } from './lint.ts';
+import { FORMULA_IN_LINK, formulaKeysIn, lintCompiled, lintQuestionText, lintSection, langOf, UNRESOLVED_MESSAGE, unresolvedFormulaRefLines } from './lint.ts';
 import { boxOpening, hasBox, lineRoles, type LineRole } from './blocks.ts';
 import { lintGraph, lintKey } from './graphLint.ts';
 import { dropUnclosedDisplay, maskMath, parseAttrs, scan, type FormulaBlock } from './scan.ts';
@@ -173,7 +173,7 @@ function statementPatterns(language: string) {
 export function numberStatements(texts: string[], chapter: number, language: string): string[] {
   const { label, ref } = statementPatterns(language);
   const lines = texts.map((t) => t.split('\n'));
-  const roles = lines.map(lineRoles);
+  const roles = lines.map((l) => lineRoles(l));
   const boxed = roles.some((r) => r.includes('box-open'));
   /** The statement kind references and old numbers are matched by. */
   const kindOf = (labelText: string) => (boxed ? LABEL_BOX[labelText.toLowerCase().replace(/\s+/g, ' ')] ?? counterOf(labelText) : counterOf(labelText));
@@ -564,7 +564,34 @@ export function compileChapter(
     language,
   };
   const markdown = emitChapter(chapter, number, numbering, env);
+  findings.push(...unresolvedFormulaRefs(`chapters/${chapterFileName(chapter, number)}`, markdown, numbering.units));
   return { markdown, formulaNumbers, sectionNumbers, findings };
+}
+
+/**
+ * A symbolic formula reference (`{{formula:@key}}`) left in compiled text where the reader reads references: it shows as raw
+ * text. The resolver turns every reference it reaches into a number or plain words, so one that is left was out of its
+ * reach, as a reference written as the text of a link is. Whatever the cause, it is a blocker. In a chapter it is reported on
+ * the section or introduction whose `## pN` paragraph holds it, so a review stores it there and a fix opens that text, and the
+ * message says where it is in the compiled file.
+ */
+function unresolvedFormulaRefs(file: string, markdown: string, units: { id: string; paragraph: number; markdown: string }[] = []): LintFinding[] {
+  const lines = markdown.split('\n');
+  const byParagraph = new Map(units.map((u) => [u.paragraph, u]));
+  // The references a section wrote as the text of an internal link: formula-in-link reports those, and the formatter fixes
+  // them without a model. A second blocker on the same passage would send it to the writer after the formatter had run.
+  const inLinks = new Map(units.map((u) => [u.id, new Set([...u.markdown.matchAll(FORMULA_IN_LINK)].flatMap((m) => formulaKeysIn(m[1])))]));
+  return unresolvedFormulaRefLines(markdown).flatMap((u) => {
+    let owner: { id: string } | undefined;
+    for (let k = u.line - 1; k >= 0 && owner === undefined; k--) {
+      const h = /^## p(\d+) \|/.exec(lines[k]);
+      if (h) owner = byParagraph.get(Number(h[1]));
+    }
+    if (owner && u.keys.every((k) => inLinks.get(owner!.id)?.has(k))) return [];
+    return [owner
+      ? finding('formula-unresolved', 'blocker', owner.id, `${UNRESOLVED_MESSAGE} (${file}, line ${u.line})`, undefined, u.quote)
+      : finding('formula-unresolved', 'blocker', file, UNRESOLVED_MESSAGE, u.line, u.quote)];
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -821,6 +848,11 @@ export function compileBook(input: BookInput): CompiledBook {
   config.chapters = chapterMeta;
   files['smartbook.json'] = `${JSON.stringify(config, null, 2)}\n`;
 
+  chapters.forEach((ch, idx) => {
+    const path = `chapters/${chapterFileName(ch, ch.number)}`;
+    findings.push(...unresolvedFormulaRefs(path, files[path] as string, numberings[idx].units));
+  });
+  for (const path of ['esercizi.md', 'esami.md']) if (typeof files[path] === 'string') findings.push(...unresolvedFormulaRefs(path, files[path] as string));
   // Reader validators on the compiled output.
   findings.push(...runContentCore(config, files, assetNames, new Set(findings.map((f) => f.rule))));
   // Cross-chapter rules; per-text rules already ran on the sources.

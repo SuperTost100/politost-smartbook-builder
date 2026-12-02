@@ -2,7 +2,7 @@ import katex from 'katex';
 import { BOX_NAMES, isValidAssetPath, parseChapterMarkdown, validateChapter } from '@politost/content-core';
 import { digitCommas } from './decimalComma.ts';
 import type { LintFinding } from './types.ts';
-import { boxOpening, repeatedLabelLines, splitBlocks } from './blocks.ts';
+import { boxOpening, lineRoles, repeatedLabelLines, splitBlocks } from './blocks.ts';
 import { GENERATOR_MARKUP } from './sanitize.ts';
 import { extractMath, isTableSeparator, parseAttrs, scan, type LineKind, type Scan, type ScannedLine } from './scan.ts';
 
@@ -43,6 +43,11 @@ export const LINT_RULES = [
   'duplicate-exercise',
   'same-data-exercise',
   'box',
+  'box-cut',
+  'box-indented',
+  'fence-stray',
+  'formula-in-link',
+  'formula-unresolved',
   'image-plain-text',
   'exam-stats',
   'label-repeated',
@@ -127,6 +132,8 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'formula-malformed': 'blocker',
   katex: 'blocker',
   'formula-ref-unknown': 'blocker',
+  'formula-in-link': 'blocker',
+  'formula-unresolved': 'blocker',
   'section-ref-unknown': 'blocker',
   'meta-leak': 'blocker',
   'code-fence': 'blocker',
@@ -146,6 +153,9 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'bold-unpaired': 'major',
   'difficulty-decoration': 'major',
   'image-plain-text': 'major',
+  'box-cut': 'major',
+  'box-indented': 'major',
+  'fence-stray': 'major',
   'language-drift': 'major',
   'duplicate-ide': 'major',
   'duplicate-graph': 'major',
@@ -456,6 +466,39 @@ function listStarts(lines: ScannedLine[]): { line: number; first: number; text: 
 
 const REF_HOVER = /\{\{formula:(@?)([^}\s]*)\}\}/g;
 const REF_LINK_FORMULA = /\]\(ref:formula\/(@?)([^)\s]*)\)/g;
+/**
+ * An internal link (`ref:`) whose text holds a hover formula reference, as `[{{formula:@key}}](ref:section/…)`: the compiler
+ * resolves the link as one token, so the reference inside stays raw. A link to a web address is left to the reader, which
+ * resolves the reference in its text.
+ */
+export const FORMULA_IN_LINK = /\[([^\][]*\{\{formula:[^}]*\}\}[^\][]*)\]\((ref:[^)\s]*)\)/g;
+
+/**
+ * The lines of compiled text that still hold a symbolic formula reference (`{{formula:@key}}`) where the reader reads
+ * references: prose, lists, headings and tables, outside math, inline code, code blocks, formula bodies and the attributes
+ * of ::: blocks. The compiler turns every reference it reaches into a number, so one that is left shows as raw text.
+ */
+export function unresolvedFormulaRefLines(markdown: string): { line: number; quote: string; keys: string[] }[] {
+  const lines = scan(markdown).lines;
+  const roles = lineRoles(lines.map((l) => l.raw));
+  const out: { line: number; quote: string; keys: string[] }[] = [];
+  lines.forEach((l, i) => {
+    // The opening line of a directive the reader does not know (":::tip …"), or of one with spaces before it, is printed as text.
+    const printed = l.kind === 'fence-open' && !READER_DIRECTIVES.has(/^:::([A-Za-z][\w-]*)/.exec(l.raw)?.[1] ?? '');
+    if (roles[i] === 'code' || !(l.kind === 'text' || l.kind === 'list' || l.kind === 'heading' || l.kind === 'table' || printed)) return;
+    const at = l.masked.indexOf('{{formula:@');
+    if (at >= 0) out.push({ line: l.n, quote: l.raw.slice(Math.max(0, at - 60), at + 120), keys: formulaKeysIn(l.masked) });
+  });
+  return out;
+}
+
+/** The ::: directives whose opening line the reader reads as markup (formula and image lines have kinds of their own in scan). */
+const READER_DIRECTIVES = new Set<string>(['exercise', 'hint', 'solution', ...BOX_NAMES]);
+
+/** The keys of the symbolic formula references in a text (`{{formula:@key}}`). */
+export const formulaKeysIn = (text: string): string[] => [...text.matchAll(/\{\{formula:@([^}]*)\}\}/g)].map((m) => m[1]);
+
+export const UNRESOLVED_MESSAGE = 'A formula reference was left unresolved in the compiled text, and the reader would show it as raw text. A reference inside the text of a link is one cause: keep the reference and drop the link.';
 
 function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
   const out: LintFinding[] = [];
@@ -516,7 +559,11 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
 
   // boxes: content-core's own checks, on the section read as a chapter of one paragraph -----------------
   if (o.mode === 'source') {
-    for (const b of boxProblems(markdown)) add(mk('box', file, `Box block: ${b.message}`, b.line, lines[b.line - 1]?.raw ?? '', b.severity));
+    for (const b of boxProblems(markdown)) add(mk('box', file, b.message, b.line, lines[b.line - 1]?.raw ?? '', b.severity));
+    const fences = fenceProblems(markdown);
+    for (const n of fences.indented) add(mk('box-indented', file, 'This box line starts with spaces, so the reader does not see a box and shows the ::: lines as text. Remove the spaces before ::: here and on the closing line of the box.', n, lines[n - 1]?.raw ?? ''));
+    for (const n of fences.stray) add(mk('fence-stray', file, 'This ::: closes no block, so the reader shows it as text. Remove it, or add the opening line of the box it was meant to close.', n, lines[n - 1]?.raw ?? ''));
+    for (const n of boxCuts(markdown)) add(mk('box-cut', file, 'The box seems to end in the middle of a sentence: the paragraph after its closing ::: starts with a lowercase letter. Move the closing ::: after the end of the sentence.', n, lines[n - 1]?.raw ?? ''));
   }
 
   // line rules -----------------------------------------------------------------------------
@@ -624,7 +671,7 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
         if (!a.alt || !a.alt.trim()) add(mk('image', file, 'Image has no alt text.', l.n, t));
         // The reader prints the caption and the alt text as they are, so "x=\\pm 1" shows a backslash.
         for (const name of ['caption', 'alt'] as const) {
-          if (a[name] && /\$|\\[A-Za-z]/.test(a[name])) add(mk('image-plain-text', file, `The ${name === 'alt' ? 'alt text' : name} of an image is plain text in the reader: write its maths in Unicode (x², ±, →, α), without $ or LaTeX commands.`, l.n, t));
+          if (a[name] && /\$|\\[A-Za-z()[\]]/.test(a[name])) add(mk('image-plain-text', file, `The ${name === 'alt' ? 'alt text' : name} of an image is plain text in the reader: write its maths in Unicode (x², ±, →, α), without $ or LaTeX commands.`, l.n, t));
         }
       }
       const next = lines[l.n]; // line after (index = n)
@@ -730,6 +777,7 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
       if (!prose(l.kind)) continue;
       for (const m of l.raw.matchAll(REF_HOVER)) checkFormulaRef(m[1] === '@', m[2], m[0], l.n);
       for (const m of l.raw.matchAll(REF_LINK_FORMULA)) checkFormulaRef(m[1] === '@', m[2], m[0], l.n);
+      for (const m of l.masked.matchAll(FORMULA_IN_LINK)) add(mk('formula-in-link', file, 'A formula reference is the text of a link, where the compiler cannot resolve it and the reader shows it raw. Keep the reference and drop the link: write {{formula:@key}} on its own.', l.n, m[0]));
     }
   }
   function checkFormulaRef(at: boolean, key: string, text: string, line: number) {
@@ -791,6 +839,34 @@ const BOX_MESSAGE = /^Riga (\d+): ((?:apertura "|:::[a-z]+)[\s\S]*)$/;
 const BOX_LABEL_WARNING = /etichetta in grassetto/;
 
 /**
+ * content-core's box messages (Italian, after "Riga N: ") as English sentences that say what to do. A message not listed here
+ * is shown as content-core wrote it.
+ */
+const BOX_MESSAGES: [RegExp, (...m: string[]) => string][] = [
+  [/^apertura "(.*)" non valida/, (x) => `"${x}" looks like the opening line of a box but is not one: write :::name or :::name{…} alone on its line.`],
+  [/^:::(\w+): attributi non validi/, (n) => `The attributes of this :::${n} box cannot be read: write them as name="value" separated by spaces.`],
+  [/^:::(\w+): attributo (\S+) sconosciuto/, (n, a) => `The :::${n} box has the attribute "${a}", which the reader ignores. Remove it: a box takes only title, and kind on a theorem.`],
+  [/^:::(\w+): kind vale solo su :::theorem/, (n) => `Only a :::theorem box takes kind. Remove it from this :::${n} box.`],
+  [/^:::\w+: kind="(.*)" non valido/, (k) => `kind="${k}" is not a kind of theorem: use proposition, corollary or lemma, or remove it for a theorem.`],
+  [/^:::\w+: una dimostrazione non ha numero/, () => 'A proof has no number, so its id is ignored. Remove it.'],
+  [/^:::\w+: id="(.*)" non valido/, (id) => `id="${id}" is not a number such as 1.2. Remove it: the builder numbers boxes itself.`],
+  [/^:::(\w+): id (\S+) già usato/, (n, id) => `Another :::${n} box in this chapter already has id ${id}. Remove the id: the builder numbers boxes itself.`],
+  [/^:::(\w+) non chiuso/, (n) => `This :::${n} box is never closed, so everything after it in the section is read as part of the box. Add a line with ::: after the last line of the box.`],
+  [/^:::(\w+): corpo vuoto/, (n) => `This :::${n} box is empty. Write its text between the opening line and the closing :::, or remove both.`],
+  [/^:::(\w+): il corpo comincia con l'etichetta in grassetto/, (n) => `The text of this :::${n} box starts with a bold label, which the reader would show next to the box's own label and number. Remove the label, and put a name in title="…".`],
+  [/^:::(\w+) dentro :::(\w+), i blocchi non si annidano/, (a, b) => `A :::${a} box is inside a :::${b} box, and boxes cannot be nested. Close the :::${b} box with a ::: line before the :::${a} line.`],
+  [/^:::(\w+) non ammesso dentro :::(\w+)/, (a, b) => `A :::${a} block cannot be inside a :::${b} box. Move it after the box.`],
+];
+
+function boxMessage(message: string): string {
+  for (const [re, say] of BOX_MESSAGES) {
+    const m = re.exec(message);
+    if (m) return say(...m.slice(1));
+  }
+  return message;
+}
+
+/**
  * The problems content-core finds in the boxes of a section (unclosed, bad attributes or kind, empty, nested, an exercise
  * inside), with their line in the section. A section is one paragraph of a chapter, so it is checked as one: the checks
  * are content-core's, not a copy, and they run without the formula check.
@@ -803,9 +879,46 @@ function boxProblems(markdown: string): { line: number; message: string; severit
     const m = BOX_MESSAGE.exec(msg);
     if (!m) return [];
     const severity: LintFinding['severity'] = error ? 'blocker' : BOX_LABEL_WARNING.test(m[2]) ? 'major' : 'minor';
-    return [{ line: Math.max(1, Number(m[1]) - 1), message: m[2], severity }];
+    return [{ line: Math.max(1, Number(m[1]) - 1), message: boxMessage(m[2]), severity }];
   });
   return [...pick(r.errors, true), ...pick(r.warnings, false)];
+}
+
+/**
+ * The lines (1-based) where the text after a box goes on in lowercase: the first non-blank line after a box's closing :::
+ * is prose that starts with a lowercase letter, so the box was closed before its sentence ended. A list item, including
+ * one numbered "a)" or "(b)", is not a finding; headings, math, ::: blocks, capitals, digits and formula references do not
+ * start with a lowercase letter.
+ */
+function boxCuts(markdown: string): number[] {
+  const raw = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const roles = lineRoles(raw);
+  const out: number[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    if (roles[i] !== 'box-close') continue;
+    let j = i + 1;
+    while (j < raw.length && !raw[j].trim()) j++;
+    if (j >= raw.length || roles[j] !== 'prose') continue;
+    const t = raw[j].trimStart();
+    if (/^\p{Ll}/u.test(t) && !/^\(?[a-z]\)\s/.test(t)) out.push(j + 1);
+  }
+  return out;
+}
+
+/**
+ * Fence lines the reader reads differently from what they look like (1-based): a box opening or closing line with spaces
+ * before ::: (content-core requires the fence at the start of the line, so it is text), and a closing ::: with no block open.
+ * Lines in code are not fences.
+ */
+function fenceProblems(markdown: string): { indented: number[]; stray: number[] } {
+  const raw = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const stray: number[] = [];
+  const roles = lineRoles(raw, stray);
+  const indented: number[] = [];
+  raw.forEach((line, i) => {
+    if (roles[i] !== 'code' && /^[ \t]+:::/.test(line) && boxOpening(line.trimStart())) indented.push(i + 1);
+  });
+  return { indented, stray: stray.map((i) => i + 1) };
 }
 
 /** Group consecutive lines of the given kinds (a block ends at any other kind). */
@@ -871,6 +984,10 @@ export function lintCompiled(files: Record<string, string | Uint8Array>, opts: L
     for (const p of ['esercizi.md', 'esami.md']) {
       const t = asText(files[p]);
       if (t) out.push(...lintText(t.replace(/^---[\s\S]*?---\n*/, (fm) => fm.replace(/[^\n]/g, ' ')), { file: p, mode: 'exercises' }));
+    }
+    for (const p of [...chapterPaths, 'esercizi.md', 'esami.md']) {
+      const t = asText(files[p]);
+      if (t) for (const u of unresolvedFormulaRefLines(t)) out.push(mk('formula-unresolved', p, UNRESOLVED_MESSAGE, u.line, u.quote));
     }
   }
 

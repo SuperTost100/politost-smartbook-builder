@@ -658,6 +658,17 @@ test.describe('Review: minor notes', () => {
     await expect(group).not.toHaveAttribute('open', '');
   });
 
+  test('with one minor note the button names it in the singular', async ({ page }) => {
+    await reviewData(page, [issues[0], issues[2]]);
+    await page.goto('/books/p1/review');
+    const group = page.locator('details.rv-minor');
+    await group.locator('summary').click();
+    await group.getByRole('button', { name: 'Clear the minor note' }).click();
+    await expect(group.locator('summary')).toContainText('not selected');
+    await group.getByRole('button', { name: 'Select the minor note' }).click();
+    await expect(group.locator('summary')).toContainText('all selected');
+  });
+
   test('Fix selected sends every selected issue, minor ones included', async ({ page }) => {
     await reviewData(page, issues);
     let sent: { issueIds: string[] } | null = null;

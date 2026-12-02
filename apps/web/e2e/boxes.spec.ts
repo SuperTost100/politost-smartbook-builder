@@ -117,3 +117,96 @@ for (const size of [{ name: '1440', width: 1440, height: 900 }, { name: '390', w
     });
   });
 }
+
+// Release check of 0.7.0-alpha. A book of its own, so the numbers and boxes of the book above stay as they are.
+test.describe('boxes the release check found', () => {
+  const S2 = `**Teorema.** Ogni successione convergente è limitata.
+
+**Proposizione.** Il limite è unico.
+
+:::formula{key="larga" label="Formula larga"}
+$$\\frac{a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8}{b_1 + b_2 + b_3 + b_4 + b_5 + b_6 + b_7 + b_8} = \\frac{c_1 + c_2 + c_3 + c_4 + c_5 + c_6 + c_7 + c_8}{d_1 + d_2 + d_3 + d_4 + d_5 + d_6 + d_7 + d_8}$$
+:::
+
+   :::remark
+Corpo di prova.
+   :::
+
+:::theorem{title="lungo"}
+Vale
+
+$$
+\\frac{a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8}{b_1 + b_2 + b_3 + b_4 + b_5 + b_6 + b_7 + b_8} = \\frac{c_1 + c_2 + c_3 + c_4 + c_5 + c_6 + c_7 + c_8}{d_1 + d_2 + d_3 + d_4 + d_5 + d_6 + d_7 + d_8}
+$$
+
+:::formula{key="larga-box" label="Formula larga nel box"}
+$$\\frac{a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8}{b_1 + b_2 + b_3 + b_4 + b_5 + b_6 + b_7 + b_8} = \\frac{c_1 + c_2 + c_3 + c_4 + c_5 + c_6 + c_7 + c_8}{d_1 + d_2 + d_3 + d_4 + d_5 + d_6 + d_7 + d_8}$$
+:::
+:::`;
+  let mixed = '';
+  test.beforeAll(async ({ request }) => {
+    const created = await request.post('/api/projects', { headers: H, data: { title: 'Boxes 2', subject: 'Analisi', slug: `boxes-rc-${Date.now()}`, authors: ['Tost'], language: 'it' } });
+    mixed = (await created.json()).id as string;
+    await request.put(`/api/projects/${mixed}/outline`, { headers: H, data: { outline, baseRevId: null } });
+    const sec = await request.put(`/api/projects/${mixed}/sections/s1`, { headers: H, data: { markdown: S2, baseRevId: null } });
+    expect(sec.ok(), await sec.text()).toBeTruthy();
+  });
+
+  test('an indented box fence is text in the Manuscript as in the preview, with a note to remove the spaces', async ({ page }) => {
+    await page.goto(`/books/${mixed}/preview/c1`);
+    await expect(page.locator('.reader-preview')).toContainText(':::remark');
+    await expect(page.locator('.reader-preview .sb-box[data-box="remark"]')).toHaveCount(0);
+    await page.goto(`/books/${mixed}/manuscript/s1`);
+    const block = page.locator('.ms-block').filter({ hasText: 'Corpo di prova.' });
+    await expect(block).toContainText(':::remark');
+    await expect(block.locator('.sb-box')).toHaveCount(0);
+    await page.goto(`/books/${mixed}/review`);
+    await expect(page.getByText(/This box line starts with spaces/).first()).toBeVisible();
+  });
+
+  test('the Manuscript shows the numbers the preview shows when bold labels and boxes share a chapter', async ({ page }) => {
+    await page.goto(`/books/${mixed}/preview/c1`);
+    const preview = page.locator('.reader-preview');
+    await expect(preview).toContainText('Proposizione 1.2');
+    await expect(preview.getByRole('group', { name: 'Teorema 1.3 lungo' })).toBeVisible();
+    await page.goto(`/books/${mixed}/manuscript/s1`);
+    await expect(page.locator('.ms-block').filter({ hasText: 'Il limite è unico.' })).toContainText('Proposizione 1.2');
+    await expect(page.getByRole('group', { name: 'Teorema 1.3 lungo' })).toBeVisible();
+  });
+
+  test.describe('at 375px', () => {
+    test.use({ viewport: { width: 375, height: 812 } });
+    test('a wide formula, numbered or not, in a box or not, scrolls from the keyboard', async ({ page }) => {
+      await page.goto(`/books/${mixed}/preview/c1`);
+      const box = page.getByRole('group', { name: 'Teorema 1.3 lungo' });
+      const cases = [
+        ['display formula in a box', box.locator('.content-math')],
+        ['numbered formula in a box', box.locator('.sb-formula-math')],
+        ['numbered formula outside a box', page.getByRole('group', { name: 'Formula 1.1: Formula larga' })],
+      ] as const;
+      for (const [name, math] of cases) {
+        await expect(math, name).toHaveAttribute('tabindex', '0');
+        await expect(math, name).toHaveAttribute('role', 'group');
+        await math.focus();
+        await expect(math, name).toBeFocused();
+        expect(await math.evaluate((el) => el.scrollWidth > el.clientWidth), `${name} overflows and is the element that scrolls`).toBeTruthy();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowRight');
+        await expect.poll(() => math.evaluate((el) => el.scrollLeft), name).toBeGreaterThan(0);
+      }
+      expect(await overflow(page)).toBeLessThanOrEqual(1);
+    });
+
+    test('Enter on a block opens the editor without the evidence sheet over it', async ({ page }) => {
+      await page.goto(`/books/${mixed}/manuscript/s1`);
+      const block = page.locator('.ms-block').filter({ hasText: 'Il limite è unico.' });
+      await block.click();
+      await expect(page.locator('.ev-drawer')).toBeVisible();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.cm-editor')).toBeVisible();
+      await expect(page.locator('.ev-drawer')).toHaveCount(0);
+      await expect(page.locator('.cm-content')).toBeFocused();
+    });
+  });
+});
+

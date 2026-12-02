@@ -609,10 +609,10 @@ test('a well-formed box passes lint, with display math, a formula and a figure i
 
 test('the box problems content-core finds are lint issues on the section, at their line', () => {
   const at = (md: string) => lint(md).filter((f) => f.rule === 'box').map((f) => [f.line, f.severity, f.message]);
-  assert.deepEqual(at('Prima.\n\n:::definition{title="palla"}\nUna palla.'), [[3, 'blocker', 'Box block: :::definition non chiuso: manca la riga ::: prima del paragrafo successivo']]);
+  assert.deepEqual(at('Prima.\n\n:::definition{title="palla"}\nUna palla.'), [[3, 'blocker', 'This :::definition box is never closed, so everything after it in the section is read as part of the box. Add a line with ::: after the last line of the box.']]);
   assert.deepEqual(at(':::theorem{kind="teorema"}\nX.\n:::').map(([line, severity]) => [line, severity]), [[1, 'blocker']]);
   assert.deepEqual(at(':::remark{kind="lemma"}\nX.\n:::').map(([, s]) => s), ['blocker']);
-  assert.deepEqual(at(':::example\n\n:::').map(([, s, m]) => [s, /corpo vuoto/.test(String(m))]), [['blocker', true]]);
+  assert.deepEqual(at(':::example\n\n:::').map(([, s, m]) => [s, /box is empty/.test(String(m))]), [['blocker', true]]);
   assert.deepEqual(at(':::example\nUno.\n\n:::remark\nDue.\n:::\n:::').map(([line, s]) => [line, s]), [[4, 'blocker']]);
   assert.deepEqual(at(':::example\n:::exercise{id="E1"}\nX\n:::\n:::').map(([line, s]) => [line, s]), [[2, 'blocker']]);
   assert.deepEqual(at(':::definition{title=palla}\nX.\n:::').map(([, s]) => s), ['blocker']);
@@ -623,11 +623,111 @@ test('the box problems content-core finds are lint issues on the section, at the
   assert.deepEqual(at('```\n:::definition\n```'), []);
 });
 
+test('box-cut: a box closed in the middle of a sentence is a major issue at the line that goes on', () => {
+  const cuts = (md: string) => lint(md).filter((f) => f.rule === 'box-cut').map((f) => [f.line, f.severity]);
+  const box = ':::definition{title="coordinate polari"}\nUn punto del piano si scrive\n\n$$\nx = \\rho\\cos\\theta, \\quad y = \\rho\\sin\\theta\n$$\n:::';
+  assert.deepEqual(cuts(`${box}\n\ne le coordinate cartesiane del punto sono note.`), [[9, 'major']]);
+  assert.deepEqual(cuts(`${box}\n\nformula valida ogniqualvolta $\\rho > 0$.`), [[9, 'major']]);
+  assert.deepEqual(cuts(':::remark\nVale\n\n$$\nc_p = c_V + R\n$$\n:::\n\nche mostra perché $c_p > c_V$.'), [[9, 'major']]);
+  assert.match(find(`${box}\n\ne poi.`, 'box-cut')!.message, /middle of a sentence/);
+  // What may follow a box.
+  for (const next of ['Il punto è quindi noto.', '### Esempi', '- primo caso', 'a) primo caso', '(b) secondo caso', '$$\nx = 1\n$$', `${GOOD_FORMULA}`, ':::proof\nSi verifica.\n:::', '3 casi.', '{{formula:@polari}} vale ancora.', '$\\rho$ è il raggio.']) {
+    assert.deepEqual(cuts(`${box}\n\n${next}`), [], next);
+  }
+  assert.deepEqual(cuts(box), [], 'the end of the text');
+  assert.deepEqual(cuts(`${box}\n\n`), [], 'blank lines at the end');
+  // A closing ::: of another block, and box names inside code, are not boxes.
+  assert.deepEqual(cuts(':::image{src="assets/a.svg" alt="A" caption="B"}\n:::\n\ne poi.'), []);
+  assert.deepEqual(cuts('```\n:::remark\nX\n:::\n```\n\ne poi.'), []);
+  // Only section text: an exercise or a question is not checked.
+  assert.ok(!lintQuestionText(`${box}\n\ne poi.`, { file: 'q', language: 'it' }).some((f) => f.rule === 'box-cut'));
+});
+
+test('formula-in-link: a formula reference as the text of a link is a blocker in sections and questions', () => {
+  const md = 'Si usa la definizione ([{{formula:@o-piccolo}}](ref:section/30e1b09e)) e la [regola {{formula:@lim}}](ref:formula/@lim).';
+  const found = lint(md, { keys: ['o-piccolo', 'lim'] }).filter((f) => f.rule === 'formula-in-link');
+  assert.deepEqual(found.map((f) => [f.line, f.severity, f.quote]), [
+    [1, 'blocker', '[{{formula:@o-piccolo}}](ref:section/30e1b09e)'],
+    [1, 'blocker', '[regola {{formula:@lim}}](ref:formula/@lim)'],
+  ]);
+  assert.ok(lintQuestionText('Vedi [{{formula:@lim}}](ref:section/s1).', { file: 'q', language: 'it' }).some((f) => f.rule === 'formula-in-link'));
+  for (const ok of ['Vedi {{formula:@lim}} e il [paragrafo](ref:section/s1).', 'La [formula](ref:formula/@lim) vale.', '`[{{formula:@lim}}](ref:section/s1)` in code.']) {
+    assert.ok(!has(ok, 'formula-in-link', { keys: ['lim'] }), ok);
+  }
+});
+
+test('formula-in-link flags only internal ref: links', () => {
+  // Review of #165, finding 6: an external link with a reference in its text resolves.
+  assert.ok(!has('Vedi [{{formula:@lim}}](https://example.org/).', 'formula-in-link', { keys: ['lim'] }));
+  assert.ok(has('Vedi [{{formula:@lim}}](ref:chapter/1#p2).', 'formula-in-link', { keys: ['lim'] }));
+});
+
+test('lintCompiled reports a symbolic formula reference left where the reader reads references, and not in math, code or attributes', () => {
+  // Review of #165, findings 3 and 4.
+  const chapter = (body: string) => ({ 'chapters/01-a.md': `---\nchapter: 1\ntitle: A\n---\n\n## p1 | A\n\n${body}\n` });
+  const left = (body: string) => lintCompiled(chapter(body)).filter((f) => f.rule === 'formula-unresolved');
+  assert.deepEqual(left('Il limite ([{{formula:@k}}](ref:chapter/1#p2)) vale.').map((f) => [f.severity, f.line]), [['blocker', 8]]);
+  // A directive the reader does not know is printed as text, so its reference shows raw (review at a00cc3a, finding 2).
+  assert.equal(left(':::tip Vedi {{formula:@k}}.').length, 1);
+  assert.equal(left('   :::remark Vedi {{formula:@k}}.').length, 1, 'an indented box line is text too');
+  for (const ok of ['Il codice `{{formula:@k}}` resta.', 'In formula $\\verb|{{formula:@k}}|$ resta.', '$$\n\\text{{{formula:@k}}}\n$$', ':::image{src="assets/a.svg" alt="{{formula:@k}}" caption="c"}\n:::']) {
+    assert.deepEqual(left(ok), [], ok);
+  }
+  assert.equal(lintCompiled({ 'esercizi.md': '---\ntitle: E\n---\n\n:::exercise{id="E1"}\nVedi {{formula:@k}}.\n:::\n' }).filter((f) => f.rule === 'formula-unresolved').length, 1);
+});
+
+test('every box message content-core gives reaches the author in English, without a prefix', () => {
+  const msgs = (md: string) => lint(md).filter((f) => f.rule === 'box').map((f) => f.message);
+  const cases: [string, RegExp][] = [
+    [':::theorem{id="1.2"} Sia f.\nX.\n:::', /looks like the opening line of a box but is not one/],
+    [':::definition{title=palla}\nX.\n:::', /attributes of this :::definition box cannot be read/],
+    [':::remark{colour="red"}\nX.\n:::', /attribute "colour", which the reader ignores/],
+    [':::remark{kind="lemma"}\nX.\n:::', /Only a :::theorem box takes kind/],
+    [':::theorem{kind="banana"}\nX.\n:::', /kind="banana" is not a kind of theorem/],
+    [':::proof{id="1.1"}\nX.\n:::', /A proof has no number/],
+    [':::theorem{id="uno"}\nX.\n:::', /id="uno" is not a number/],
+    [':::theorem{id="1.1"}\nX.\n:::\n\n:::theorem{id="1.1"}\nY.\n:::', /already has id 1\.1/],
+    [':::remark\nX.', /everything after it in the section is read as part of the box/],
+    [':::example\n\n:::', /This :::example box is empty/],
+    [':::theorem\n**Teorema** (doppio). X.\n:::', /starts with a bold label/],
+    [':::example\nUno.\n\n:::definition\nDue.\n:::\n:::', /A :::definition box is inside a :::example box, and boxes cannot be nested/],
+    [':::example\n:::exercise{id="E1"}\nX\n:::\n:::', /A :::exercise block cannot be inside a :::example box/],
+  ];
+  for (const [md, re] of cases) {
+    const m = msgs(md);
+    assert.ok(m.some((x) => re.test(x)), `${md}: ${m.join(' | ')}`);
+    assert.ok(m.every((x) => !/^Box block|Riga|non |dentro|corpo/.test(x)), `${md}: ${m.join(' | ')}`);
+  }
+});
+
+test('box-indented: a box line with spaces before ::: is a major note; other blocks the compiler reads anyway are not', () => {
+  // Release check of 0.7.0-alpha: the reader showed it as text, the Manuscript as a box.
+  const found = lint('Prima.\n\n   :::remark\nCorpo di prova.\n   :::\n\nDopo.').filter((f) => f.rule === 'box-indented');
+  assert.deepEqual(found.map((f) => [f.line, f.severity]), [[3, 'major']]);
+  assert.match(found[0].message, /Remove the spaces before :::/);
+  assert.ok(has('\t:::theorem{title="x"}\nSia.\n\t:::', 'box-indented'));
+  // The compiler writes formula and image fences at the start of the line, so the reader reads them: no note.
+  for (const ok of [`   ${GOOD_FORMULA.replace(/\n/g, '\n   ')}`, '   :::image{src="assets/a.svg" alt="A" caption="B"}\n   :::', ':::remark\nX.\n:::', '```\n   :::remark\n```']) {
+    assert.ok(!has(ok, 'box-indented'), ok);
+  }
+});
+
+test('fence-stray: a closing ::: that closes nothing is a major note, and the closers of real blocks are not', () => {
+  assert.deepEqual(lint('Testo.\n\n:::\n\nAltro testo.').filter((f) => f.rule === 'fence-stray').map((f) => [f.line, f.severity]), [[3, 'major']]);
+  assert.ok(has(':::remark\nX.\n:::\n:::', 'fence-stray'), 'one closer too many');
+  for (const ok of [GOOD_FORMULA, ':::image{src="assets/a.svg" alt="A" caption="B"}\n:::', ':::remark\nX.\n:::', ':::theorem\nX.\n\n$$\nx\n$$\n:::\n\n:::proof\nY.\n:::', '```\n:::\n```', '   :::remark\nX.\n   :::']) {
+    assert.ok(!has(ok, 'fence-stray'), ok);
+  }
+});
+
 test('a box inside an exercise text is reported', () => {
   assert.ok(lintQuestionText(':::definition\nX.\n:::', { file: 'q', language: 'it' }).some((f) => f.rule === 'exercise-fence'));
 });
 
 test('image-plain-text: LaTeX or $ in the caption or alt of an image is a major issue', () => {
+  // Release check: maths between \( \) or \[ \] is plain text in the reader too.
+  assert.ok(has(':::image{src="assets/a.svg" alt="La curva \\(x^2\\)" caption="C"}\n:::', 'image-plain-text'));
+  assert.ok(has(':::image{src="assets/a.svg" alt="A" caption="Vale \\[y\\]"}\n:::', 'image-plain-text'));
   const img = (attrs: string) => `:::image{src="assets/a.svg" ${attrs}}\n:::`;
   assert.equal(find(img('alt="Curva" caption="Zeri in x=\\pm 1"'), 'image-plain-text')?.severity, 'major');
   assert.ok(has(img('alt="La curva $y=x^2$" caption="C"'), 'image-plain-text'));
