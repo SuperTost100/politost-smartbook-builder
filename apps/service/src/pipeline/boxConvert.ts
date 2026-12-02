@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
-  boxesToRedecide, chapterProblems, codeEnd, compileChapter, lineRoles, settleEnd, splitBlockSpans, statementWindow, type RedecideReason, dropUnusedNumbers, findStatements, splitRepeatedIds, labelNormalForm, lintSection, parseLabel, splitBlocks, unwriteBoxes, writeBoxes,
+  bodyStart, boxesToRedecide, chapterProblems, codeEnd, compileChapter, lineRoles, settleEnd, splitBlockSpans, statementWindow, type RedecideReason, dropUnusedNumbers, findStatements, splitRepeatedIds, labelNormalForm, lintSection, parseLabel, splitBlocks, unwriteBoxes, writeBoxes,
   type FoundStatement, type FoundStatements, type SkippedLabel,
 } from '@smartbuilder/content';
 import type { ContentRevision, Outline, Route } from '@smartbuilder/domain';
@@ -166,9 +166,11 @@ export async function decideEnd(
   }
   const at = (n: number) => map[n - 1];
   const decision: EndDecision = { end: settleEnd(found, s, at(d.last)), how: d.how, answers: [at(d.answers[0]), at(d.answers[1])], uncertain: d.uncertain };
-  if (!needsExampleCheck(q, d.last, d.uncertain)) return decision;
+  // The check reads the block after the end the box gets, which settleEnd may have moved past the agreed one.
+  const last = map.indexOf(decision.end) + 1;
+  if (!needsExampleCheck(q, last, d.uncertain)) return decision;
   // Two independent readings: one of them missed a variant now and then, two together did not on the labelled set.
-  const cq = exampleCheckQuestion(q, d.last);
+  const cq = exampleCheckQuestion(q, last);
   const reading = async (n: number): Promise<ExampleNext> => {
     const ckey = checkKey(cq, routes.samples[0], n);
     const stored = a.cache?.get(ckey);
@@ -486,17 +488,21 @@ function uncertainIssue(found: FoundStatements, p: PlannedStatement, language: s
     return line.length > 60 ? `${line.slice(0, 60)}…` : line;
   };
   const [a, b] = p.decision.answers!;
-  // The quote is the first line of the box's body, which the converted text still has: the label is gone.
+  // The quote is the first line of the box's body as the converted text has it: the label is gone, and after a colon label
+  // the body may start with a capital (bodyStart).
   const s = p.statement;
   const labelLine = found.blocks[s.block].text.split('\n')[s.line - found.blocks[s.block].start];
-  const rest = labelLine.slice(parseLabel(labelLine, language)?.end ?? 0).trim();
+  const label = parseLabel(labelLine, language);
+  const rest = bodyStart(labelLine.slice(label?.end ?? 0), !!label?.colon).trim();
   // A label alone on its line: the body starts on the next line of its block, or in the next block.
   const after = found.blocks[s.block].text.split('\n').slice(s.line - found.blocks[s.block].start + 1).find((l) => l.trim());
   const body = rest || after || (found.blocks[s.block + 1]?.text.split('\n').find((l) => l.trim()) ?? '');
   const other = a === p.decision.end ? b : a;
   const quote = body.length > 120 ? body.slice(0, 120) : body;
   if (p.decision.next && p.decision.next !== 'new') {
-    const next = p.decision.end + 1;
+    // The check read the first block of text after the end: figures are left out of what the model reads (statementWindow).
+    let next = p.decision.end + 1;
+    while (found.blocks[next]?.kind === 'image') next++;
     return {
       quote,
       message: `The end of this worked example was uncertain. Two readings end it with the block that starts «${start(p.decision.end)}», but a third reading takes the paragraph after it, «${start(next)}», for ${p.decision.next === 'variant' ? 'a variant' : 'a continuation'} of the same example.`,

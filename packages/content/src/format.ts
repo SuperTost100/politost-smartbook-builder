@@ -32,7 +32,8 @@ export function formatModelText(markdown: string, opts: FormatOptions = {}): str
   if (opts.kind === 'question') text = unwrapFormulaBlocks(text);
   else if (opts.takenFormulaKeys) text = unwrapFormulaKeys(text, opts.takenFormulaKeys);
   if (opts.kind !== 'question') text = headingsToThree(text);
-  return separateDisplayMath(unlinkFormulaRefs(dropRepeatedLabels(text)));
+  // The links go first: a label line can repeat the one above it only once its link is gone.
+  return separateDisplayMath(dropRepeatedLabels(unlinkFormulaRefs(text)));
 }
 
 /**
@@ -45,8 +46,8 @@ export function formatForRules(markdown: string, rules: Iterable<string>, kind: 
   if (kind !== 'question' && names.has('heading-level')) text = headingsToThree(text);
   if (kind === 'question' && names.has('formula-malformed')) text = unwrapFormulaBlocks(text);
   if (names.has('math-mixed') || names.has('math-blank-line')) text = separateDisplayMath(text);
-  if (names.has('label-repeated')) text = dropRepeatedLabels(text);
   if (names.has('formula-in-link')) text = unlinkFormulaRefs(text);
+  if (names.has('label-repeated')) text = dropRepeatedLabels(text);
   return text;
 }
 

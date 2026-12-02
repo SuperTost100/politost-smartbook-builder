@@ -555,12 +555,13 @@ export function examGuideRun(ctx: AppContext, projectId: string, opts: { chapter
   }
   if (opts.dryRun) return plan;
   ctx.db.tx(() => {
-    // A draft still running for a guide this call writes or removes would land after it. A cancelling run counts until its task exits.
+    // A draft or a fix still running for a guide this call writes or removes would land after it: a fix would set the issues
+    // dismissed below back to proposed. A cancelling run counts until its task exits.
     const guarded = [...toWrite.map((w) => w.nodeId), ...removedIds];
     const busy = guarded.length && ctx.db.get<{ id: string }>(
-      `SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id WHERE r.project_id = ? AND r.status IN ('running', 'pausing', 'paused', 'waiting', 'cancelling') AND t.kind = 'section.draft' AND t.state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped') AND json_extract(t.input, '$.nodeId') IN (${guarded.map(() => '?').join(',')})`,
+      `SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id WHERE r.project_id = ? AND r.status IN ('running', 'pausing', 'paused', 'waiting', 'cancelling') AND t.kind IN ('section.draft', 'section.revise') AND t.state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped') AND json_extract(t.input, '$.nodeId') IN (${guarded.map(() => '?').join(',')})`,
       projectId, ...guarded);
-    if (busy) throw new HttpError(409, 'guide_running', 'An exam guide of this book is already being written.', 'Wait for that run to finish, or open it from the Run panel.');
+    if (busy) throw new HttpError(409, 'guide_running', 'An exam guide of this book is already being written or fixed.', 'Wait for that run to finish, or open it from the Run panel.');
     if (plan.add.length || plan.removed.length) {
       // Based on the approved outline: an outline edit saved but not approved yet is refused as a conflict, not overwritten.
       const rev = saveOutline(ctx, projectId, { outline, baseRevId: current.revId, origin: 'human', note: 'exam-guides' });

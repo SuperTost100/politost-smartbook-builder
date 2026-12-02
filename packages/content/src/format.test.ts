@@ -209,6 +209,15 @@ test('formula-in-link: the formatter drops the link and keeps the reference, and
   assert.ok(formatterHandles('formula-in-link', 'blocker', 'section') && formatterHandles('compile:formula-in-link', 'blocker', 'question'));
 });
 
+test('a label that repeats the one above it once its link is gone is dropped in the same pass', () => {
+  // Catch-up review of 0.7.0 (#168): the link went after the repeated labels were looked for, so a second run changed the text.
+  const md = '**Formula {{formula:@x}}.**\n\n**Formula [{{formula:@x}}](ref:section/s1).**\n\nTesto.';
+  const once = formatModelText(md);
+  assert.equal(once, '**Formula {{formula:@x}}.**\n\nTesto.');
+  assert.equal(formatModelText(once), once);
+  assert.equal(formatForRules(md, ['label-repeated', 'formula-in-link']), once);
+});
+
 test('formula-in-link keeps the math and code of the link text, and leaves other lines and external links byte for byte', () => {
   // Review of #165, findings 1 and 6.
   const md = 'Vale [il caso $x=0$ e `k` con {{formula:@k}}](ref:section/s1) qui.';

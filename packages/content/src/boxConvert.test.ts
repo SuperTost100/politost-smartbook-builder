@@ -197,6 +197,9 @@ test('codeEnd decides a statement with one possible end and a proof that closes 
   const md = '*Dimostrazione.* Si ha\n\n$$\na = b. \\qquad\\blacksquare\n$$\n\nCommento.';
   const g = findStatements(md, 'it');
   assert.equal(codeEnd(g, g.statements[0]), 1);
+  // A sign followed by text in lowercase is not the end of the proof: the sentence goes on (catch-up review of 0.7.0, #168).
+  const h = findStatements('**Dimostrazione.** Si ha ∎\n\ne quindi vale.\n\nCommento.\n\nAltro.', 'it');
+  assert.equal(codeEnd(h, h.statements[0]), null);
 });
 
 test('writeBoxes writes each box and changes nothing else; undoing it gives the label normal form back', () => {

@@ -284,6 +284,31 @@ test('the issue of an uncertain box whose label stands alone on its line quotes 
   assert.equal(issue.quote, 'Sia $x$ un elemento.');
 });
 
+test('the issue of an uncertain box quotes its body as the box writes it, and names the paragraph after a figure', async () => {
+  // Catch-up review of 0.7.0 (#168): the quote kept the lowercase word that the box starts in uppercase, and the paragraph
+  // the check read was named by the figure in front of it.
+  seedBook({
+    s1: "**Errore tipico:** dimenticare l'attrito.\n\nCommento.\n\nAltro commento.",
+    s2: '**Esempio.** Un caso.\n\n:::image{src="assets/f.svg" alt="figura" caption="Figura"}\n:::\n\nSi scrive la legge.\n\nAltro.',
+  });
+  const plans = await planConversion(ctx, P, { decide: (async (_c: AppContext, _call: unknown, a: { statement: { block: number } }) => ({ end: a.statement.block, how: 'agreement', answers: [a.statement.block, a.statement.block], next: 'variant', uncertain: true })) as never });
+  writeConversion(ctx, P, plans);
+  const issue = (nodeId: string) => listIssues(ctx, P, { nodeId }).find((i) => i.category === 'box-end')!;
+  assert.equal(issue('s1').quote, "Dimenticare l'attrito.");
+  assert.ok(currentHead(ctx, P, 's1')!.markdown.includes(issue('s1').quote));
+  assert.match(issue('s2').message, /the paragraph after it, «Si scrive la legge\.»/);
+});
+
+test('the example check reads the block after the end the box gets, when that end moved to finish a sentence', async () => {
+  const md = '**Esempio.** Sia $D$ un disco. Vale\n\n$$\nx=1\n$$\n\ne quindi $D$ è aperto.\n\nSe invece si aggiunge un punto, è isolato.\n\nIn generale vale altro.';
+  const f = findStatements(md, 'it');
+  fake.next(answer(2), answer(2), nextAnswer('new'), nextAnswer('new'));
+  const d = await decideEnd(ctx, { projectId: P }, { markdown: md, language: 'it', found: f, statement: f.statements[0] });
+  assert.equal(d.end, 2);
+  assert.equal(fake.calls.length, 4);
+  assert.match(fake.calls[2].prompt, /Paragraph after it:\nSe invece si aggiunge/);
+});
+
 test('a section is not written when another text of its chapter changed after the plan', async () => {
   seedBook({ s1: '**Teorema 3.1.** Vale.\n\nCommento.', s2: 'Testo.' });
   const plans = await planConversion(ctx, P, { decide: (async (_c: AppContext, _call: unknown, a: { statement: { block: number } }) => ({ end: a.statement.block, how: 'agreement', answers: [0, 0], uncertain: false })) as never });
