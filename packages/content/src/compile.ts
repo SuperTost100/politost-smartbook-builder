@@ -2,7 +2,7 @@ import { captionToPlain, latexToPlain } from './plaintext.ts';
 import { isValidAssetPath, validateBundle, withChapterFrontmatter } from '@politost/content-core';
 import type { Question } from '@smartbuilder/domain';
 import type { BookInput, ChapterInput, CompiledBook, LintFinding } from './types.ts';
-import { lintCompiled, lintQuestionText, lintSection, langOf, UNRESOLVED_MESSAGE, unresolvedFormulaRefLines } from './lint.ts';
+import { FORMULA_IN_LINK, formulaKeysIn, lintCompiled, lintQuestionText, lintSection, langOf, UNRESOLVED_MESSAGE, unresolvedFormulaRefLines } from './lint.ts';
 import { boxOpening, hasBox, lineRoles, type LineRole } from './blocks.ts';
 import { lintGraph, lintKey } from './graphLint.ts';
 import { dropUnclosedDisplay, maskMath, parseAttrs, scan, type FormulaBlock } from './scan.ts';
@@ -575,18 +575,22 @@ export function compileChapter(
  * the section or introduction whose `## pN` paragraph holds it, so a review stores it there and a fix opens that text, and the
  * message says where it is in the compiled file.
  */
-function unresolvedFormulaRefs(file: string, markdown: string, units: { id: string; paragraph: number }[] = []): LintFinding[] {
+function unresolvedFormulaRefs(file: string, markdown: string, units: { id: string; paragraph: number; markdown: string }[] = []): LintFinding[] {
   const lines = markdown.split('\n');
-  const byParagraph = new Map(units.map((u) => [u.paragraph, u.id]));
-  return unresolvedFormulaRefLines(markdown).map((u) => {
-    let owner: string | undefined;
+  const byParagraph = new Map(units.map((u) => [u.paragraph, u]));
+  // The references a section wrote as the text of an internal link: formula-in-link reports those, and the formatter fixes
+  // them without a model. A second blocker on the same passage would send it to the writer after the formatter had run.
+  const inLinks = new Map(units.map((u) => [u.id, new Set([...u.markdown.matchAll(FORMULA_IN_LINK)].flatMap((m) => formulaKeysIn(m[1])))]));
+  return unresolvedFormulaRefLines(markdown).flatMap((u) => {
+    let owner: { id: string } | undefined;
     for (let k = u.line - 1; k >= 0 && owner === undefined; k--) {
       const h = /^## p(\d+) \|/.exec(lines[k]);
       if (h) owner = byParagraph.get(Number(h[1]));
     }
-    return owner
-      ? finding('formula-unresolved', 'blocker', owner, `${UNRESOLVED_MESSAGE} (${file}, line ${u.line})`, undefined, u.quote)
-      : finding('formula-unresolved', 'blocker', file, UNRESOLVED_MESSAGE, u.line, u.quote);
+    if (owner && u.keys.every((k) => inLinks.get(owner!.id)?.has(k))) return [];
+    return [owner
+      ? finding('formula-unresolved', 'blocker', owner.id, `${UNRESOLVED_MESSAGE} (${file}, line ${u.line})`, undefined, u.quote)
+      : finding('formula-unresolved', 'blocker', file, UNRESOLVED_MESSAGE, u.line, u.quote)];
   });
 }
 

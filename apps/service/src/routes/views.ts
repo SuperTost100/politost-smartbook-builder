@@ -48,7 +48,8 @@ function safeCompile(chapter: ChapterInput, known: Known, opts: CompileOpts): st
  * its `## pN` headings, so every statement and formula has the number the preview and the export give it. Numbers depend
  * on the whole chapter, not only on the sections before: a box anywhere in it makes theorems, propositions, corollaries and
  * lemmas share one counter. `intro` is the compiled chapter introduction, with the front matter. When the whole chapter does
- * not compile, or its output has no heading for a section with text, each section is compiled with the sections before it,
+ * not compile, or its output has no heading for a section with text or a heading line the compiler did not write (a
+ * repeated or unknown paragraph number), each section is compiled with the sections before it,
  * and a section whose compile failed maps to ''.
  */
 export function compileSections(chapter: ChapterInput, known: Known, opts: CompileOpts, upTo = chapter.sections.length - 1): { intro: string; sections: Record<string, string> } {
@@ -57,7 +58,16 @@ export function compileSections(chapter: ChapterInput, known: Known, opts: Compi
   if (!whole) return compileSectionsInTurn(chapter, known, opts, upTo);
   const lines = whole.markdown.split('\n');
   const headingAt = new Map<number, number>();
-  lines.forEach((line, i) => { const m = /^## p(\d+) \|/.exec(line); if (m) headingAt.set(Number(m[1]), i); });
+  let repeated = false;
+  lines.forEach((line, i) => {
+    const m = /^## p(\d+) \|/.exec(line);
+    if (!m) return;
+    if (headingAt.has(Number(m[1]))) repeated = true;
+    headingAt.set(Number(m[1]), i);
+  });
+  // A heading line the compiler did not write (one inside a section's code example, say) would cut a section in two.
+  const paragraphs = new Set([1, ...Object.values(whole.sectionNumbers).map((n) => n.paragraph)]);
+  if (repeated || [...headingAt.keys()].some((n) => !paragraphs.has(n))) return compileSectionsInTurn(chapter, known, opts, upTo);
   const starts = [...headingAt.values()].sort((a, b) => a - b);
   const startOf = (id: string) => { const n = whole!.sectionNumbers[id]?.paragraph; return n === undefined ? undefined : headingAt.get(n); };
   // Output that cannot be cut at a section with text (no heading for it) is read the old way.

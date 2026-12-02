@@ -478,17 +478,25 @@ export const FORMULA_IN_LINK = /\[([^\][]*\{\{formula:[^}]*\}\}[^\][]*)\]\((ref:
  * references: prose, lists, headings and tables, outside math, inline code, code blocks, formula bodies and the attributes
  * of ::: blocks. The compiler turns every reference it reaches into a number, so one that is left shows as raw text.
  */
-export function unresolvedFormulaRefLines(markdown: string): { line: number; quote: string }[] {
+export function unresolvedFormulaRefLines(markdown: string): { line: number; quote: string; keys: string[] }[] {
   const lines = scan(markdown).lines;
   const roles = lineRoles(lines.map((l) => l.raw));
-  const out: { line: number; quote: string }[] = [];
+  const out: { line: number; quote: string; keys: string[] }[] = [];
   lines.forEach((l, i) => {
-    if (roles[i] === 'code' || !(l.kind === 'text' || l.kind === 'list' || l.kind === 'heading' || l.kind === 'table')) return;
+    // The opening line of a directive the reader does not know (":::tip …"), or of one with spaces before it, is printed as text.
+    const printed = l.kind === 'fence-open' && !READER_DIRECTIVES.has(/^:::([A-Za-z][\w-]*)/.exec(l.raw)?.[1] ?? '');
+    if (roles[i] === 'code' || !(l.kind === 'text' || l.kind === 'list' || l.kind === 'heading' || l.kind === 'table' || printed)) return;
     const at = l.masked.indexOf('{{formula:@');
-    if (at >= 0) out.push({ line: l.n, quote: l.raw.slice(Math.max(0, at - 60), at + 120) });
+    if (at >= 0) out.push({ line: l.n, quote: l.raw.slice(Math.max(0, at - 60), at + 120), keys: formulaKeysIn(l.masked) });
   });
   return out;
 }
+
+/** The ::: directives whose opening line the reader reads as markup (formula and image lines have kinds of their own in scan). */
+const READER_DIRECTIVES = new Set<string>(['exercise', 'hint', 'solution', ...BOX_NAMES]);
+
+/** The keys of the symbolic formula references in a text (`{{formula:@key}}`). */
+export const formulaKeysIn = (text: string): string[] => [...text.matchAll(/\{\{formula:@([^}]*)\}\}/g)].map((m) => m[1]);
 
 export const UNRESOLVED_MESSAGE = 'A formula reference was left unresolved in the compiled text, and the reader would show it as raw text. A reference inside the text of a link is one cause: keep the reference and drop the link.';
 
@@ -663,7 +671,7 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
         if (!a.alt || !a.alt.trim()) add(mk('image', file, 'Image has no alt text.', l.n, t));
         // The reader prints the caption and the alt text as they are, so "x=\\pm 1" shows a backslash.
         for (const name of ['caption', 'alt'] as const) {
-          if (a[name] && /\$|\\[A-Za-z]/.test(a[name])) add(mk('image-plain-text', file, `The ${name === 'alt' ? 'alt text' : name} of an image is plain text in the reader: write its maths in Unicode (x², ±, →, α), without $ or LaTeX commands.`, l.n, t));
+          if (a[name] && /\$|\\[A-Za-z()[\]]/.test(a[name])) add(mk('image-plain-text', file, `The ${name === 'alt' ? 'alt text' : name} of an image is plain text in the reader: write its maths in Unicode (x², ±, →, α), without $ or LaTeX commands.`, l.n, t));
         }
       }
       const next = lines[l.n]; // line after (index = n)

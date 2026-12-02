@@ -667,6 +667,9 @@ test('lintCompiled reports a symbolic formula reference left where the reader re
   const chapter = (body: string) => ({ 'chapters/01-a.md': `---\nchapter: 1\ntitle: A\n---\n\n## p1 | A\n\n${body}\n` });
   const left = (body: string) => lintCompiled(chapter(body)).filter((f) => f.rule === 'formula-unresolved');
   assert.deepEqual(left('Il limite ([{{formula:@k}}](ref:chapter/1#p2)) vale.').map((f) => [f.severity, f.line]), [['blocker', 8]]);
+  // A directive the reader does not know is printed as text, so its reference shows raw (review at a00cc3a, finding 2).
+  assert.equal(left(':::tip Vedi {{formula:@k}}.').length, 1);
+  assert.equal(left('   :::remark Vedi {{formula:@k}}.').length, 1, 'an indented box line is text too');
   for (const ok of ['Il codice `{{formula:@k}}` resta.', 'In formula $\\verb|{{formula:@k}}|$ resta.', '$$\n\\text{{{formula:@k}}}\n$$', ':::image{src="assets/a.svg" alt="{{formula:@k}}" caption="c"}\n:::']) {
     assert.deepEqual(left(ok), [], ok);
   }
@@ -722,6 +725,9 @@ test('a box inside an exercise text is reported', () => {
 });
 
 test('image-plain-text: LaTeX or $ in the caption or alt of an image is a major issue', () => {
+  // Release check: maths between \( \) or \[ \] is plain text in the reader too.
+  assert.ok(has(':::image{src="assets/a.svg" alt="La curva \\(x^2\\)" caption="C"}\n:::', 'image-plain-text'));
+  assert.ok(has(':::image{src="assets/a.svg" alt="A" caption="Vale \\[y\\]"}\n:::', 'image-plain-text'));
   const img = (attrs: string) => `:::image{src="assets/a.svg" ${attrs}}\n:::`;
   assert.equal(find(img('alt="Curva" caption="Zeri in x=\\pm 1"'), 'image-plain-text')?.severity, 'major');
   assert.ok(has(img('alt="La curva $y=x^2$" caption="C"'), 'image-plain-text'));

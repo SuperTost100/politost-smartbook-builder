@@ -106,3 +106,19 @@ test('the Manuscript shows each section with the numbers the whole chapter gives
   assert.deepEqual(Object.keys(compileSections(chapter, {}, {}, 0).sections), ['s1']);
   assert.match(compileSections(chapter, {}, {}, 0).sections.s1, /Proposizione 1\.2/);
 });
+
+test('a heading line written inside a section does not cut it in the Manuscript', async () => {
+  // Review of #165 at a00cc3a, finding 3: a fenced example holding a literal "## p1 | Example" line.
+  const { compileChapter } = await import('@smartbuilder/content');
+  const { compileSections } = await import('./views.ts');
+  const chapter = { id: 'c1', slug: 'uno', number: 1, title: 'Uno', intro: 'Introduzione.', sections: [
+    { id: 's1', title: 'Prima', markdown: 'Un capitolo si scrive così:\n\n```\n## p1 | Example\nTesto.\n```\n\nE il testo va avanti qui.' },
+    { id: 's2', title: 'Seconda', markdown: 'Altro.' },
+  ] };
+  const whole = compileChapter(chapter).markdown;
+  const parts = compileSections(chapter, {}, {});
+  assert.match(parts.sections.s1, /E il testo va avanti qui\./);
+  assert.match(parts.sections.s1, /^## p2 \| Prima/);
+  assert.ok(whole.includes(parts.sections.s1) && whole.includes(parts.sections.s2));
+  assert.ok(whole.startsWith(parts.intro) && !/Un capitolo/.test(parts.intro));
+});

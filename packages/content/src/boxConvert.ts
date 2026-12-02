@@ -542,13 +542,15 @@ const NOT_A_WORD = new Set([
 
 /**
  * The text after a label, as the first line of the box body. After a colon ("**Errore tipico:** confondere …") it went on in
- * lowercase, which reads wrong as the start of a box, so an ordinary first word gets a capital: letters only, all lowercase,
- * and not a unit, symbol or function name. A single letter qualifies only as a vowel, because "x" or "n" is a symbol and
+ * lowercase, which reads wrong as the start of a box, so an ordinary first word gets a capital: an elided article or
+ * preposition ("l’integrale"), or letters only, all lowercase, and not a unit, symbol or function name. A single letter qualifies only as a vowel, because "x" or "n" is a symbol and
  * "e", "è", "a" are words. labelNormalForm and statementWindow do the same, so undoing the box still gives the label normal
  * form back.
  */
 function bodyStart(rest: string, colon: boolean): string {
   if (!colon) return rest;
+  // An elided article or preposition ("l’integrale", "dell'area", "un'idea") is a word, whatever the letters before the apostrophe.
+  if (/^\p{Ll}+['’]\p{L}/u.test(rest)) return rest[0].toLocaleUpperCase() + rest.slice(1);
   const word = /^\p{Ll}+(?![\p{L}\p{N}_$\\^{])/u.exec(rest)?.[0];
   if (!word || NOT_A_WORD.has(word) || (word.length === 1 && !/[aeiouàèéìòù]/.test(word))) return rest;
   return word[0].toLocaleUpperCase() + rest.slice(1);
