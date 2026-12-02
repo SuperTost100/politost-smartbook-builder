@@ -138,13 +138,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
           continue;
         }
         const r = await settle(x, y, (c) => answer(item.project, q, third!, 0, 'reviewer', c));
-        const readings = needsExampleCheck(q, r.last, r.uncertain) && !args.includes('--no-check') ? await Promise.all([0, 1].map((n) => check(item.project, q, r.last, samples[0], n))) : undefined;
+        // The check reads the block after the end the box gets, as decideEnd does.
+        const settled = map.indexOf(settleEnd(found, s, map[r.last - 1])) + 1;
+        const readings = needsExampleCheck(q, settled, r.uncertain) && !args.includes('--no-check') ? await Promise.all([0, 1].map((n) => check(item.project, q, settled, samples[0], n))) : undefined;
         const read: ExampleNext | undefined = readings && combineReadings(readings[0], readings[1]);
         // With the routes convert-boxes uses, the decision also goes into the book's decision cache, so the command reuses it.
         if (shipped && third) {
           const cache = fileCache(join(config.dataDir, 'convert-boxes', `${item.project}.json`));
           cache.set(decisionKey(q, BOX_END_ROUTES), { last: r.last, how: r.how, answers: [x, y], uncertain: r.uncertain });
-          readings?.forEach((x, n) => cache.set(checkKey(exampleCheckQuestion(q, r.last), BOX_END_ROUTES.samples[0], n), x));
+          readings?.forEach((x, n) => cache.set(checkKey(exampleCheckQuestion(q, settled), BOX_END_ROUTES.samples[0], n), x));
         }
         const last = label(r.last);
         rows[i] = { item, how: r.how, last, answers: [label(x), label(y)], ...(read ? { next: read } : {}), uncertain: r.uncertain || (read !== undefined && read !== 'new'), right: isRight(last) };

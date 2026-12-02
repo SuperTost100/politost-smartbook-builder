@@ -168,6 +168,10 @@ test('a formula reference left in the compiled text is a blocker, whatever left 
   assert.ok(!compileBook(alt).findings.some((f) => f.rule === 'formula-unresolved'));
   // A book without such a reference has no such finding.
   assert.ok(!compileBook(fixtureBook()).findings.some((f) => f.rule === 'formula-unresolved'));
+  // A reference with no closing braces has no key, so no link can account for it (catch-up review of 0.7.0, #168).
+  const open = fixtureBook();
+  open.chapters[1].sections.push({ id: 'sec-open', title: 'Open', markdown: 'Vedi {{formula:@vel-media del primo capitolo.' });
+  assert.deepEqual(compileBook(open).findings.filter((f) => f.rule === 'formula-unresolved').map((f) => [f.file, f.severity]), [['sec-open', 'blocker']]);
 });
 
 test('a reference left inside an internal link is reported once, as formula-in-link, which the formatter fixes', () => {
@@ -750,6 +754,12 @@ test('a label that opens a box body takes no number, code and other ::: blocks i
   assert.ok(md.includes(':::definition{title=palla}'), md);
   assert.ok(md.includes('**Teorema 1.2.** Dopo.'), md);
   assert.ok(md.includes(':::exercise{id="E1"}\n:::definition\nnon un box'), md);
+});
+
+test('a label that opens a box body after a blank line takes no number either', () => {
+  const md = body(1, ':::theorem\n\n**Lemma.** Corpo.\n:::\n\n**Teorema.** Dopo.');
+  assert.ok(md.includes(':::theorem{id="1.1"}\n\n**Lemma.** Corpo.'), md);
+  assert.ok(md.includes('**Teorema 1.2.** Dopo.'), md);
 });
 
 test('a section saved with CRLF line endings numbers its boxes as one with LF', () => {

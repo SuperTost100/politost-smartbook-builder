@@ -321,14 +321,12 @@ const PROOF_END = /(?:∎|□|■|\\(?:square|blacksquare|Box|qed)\b)[\s.]*(?:\$
 
 /**
  * The end code can decide without a model, or null: a statement with one allowed end (see allowedEnd), and a proof that
- * closes with an end-of-proof sign (the first block in its reach that ends with one).
+ * closes with an end-of-proof sign (the first allowed end that ends with one).
  */
 export function codeEnd(found: FoundStatements, s: FoundStatement): number | null {
   const ends = Array.from({ length: s.limit - s.minEnd + 1 }, (_, k) => s.minEnd + k).filter((j) => allowedEnd(found, s, j));
   if (ends.length <= 1) return ends[0] ?? settleEnd(found, s, s.minEnd);
-  if (s.to.box === 'proof') {
-    for (let j = s.minEnd; j <= s.limit; j++) if (PROOF_END.test(found.blocks[j].text.trimEnd())) return j;
-  }
+  if (s.to.box === 'proof') return ends.find((j) => PROOF_END.test(found.blocks[j].text.trimEnd())) ?? null;
   return null;
 }
 
@@ -547,7 +545,7 @@ const NOT_A_WORD = new Set([
  * "e", "è", "a" are words. labelNormalForm and statementWindow do the same, so undoing the box still gives the label normal
  * form back.
  */
-function bodyStart(rest: string, colon: boolean): string {
+export function bodyStart(rest: string, colon: boolean): string {
   if (!colon) return rest;
   // An elided article or preposition ("l’integrale", "dell'area", "un'idea") is a word, whatever the letters before the apostrophe.
   if (/^\p{Ll}+['’]\p{L}/u.test(rest)) return rest[0].toLocaleUpperCase() + rest.slice(1);

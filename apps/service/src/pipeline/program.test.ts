@@ -496,7 +496,7 @@ describe('exam guide', () => {
       assert.match(fake.calls[0].prompt, /1\. The exam guide counts sessions\. The frequency word of this chapter is "spesso"\./);
     });
 
-    test('a guide whose draft is still running, or cancelling, is neither written again nor removed', () => {
+    test('a guide whose draft or fix is still running, or cancelling, is neither written again nor removed', () => {
       guidedBook();
       const busy = (status: string, nodeId: string) => {
         const runId = newId();
@@ -511,6 +511,12 @@ describe('exam guide', () => {
       ctx.db.run(`UPDATE tasks SET state = 'cancelled' WHERE run_id = ?`, run);
       busy('running', 'g1');
       refused({ chapterIds: ['c1'] });
+      // A fix still running on a guide would store its issues as proposed after the removal dismissed them (catch-up review of
+      // 0.7.0, #168), and a blocker in that state holds back an approved export.
+      const fix = busy('running', 'g3');
+      ctx.db.run(`UPDATE tasks SET kind = 'section.revise' WHERE run_id = ?`, fix);
+      refused({ removeSmall: true, chapterIds: ['c3'] });
+      ctx.db.run(`UPDATE tasks SET state = 'succeeded' WHERE run_id = ?`, fix);
       assert.equal(examGuideRun(ctx, P, { removeSmall: true, chapterIds: ['c3'] }).removed.length, 1);
     });
   });

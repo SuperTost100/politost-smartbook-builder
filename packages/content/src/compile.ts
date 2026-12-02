@@ -242,7 +242,11 @@ export function numberStatements(texts: string[], chapter: number, language: str
  */
 function labelPosition(ls: string[], role: LineRole[], i: number): boolean {
   const item = /^\s*([-*+]|\d+[.)])\s/.test(ls[i]);
-  return item || i === 0 || (role[i - 1] !== 'prose' && role[i - 1] !== 'box-open') || !ls[i - 1].trim() || /^#{1,6}\s/.test(ls[i - 1]);
+  // Blank lines between the opening line and the label do not change that the label opens the box body.
+  let before = i - 1;
+  while (before >= 0 && role[before] === 'prose' && !ls[before].trim()) before--;
+  if (!item && before >= 0 && role[before] === 'box-open') return false;
+  return item || i === 0 || role[i - 1] !== 'prose' || !ls[i - 1].trim() || /^#{1,6}\s/.test(ls[i - 1]);
 }
 
 /**
@@ -587,7 +591,8 @@ function unresolvedFormulaRefs(file: string, markdown: string, units: { id: stri
       const h = /^## p(\d+) \|/.exec(lines[k]);
       if (h) owner = byParagraph.get(Number(h[1]));
     }
-    if (owner && u.keys.every((k) => inLinks.get(owner!.id)?.has(k))) return [];
+    // A reference with no key to read ("{{formula:@vel-media" with no closing braces) is never explained by a link.
+    if (owner && u.keys.length && u.keys.every((k) => inLinks.get(owner!.id)?.has(k))) return [];
     return [owner
       ? finding('formula-unresolved', 'blocker', owner.id, `${UNRESOLVED_MESSAGE} (${file}, line ${u.line})`, undefined, u.quote)
       : finding('formula-unresolved', 'blocker', file, UNRESOLVED_MESSAGE, u.line, u.quote)];
