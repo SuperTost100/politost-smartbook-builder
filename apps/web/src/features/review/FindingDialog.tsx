@@ -108,7 +108,7 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
       title="Report a problem"
       holdEscape={file.isPending}
       footer={<>
-        <button type="button" className="ui-btn" onClick={onClose}>Cancel</button>
+        <button type="button" className="ui-btn" onClick={onClose} disabled={file.isPending}>Cancel</button>
         <button type="button" className="ui-btn" onClick={() => submit(false)} disabled={file.isPending}>{file.isPending && !file.variables && <span className="ui-spinner" />}Add to Review</button>
         <button type="button" className="ui-btn ui-btn--accent" onClick={() => submit(true)} disabled={file.isPending}>{file.isPending && file.variables && <span className="ui-spinner" />}Add and fix now</button>
       </>}

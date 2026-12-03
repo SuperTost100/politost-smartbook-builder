@@ -106,3 +106,10 @@ test('a formula block or a figure has no sentence', () => {
 test('a heading is one sentence without its hashes', () => {
   assert.deepEqual(sourceSentences('### Il teorema di Rolle').map((s) => s.text), ['Il teorema di Rolle']);
 });
+
+test('a short box: words of a body shorter than the probes still give their sentence', () => {
+  const box = ':::theorem{title="A"}\nÈ vero.\n:::';
+  const shown = 'Teorema 1.1 (A)È vero.';
+  assert.deepEqual(pick(box, shown, 'vero'), { ok: true, quote: 'È vero.', several: false });
+  assert.deepEqual(pick(box, shown, 'Teorema 1.1'), { ok: false, reason: 'no-match' });
+});

@@ -122,7 +122,7 @@ export function sentenceForSelection(source: string, rendered: string, start: nu
   const R = textKey(rendered);
   const rs = textKey(rendered.slice(0, start)).length;
   const re = Math.max(rs + 1, textKey(rendered.slice(0, end)).length);
-  const min = Math.min(6, K.length);
+  const min = Math.min(4, K.length);
   const scale = K.length / Math.max(1, R.length);
 
   // A character of the screen text is placed by a probe that starts at it or, when an addition follows it (a formula
