@@ -138,6 +138,15 @@ This release fixes lint and compile defects found in the published books, adds a
 - **A refused section fix** (#172) is retried once with the writer's model when the checks refuse it.
 - **A flaky test** (#172). The `program.spec.ts` test no longer fails at random.
 
+Fixes from the release check of 0.7.1:
+
+- **A chapter introduction shows whole in the Manuscript.** Its compiled text no longer starts with the chapter's front matter, which showed as a line "chapter: 1 title: …" and pushed the last paragraphs out.
+- **Add a finding takes a sentence copied from the page.** Bold, italics, links, inline formulas and formula references may be pasted as the page shows them, and the finding stores the sentence as written in the source. A formula matches what the browser copies from it (its MathML and HTML text), and text that matches two places is refused with a reason that says so. A fragment of one sentence is stored as that sentence, as in the Manuscript. Text the page adds outside a sentence, such as a box label or a figure number, still does not match.
+- **History shows what a Restore changed**, against the text it replaced, and snippets are plain text: a box reads as its label and title, and bold and italic markers are gone.
+- **The toast after Add and fix now** says "The fix has started.", which is true also when the fix then waits.
+- **The run card on a phone** puts its status badge under the title instead of past the card's edge.
+- **Review's row of minor notes** says "all selected" only when every note can be selected, because graph notes have no checkbox.
+
 Fixes to the lint, the compiler and the text tools (#171):
 
 - **A web link whose text is a formula reference** keeps its address. When the formula is in another chapter, the reference used to become a link to the formula inside the web link, and the web address was lost. It now reads as the formula's number, "(4.2)", inside the web link.
@@ -189,7 +198,7 @@ Small shortcuts, each with a comment in the code that says how to upgrade it: a 
 
 ## Tests and CI
 
-`npm test` runs 347 content tests (345 pass and 2 are skipped because they need two real books that are not in the repository) and 1,138 service tests and 22 web tests. `npm run test:e2e` runs 250 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
+`npm test` runs 368 content tests (366 pass and 2 are skipped because they need two real books that are not in the repository) and 1,158 service tests and 40 web tests. `npm run test:e2e` runs 261 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
 
 The figure renderers have a snapshot test, and every code block in the drawing cheat sheets is compiled by a test, so a sheet cannot go stale.
 
