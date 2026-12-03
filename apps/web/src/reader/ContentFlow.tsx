@@ -3,6 +3,7 @@ import { Fragment, useId, useMemo } from 'react';
 import { ChevronDown, Landmark, ListChecks, MessageSquareText, Pencil, Tag, TriangleAlert } from 'lucide-react';
 import { parseContentBlocks, type BoxBlock, type BoxName, type ContentBlock, type FormulaRef, type InlineSegment } from '@politost/content-core';
 import { Formula } from './Formula';
+import { BOX_WORDS } from './render';
 import { FormulaTooltip } from './FormulaTooltip';
 import { SmartbookFigure } from './SmartbookFigure';
 
@@ -57,11 +58,6 @@ function InlineFlow({ segments, ctx }: { segments: InlineSegment[]; ctx: RenderC
 
 // ---- boxes (content format 1.3), as the reader draws them on screen: src/lib/boxes.ts and BoxView in its ContentFlow.tsx ----
 
-/** The word of the label. The reader writes them in Italian whatever the book's language, and the preview shows what it shows. */
-const BOX_WORDS = {
-  definition: 'Definizione', theorem: 'Teorema', proposition: 'Proposizione', corollary: 'Corollario', lemma: 'Lemma',
-  proof: 'Dimostrazione', example: 'Esempio', mistake: 'Errore tipico', remark: 'Osservazione',
-} as const;
 /** The prefix of a box's element id: numbers repeat across kinds, and theorems of every kind share one numbering. */
 const BOX_ID_PREFIX: Record<BoxName, string | undefined> = { definition: 'definizione', theorem: 'teorema', proof: undefined, example: 'esempio', mistake: 'errore', remark: 'osservazione' };
 const BOX_ICONS: Record<BoxName, typeof Tag> = { definition: Tag, theorem: Landmark, proof: ListChecks, example: Pencil, mistake: TriangleAlert, remark: MessageSquareText };

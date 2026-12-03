@@ -23,8 +23,24 @@ test('each version shows what it changed, not the same first paragraph', () => {
   const long = `Vale $${'x+'.repeat(120)}1$ crescente.`;
   const g = rev('g', long.replace('crescente', 'decrescente'), { parentRevId: 'f' });
   assert.match(changeSnippet(g, [g, rev('f', long)]), /^….*decrescente\.$/);
-  // A Restore copies an older text: it shows the start of the text.
-  assert.equal(changeSnippet(rev('d', 'Breve.', { parentRevId: 'c', restoredFromId: 'a' }), revs), 'Breve.');
+});
+
+test('a Restore shows what it changed against the text it replaced, not the unchanged first paragraph', () => {
+  // Release check of 0.7.1-alpha: a Restore showed the start of the text, which it had not changed.
+  const a = rev('a', `${intro}\n\nIl calcolo procede in tre passi.`);
+  const b = rev('b', `${intro}\n\nIl calcolo procede in tre passi (modifica due).`, { parentRevId: 'a' });
+  const c = rev('c', a.markdown, { parentRevId: 'b', restoredFromId: 'a' });
+  assert.equal(changeSnippet(c, [c, b, a]), 'Il calcolo procede in tre passi.');
+  const d = rev('d', intro, { parentRevId: 'c', restoredFromId: 'x' });
+  assert.equal(changeSnippet(d, [d, c, b, a]), 'Removed: Il calcolo procede in tre passi.');
+});
+
+test('a snippet is plain text: a box reads as its label and title, and emphasis markers go, but not the maths', () => {
+  const box = ':::definition{title="amplificatore operazionale ideale"}\nUn amplificatore è **ideale** se la sua impedenza è _infinita_ e $a_n \\to *$ e $b_n$.\n:::';
+  assert.equal(changeSnippet(rev('a', box), []), 'Definizione (amplificatore operazionale ideale). Un amplificatore è ideale se la sua impedenza è infinita e $a_n \\to *$ e $b_n$.');
+  assert.equal(changeSnippet(rev('t', ':::theorem{kind="proposition" id="2.1"}\nVale *sempre*.\n:::'), []), 'Proposizione. Vale sempre.');
+  const parent = rev('p', 'Prima.\n\n:::remark\nUna nota.\n:::');
+  assert.equal(changeSnippet(rev('q', 'Prima.', { parentRevId: 'p' }), [parent]), 'Removed: Osservazione. Una nota.');
 });
 
 test('two Restores of versions written in the same minute name them with the seconds', () => {
