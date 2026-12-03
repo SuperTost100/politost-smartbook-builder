@@ -582,6 +582,25 @@ test.describe('Run panel: warnings', () => {
     await expect(page.getByText('Completed with warnings')).toHaveCount(2); // the head badge and the entry in the list
     await expect(page.getByText('Completed', { exact: true })).toHaveCount(1); // the other run has no warnings
   });
+
+  test('at 375px the run drawer keeps the status badge inside the run card', async ({ page }) => {
+    // Release check of 0.7.1-alpha: "Completed with warnings" stuck out of the card on the right.
+    await page.setViewportSize({ width: 375, height: 800 });
+    await mockApi(page);
+    const run = aiRun('completed', [{ taskId: 'tk', label: 'Fix 1 issue', message: 'Skipped while it waited for you.' }]);
+    await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [run]));
+    await page.route(/\/api\/runs\/r7$/, (route) => answer(route, { ...run, tasks: [], usage: [] }));
+    await page.goto('/books/p1/review');
+    await page.locator('.sh-pill').click();
+    const head = page.locator('.sh-run-dialog .rn-head');
+    const badge = head.locator('.ui-badge').filter({ hasText: 'Completed with warnings' });
+    await expect(badge).toBeVisible();
+    // The drawer slides in, so the edges are compared once they stop moving.
+    await expect.poll(async () => {
+      const [h, b] = await Promise.all([head.boundingBox(), badge.boundingBox()]);
+      return h && b ? Math.round(h.x + h.width - (b.x + b.width)) : -1;
+    }).toBeGreaterThanOrEqual(16);
+  });
 });
 
 // ---------- Review ----------

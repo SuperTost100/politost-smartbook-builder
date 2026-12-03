@@ -1,6 +1,8 @@
 .rn-root { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .rn-head { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
-.rn-head__top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.rn-head__top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 12px; }
+/* The status badge goes under the title when both do not fit on a phone or in the run drawer. */
+.rn-head__top > div { flex: 1 1 10rem; min-width: 0; }
 .rn-bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .rn-bar > span { display: block; height: 100%; background: var(--accent); transition: width 0.3s var(--ease); }
 .rn-note { font-size: 13px; color: var(--ink-muted); max-width: 64ch; }
