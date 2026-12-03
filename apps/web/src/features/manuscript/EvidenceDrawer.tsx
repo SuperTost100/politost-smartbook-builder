@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { EvidenceNote, ReviewIssue, Resource, SectionView } from '@smartbuilder/domain';
+import { isGraphNote, type EvidenceNote, type ReviewIssue, type Resource, type SectionView } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
 import { qk } from '../../lib/queries';
 import type { MappedBlock } from '../../lib/blocks';
@@ -159,7 +159,7 @@ export function IssueGroup({ title, pid, issues, block, onEdit }: { title: strin
             {i.suggestion && <p className="ev-issue__sug"><strong>Suggestion:</strong> {i.suggestion}</p>}
             <div className="ui-row">
               {block && onEdit && <button type="button" className="ui-btn ui-btn--sm" onClick={() => onEdit(block.index)}><Icon name="edit" />Edit</button>}
-              <button type="button" className="ui-btn ui-btn--sm" onClick={() => fix.mutate(i.id)} disabled={fix.isPending || i.status === 'proposed'}><Icon name="sparkle" />Ask AI to fix</button>
+              {!isGraphNote(i.category) && <button type="button" className="ui-btn ui-btn--sm" onClick={() => fix.mutate(i.id)} disabled={fix.isPending || i.status === 'proposed'}><Icon name="sparkle" />Ask AI to fix</button>}
               <button type="button" className="ui-btn ui-btn--sm" onClick={() => accept.mutate(i.id)} disabled={accept.isPending}>Accept as is</button>
             </div>
           </li>

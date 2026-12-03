@@ -16,7 +16,7 @@ export default function PreviewPage() {
   const pid = useBookId();
   const { chapterId } = useParams();
   const navigate = useNavigate();
-  const { hash } = useLocation();
+  const { hash, state } = useLocation();
   const ms = useManuscript(pid);
   const chapters = ms.data ?? [];
   const idx = chapters.findIndex((c) => c.chapterId === chapterId);
@@ -39,7 +39,9 @@ export default function PreviewPage() {
   // Opening a chapter at a section: the text is there only once it has loaded.
   useEffect(() => { if (parsed && hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [parsed, hash]);
 
-  const first = chapter?.sections[0]?.sectionId;
+  // Back to the section the preview was opened from, while this chapter is the one shown; otherwise the chapter's first section.
+  const from = (state as { from?: unknown } | null)?.from;
+  const back = typeof from === 'string' && (from === chapter?.chapterId || chapter?.sections.some((s) => s.sectionId === from)) ? from : chapter?.sections[0]?.sectionId;
   const prev = chapters[idx - 1];
   const next = chapters[idx + 1];
 
@@ -50,7 +52,7 @@ export default function PreviewPage() {
           <div className="ui-meta">Reader preview</div>
         </div>
         <div className="ui-page__actions">
-          <Link className="ui-btn" to={`/books/${pid}/manuscript/${first ?? ''}`}><Icon name="edit" />Back to editing</Link>
+          <Link className="ui-btn" to={`/books/${pid}/manuscript/${back ?? ''}`}><Icon name="edit" />Back to editing</Link>
         </div>
       </div>
 

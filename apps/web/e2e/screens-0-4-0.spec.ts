@@ -938,6 +938,52 @@ test.describe('Review: figure issues', () => {
   });
 });
 
+test.describe('Review: graph findings', () => {
+  const graph = issue('g1', 'minor', { source: 'lint', category: 'compile:graph-lint', message: 'The graph "Carica del condensatore": raw-notation, y axis title "Tensione v_C (V)" shows "_C" as written. Redraw it or fix it in Extras.' });
+
+  test('a graph note is listed with its section and the message Validate shows, and is never sent to the AI fix of the text', async ({ page }) => {
+    await reviewData(page, [graph, issue('t1', 'minor', { message: 'A text note.' })]);
+    await page.goto('/books/p1/review');
+    await page.locator('details.rv-minor > summary').click();
+    const card = page.getByRole('listitem').filter({ hasText: 'Carica del condensatore' });
+    await expect(card).toContainText('compile:graph-lint');
+    await expect(card.getByRole('link', { name: /Definizione di limite/ })).toBeVisible();
+    await expect(card.getByRole('checkbox')).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Accept as is' })).toBeVisible();
+    // The text note is selected as every open note is; the graph note is not counted.
+    await expect(page.getByText('1 of 1 selected')).toBeVisible();
+    const fix = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/issues/fix'));
+    await page.getByRole('button', { name: 'Fix selected issues (1)' }).click();
+    expect((await fix).postDataJSON()).toEqual({ issueIds: ['t1'] });
+  });
+
+  test('in the Manuscript a graph note offers no AI fix', async ({ page }) => {
+    await mockApi(page);
+    const s1 = mockData().chapters[0].sections[0];
+    await page.route(/\/api\/projects\/p1\/sections\/s1$/, (route) => answer(route, { ...s1, issues: [graph] }));
+    await page.goto('/books/p1/manuscript/s1');
+    const note = page.locator('.ev-issue').filter({ hasText: 'Carica del condensatore' });
+    await expect(note).toBeVisible();
+    await expect(note.getByRole('button', { name: 'Accept as is' })).toBeVisible();
+    await expect(note.getByRole('button', { name: 'Ask AI to fix' })).toHaveCount(0);
+  });
+});
+
+test.describe('Reader preview', () => {
+  test('Back to editing returns to the section the preview was opened from, and to the first section of another chapter', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/books/p1/manuscript/s2');
+    await page.getByRole('link', { name: 'Reader preview' }).click();
+    await expect(page).toHaveURL(/\/books\/p1\/preview\/c1$/);
+    await page.getByRole('link', { name: 'Back to editing' }).click();
+    await expect(page).toHaveURL(/\/books\/p1\/manuscript\/s2$/);
+    await page.getByRole('link', { name: 'Reader preview' }).click();
+    await page.getByRole('button', { name: 'Cap. 2 →' }).click();
+    await page.getByRole('link', { name: 'Back to editing' }).click();
+    await expect(page).toHaveURL(/\/books\/p1\/manuscript\/s4$/);
+  });
+});
+
 // ---------- Connections ----------
 
 test.describe('Export: after Fix with AI', () => {

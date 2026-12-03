@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Asset, IssueSeverity, IssueSource, IssueStatus, ReviewIssue } from '@smartbuilder/domain';
+import { isGraphNote, type Asset, type IssueSeverity, type IssueSource, type IssueStatus, type ReviewIssue } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
 import { qk, useAssets, useIssues, useManuscript, useProject, useQuestions } from '../../lib/queries';
 import { figureOfIssue } from '../../lib/figureIssue';
@@ -58,12 +58,14 @@ export default function ReviewPage() {
   const open = all.filter((i) => i.status === 'open');
   const openCount = open.length;
   const proposedCount = all.filter((i) => i.status === 'proposed').length;
-  const picked = (i: ReviewIssue) => i.status === 'open' && !cleared.has(i.id);
+  // A graph finding is fixed in Extras, so it is never sent to the AI fix of the text.
+  const selectable = (i: ReviewIssue) => i.status === 'open' && !isGraphNote(i.category);
+  const picked = (i: ReviewIssue) => selectable(i) && !cleared.has(i.id);
   const fixable = shown.filter(picked);
   const main = shown.filter((i) => i.severity !== 'minor');
   const minor = shown.filter((i) => i.severity === 'minor');
-  const openShown = shown.filter((i) => i.status === 'open');
-  const minorOpenShown = minor.filter((i) => i.status === 'open');
+  const openShown = shown.filter(selectable);
+  const minorOpenShown = minor.filter(selectable);
   const minorPicked = minorOpenShown.filter(picked).length;
   const serious = open.filter((i) => i.severity !== 'minor');
   const runActive = project.data?.activeRun?.kind === 'review' && !['completed', 'failed', 'cancelled'].includes(project.data.activeRun.status);
@@ -144,7 +146,7 @@ export default function ReviewPage() {
     );
     return (
       <li key={i.id} className={`rv-item rv-item--${i.severity}${picked(i) ? ' is-picked' : ''}${compact ? ' rv-item--compact' : ''}`}>
-        {i.status === 'open' && <label className="rv-pick"><input type="checkbox" checked={picked(i)} onChange={() => toggle(i.id)} /><span className="ui-sr">Select issue: {i.message}</span></label>}
+        {selectable(i) && <label className="rv-pick"><input type="checkbox" checked={picked(i)} onChange={() => toggle(i.id)} /><span className="ui-sr">Select issue: {i.message}</span></label>}
         <div className="rv-main">
           <div className="ui-row">
             <span className={`ui-badge ui-badge--${SEV_TONE[i.severity] || 'neutral'}`}>{i.severity}</span>

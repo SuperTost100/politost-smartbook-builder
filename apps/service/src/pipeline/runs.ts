@@ -1,6 +1,6 @@
 // Run planning: turns an author action into a task graph.
 import { createHash } from 'node:crypto';
-import type { OutlineSection, ReviewScope, RunSummary } from '@smartbuilder/domain';
+import { isGraphNote, type OutlineSection, type ReviewScope, type RunSummary } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { now } from '../db/db.ts';
 import { HttpError } from '../server.ts';
@@ -268,6 +268,7 @@ export function generateSpecs(ctx: AppContext, projectId: string, chapterIds?: s
 export function regenerateSpecs(ctx: AppContext, projectId: string, scope: RunScope): TaskSpec[] {
   const stamp = Date.now().toString(36);
   const specs: TaskSpec[] = [];
+  let graphNotes = 0;
   for (const nodeId of scope.nodeIds ?? []) {
     specs.push({ kind: 'section.revise', key: `revise:${nodeId}:${stamp}`, label: 'Regenerate the selection', input: { nodeId, instruction: scope.instruction ?? '', selection: scope.selection ?? '' }, pool: 'writer' });
   }
@@ -282,7 +283,10 @@ export function regenerateSpecs(ctx: AppContext, projectId: string, scope: RunSc
     const formatOnly = new Set<string>();
     for (const i of issues) if (i.question_id) formatOnly.add(i.question_id);
     for (const i of issues) if (i.question_id && !isFormatIssue(i, 'question')) formatOnly.delete(i.question_id);
+    // A graph finding is fixed in Extras: no text fix takes it.
+    graphNotes = issues.filter((i) => isGraphNote(i.category)).length;
     for (const i of issues) {
+      if (isGraphNote(i.category)) continue;
       if (i.question_id) byQuestion.set(i.question_id, [...(byQuestion.get(i.question_id) ?? []), i.id]);
       else if (i.node_id && i.category === 'program-off') offByNode.set(i.node_id, [...(offByNode.get(i.node_id) ?? []), i.id]);
       else if (i.node_id) byNode.set(i.node_id, [...(byNode.get(i.node_id) ?? []), i.id]);
@@ -297,6 +301,7 @@ export function regenerateSpecs(ctx: AppContext, projectId: string, scope: RunSc
       specs.push({ kind: 'question.verify', key: `qverify:${questionId}:${stamp}`, label: 'Check the corrected exercise', input: { questionId }, deps: [`qfix:${questionId}:${stamp}`], pool: 'checker' });
     }
   }
+  if (!specs.length && graphNotes) throw new HttpError(409, 'graph_notes', 'A graph finding is not fixed by the AI fix of the text.', 'Redraw the graph or fix it in Extras, then press Validate again.');
   if (!specs.length) throw new HttpError(400, 'empty', 'Select a passage or at least one issue.');
   return specs;
 }

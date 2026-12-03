@@ -269,6 +269,23 @@ test('a gate waiting two levels up makes the run wait for the author, not run fo
   await queue.stop();
 });
 
+test('a task the author skipped while it waited is a warning of the run, with the reason it waited; a skipped gate is not', async () => {
+  const { queue, projectId } = setup();
+  queue.register('gate', async () => { throw new WaitForUser('Review', 'Press Continue'); });
+  queue.register('section.revise', async () => { throw new TaskError('Codex CLI is not installed.', 'auth', 'Install it.'); });
+  const runId = queue.createRun(projectId, 'regenerate', [
+    { kind: 'gate', key: 'g', label: 'g' },
+    { kind: 'section.revise', key: 'f', label: 'Fix 4 issues', input: { nodeId: 's1', issueIds: ['a', 'b', 'c', 'd'] } },
+  ]);
+  queue.start();
+  await until(() => queue.tasks(runId).every((t) => t.state === 'waiting_for_user'));
+  for (const t of queue.tasks(runId)) queue.resolve(t.id, 'skip');
+  await until(() => queue.runSummary(runId)!.status === 'completed');
+  const fix = queue.tasks(runId).find((t) => t.kind === 'section.revise')!;
+  assert.deepEqual(queue.runSummary(runId)!.warnings, [{ taskId: fix.id, label: 'Fix 4 issues', message: 'Skipped while it waited for you: Codex CLI is not installed. Its issues stay open.' }]);
+  await queue.stop();
+});
+
 test("'later' retries without consuming attempts and shows no wait reason", async () => {
   const { queue, projectId, db } = setup();
   let calls = 0;

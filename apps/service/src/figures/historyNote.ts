@@ -12,13 +12,22 @@ const quote = (s: string, max: number) => `"${s.length > max ? `${s.slice(0, max
 
 const CAPTION_QUOTE = 60;
 
-/** The caption's new text when it fits or when the first words show what changed. A long caption that changed at its end would be cut off before the change, so the note only says it changed. */
+/** Words of the old caption kept before the change in a long caption, so the quote reads as a phrase. */
+const CAPTION_LEAD = 30;
+
+/**
+ * The caption's new text when it fits or when the first words show what changed. A long caption that changed further on is
+ * quoted from a few words before the change, so the note shows what changed instead of the words that stayed.
+ */
 function captionNote(was: string, is: string): string {
   const next = is.trim();
   const prev = was.trim();
   let same = 0;
   while (same < prev.length && same < next.length && prev[same] === next[same]) same++;
-  return next.length <= CAPTION_QUOTE || same < CAPTION_QUOTE * 2 / 3 ? `caption changed to ${quote(next, CAPTION_QUOTE)}` : 'caption changed';
+  if (next.length <= CAPTION_QUOTE || same < CAPTION_QUOTE * 2 / 3) return `caption changed to ${quote(next, CAPTION_QUOTE)}`;
+  // Start at the first word that begins at least CAPTION_LEAD characters before the change.
+  const from = next.slice(0, Math.max(0, same - CAPTION_LEAD)).lastIndexOf(' ') + 1;
+  return `caption changed to ${quote(`…${next.slice(from)}`, CAPTION_QUOTE)}`;
 }
 
 /** One sentence about the figure that changed between a revision and its parent, or null when no single figure changed. */
