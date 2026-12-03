@@ -4,6 +4,7 @@ import type { HistoryRevision, SectionView } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk } from '../../lib/queries';
 import { dateTime } from '../../lib/format';
+import { changeSnippet, restoredNote } from '../../lib/history';
 import { Dialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 
@@ -20,12 +21,6 @@ function groupRevisions(revs: HistoryRevision[]): HistoryRevision[][] {
     else groups.push([r]);
   }
   return groups;
-}
-
-/** A version made by Restore says which version it copied, by the time that one was written. */
-function restoredNote(fromId: string, revs: HistoryRevision[]): string {
-  const from = revs.find((r) => r.id === fromId);
-  return from ? `Restored the version of ${dateTime(from.createdAt)}` : 'Restored an earlier version';
 }
 
 const ORIGIN: Record<string, string> = { ai: 'AI', human: 'You', repair: 'Repair' };
@@ -57,7 +52,7 @@ export function HistoryDialog({ open, onClose, pid, nodeId, currentId, onRestore
       {r.restoredFromId
         ? <p className="hi-note">{restoredNote(r.restoredFromId, revs)}</p>
         : r.figureNote && <p className="hi-note">{r.figureNote}</p>}
-      <p className="hi-snippet">{r.markdown.replace(/\s+/g, ' ').slice(0, 180)}{r.markdown.length > 180 ? '…' : ''}</p>
+      <p className="hi-snippet">{changeSnippet(r, revs)}</p>
       <div className="ui-row">
         <button type="button" className="ui-btn ui-btn--sm" disabled={r.id === currentId || restore.isPending} onClick={() => restore.mutate(r.id)}>Restore</button>
         {earlier.length > 0 && (

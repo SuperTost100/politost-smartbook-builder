@@ -1,4 +1,4 @@
-import type { IssueSeverity, ReviewIssue, ReviewState } from '@smartbuilder/domain';
+import { GRAPH_NOTE_CATEGORIES, type IssueSeverity, type ReviewIssue, type ReviewState } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { notFound } from './errors.ts';
@@ -50,6 +50,11 @@ export function insertIssue(ctx: AppContext, i: NewIssue): ReviewIssue {
   return getIssue(ctx, id);
 }
 
+/** The ids among these issues that are still open: the author has not dismissed, accepted or fixed them since the task was queued. */
+export function stillOpen(ctx: AppContext, ids: string[]): string[] {
+  return ids.length ? ctx.db.all<{ id: string }>(`SELECT id FROM review_issues WHERE status = 'open' AND id IN (${ids.map(() => '?').join(',')})`, ...ids).map((r) => r.id) : [];
+}
+
 /** Tells clients that issues changed status (the Review list, the manuscript badges and the export gate depend on it). */
 export function issuesChanged(ctx: AppContext, projectId: string, issueIds: string[]): void {
   if (issueIds.length) ctx.events.emit('issue.updated', { issueIds }, { projectId });
@@ -95,7 +100,9 @@ export function replaceLintIssues(
   moved: (quote: string) => string = (quote) => quote,
 ): ReviewIssue[] {
   return ctx.db.tx(() => {
-    const kept = ctx.db.all<Rec>(`SELECT id, category, message, quote FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'lint' AND status = 'open'`, projectId, nodeId).filter((r) => keepIds.includes(r.id as string));
+    // The notes of graph findings are not the text linter's: Validate opens and closes them (syncGraphNotes).
+    const notGraph = `category NOT IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')})`;
+    const kept = ctx.db.all<Rec>(`SELECT id, category, message, quote FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'lint' AND status = 'open' AND ${notGraph}`, projectId, nodeId, ...GRAPH_NOTE_CATEGORIES).filter((r) => keepIds.includes(r.id as string));
     const used = new Set<string>();
     const rows = findings.map((f) => {
       const same = kept.find((r) => !used.has(r.id as string) && r.category === f.rule && r.message === f.message && r.quote === (f.quote ?? ''));
@@ -129,7 +136,7 @@ export function replaceLintIssues(
       rows[open[0]] = r;
       used.add(r.id as string);
     }
-    ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'lint' AND status = 'open'${used.size ? ` AND id NOT IN (${[...used].map(() => '?').join(',')})` : ''}`, projectId, nodeId, ...used);
+    ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'lint' AND status = 'open' AND ${notGraph}${used.size ? ` AND id NOT IN (${[...used].map(() => '?').join(',')})` : ''}`, projectId, nodeId, ...GRAPH_NOTE_CATEGORIES, ...used);
     return findings.map((f, n) => {
       const same = rows[n];
       if (!same) return insertIssue(ctx, { projectId, nodeId, revId, source: 'lint', severity: f.severity, category: f.rule, message: f.message, quote: f.quote ?? '' });

@@ -614,7 +614,7 @@ describe('history notes', () => {
     assert.equal(row(afterCaption.id).restoredFromId, null);
   });
 
-  it('a long caption is quoted only when the part that changed is in the quote, and otherwise the note just says the caption changed', async () => {
+  it('a long caption is quoted from its start when the change is there, and from a few words before the change when it is further on', async () => {
     const s = await seed();
     const long = 'Circuito RC serie: la sorgente V0 è collegata a R e C attraverso un interruttore che si chiude al tempo zero.';
     await t.req('PATCH', url(s, `/${s.drawn}`), { baseRevId: s.headId, caption: long });
@@ -625,7 +625,7 @@ describe('history notes', () => {
     const atStart = headOf(s);
     const history = (await t.req('GET', `/api/projects/${s.projectId}/sections/${s.nodeId}/history`)).body as { id: string; figureNote: string | null }[];
     const note = (id: string) => history.find((r) => r.id === id)!.figureNote;
-    assert.equal(note(atEnd.id), 'Figure "Circuito RC serie: la sorgente V0 è col…": caption changed');
+    assert.equal(note(atEnd.id), 'Figure "Circuito RC serie: la sorgente V0 è col…": caption changed to "…interruttore che si chiude al tempo zero. (v2)"');
     assert.match(note(atStart.id)!, /caption changed to "Schema RC serie: la sorgente V0 è collegata a R e C attrave…"$/);
   });
 

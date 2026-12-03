@@ -824,11 +824,11 @@ export function compileBook(input: BookInput): CompiledBook {
     const title = typeof e.payload.title === 'string' ? e.payload.title : e.id;
     for (const f of lintGraph(e.payload)) {
       if (e.lintAccepted.includes(lintKey(f))) continue;
-      findings.push(finding('graph-lint', 'minor', 'grafici.json', `The graph "${title}": ${f.code}${f.trace ? ` on "${f.trace}"` : ''}, ${f.detail}. Redraw it or fix it in Extras.`, undefined, title));
+      findings.push({ ...finding('graph-lint', 'minor', 'grafici.json', `The graph "${title}": ${f.code}${f.trace ? ` on "${f.trace}"` : ''}, ${f.detail}. Redraw it or fix it in Extras.`, undefined, title), enrichmentId: e.id });
     }
     const head = sectionRevision.get(e.nodeId);
     if (e.checkedRevisionId && head && head !== e.checkedRevisionId) {
-      findings.push(finding('graph-stale', 'minor', 'grafici.json', `The graph "${title}" was checked against an earlier text of its section. Check it again with check-graphs --stale, or redraw it.`, undefined, title));
+      findings.push({ ...finding('graph-stale', 'minor', 'grafici.json', `The graph "${title}" was checked against an earlier text of its section. Check it again with check-graphs --stale, or redraw it.`, undefined, title), enrichmentId: e.id });
     }
   }
   const payloads = (kind: 'ide' | 'graph') =>

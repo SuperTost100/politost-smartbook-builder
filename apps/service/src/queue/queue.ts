@@ -52,6 +52,8 @@ export interface TaskSpec {
   /** Concurrency pool, usually the provider name. */
   pool?: string;
   maxAttempts?: number;
+  /** Queued task ids (same run) that must also wait for this task. */
+  before?: string[];
 }
 
 export interface TaskContext {
@@ -144,6 +146,10 @@ export class Queue {
           if (!depRow) throw new Error(`Unknown dependency ${dep} for task ${s.key}`);
           this.db.run('INSERT OR IGNORE INTO task_deps (task_id, dep_id) VALUES (?, ?)', id, depRow.id);
         }
+        for (const later of s.before ?? []) {
+          const row = this.db.get<{ id: string }>(`SELECT id FROM tasks WHERE run_id = ? AND id = ? AND state = 'queued'`, runId, later);
+          if (row) this.db.run('INSERT OR IGNORE INTO task_deps (task_id, dep_id) VALUES (?, ?)', row.id, id);
+        }
         ids.push(id);
       }
       // A run that had finished becomes active again when new work arrives.
@@ -222,8 +228,14 @@ export class Queue {
         kind: w.state === 'waiting_for_user' ? 'author' : 'quota', retryAt: w.state === 'retry_wait' && w.retry_at ? new Date(w.retry_at).toISOString() : null,
       } : null,
       reviewScope: json<{ reviewScope?: RunSummary['reviewScope'] }>(r.snapshot as string, {}).reviewScope ?? null,
-      warnings: this.db.all<{ id: string; label: string; result: string }>(`SELECT id, label, result FROM tasks WHERE run_id = ? AND state = 'succeeded' AND result LIKE '%"warning":%' ORDER BY created_at, rowid`, runId)
-        .flatMap((t) => { const message = json<{ warning?: unknown }>(t.result, {}).warning; return typeof message === 'string' ? [{ taskId: t.id, label: t.label, message }] : []; }),
+      // A task's own warning, and a task the author skipped while it waited (a gate skipped is a choice, not trouble), with the reason it waited.
+      warnings: this.db.all<{ id: string; kind: string; label: string; state: TaskState; input: string; result: string | null; wait_reason: string | null }>(
+        `SELECT id, kind, label, state, input, result, wait_reason FROM tasks WHERE run_id = ? AND ((state = 'succeeded' AND result LIKE '%"warning":%') OR (state = 'skipped' AND kind != 'gate' AND wait_reason IS NOT NULL)) ORDER BY created_at, rowid`, runId)
+        .flatMap((t) => {
+          if (t.state === 'skipped') return [{ taskId: t.id, label: t.label, message: `Skipped while it waited for you: ${t.wait_reason}${json<{ issueIds?: unknown[] }>(t.input, {}).issueIds?.length ? ' Its issues stay open.' : ''}` }];
+          const message = json<{ warning?: unknown }>(t.result, {}).warning;
+          return typeof message === 'string' ? [{ taskId: t.id, label: t.label, message }] : [];
+        }),
     };
   }
 

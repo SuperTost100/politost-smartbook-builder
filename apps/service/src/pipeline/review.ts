@@ -1,8 +1,8 @@
 // Review: independent model pass over a chapter, and targeted revisions requested by the author.
 import { applyGuardedChanges, compileChapter, dropReferences, formatModelText, lintSection, MIN_KEPT_SHARE, quoteInBlock, sameQuote, splitBlocks } from '@smartbuilder/content';
-import { outlineSchema, subjectProfileOf, type EvidenceNote } from '@smartbuilder/domain';
+import { GRAPH_NOTE_CATEGORIES, outlineSchema, subjectProfileOf, type EvidenceNote } from '@smartbuilder/domain';
 import { currentHeads, repairHead } from '../repo/content.ts';
-import { countOpenSerious, issuesChanged, setIssuesStatus, sweepDue } from '../repo/issues.ts';
+import { countOpenSerious, issuesChanged, setIssuesStatus, stillOpen, sweepDue } from '../repo/issues.ts';
 import { questionsChanged, recordQuestionRevision } from '../repo/questions.ts';
 import { bookContext, chapterInput, relint } from '../routes/views.ts';
 import type { AppContext } from '../context.ts';
@@ -401,7 +401,8 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     }
     // Fixes that wait on a proposal that no longer exists are leftovers of earlier passes; a live proposal keeps its issues.
     ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND source = 'review' AND status = 'proposed' AND node_id IN (${inNodes}) AND resolution NOT IN (SELECT 'Proposal ' || id FROM content_revisions WHERE project_id = ? AND status = 'proposal')`, projectId, ...reviewNodes, projectId);
-    ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND source = 'lint' AND status = 'open' AND (category = 'compile' OR category LIKE 'compile:%') AND node_id IN (${inNodes})`, projectId, ...reviewNodes);
+    // The notes of graph findings come from the whole-book compile (Validate), which this chapter compile does not repeat.
+    ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND source = 'lint' AND status = 'open' AND (category = 'compile' OR category LIKE 'compile:%') AND category NOT IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')}) AND node_id IN (${inNodes})`, projectId, ...GRAPH_NOTE_CATEGORIES, ...reviewNodes);
     const store = (i: Finding, status: string, resolution: string) => ctx.db.insert('review_issues', {
       id: newId(), project_id: projectId, node_id: i.sectionId, question_id: null, rev_id: valid.get(i.sectionId) ?? null, source: 'review',
       severity: i.severity, category: i.category ?? 'correctness', quote: i.quote, message: i.message, suggestion: i.suggestion, status, resolution, created_at: now(),
@@ -429,7 +430,10 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
  * issues is applied as the current text when the guards and the cheap check allow it and the head did not change meanwhile;
  * otherwise it waits as a proposal. Changes that would damage the section are dropped and their issues stay open.
  */
-export interface ReviseResult { routed?: { figures?: number; graphs?: number }; resolved?: number; revId?: string; status?: string; reused?: boolean; skipped?: string; findings?: number; reverted?: string[]; checked?: boolean; shrunk?: boolean; figureProblems?: string[] }
+export interface ReviseResult { routed?: { figures?: number; graphs?: number }; resolved?: number; revId?: string; status?: string; reused?: boolean; skipped?: string; findings?: number; reverted?: string[]; checked?: boolean; shrunk?: boolean; figureProblems?: string[]; retry?: number; warning?: string }
+
+/** What a retry of a refused section fix carries in its task input: the reasons the first attempt was refused. */
+interface RetryInput { reasons: string[] }
 
 /** Program issues about thin coverage or a missing proof ask the fix to add material; every other fix stays minimal. */
 const adds = (i: { category: string }) => i.category === 'program-thin' || i.category === 'program-proof';
@@ -528,7 +532,11 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   const project = loadProject(ctx, projectId);
   const outline = loadOutline(ctx, projectId);
   const issueIds = (t.task.input.issueIds as string[] | undefined) ?? [];
-  const selected = issueIds.length ? ctx.db.all<{ id: string; quote: string; message: string; suggestion: string; severity: string; category: string; source: string; status: string; resolution: string }>(`SELECT id, quote, message, suggestion, severity, category, source, status, resolution FROM review_issues WHERE id IN (${issueIds.map(() => '?').join(',')}) AND node_id = ?`, ...issueIds, nodeId) : [];
+  const loaded = issueIds.length ? ctx.db.all<{ id: string; quote: string; message: string; suggestion: string; severity: string; category: string; source: string; status: string; resolution: string }>(`SELECT id, quote, message, suggestion, severity, category, source, status, resolution FROM review_issues WHERE id IN (${issueIds.map(() => '?').join(',')}) AND node_id = ?`, ...issueIds, nodeId) : [];
+  // A retry runs by itself, possibly after a wait for a login or a quota: an issue the author accepted, dismissed or fixed meanwhile is theirs.
+  const retry = t.task.input.retry as RetryInput | undefined;
+  const selected = retry ? loaded.filter((i) => i.status === 'open') : loaded;
+  if (retry && !selected.length) return { skipped: 'the author settled the issues before the retry' };
   // Two kinds of issue the text writer cannot fix go elsewhere: a missing figure to the figures pass, a graph that failed its check to a redraw.
   const sectionBlocks = splitBlocks(head.markdown).map((b) => b.text);
   const kindOf = (i: (typeof selected)[number]) => (i.source === 'verification' && i.category === 'graph' ? 'graph' as const : asksForFigure(i, sectionBlocks) ? 'figure' as const : null);
@@ -570,11 +578,13 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   const ev = p ? evidenceText(ctx, { id: p.id as string, projectId, nodeId, provider: 'local', query: '', answer: '', notes: cited.size ? notes.filter((n) => cited.has(n.id)) : notes, createdAt: '' }).notes : '';
   const known = bookFormulaKeys(ctx, projectId, nodeId).map((k) => `${k.key}: ${k.label}`).join('\n');
   const sectionIds = outline ? outline.outline.chapters.flatMap((c) => c.sections.map((s) => `${s.id}: ${s.title}`)).join('\n') : '';
-  const role = instructed || grows || issues.some((i) => i.severity === 'blocker') ? 'writer' : 'editor';
+  // A retry of a fix the guards or the check refused is written by the section writer's route, with the reasons, as a retry
+  // of an undone exercise fix is written by the exercise writer's (questionRevise). It is queued once, by the editor's attempt.
+  const role = retry || instructed || grows || issues.some((i) => i.severity === 'blocker') ? 'writer' : 'editor';
   // The figure rules and specs go to the model only when the fix may add a figure: a figure problem, or the author's instruction.
   const figures = project.options.figures && (instructed || issues.some((i) => i.category === 'figure')) ? figureSetupOf(project, photosAvailable(ctx)) : null;
   const { data, route } = await runRole(ctx, {
-    role, ...patchPrompt({ language: project.language, blocks: blocks.map((b, i) => `[B${i}]\n${b}`).join('\n\n'), requests, evidence: ev, knownFormulas: known, sectionIds, minimal: !instructed && issues.length > 0, additive: grows, issues: issues.length > 0, figures, guards: !instructed && issues.length > 0 ? { figures: issues.some((i) => i.category === 'figure'), removals: issues.some((i) => i.category === 'program-off') } : null }),
+    role, ...patchPrompt({ language: project.language, blocks: blocks.map((b, i) => `[B${i}]\n${b}`).join('\n\n'), requests, evidence: ev, knownFormulas: known, sectionIds, minimal: !instructed && issues.length > 0, additive: grows, issues: issues.length > 0, figures, guards: !instructed && issues.length > 0 ? { figures: issues.some((i) => i.category === 'figure'), removals: issues.some((i) => i.category === 'program-off') } : null, refused: retry?.reasons }),
     parse: patchParser(figures, { blocks: blocks.length, issues: issues.length }), projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
   });
   // The model may say that the section already fixes a problem and change nothing for it (an earlier fix or an edit by hand did).
@@ -696,13 +706,41 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
     }
   }
   const surviving = working.some((b, i) => b !== blocks[i]);
-  // An issue whose quote lies in a block whose change was dropped is not answered.
-  const dropped = (i: { quote: string }) => reverted.find((r) => quoteInBlock(i.quote, blocks[r.block]))?.reason;
+  // An issue is not answered when a change that names it was dropped, or, for a change that names none of the fix's issues,
+  // when its quote lies in the block of a dropped change.
+  const refusedFor = new Map<string, string>();
+  for (const r of reverted) for (const c of data.changes) if (c.block === r.block) for (const n of c.issues) { const i = issues[n - 1]; if (i && !refusedFor.has(i.id)) refusedFor.set(i.id, r.reason); }
+  const dropped = (i: { id: string; quote: string }) => refusedFor.get(i.id) ?? reverted.find((r) => quoteInBlock(i.quote, blocks[r.block]))?.reason;
   const fallback = reverted[0]?.reason ?? 'the model suggested no change';
   const reopen = (list: { id: string }[], resolution: (id: string) => string) => {
     for (const i of list) ctx.db.run(`UPDATE review_issues SET status = 'open', resolution = ? WHERE id = ?`, resolution(i.id), i.id);
   };
   const reasons = reverted.map((r) => r.reason);
+  // The issues whose change the guards or the check refused. The editor's attempt queues one retry for them on the writer's
+  // route, after this task, so it reads the text this task leaves. It queues none after a proposal, which a new fix would
+  // supersede. A retry refused again, or a refused attempt already on the writer's route, ends with a warning on the run.
+  // A model or quota error never gets here.
+  const refusedOnes = fixable.filter((i) => dropped(i));
+  const afterRefusal = (canRetry: boolean): Pick<ReviseResult, 'retry' | 'warning'> => {
+    const open = new Set(stillOpen(ctx, refusedOnes.map((i) => i.id)));
+    const targets = refusedOnes.filter((i) => open.has(i.id));
+    if (!targets.length) return {};
+    const why = [...new Set(targets.map((i) => dropped(i)!))];
+    const n = targets.length;
+    if (role === 'editor' && !retry && canRetry) {
+      // Work queued after this fix on the same section (an off-program cut, a figure or graph it routed) waits for the retry too.
+      const later = ctx.db.all<{ id: string; input: string }>(`SELECT t.id, t.input FROM task_deps d JOIN tasks t ON t.id = d.task_id WHERE d.dep_id = ? AND t.state = 'queued'`, t.task.id)
+        .filter((x) => json<{ nodeId?: string }>(x.input, {}).nodeId === nodeId).map((x) => x.id);
+      t.enqueue([{ kind: 'section.revise', key: `fix-retry:${t.task.id}`, label: `Fix ${n} issue${n > 1 ? 's' : ''} again with the writer's model`, input: { nodeId, issueIds: targets.map((i) => i.id), retry: { reasons: why } satisfies RetryInput }, pool: 'writer', deps: [t.task.id], before: later }]);
+      return { retry: n };
+    }
+    return { warning: `${retry ? 'The retry with the writer\'s model was not applied either' : 'The fix was not applied'}: ${why.join('; ')}. ${n > 1 ? `The ${n} issues stay` : 'The issue stays'} open with the reason.` };
+  };
+
+  if (retry && stillOpen(ctx, issues.map((i) => i.id)).length < issues.length) {
+    discardUnstored(built, []);
+    return { skipped: 'the author settled the issues while the retry ran' };
+  }
 
   if (!surviving) {
     discardUnstored(built, []);
@@ -711,7 +749,7 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
       settleClaims(head.id);
     });
     issuesChanged(ctx, projectId, issues.map((i) => i.id));
-    return { skipped: confirmed.size && !fixable.length ? 'the text already fixes the issues' : 'no change survived the checks', reverted: reasons, ...(confirmed.size + settled.closed ? { resolved: confirmed.size + settled.closed } : {}), ...(routed ? { routed } : {}), ...(checked === undefined ? {} : { checked }), ...(figureNotes.length ? { figureProblems: figureNotes } : {}) };
+    return { skipped: confirmed.size && !fixable.length ? 'the text already fixes the issues' : 'no change survived the checks', reverted: reasons, ...afterRefusal(true), ...(confirmed.size + settled.closed ? { resolved: confirmed.size + settled.closed } : {}), ...(routed ? { routed } : {}), ...(checked === undefined ? {} : { checked }), ...(figureNotes.length ? { figureProblems: figureNotes } : {}) };
   }
 
   const { markdown, citations } = extractCitations(working.filter((b) => b.trim()).join('\n\n'), splitBlocks);
@@ -769,9 +807,9 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   }
   if (stored.length) ctx.events.emit('asset.updated', { nodeId, assetIds: stored }, { projectId });
   if (issues.length) issuesChanged(ctx, projectId, issues.map((i) => i.id));
-  if (committed.status === 'current') relint(ctx, projectId, nodeId);
+  if (committed.status === 'current') relint(ctx, projectId, nodeId, refusedOnes.map((i) => i.id));
   const findings = lintSection(committed.markdown, { sectionId: nodeId, language: project.language, role: sectionRole(ctx, projectId, nodeId) });
-  return { revId: committed.revId, status: committed.status, findings: findings.length, reverted: reasons, ...(confirmed.size + settled.closed ? { resolved: confirmed.size + settled.closed } : {}), ...(routed ? { routed } : {}), ...(checked === undefined ? {} : { checked }), ...(shrunk ? { shrunk: true } : {}), ...(figureNotes.length ? { figureProblems: figureNotes } : {}) };
+  return { revId: committed.revId, status: committed.status, findings: findings.length, reverted: reasons, ...afterRefusal(committed.status === 'current'), ...(confirmed.size + settled.closed ? { resolved: confirmed.size + settled.closed } : {}), ...(routed ? { routed } : {}), ...(checked === undefined ? {} : { checked }), ...(shrunk ? { shrunk: true } : {}), ...(figureNotes.length ? { figureProblems: figureNotes } : {}) };
 }
 
 export { recordLintIssues };

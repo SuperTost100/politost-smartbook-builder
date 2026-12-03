@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { sameQuote, splitBlocks, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
-import type { ExportRow, ReportFile, ValidationReport } from '@smartbuilder/domain';
+import { GRAPH_NOTE_CATEGORIES, isGraphNote, type ExportRow, type ReportFile, type ValidationReport } from '@smartbuilder/domain';
 import { newId, now } from '../db/db.ts';
 import { loadOutline } from '../pipeline/util.ts';
 import { paths } from '../config.ts';
@@ -58,6 +58,8 @@ function withFiles(ctx: AppContext, projectId: string, report: ValidationReport)
   return { ...report, files: locateFiles(ctx, projectId, [...report.errors, ...report.warnings, ...report.lint].map((f) => f.file)) };
 }
 
+const GONE = 'Validate no longer finds this, so it was closed.';
+
 /** How to fix validator findings whose message only names the rule. */
 const FIX_HINTS: Record<string, string> = {
   'formula-ref-unknown': 'Point the reference at a numbered formula of the book that states the same result, or replace it with plain words.',
@@ -72,13 +74,50 @@ const FIX_HINTS: Record<string, string> = {
  * got milder is still there. A note on text the compile did not read (a chapter with no text, an unplaced question) stays,
  * and so do rows with the bare category `compile`, which the chapter review owns. The review stores a finding it cannot place
  * in a section under its chapter, so a chapter's note also stays while its rule finds something in a file that is neither a
- * section nor a question (a generated file, an asset), whatever passage that finding quotes. Nothing is deleted.
+ * section nor a question (a generated file, an asset), whatever passage that finding quotes. Nothing is deleted. The notes of
+ * graph findings are opened and closed here too (syncGraphNotes).
  */
 export function closeGoneCompileNotes(ctx: AppContext, projectId: string, input: BookInput, findings: LintFinding[]): void {
+  syncGraphNotes(ctx, projectId, input, findings);
   const gone = goneCompileNotes(ctx, projectId, input, findings).map((i) => i.id);
   if (!gone.length) return;
-  ctx.db.tx(() => ctx.db.run(`UPDATE review_issues SET status = 'fixed', resolution = 'Validate no longer finds this, so it was closed.' WHERE status = 'open' AND id IN (${gone.map(() => '?').join(',')})`, ...gone));
+  ctx.db.tx(() => ctx.db.run(`UPDATE review_issues SET status = 'fixed', resolution = ? WHERE status = 'open' AND id IN (${gone.map(() => '?').join(',')})`, GONE, ...gone));
   issuesChanged(ctx, projectId, gone);
+}
+
+
+/** The compile rules about a graph. Their findings are in grafici.json, which no section writes, so the chapter review never sees them. */
+const GRAPH_RULES = GRAPH_NOTE_CATEGORIES.map((c) => c.slice('compile:'.length));
+
+/**
+ * Gives each graph finding of the whole-book compile a lint note on the section of the graph, with the message Validate shows,
+ * so Review lists it as it lists other lint findings. The finding carries the graph's enrichment id, which is how the note
+ * finds the section. A note is not made again while one with the same message is open, accepted or dismissed, and an
+ * open one whose finding is gone is closed. The chapter review leaves these notes alone.
+ */
+function syncGraphNotes(ctx: AppContext, projectId: string, input: BookInput, findings: LintFinding[]): void {
+  const sections = new Set(input.chapters.flatMap((c) => c.sections.map((s) => s.id)));
+  // The compile names the graph of each finding by its enrichment id, so two graphs with one title are told apart.
+  const sectionOf = new Map(input.enrichments.filter((e) => e.kind === 'graph' && sections.has(e.nodeId)).map((e) => [e.id, e.nodeId]));
+  const key = (n: { nodeId: string; category: string; message: string }) => `${n.nodeId}\u0000${n.category}\u0000${n.message}`;
+  const wanted = new Map<string, { nodeId: string; category: string; message: string; severity: LintFinding['severity'] }>();
+  for (const f of findings) {
+    const nodeId = GRAPH_RULES.includes(f.rule) && f.enrichmentId ? sectionOf.get(f.enrichmentId) : undefined;
+    if (!nodeId) continue;
+    const note = { nodeId, category: `compile:${f.rule}`, message: f.message, severity: f.severity };
+    wanted.set(key(note), note);
+  }
+  const rows = ctx.db.all<{ id: string; node_id: string; category: string; message: string; status: string }>(
+    `SELECT id, node_id, category, message, status FROM review_issues WHERE project_id = ? AND source = 'lint' AND category IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')})`,
+    projectId, ...GRAPH_NOTE_CATEGORIES);
+  const held = new Set(rows.filter((r) => r.status !== 'fixed').map((r) => key({ nodeId: r.node_id, category: r.category, message: r.message })));
+  const gone = rows.filter((r) => r.status === 'open' && !wanted.has(key({ nodeId: r.node_id, category: r.category, message: r.message }))).map((r) => r.id);
+  const changed = ctx.db.tx(() => {
+    const added = [...wanted].filter(([k]) => !held.has(k)).map(([, n]) => insertIssue(ctx, { projectId, nodeId: n.nodeId, revId: null, source: 'lint', severity: n.severity, category: n.category, message: n.message, quote: '' }).id);
+    if (gone.length) ctx.db.run(`UPDATE review_issues SET status = 'fixed', resolution = ? WHERE id IN (${gone.map(() => '?').join(',')})`, GONE, ...gone);
+    return [...added, ...gone];
+  });
+  issuesChanged(ctx, projectId, changed);
 }
 
 /** The open `compile:<rule>` notes that closeGoneCompileNotes closes, read without writing. */
@@ -89,7 +128,7 @@ function goneCompileNotes(ctx: AppContext, projectId: string, input: BookInput, 
   const placed = (file: string) => sections.has(file) || file.startsWith('question:');
   const open = ctx.db.all<{ id: string; node_id: string | null; question_id: string | null; category: string; quote: string; severity: string }>(
     `SELECT id, node_id, question_id, category, quote, severity FROM review_issues WHERE project_id = ? AND source = 'lint' AND status = 'open' AND category LIKE 'compile:%'`, projectId);
-  return open.filter((i) => {
+  return open.filter((i) => !isGraphNote(i.category)).filter((i) => {
     const file = i.question_id ? `question:${i.question_id}` : i.node_id;
     const rule = i.category.slice('compile:'.length);
     const chapterNote = !!file && !placed(file);

@@ -600,6 +600,10 @@ export interface ReviewIssue {
   createdAt: string;
 }
 
+/** The categories of the notes Validate makes from graph findings. A graph is fixed in Extras, so the AI fix of the text never takes them. */
+export const GRAPH_NOTE_CATEGORIES = ['compile:graph-lint', 'compile:graph-stale'];
+export const isGraphNote = (category: string): boolean => GRAPH_NOTE_CATEGORIES.includes(category);
+
 // ---------- Events (SSE) ----------
 
 export interface ServiceEvent {

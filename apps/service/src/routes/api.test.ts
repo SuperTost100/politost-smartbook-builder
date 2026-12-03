@@ -9,6 +9,7 @@ import { deps, overrideDeps } from './deps.ts';
 import { HttpError } from '../server.ts';
 import { extractResource, renderPageImage, storeResource } from '../extract/index.ts';
 import { compileBook } from '@smartbuilder/content';
+import { regenerateSpecs } from '../pipeline/runs.ts';
 import { cleanBook, installFakes, multipart, projectBody, projectWithOutline, startApp, type TestApp } from './testkit.ts';
 
 let t: TestApp;
@@ -584,6 +585,63 @@ describe('exports', () => {
     const status = (id: string) => t.ctx.db.get<{ status: string; resolution: string }>('SELECT status, resolution FROM review_issues WHERE id = ?', id)!;
     const note = (projectId: string, o: { id: string; questionId?: string | null; nodeId?: string; category: string; quote?: string; source?: string; status?: string }) =>
       t.ctx.db.insert('review_issues', { id: o.id, project_id: projectId, node_id: o.nodeId ?? 'c1', question_id: o.questionId ?? null, source: o.source ?? 'lint', severity: 'blocker', category: o.category, quote: o.quote ?? '', message: 'm', status: o.status ?? 'open', resolution: '', created_at: now() });
+
+    it('opens a note on the section of a graph for each graph finding, with the message Validate shows, and closes it when the finding is gone', async () => {
+      const { projectId } = await projectWithOutline(t, 'validate-graph');
+      await t.req('PUT', `/api/projects/${projectId}/sections/s1`, { markdown: 'Testo di prova.', baseRevId: null });
+      const eid = newId();
+      const payload = { id: 'g', title: 'Corrente nel condensatore', type: 'plotly', config: { data: [{ type: 'scatter', mode: 'lines', name: 'i', x: [0, 1, 2], y: [0, 1, 2] }], layout: { yaxis: { title: { text: 'Corrente i_C (A)' } } } } };
+      t.ctx.db.insert('enrichments', { id: eid, project_id: projectId, node_id: 's1', kind: 'graph', payload, status: 'verified', checks: [], created_at: now() });
+      const notes = () => t.ctx.db.all<Record<string, any>>(`SELECT id, node_id, source, severity, category, quote, message, status, resolution FROM review_issues WHERE project_id = ? AND category LIKE 'compile:graph-%'`, projectId);
+      const fake = installFakes({ compileBook });
+      try {
+        const report = (await t.req('POST', `/api/projects/${projectId}/validate`)).body;
+        const found = report.lint.filter((f: { rule: string }) => f.rule === 'graph-lint');
+        assert.equal(found.length, 1);
+        assert.match(found[0].message, /^The graph "Corrente nel condensatore": raw-notation/);
+        const [n] = notes();
+        assert.deepEqual({ ...n, id: undefined }, { id: undefined, node_id: 's1', source: 'lint', severity: 'minor', category: 'compile:graph-lint', quote: '', message: found[0].message, status: 'open', resolution: '' });
+        assert.ok((await t.req('GET', `/api/projects/${projectId}/issues`)).body.some((i: { id: string }) => i.id === n.id), 'Review lists it');
+
+        // Validate again: no second note. A dismissed note is not opened again either.
+        await t.req('POST', `/api/projects/${projectId}/validate`);
+        assert.equal(notes().length, 1);
+        // The AI fix of the text does not take it: alone it is refused with a pointer to Extras, with another issue it is left out.
+        assert.throws(() => regenerateSpecs(t.ctx, projectId, { issueIds: [n.id] }), (e: unknown) => e instanceof HttpError && e.status === 409 && e.code === 'graph_notes');
+        t.ctx.db.insert('review_issues', { id: 'other-s1', project_id: projectId, node_id: 's1', source: 'review', severity: 'major', category: 'clarity', quote: 'Testo di prova.', message: 'm', status: 'open', resolution: '', created_at: now() });
+        assert.deepEqual(regenerateSpecs(t.ctx, projectId, { issueIds: [n.id, 'other-s1'] }).map((x) => x.input), [{ nodeId: 's1', issueIds: ['other-s1'] }]);
+
+        // The finding is accepted in Extras: the next Validate closes the note.
+        await t.req('PATCH', `/api/enrichments/${eid}`, { payload, acceptLint: true });
+        await t.req('POST', `/api/projects/${projectId}/validate`);
+        assert.deepEqual(notes().map((x) => [x.status, x.resolution]), [['fixed', 'Validate no longer finds this, so it was closed.']]);
+      } finally {
+        fake.restore();
+        fakes = installFakes();
+      }
+    });
+
+    it('puts a graph finding only on the section of the graph that has it, also when another graph has the same title, and keeps the note when the section is saved', async () => {
+      const { projectId } = await projectWithOutline(t, 'validate-graph-twins');
+      await t.req('PUT', `/api/projects/${projectId}/sections/s1`, { markdown: 'Testo di prova.', baseRevId: null });
+      await t.req('PUT', `/api/projects/${projectId}/sections/s2`, { markdown: 'Altro testo.', baseRevId: null });
+      const graph = (axis: string) => ({ id: 'g', title: 'Corrente nel condensatore', type: 'plotly', config: { data: [{ type: 'scatter', mode: 'lines', name: 'i', x: [0, 1, 2], y: [0, 1, 2] }], layout: { yaxis: { title: { text: axis } } } } });
+      t.ctx.db.insert('enrichments', { id: newId(), project_id: projectId, node_id: 's1', kind: 'graph', payload: graph('Corrente (A)'), status: 'verified', checks: [], created_at: now() });
+      t.ctx.db.insert('enrichments', { id: newId(), project_id: projectId, node_id: 's2', kind: 'graph', payload: graph('Corrente i_C (A)'), status: 'verified', checks: [], created_at: now() });
+      const notes = () => t.ctx.db.all<{ node_id: string; status: string }>(`SELECT node_id, status FROM review_issues WHERE project_id = ? AND category LIKE 'compile:graph-%'`, projectId).map((r) => ({ ...r }));
+      const fake = installFakes({ compileBook });
+      try {
+        await t.req('POST', `/api/projects/${projectId}/validate`);
+        assert.deepEqual(notes(), [{ node_id: 's2', status: 'open' }]);
+        // A prose edit lints the section again: the graph note is the graph sync's to close, so it stays.
+        const head = t.ctx.db.get<{ id: string }>(`SELECT id FROM content_revisions WHERE node_id = 's2' AND status = 'current'`)!;
+        assert.equal((await t.req('PUT', `/api/projects/${projectId}/sections/s2`, { markdown: 'Altro testo, corretto.', baseRevId: head.id })).status, 200);
+        assert.deepEqual(notes(), [{ node_id: 's2', status: 'open' }]);
+      } finally {
+        fake.restore();
+        fakes = installFakes();
+      }
+    });
 
     it('closes a question note after a hand edit, and leaves the rows it must not touch', async () => {
       const { projectId } = await projectWithOutline(t, 'validate-close');

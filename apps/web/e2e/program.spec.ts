@@ -57,6 +57,21 @@ test.describe('course program card', () => {
     await expect(card.getByText('Reading the program', { exact: true })).toHaveCount(0);
   });
 
+  test('what you type before the saved program has loaded is not overwritten by it', async ({ page }) => {
+    // The saved program arrives late, as on a slow CI runner: the fields wait for it instead of taking typing it then replaces.
+    let first = true;
+    await page.route('**/api/projects/p1/program', async (route) => {
+      if (route.request().method() === 'GET' && first) { first = false; await new Promise((r) => setTimeout(r, 1500)); }
+      await route.fallback();
+    });
+    await page.goto('/books/p1/settings');
+    const card = page.getByRole('region', { name: 'Course program' });
+    await card.getByLabel('Course guide address').fill('not an address');
+    await expect(card.getByLabel('Program text')).toHaveValue(/Modalità d’esame/);
+    await expect(card.getByLabel('Course guide address')).toHaveValue('not an address');
+    await expect(card.getByText('Use a full address that starts with https://.')).toBeVisible();
+  });
+
   test('a new book has no program card yet and removes off-program sections by default', async ({ page }) => {
     await page.goto('/new');
     await expect(page.getByText('After you create the book, come back to Book setup')).toBeVisible();

@@ -57,6 +57,8 @@ export interface LintFinding {
   file: string;
   line?: number;
   quote?: string;
+  /** For a finding about one graph: the id of its enrichment, so the builder can tell graphs with the same title apart. */
+  enrichmentId?: string;
 }
 
 export interface CompiledBook {

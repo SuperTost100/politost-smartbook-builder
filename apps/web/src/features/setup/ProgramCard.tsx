@@ -63,6 +63,8 @@ export function ProgramCard({ pid }: { pid: string }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   const parsing = program?.status === 'parsing';
+  // The fields wait for the saved program: it is copied into them when it arrives, which would replace what was typed before.
+  const loading = programQ.isPending;
   const showItems = !!program && !parsing && (program.status === 'ready' || program.items.length > 0);
   const items = withKeys(rows, program?.items ?? []);
   const dirty = !!program && (JSON.stringify(rows.map(norm)) !== JSON.stringify(program.items.map(norm)) || JSON.stringify(normExam(exam)) !== JSON.stringify(normExam(program.examFormat)));
@@ -125,7 +127,7 @@ export function ProgramCard({ pid }: { pid: string }) {
 
   const urlBad = url.trim() !== '' && !validUrl(url.trim());
   const nothingToRead = !text.trim() && !url.trim();
-  const readDisabled = nothingToRead || urlBad || read.isPending || parsing;
+  const readDisabled = loading || nothingToRead || urlBad || read.isPending || parsing;
   const startRead = () => { if (rows.length > 0) setConfirmRead(true); else read.mutate(); };
 
   const missingTitle = rows.some((r) => !r.title.trim());
@@ -155,12 +157,12 @@ export function ProgramCard({ pid }: { pid: string }) {
 
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="pg-text">Program text</label>
-        <textarea id="pg-text" className="ui-textarea pg-text" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Programma\n1. Successioni e serie numeriche …\n\nModalità d’esame\nProva scritta di 2 ore, orale facoltativo …'} />
+        <textarea id="pg-text" className="ui-textarea pg-text" rows={6} disabled={loading} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Programma\n1. Successioni e serie numeriche …\n\nModalità d’esame\nProva scritta di 2 ore, orale facoltativo …'} />
         <span className="ui-field__hint">Include the exam rules ("Modalità d’esame") when the guide has them. They set how much weight proofs get.</span>
       </div>
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="pg-url">Course guide address</label>
-        <input id="pg-url" className="ui-input" type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://didattica.polito.it/pls/portal30/gap.pkg_guide.viewGap?…" aria-invalid={urlBad} aria-describedby="pg-url-hint" />
+        <input id="pg-url" className="ui-input" type="url" inputMode="url" disabled={loading} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://didattica.polito.it/pls/portal30/gap.pkg_guide.viewGap?…" aria-invalid={urlBad} aria-describedby="pg-url-hint" />
         <span id="pg-url-hint" className={`ui-field__hint${urlBad ? ' su-bad' : ''}`}>{urlBad ? 'Use a full address that starts with https://.' : 'Optional. The page is read together with the text above.'}</span>
       </div>
 

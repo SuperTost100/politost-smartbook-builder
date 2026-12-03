@@ -1,6 +1,6 @@
 // Draft: evidence per section, the section text with figures, then the chapter introduction.
 import { addsCommentary, applyGuardedChanges, dropUnpairedBold, formatModelText, formatterHandles, lintSection, lostStructure, paragraphWords, repairSectionRefs, sanitizeModelCode, splitBlocks, unwrapFormulaKeys, type LintFinding } from '@smartbuilder/content';
-import type { EvidencePacket } from '@smartbuilder/domain';
+import { GRAPH_NOTE_CATEGORIES, type EvidencePacket } from '@smartbuilder/domain';
 import { rmSync } from 'node:fs';
 import { resolveDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
@@ -135,7 +135,8 @@ export function commitAiRevision(ctx: AppContext, p: { projectId: string; nodeId
 /** Replace a node's open lint issues with fresh findings. */
 export function recordLintIssues(ctx: AppContext, projectId: string, nodeId: string, revId: string, findings: LintFinding[]) {
   ctx.db.tx(() => {
-    ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'lint' AND status = 'open'`, projectId, nodeId);
+    // The notes of graph findings stay: Validate opens and closes them (syncGraphNotes).
+    ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'lint' AND status = 'open' AND category NOT IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')})`, projectId, nodeId, ...GRAPH_NOTE_CATEGORIES);
     for (const f of findings) {
       ctx.db.insert('review_issues', {
         id: newId(), project_id: projectId, node_id: nodeId, question_id: null, rev_id: revId, source: 'lint', severity: f.severity,
