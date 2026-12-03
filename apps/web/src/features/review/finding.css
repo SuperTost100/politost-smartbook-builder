@@ -1,0 +1,5 @@
+/* The "Report a problem" dialog, on the Review page and in the Manuscript. */
+.fn-quote { margin: 0; padding: 6px 12px; background: var(--marker); border-radius: var(--radius-sm); font-family: var(--font-serif); font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+.fn-quote .katex-display { margin: 4px 0; overflow-x: auto; overflow-y: hidden; }
+.fn-error { margin: 0; color: var(--danger); font-size: 13px; line-height: 18px; }
+.fn-optional { font-weight: 400; color: var(--ink-muted); }

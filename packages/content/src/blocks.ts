@@ -1,6 +1,9 @@
 import { BOX_NAMES, type BoxName } from '@politost/content-core';
 import { maskMath } from './scan.ts';
 
+/** Masks the maths of one line; the web app needs it to find sentence ends outside formulas. */
+export { maskMath };
+
 /**
  * Editor blocks: a section split at blank lines, keeping ::: fenced blocks (including nested
  * hint/solution fences) and $$ display math whole. joinBlocks(splitBlocks(md)) returns md with
