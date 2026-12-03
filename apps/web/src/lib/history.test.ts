@@ -35,12 +35,14 @@ test('a Restore shows what it changed against the text it replaced, not the unch
   assert.equal(changeSnippet(d, [d, c, b, a]), 'Removed: Il calcolo procede in tre passi.');
 });
 
-test('a snippet is plain text: a box reads as its label and title, and emphasis markers go, but not the maths', () => {
+test('a snippet is plain text: a box reads as its label and title, and emphasis markers go, but not from maths or code', () => {
   const box = ':::definition{title="amplificatore operazionale ideale"}\nUn amplificatore è **ideale** se la sua impedenza è _infinita_ e $a_n \\to *$ e $b_n$.\n:::';
   assert.equal(changeSnippet(rev('a', box), []), 'Definizione (amplificatore operazionale ideale). Un amplificatore è ideale se la sua impedenza è infinita e $a_n \\to *$ e $b_n$.');
   assert.equal(changeSnippet(rev('t', ':::theorem{kind="proposition" id="2.1"}\nVale *sempre*.\n:::'), []), 'Proposizione. Vale sempre.');
   const parent = rev('p', 'Prima.\n\n:::remark\nUna nota.\n:::');
   assert.equal(changeSnippet(rev('q', 'Prima.', { parentRevId: 'p' }), [parent]), 'Removed: Osservazione. Una nota.');
+  // Code keeps its underscores and asterisks (GPT Sol's review of #173).
+  assert.equal(changeSnippet(rev('c', 'Il metodo `__init__` e il **costruttore** `a*b*c`.\n\n```\nx = __name__ * 2\n```'), []), 'Il metodo `__init__` e il costruttore `a*b*c`. ``` x = __name__ * 2 ```');
 });
 
 test('two Restores of versions written in the same minute name them with the seconds', () => {

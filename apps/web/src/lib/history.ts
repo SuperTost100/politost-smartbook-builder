@@ -11,9 +11,10 @@ const LEAD = 40;
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
 const cut = (s: string) => (s.length > SNIPPET ? `${s.slice(0, SNIPPET)}…` : s);
 
-const MATHS = /(\$\$[\s\S]*?\$\$|\$[^$\n]*\$)/;
-/** Bold and italic markers taken off, outside maths, where `_` and `*` are part of the formula. */
-const unemphasise = (s: string) => s.split(MATHS).map((part, i) => (i % 2 ? part : part
+/** Maths and code, where `_` and `*` are part of the text. */
+const LITERAL = /(```[\s\S]*?```|`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]*\$)/;
+/** Bold and italic markers taken off, outside maths and code. */
+const unemphasise = (s: string) => s.split(LITERAL).map((part, i) => (i % 2 ? part : part
   .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1').replace(/__(?=\S)([\s\S]*?\S)__/g, '$1')
   .replace(/(?<![\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1').replace(/(?<![\w\\])_(?=\S)([^_\n]*?\S)_(?!\w)/g, '$1'))).join('');
 
