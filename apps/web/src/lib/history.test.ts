@@ -19,6 +19,10 @@ test('each version shows what it changed, not the same first paragraph', () => {
   assert.equal(changeSnippet(a, revs), `${intro} Se $a_n \\to L$ allora ogni sottosuccessione tende a $L$. Esempio finale.`);
   assert.equal(changeSnippet(b, revs), '…$a_n \\to L$ allora ogni sottosuccessione estratta tende a $L$.');
   assert.equal(changeSnippet(c, revs), 'Removed: Esempio finale.');
+  // A long formula before the change does not push the change out of the snippet.
+  const long = `Vale $${'x+'.repeat(120)}1$ crescente.`;
+  const g = rev('g', long.replace('crescente', 'decrescente'), { parentRevId: 'f' });
+  assert.match(changeSnippet(g, [g, rev('f', long)]), /^….*decrescente\.$/);
   // A Restore copies an older text: it shows the start of the text.
   assert.equal(changeSnippet(rev('d', 'Breve.', { parentRevId: 'c', restoredFromId: 'a' }), revs), 'Breve.');
 });

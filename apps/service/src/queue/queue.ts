@@ -52,6 +52,8 @@ export interface TaskSpec {
   /** Concurrency pool, usually the provider name. */
   pool?: string;
   maxAttempts?: number;
+  /** Queued task ids (same run) that must also wait for this task. */
+  before?: string[];
 }
 
 export interface TaskContext {
@@ -143,6 +145,10 @@ export class Queue {
           const depRow = this.db.get<{ id: string }>('SELECT id FROM tasks WHERE run_id = ? AND (id = ? OR key = ?)', runId, dep, dep);
           if (!depRow) throw new Error(`Unknown dependency ${dep} for task ${s.key}`);
           this.db.run('INSERT OR IGNORE INTO task_deps (task_id, dep_id) VALUES (?, ?)', id, depRow.id);
+        }
+        for (const later of s.before ?? []) {
+          const row = this.db.get<{ id: string }>(`SELECT id FROM tasks WHERE run_id = ? AND id = ? AND state = 'queued'`, runId, later);
+          if (row) this.db.run('INSERT OR IGNORE INTO task_deps (task_id, dep_id) VALUES (?, ?)', row.id, id);
         }
         ids.push(id);
       }

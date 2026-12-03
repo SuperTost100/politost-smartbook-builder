@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { compileBook, lintQuestionText, MAX_DELETED_BLOCKS, sampleGraph, type GraphSpec } from '@smartbuilder/content';
+import { compileBook, lintQuestionText, lintSection, MAX_DELETED_BLOCKS, sampleGraph, type GraphSpec } from '@smartbuilder/content';
 import { DEFAULT_ROUTES } from '@smartbuilder/domain';
 import { json, newId, now } from '../db/db.ts';
 import { resetConnectionsCache, resetLlmState, setFunnel } from '../llm/index.ts';
@@ -3206,7 +3206,7 @@ describe('fixes are applied directly, behind guards and a cheap check', () => {
     const base = seedRevision('s1', `Intro.\n\n${FORMULA}\n\nFine.`);
     issue('i1', { quote: 'Intro.' });
     issue('i2', { quote: '$$x=1$$' });
-    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Introduzione.' }, { block: 1, text: '' }] }), answer(checkGood([0], 2)));
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Introduzione.', issues: [1] }, { block: 1, text: '', issues: [2] }] }), answer(checkGood([0], 2)));
     const r = await fix(['i1', 'i2']);
     assert.equal(r.status, 'current');
     assert.equal(head().markdown, `Introduzione.\n\n${FORMULA}\n\nFine.`);
@@ -3340,6 +3340,72 @@ describe('fixes are applied directly, behind guards and a cheap check', () => {
     assert.equal(refused.retry, undefined);
     assert.equal(refused.warning, 'The fix was not applied: the check found it harmful (errore). The issue stays open with the reason.');
     assert.equal(ctx.db.get('SELECT 1 FROM tasks WHERE key = ?', `fix-retry:${blocker.task.id}`), undefined);
+  });
+
+  test('a refused change is told by the issue numbers the patch gave it, so an issue without a quote gets its retry too', async () => {
+    seedOutline([['c1', ['s1']]]);
+    seedRevision('s1', 'Uno.\n\nDue.');
+    issue('i1');
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 1, text: 'Due peggio.' }] }), answer({ changes: [{ block: 1, verdict: 'harmful', reason: 'errore' }], issues: [{ index: 1, fixed: false, reason: 'no' }] }));
+    const first = startTask('section.revise', { nodeId: 's1', issueIds: ['i1'] });
+    const r = await sectionRevise(ctx, first);
+    assert.equal(r.retry, 1);
+    assert.deepEqual(state('i1'), { status: 'open', resolution: 'The AI fix was not applied: the check found it harmful (errore)' });
+    assert.ok(ctx.db.get('SELECT 1 FROM tasks WHERE key = ?', `fix-retry:${first.task.id}`));
+  });
+
+  test('a lint issue whose change was refused keeps its id through the relint after the applied change, so the retry finds it', async () => {
+    seedOutline([['c1', ['s1']]]);
+    const text = 'Uno.\n\nSi ottiene:\n\nTre.';
+    seedRevision('s1', text);
+    issue('i1', { quote: 'Uno.' });
+    const [colon] = lintSection(text, { sectionId: 's1', language: 'it' });
+    issue('l1', { source: 'lint', severity: 'major', category: colon.rule, quote: colon.quote, message: colon.message });
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Uno corretto.', issues: [1] }, { block: 1, text: 'Si ottiene x.', issues: [2] }] }), answer({
+      changes: [{ block: 0, verdict: 'good', reason: '' }, { block: 1, verdict: 'harmful', reason: 'cambia il senso' }], issues: [{ index: 1, fixed: true, reason: '' }, { index: 2, fixed: true, reason: '' }],
+    }));
+    const first = startTask('section.revise', { nodeId: 's1', issueIds: ['i1', 'l1'] });
+    const r = await sectionRevise(ctx, first);
+    assert.equal(r.status, 'current');
+    assert.equal(r.retry, 1);
+    assert.equal(state('l1').status, 'open');
+    const input = json<{ issueIds: string[] }>(ctx.db.get<{ input: string }>('SELECT input FROM tasks WHERE key = ?', `fix-retry:${first.task.id}`)!.input, { issueIds: [] });
+    assert.deepEqual(input.issueIds, ['l1']);
+  });
+
+  test('a retry leaves issues the author settled alone: before the model call, and while it ran', async () => {
+    seedOutline([['c1', ['s1']]]);
+    seedRevision('s1', 'Uno.\n\nDue.');
+    issue('i1', { quote: 'Uno.', status: 'dismissed' });
+    const retry = { reasons: ['the check found it harmful (x)'] };
+    const before = await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', issueIds: ['i1'], retry }));
+    assert.equal(before.skipped, 'the author settled the issues before the retry');
+    assert.equal(fake.calls.length, 0);
+    assert.equal(state('i1').status, 'dismissed');
+
+    issue('i2', { quote: 'Due.' });
+    const cur = head().id;
+    fake.next(() => {
+      ctx.db.run(`UPDATE review_issues SET status = 'accepted' WHERE id = 'i2'`);
+      return { text: patchText({ changes: [{ block: 1, text: 'Due corretto.' }] }), usage: usageOf(1, 1) };
+    }, answer(checkGood([1])));
+    const during = await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', issueIds: ['i2'], retry }));
+    assert.equal(during.skipped, 'the author settled the issues while the retry ran');
+    assert.equal(head().id, cur);
+    assert.deepEqual(state('i2'), { status: 'accepted', resolution: '' });
+  });
+
+  test('work queued after a fix on the same section waits for its retry too', async () => {
+    seedOutline([['c1', ['s1']]]);
+    seedRevision('s1', 'Uno.\n\nDue.');
+    issue('i1', { quote: 'Uno.' });
+    issue('off', { quote: 'Due.', category: 'program-off' });
+    const first = startTask('section.revise', { nodeId: 's1', issueIds: ['i1'] }, { key: 'fix:s1:x' });
+    const [cut] = ctx.queue.addTasks(first.task.runId, P, [{ kind: 'section.revise', key: 'fix-off:s1:x', label: 'cut', input: { nodeId: 's1', issueIds: ['off'] }, deps: ['fix:s1:x'] }]);
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Uno peggio.' }] }), answer({ changes: [{ block: 0, verdict: 'harmful', reason: 'errore' }], issues: [{ index: 1, fixed: false, reason: 'no' }] }));
+    await sectionRevise(ctx, first);
+    const retryId = ctx.db.get<{ id: string }>('SELECT id FROM tasks WHERE key = ?', `fix-retry:${first.task.id}`)!.id;
+    assert.deepEqual(ctx.db.all<{ dep_id: string }>('SELECT dep_id FROM task_deps WHERE task_id = ? ORDER BY dep_id', cut).map((d) => d.dep_id).sort(), [first.task.id, retryId].sort());
   });
 
   test('when the check cannot run the guards decide, and the result says so', async () => {

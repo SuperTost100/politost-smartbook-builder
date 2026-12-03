@@ -91,24 +91,21 @@ const GRAPH_RULES = GRAPH_NOTE_CATEGORIES.map((c) => c.slice('compile:'.length))
 
 /**
  * Gives each graph finding of the whole-book compile a lint note on the section of the graph, with the message Validate shows,
- * so Review lists it as it lists other lint findings. The finding names the graph by its title (its quote), which is how the
- * note finds the section. A note is not made again while one with the same message is open, accepted or dismissed, and an
+ * so Review lists it as it lists other lint findings. The finding carries the graph's enrichment id, which is how the note
+ * finds the section. A note is not made again while one with the same message is open, accepted or dismissed, and an
  * open one whose finding is gone is closed. The chapter review leaves these notes alone.
  */
 function syncGraphNotes(ctx: AppContext, projectId: string, input: BookInput, findings: LintFinding[]): void {
   const sections = new Set(input.chapters.flatMap((c) => c.sections.map((s) => s.id)));
-  const graphs = input.enrichments.filter((e) => e.kind === 'graph' && e.status !== 'issue' && sections.has(e.nodeId));
-  // The compile quotes the title trimmed, with spaces collapsed and cut at 200 characters.
-  const titleOf = (payload: Record<string, unknown>, id: string) => (typeof payload.title === 'string' ? payload.title : id).trim().replace(/\s+/g, ' ').slice(0, 200);
+  // The compile names the graph of each finding by its enrichment id, so two graphs with one title are told apart.
+  const sectionOf = new Map(input.enrichments.filter((e) => e.kind === 'graph' && sections.has(e.nodeId)).map((e) => [e.id, e.nodeId]));
   const key = (n: { nodeId: string; category: string; message: string }) => `${n.nodeId}\u0000${n.category}\u0000${n.message}`;
   const wanted = new Map<string, { nodeId: string; category: string; message: string; severity: LintFinding['severity'] }>();
   for (const f of findings) {
-    if (!GRAPH_RULES.includes(f.rule)) continue;
-    for (const e of graphs) {
-      if (titleOf(e.payload, e.id) !== f.quote) continue;
-      const note = { nodeId: e.nodeId, category: `compile:${f.rule}`, message: f.message, severity: f.severity };
-      wanted.set(key(note), note);
-    }
+    const nodeId = GRAPH_RULES.includes(f.rule) && f.enrichmentId ? sectionOf.get(f.enrichmentId) : undefined;
+    if (!nodeId) continue;
+    const note = { nodeId, category: `compile:${f.rule}`, message: f.message, severity: f.severity };
+    wanted.set(key(note), note);
   }
   const rows = ctx.db.all<{ id: string; node_id: string; category: string; message: string; status: string }>(
     `SELECT id, node_id, category, message, status FROM review_issues WHERE project_id = ? AND source = 'lint' AND category IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')})`,

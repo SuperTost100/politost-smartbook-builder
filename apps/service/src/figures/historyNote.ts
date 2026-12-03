@@ -25,8 +25,10 @@ function captionNote(was: string, is: string): string {
   let same = 0;
   while (same < prev.length && same < next.length && prev[same] === next[same]) same++;
   if (next.length <= CAPTION_QUOTE || same < CAPTION_QUOTE * 2 / 3) return `caption changed to ${quote(next, CAPTION_QUOTE)}`;
-  // Start at the first word that begins at least CAPTION_LEAD characters before the change.
-  const from = next.slice(0, Math.max(0, same - CAPTION_LEAD)).lastIndexOf(' ') + 1;
+  // Start at the first word that begins at least CAPTION_LEAD characters before the change. A long token there (a formula)
+  // would push the change out of the quote, so the quote then starts CAPTION_LEAD characters before it, inside the token.
+  const word = next.slice(0, Math.max(0, same - CAPTION_LEAD)).lastIndexOf(' ') + 1;
+  const from = same - word > CAPTION_LEAD * 1.5 ? same - CAPTION_LEAD : word;
   return `caption changed to ${quote(`…${next.slice(from)}`, CAPTION_QUOTE)}`;
 }
 

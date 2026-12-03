@@ -14,7 +14,7 @@ import { bookFormulaKeys } from './draft.ts';
 import { isFormatIssue, settleQuestionFormatting } from './formatting.ts';
 import { compareValues, mismatchMessage, parseQuantity, printedValues, roundsOutput, readMismatches, recomputeFinalValues, runConsistency, type Comparison, type ConsistencyCheck, type NumericCheck, type StatedValue } from './numeric.ts';
 import { runPython, type PythonResult } from './python.ts';
-import { issuesChanged } from '../repo/issues.ts';
+import { issuesChanged, stillOpen } from '../repo/issues.ts';
 import { effectiveOutline } from '../repo/outline.ts';
 import { getQuestion, questionsChanged, recordQuestionRevision, type QuestionText } from '../repo/questions.ts';
 import { COUNTED_QUESTION_SQL, loadOutline, loadProject, loadTopics, truncate } from './util.ts';
@@ -1001,11 +1001,6 @@ function addIssue(ctx: AppContext, q: Question, severity: string, category: stri
     quote: truncate(q.statement, 200), message, suggestion, status: 'open', resolution: '', created_at: now(),
   });
   ctx.events.emit('issue.created', { questionId: q.id, severity }, { projectId: q.projectId });
-}
-
-/** The ids among these issues that are still open: the author has not dismissed, accepted or fixed them since the task was queued. */
-function stillOpen(ctx: AppContext, ids: string[]): string[] {
-  return ids.length ? ctx.db.all<{ id: string }>(`SELECT id FROM review_issues WHERE status = 'open' AND id IN (${ids.map(() => '?').join(',')})`, ...ids).map((r) => r.id) : [];
 }
 
 export const questionReviseSchema = z.object({

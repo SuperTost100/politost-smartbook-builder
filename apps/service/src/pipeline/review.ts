@@ -2,7 +2,7 @@
 import { applyGuardedChanges, compileChapter, dropReferences, formatModelText, lintSection, MIN_KEPT_SHARE, quoteInBlock, sameQuote, splitBlocks } from '@smartbuilder/content';
 import { GRAPH_NOTE_CATEGORIES, outlineSchema, subjectProfileOf, type EvidenceNote } from '@smartbuilder/domain';
 import { currentHeads, repairHead } from '../repo/content.ts';
-import { countOpenSerious, issuesChanged, setIssuesStatus, sweepDue } from '../repo/issues.ts';
+import { countOpenSerious, issuesChanged, setIssuesStatus, stillOpen, sweepDue } from '../repo/issues.ts';
 import { questionsChanged, recordQuestionRevision } from '../repo/questions.ts';
 import { bookContext, chapterInput, relint } from '../routes/views.ts';
 import type { AppContext } from '../context.ts';
@@ -532,7 +532,11 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   const project = loadProject(ctx, projectId);
   const outline = loadOutline(ctx, projectId);
   const issueIds = (t.task.input.issueIds as string[] | undefined) ?? [];
-  const selected = issueIds.length ? ctx.db.all<{ id: string; quote: string; message: string; suggestion: string; severity: string; category: string; source: string; status: string; resolution: string }>(`SELECT id, quote, message, suggestion, severity, category, source, status, resolution FROM review_issues WHERE id IN (${issueIds.map(() => '?').join(',')}) AND node_id = ?`, ...issueIds, nodeId) : [];
+  const loaded = issueIds.length ? ctx.db.all<{ id: string; quote: string; message: string; suggestion: string; severity: string; category: string; source: string; status: string; resolution: string }>(`SELECT id, quote, message, suggestion, severity, category, source, status, resolution FROM review_issues WHERE id IN (${issueIds.map(() => '?').join(',')}) AND node_id = ?`, ...issueIds, nodeId) : [];
+  // A retry runs by itself, possibly after a wait for a login or a quota: an issue the author accepted, dismissed or fixed meanwhile is theirs.
+  const retry = t.task.input.retry as RetryInput | undefined;
+  const selected = retry ? loaded.filter((i) => i.status === 'open') : loaded;
+  if (retry && !selected.length) return { skipped: 'the author settled the issues before the retry' };
   // Two kinds of issue the text writer cannot fix go elsewhere: a missing figure to the figures pass, a graph that failed its check to a redraw.
   const sectionBlocks = splitBlocks(head.markdown).map((b) => b.text);
   const kindOf = (i: (typeof selected)[number]) => (i.source === 'verification' && i.category === 'graph' ? 'graph' as const : asksForFigure(i, sectionBlocks) ? 'figure' as const : null);
@@ -576,7 +580,6 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   const sectionIds = outline ? outline.outline.chapters.flatMap((c) => c.sections.map((s) => `${s.id}: ${s.title}`)).join('\n') : '';
   // A retry of a fix the guards or the check refused is written by the section writer's route, with the reasons, as a retry
   // of an undone exercise fix is written by the exercise writer's (questionRevise). It is queued once, by the editor's attempt.
-  const retry = t.task.input.retry as RetryInput | undefined;
   const role = retry || instructed || grows || issues.some((i) => i.severity === 'blocker') ? 'writer' : 'editor';
   // The figure rules and specs go to the model only when the fix may add a figure: a figure problem, or the author's instruction.
   const figures = project.options.figures && (instructed || issues.some((i) => i.category === 'figure')) ? figureSetupOf(project, photosAvailable(ctx)) : null;
@@ -703,8 +706,11 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
     }
   }
   const surviving = working.some((b, i) => b !== blocks[i]);
-  // An issue whose quote lies in a block whose change was dropped is not answered.
-  const dropped = (i: { quote: string }) => reverted.find((r) => quoteInBlock(i.quote, blocks[r.block]))?.reason;
+  // An issue is not answered when a change that names it was dropped, or, for a change that names none of the fix's issues,
+  // when its quote lies in the block of a dropped change.
+  const refusedFor = new Map<string, string>();
+  for (const r of reverted) for (const c of data.changes) if (c.block === r.block) for (const n of c.issues) { const i = issues[n - 1]; if (i && !refusedFor.has(i.id)) refusedFor.set(i.id, r.reason); }
+  const dropped = (i: { id: string; quote: string }) => refusedFor.get(i.id) ?? reverted.find((r) => quoteInBlock(i.quote, blocks[r.block]))?.reason;
   const fallback = reverted[0]?.reason ?? 'the model suggested no change';
   const reopen = (list: { id: string }[], resolution: (id: string) => string) => {
     for (const i of list) ctx.db.run(`UPDATE review_issues SET status = 'open', resolution = ? WHERE id = ?`, resolution(i.id), i.id);
@@ -716,16 +722,25 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   // A model or quota error never gets here.
   const refusedOnes = fixable.filter((i) => dropped(i));
   const afterRefusal = (canRetry: boolean): Pick<ReviseResult, 'retry' | 'warning'> => {
-    if (!refusedOnes.length) return {};
-    const why = [...new Set(refusedOnes.map((i) => dropped(i)!))];
+    const open = new Set(stillOpen(ctx, refusedOnes.map((i) => i.id)));
+    const targets = refusedOnes.filter((i) => open.has(i.id));
+    if (!targets.length) return {};
+    const why = [...new Set(targets.map((i) => dropped(i)!))];
+    const n = targets.length;
     if (role === 'editor' && !retry && canRetry) {
-      const n = refusedOnes.length;
-      t.enqueue([{ kind: 'section.revise', key: `fix-retry:${t.task.id}`, label: `Fix ${n} issue${n > 1 ? 's' : ''} again with the writer's model`, input: { nodeId, issueIds: refusedOnes.map((i) => i.id), retry: { reasons: why } satisfies RetryInput }, pool: 'writer', deps: [t.task.id] }]);
+      // Work queued after this fix on the same section (an off-program cut, a figure or graph it routed) waits for the retry too.
+      const later = ctx.db.all<{ id: string; input: string }>(`SELECT t.id, t.input FROM task_deps d JOIN tasks t ON t.id = d.task_id WHERE d.dep_id = ? AND t.state = 'queued'`, t.task.id)
+        .filter((x) => json<{ nodeId?: string }>(x.input, {}).nodeId === nodeId).map((x) => x.id);
+      t.enqueue([{ kind: 'section.revise', key: `fix-retry:${t.task.id}`, label: `Fix ${n} issue${n > 1 ? 's' : ''} again with the writer's model`, input: { nodeId, issueIds: targets.map((i) => i.id), retry: { reasons: why } satisfies RetryInput }, pool: 'writer', deps: [t.task.id], before: later }]);
       return { retry: n };
     }
-    const n = refusedOnes.length;
     return { warning: `${retry ? 'The retry with the writer\'s model was not applied either' : 'The fix was not applied'}: ${why.join('; ')}. ${n > 1 ? `The ${n} issues stay` : 'The issue stays'} open with the reason.` };
   };
+
+  if (retry && stillOpen(ctx, issues.map((i) => i.id)).length < issues.length) {
+    discardUnstored(built, []);
+    return { skipped: 'the author settled the issues while the retry ran' };
+  }
 
   if (!surviving) {
     discardUnstored(built, []);
@@ -792,7 +807,7 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   }
   if (stored.length) ctx.events.emit('asset.updated', { nodeId, assetIds: stored }, { projectId });
   if (issues.length) issuesChanged(ctx, projectId, issues.map((i) => i.id));
-  if (committed.status === 'current') relint(ctx, projectId, nodeId);
+  if (committed.status === 'current') relint(ctx, projectId, nodeId, refusedOnes.map((i) => i.id));
   const findings = lintSection(committed.markdown, { sectionId: nodeId, language: project.language, role: sectionRole(ctx, projectId, nodeId) });
   return { revId: committed.revId, status: committed.status, findings: findings.length, reverted: reasons, ...afterRefusal(committed.status === 'current'), ...(confirmed.size + settled.closed ? { resolved: confirmed.size + settled.closed } : {}), ...(routed ? { routed } : {}), ...(checked === undefined ? {} : { checked }), ...(shrunk ? { shrunk: true } : {}), ...(figureNotes.length ? { figureProblems: figureNotes } : {}) };
 }

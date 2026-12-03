@@ -38,7 +38,9 @@ export function changeSnippet(r: HistoryRevision, revs: HistoryRevision[]): stri
       const before = flat(row.before ?? '');
       let same = 0;
       while (same < before.length && same < after.length && before[same] === after[same]) same++;
-      const from = after.slice(0, Math.max(0, same - LEAD)).lastIndexOf(' ') + 1;
+      // From the word that starts LEAD characters before the change, or from inside a long token (a formula) there.
+      const word = after.slice(0, Math.max(0, same - LEAD)).lastIndexOf(' ') + 1;
+      const from = same - word > LEAD * 1.5 ? same - LEAD : word;
       return cut(`${from > 0 ? '…' : ''}${after.slice(from)}`);
     }
   }

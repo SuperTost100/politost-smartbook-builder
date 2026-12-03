@@ -621,6 +621,28 @@ describe('exports', () => {
       }
     });
 
+    it('puts a graph finding only on the section of the graph that has it, also when another graph has the same title, and keeps the note when the section is saved', async () => {
+      const { projectId } = await projectWithOutline(t, 'validate-graph-twins');
+      await t.req('PUT', `/api/projects/${projectId}/sections/s1`, { markdown: 'Testo di prova.', baseRevId: null });
+      await t.req('PUT', `/api/projects/${projectId}/sections/s2`, { markdown: 'Altro testo.', baseRevId: null });
+      const graph = (axis: string) => ({ id: 'g', title: 'Corrente nel condensatore', type: 'plotly', config: { data: [{ type: 'scatter', mode: 'lines', name: 'i', x: [0, 1, 2], y: [0, 1, 2] }], layout: { yaxis: { title: { text: axis } } } } });
+      t.ctx.db.insert('enrichments', { id: newId(), project_id: projectId, node_id: 's1', kind: 'graph', payload: graph('Corrente (A)'), status: 'verified', checks: [], created_at: now() });
+      t.ctx.db.insert('enrichments', { id: newId(), project_id: projectId, node_id: 's2', kind: 'graph', payload: graph('Corrente i_C (A)'), status: 'verified', checks: [], created_at: now() });
+      const notes = () => t.ctx.db.all<{ node_id: string; status: string }>(`SELECT node_id, status FROM review_issues WHERE project_id = ? AND category LIKE 'compile:graph-%'`, projectId).map((r) => ({ ...r }));
+      const fake = installFakes({ compileBook });
+      try {
+        await t.req('POST', `/api/projects/${projectId}/validate`);
+        assert.deepEqual(notes(), [{ node_id: 's2', status: 'open' }]);
+        // A prose edit lints the section again: the graph note is the graph sync's to close, so it stays.
+        const head = t.ctx.db.get<{ id: string }>(`SELECT id FROM content_revisions WHERE node_id = 's2' AND status = 'current'`)!;
+        assert.equal((await t.req('PUT', `/api/projects/${projectId}/sections/s2`, { markdown: 'Altro testo, corretto.', baseRevId: head.id })).status, 200);
+        assert.deepEqual(notes(), [{ node_id: 's2', status: 'open' }]);
+      } finally {
+        fake.restore();
+        fakes = installFakes();
+      }
+    });
+
     it('closes a question note after a hand edit, and leaves the rows it must not touch', async () => {
       const { projectId } = await projectWithOutline(t, 'validate-close');
       await t.req('PUT', `/api/projects/${projectId}/sections/s1`, { markdown: 'Testo di prova.', baseRevId: null });

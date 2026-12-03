@@ -121,12 +121,12 @@ export class FakeFunnel implements FunnelLike {
 export const usageOf = (input: number, output: number) => ({ inputTokens: input, outputTokens: output, totalTokens: input + output });
 
 /**
- * A fix answer in the plain-text format of the patch prompt, written from the data it carries. Every change is given as
- * answering problem 1. `resolved` entries say the current text already fixes problems.
+ * A fix answer in the plain-text format of the patch prompt, written from the data it carries. A change answers the problems
+ * in its `issues`, problem 1 when it gives none. `resolved` entries say the current text already fixes problems.
  */
-export function patchText(a: { changes: { block: number; text: string }[]; figures?: unknown[]; resolved?: { issues: number[]; reason: string }[] }): string {
+export function patchText(a: { changes: { block: number; text: string; issues?: number[] }[]; figures?: unknown[]; resolved?: { issues: number[]; reason: string }[] }): string {
   const parts = [
-    ...a.changes.map((c) => (c.text === '' ? `@@@ delete ${c.block} | issues 1` : `@@@ block ${c.block} | issues 1\n${c.text}`)),
+    ...a.changes.map((c) => { const n = (c.issues ?? [1]).join(', '); return c.text === '' ? `@@@ delete ${c.block} | issues ${n}` : `@@@ block ${c.block} | issues ${n}\n${c.text}`; }),
     ...(a.resolved ?? []).map((r) => `@@@ resolved | issues ${r.issues.join(', ')}\n${r.reason}`),
     ...(a.figures?.length ? [`@@@ figures\n${JSON.stringify(a.figures)}`] : []),
   ];
