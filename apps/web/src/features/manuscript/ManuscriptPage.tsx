@@ -24,6 +24,7 @@ import { FiguresDialog } from './FiguresDialog';
 import { RegenerateDialog } from './RegenerateDialog';
 import { Rail, RailLegend } from './Rail';
 import { useSection, useSectionEditor } from './useSectionEditor';
+import { useReportSelection } from './ReportSelection';
 import './manuscript.css';
 import './rail.css';
 
@@ -183,6 +184,8 @@ export default function ManuscriptPage() {
     setFocusIdx(n);
     requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${n}"]`)?.focus());
   }, [blocks.length]);
+
+  const report = useReportSelection({ pid, nodeId, blocks, listRef: blocksRef, onClosed: focusBlock });
 
   const select = useCallback((i: number, note?: string) => { setSel(i); setFocusIdx(i); setFocusNote(note); }, []);
   const closeEvidence = useCallback(() => {
@@ -364,7 +367,7 @@ export default function ManuscriptPage() {
 
             {blocks.length > 0 && (
               <>
-                <p className="ms-keys ui-muted"><span className="ui-kbd">↑</span> <span className="ui-kbd">↓</span> move between blocks · <span className="ui-kbd">Space</span> evidence · <span className="ui-kbd">Enter</span> edit</p>
+                <p className="ms-keys ui-muted"><span className="ui-kbd">↑</span> <span className="ui-kbd">↓</span> move between blocks · <span className="ui-kbd">Space</span> evidence · <span className="ui-kbd">Enter</span> edit · select text to report a problem</p>
                 <div className="ms-blocks" role="list" aria-label="Section blocks" ref={blocksRef}>
                   {blocks.map((b) => (
                     // The edited block keeps its identity (the draft id) when blocks shift around it, and no key
@@ -388,6 +391,7 @@ export default function ManuscriptPage() {
                       figure={figureOf.get(b.index)}
                       onEditFigure={onEditFigure}
                     />
+                    {report.block === b.index && report.node}
                     {drawing && drawing.nodeId === nodeId && drawing.afterBlock === b.index && (
                       <div role="listitem"><DrawGhost key={drawing.runId} pid={pid} nodeId={nodeId!} runId={drawing.runId} afterBlock={drawing.afterBlock} onDone={() => setDrawing(null)} /></div>
                     )}
@@ -434,6 +438,7 @@ export default function ManuscriptPage() {
       {nodeId && <HistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} pid={pid} nodeId={nodeId} currentId={section?.current?.id ?? null} onRestored={setSectionData} />}
       {project.data?.options.figures && <FiguresDialog open={figuresOpen} onClose={() => setFiguresOpen(false)} pid={pid} nodeId={section?.current && loc && loc.index >= 0 ? nodeId ?? null : null} sectionTitle={title} chapter={loc?.chapter ?? null} />}
       {nodeId && <FigureDialog open={figureAt !== null} onClose={closeFigure} pid={pid} nodeId={nodeId} section={section} blockIndex={openAt} number={openAt === null ? null : figureNumber(blocks[openAt]?.compiled ?? null)} />}
+      {report.dialog}
       {nodeId && <RegenerateDialog open={!!regen} onClose={() => setRegen(null)} pid={pid} nodeId={nodeId} selection={regen?.selection} label={regen?.selection ? 'Regenerate selection' : 'Regenerate section'} />}
     </div>
   );

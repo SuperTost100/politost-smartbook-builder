@@ -104,6 +104,19 @@ The four published books (Analisi 1, Fisica 1, Chimica di base and Analisi Matem
 
 **Known and open.** The reviewer model's weekly limit can pause the second opinion. Chimica still writes some formulas with plain digits.
 
+## Since 0.7.0 (not released)
+
+Fixes to the lint, the compiler and the text tools that close part of #167:
+
+- **A web link whose text is a formula reference** keeps its address. When the formula is in another chapter, the reference used to become a link to the formula inside the web link, and the web address was lost. It now reads as the formula's number, "(4.2)", inside the web link.
+- **`fence-stray`** also flags the `:::` after a directive the reader does not know, such as `:::tip`, which the reader prints as text together with its closing line. The note names the directive.
+- **A double quote inside a box title** is named as the cause of the `box` note, which says to write quotes as « ».
+- **Two new major notes.** `proof-repeated` flags a second `:::proof` right after the proof of the same theorem, which the reader draws on its own. `box-heading` flags a Markdown heading inside a box. content-core accepts both, so the notes come from the builder.
+- **`exam-stats` reads the book's language.** An English exam section gets English patterns only, written so that the exam format ("two papers of 90 minutes", "calculators are allowed in all exams") is not flagged.
+- **Formula keys offered to the writer** are those of the sections in the outline, as the lint and the compiler count them. A section removed from the outline keeps its keys only for the check that a new formula does not take one of them.
+- **A proposition and a theorem with the same old number** both become boxes. `convert-boxes` and the `box` note now tell box ids apart by kind, as the compiler does with references, so "Proposizione 8.1" and "Teorema 8.1" each follow their own box.
+- **`normalize-text --chemistry`** turns chemical formulas written with plain digits into maths in prose and into Unicode in figure captions and alt text (see [How a book is made](docs/WORKFLOW.md)). On a copy of the live data it changes 100 formulas in prose and 130 in figure attributes in 38 sections of Chimica di base, with no wrong conversion found by reading all of them.
+
 ## What 0.7.0 added
 
 Definitions, theorems and the other statements of a book are now boxes, as the reader draws them, and the exam section of a chapter no longer counts sessions.
@@ -156,7 +169,7 @@ Not working or not tested:
 - **The exam header clean-up knows a fixed list of labels**: Corso, Corso di Laurea, Prova, Durata, Nome e cognome, Matricola, Data, Docente and Anno accademico. A paper whose header table uses other labels keeps those cells at the end of the previous paper's last solution.
 - **The new plain-text exam reader has not read a real session yet.** Its parser and its guard have tests, but the acceptance run used sessions read before the change.
 - **The box converter finds labels only.** An unlabelled proof, such as a paragraph that starts "L'idea: …", stays a paragraph.
-- **A converted statement can keep its bold label.** When two referenced statements of a section would get the same `:::theorem` number, the second stays a label, and `convert-boxes` lists it. A label that is the subject of its sentence (`**Errore tipico** è applicare …`) stays bold too, because the box would start in the middle of the sentence.
+- **A converted statement can keep its bold label.** When two referenced statements of one kind in a section have the same number, the second stays a label, and `convert-boxes` lists it. A label that is the subject of its sentence (`**Errore tipico** è applicare …`) stays bold too, because the box would start in the middle of the sentence.
 - **A figure is never inside a box.** The figure tools address a figure as a block of its own, so a statement that goes on past its figure gets the figure right after the box.
 - **Validate does not run `exam-stats`.** Validate and `npm run validate-all` lint the compiled book, which does not record which section is the exam section. The rule runs when a section is drafted, saved or fixed.
 - **The NotebookLM login** on the owner's server lives in a Chrome profile that a cron job refreshes every 6 hours. If Google forces a new sign-in, repeat the steps in [Setup](docs/SETUP.md#notebooklm).

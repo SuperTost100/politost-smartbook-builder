@@ -7,7 +7,7 @@ import {
   activeIssuesByNode, currentHead, currentHeads, effectiveOutline, findNode, getProject, latestEvidenceByNode, pendingProposals, listAssets, replaceLintIssues,
 } from '../repo/index.ts';
 import { deps } from './deps.ts';
-import { sectionRole } from '../pipeline/util.ts';
+import { outlineNodeIds, sectionRole } from '../pipeline/util.ts';
 
 type Known = Record<string, { chapter: number; paragraph: number }>;
 type CompileOpts = { language?: string; knownFormulas?: Record<string, string>; assets?: Set<string>; assetMeta?: Record<string, { caption?: string; alt?: string }> };
@@ -176,9 +176,12 @@ export function relint(ctx: AppContext, projectId: string, nodeId: string, keepI
   }
 }
 
+/** The formula keys the book defines: those of the chapters and sections in the outline, as the compiler numbers them. */
 export function knownFormulaKeys(ctx: AppContext, projectId: string): Set<string> {
   const keys = new Set<string>();
-  for (const rev of currentHeads(ctx, projectId).values()) {
+  const inBook = outlineNodeIds(ctx, projectId);
+  for (const [nodeId, rev] of currentHeads(ctx, projectId)) {
+    if (inBook && !inBook.has(nodeId)) continue;
     for (const m of rev.markdown.matchAll(/:::formula\{[^}]*\bkey="([^"]+)"/g)) keys.add(m[1]);
   }
   return keys;

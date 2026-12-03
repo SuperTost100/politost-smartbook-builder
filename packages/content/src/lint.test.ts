@@ -700,6 +700,32 @@ test('every box message content-core gives reaches the author in English, withou
   }
 });
 
+test('box: a double quote inside a box title is named as the cause, with « » as the way out', () => {
+  const msg = (md: string) => lint(md).filter((f) => f.rule === 'box').map((f) => f.message).join(' | ');
+  assert.match(msg(':::theorem{title="Teorema "di Rolle""}\nX.\n:::'), /title of this :::theorem box holds a double quote.*« »/);
+  assert.match(msg(':::remark{title="Il caso "limite" e altro" kind="x"}\nX.\n:::'), /double quote/);
+  // Attributes that are wrong for another reason keep the general note.
+  assert.doesNotMatch(msg(':::definition{title=palla}\nX.\n:::'), /double quote/);
+  assert.doesNotMatch(msg(':::definition{title="palla",id="1.1"}\nX.\n:::'), /double quote/);
+});
+
+test('proof-repeated: a second proof right after the proof of the same theorem is a major note; a proof on its own is not', () => {
+  const thm = ':::theorem\nEnunciato.\n:::\n\n:::proof\nPrima.\n:::';
+  assert.deepEqual(lint(`${thm}\n\n:::proof\nSeconda.\n:::`).filter((f) => f.rule === 'proof-repeated').map((f) => [f.line, f.severity]), [[9, 'major']]);
+  for (const ok of [thm, ':::proof\nDa sola.\n:::', `${thm}\n\nTesto in mezzo.\n\n:::proof\nAltra.\n:::`, ':::definition\nD.\n:::\n\n:::proof\nP.\n:::', '```\n:::theorem\n:::\n:::proof\n:::\n```\n\n:::proof\nP.\n:::']) {
+    assert.ok(!has(ok, 'proof-repeated'), ok);
+  }
+  // content-core accepts both proofs: the second is drawn on its own, not attached to the theorem.
+  assert.ok(!has(`${thm}\n\n:::proof\nSeconda.\n:::`, 'box'));
+});
+
+test('box-heading: a Markdown heading inside a box is a major note, and one between boxes is not', () => {
+  assert.deepEqual(lint(':::example\nTesto.\n\n### Svolgimento\n\nAltro.\n:::').filter((f) => f.rule === 'box-heading').map((f) => [f.line, f.severity]), [[4, 'major']]);
+  for (const ok of [':::example\nTesto.\n:::\n\n### Dopo\n\nAltro.', ':::example\n```\n# commento\n```\n:::', ':::remark\nIl canale #3 è libero.\n:::']) {
+    assert.ok(!has(ok, 'box-heading'), ok);
+  }
+});
+
 test('box-indented: a box line with spaces before ::: is a major note; other blocks the compiler reads anyway are not', () => {
   // Release check of 0.7.0-alpha: the reader showed it as text, the Manuscript as a box.
   const found = lint('Prima.\n\n   :::remark\nCorpo di prova.\n   :::\n\nDopo.').filter((f) => f.rule === 'box-indented');
@@ -718,6 +744,15 @@ test('fence-stray: a closing ::: that closes nothing is a major note, and the cl
   for (const ok of [GOOD_FORMULA, ':::image{src="assets/a.svg" alt="A" caption="B"}\n:::', ':::remark\nX.\n:::', ':::theorem\nX.\n\n$$\nx\n$$\n:::\n\n:::proof\nY.\n:::', '```\n:::\n```', '   :::remark\nX.\n   :::']) {
     assert.ok(!has(ok, 'fence-stray'), ok);
   }
+});
+
+test('fence-stray: the ::: after a directive the reader does not know closes nothing, since the reader prints both lines', () => {
+  assert.deepEqual(lint('Testo.\n\n:::tip\nUn consiglio.\n:::\n\nAltro.').filter((f) => f.rule === 'fence-stray').map((f) => f.line), [5]);
+  assert.match(find(':::tip{title="Nota"}\nX.\n:::', 'fence-stray')!.message, /":::tip" above it is not a block the reader knows/);
+  assert.doesNotMatch(find(':::remark\nX.\n:::\n:::', 'fence-stray')!.message, /not a block the reader knows/);
+  // Inside a box, content-core reads ":::name{…}" as a nested block, so its ::: does not close the box; a bare ":::tip" does not open one.
+  assert.ok(!has(':::remark\n:::tip{title="Nota"}\nX.\n:::\n:::', 'fence-stray'));
+  assert.ok(has(':::remark\n:::tip\nX.\n:::\n:::', 'fence-stray'));
 });
 
 test('a box inside an exercise text is reported', () => {

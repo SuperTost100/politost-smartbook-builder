@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { AppContext } from '../context.ts';
 import { makeCtx, seedProject } from '../llm/testkit.ts';
-import { currentHead, listIssues, listRevisions, replaceLintIssues, saveHuman } from '../repo/index.ts';
+import { currentHead, listAssets, listIssues, listRevisions, replaceLintIssues, saveHuman, storeAsset } from '../repo/index.ts';
 import { insertProposal } from '../repo/index.ts';
 import { normalizeText } from './normalize-text.ts';
 
@@ -124,4 +124,58 @@ test('a question edited by hand after the run listed it is not formatted without
   const r = normalizeText(ctx, 'p1');
   assert.deepEqual(r, { sections: 0, questions: 0, handEdited: 1, changed: [] });
   assert.equal(ctx.db.get<{ statement: string }>('SELECT statement FROM questions WHERE id = ?', 'q1')!.statement, MIXED);
+});
+
+test('--chemistry turns plain-digit formulas into maths in prose and Unicode in figures, on a copy of the asset, and only when asked', () => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>');
+  const asset = storeAsset(ctx, 'p1', { filename: 'solfato.svg', bytes: svg, origin: 'imported', nodeId: 's1', caption: 'Lo ione SO4 2- (SO4^2-)', alt: 'Ione NH4+' });
+  const md = `Il cloruro MgCl2 e gli ioni Zn2+.\n\n:::image{src="assets/${asset.filename}" alt="Ione NH4+" caption="Lo ione SO4 2- (SO4^2-)"}\n:::`;
+  aiText('s1', md);
+  saveHuman(ctx, 'p1', 's2', 'A mano: AlCl3.', null);
+
+  // Without the flag nothing is a formula: a maths or physics book is never touched.
+  assert.deepEqual(normalizeText(ctx, 'p1', { dryRun: true }), { sections: 0, questions: 0, handEdited: 1, changed: [] });
+  const dry = normalizeText(ctx, 'p1', { dryRun: true, chemistry: true });
+  assert.deepEqual(dry.formulas, [
+    's1, line 1: MgCl2 -> $\\mathrm{MgCl_2}$',
+    's1, line 1: Zn2+ -> $\\mathrm{Zn^{2+}}$',
+    's1, line 3: NH4+ -> NH₄⁺',
+    's1, line 3: SO4 2- -> SO₄²⁻',
+    's1, line 3: SO4^2- -> SO₄²⁻',
+    's1, figure solfato.svg, caption: SO4 2- -> SO₄²⁻',
+    's1, figure solfato.svg, caption: SO4^2- -> SO₄²⁻',
+    's1, figure solfato.svg, alt: NH4+ -> NH₄⁺',
+  ]);
+  assert.equal(currentHead(ctx, 'p1', 's1')!.markdown, md, 'a dry run changes nothing');
+
+  const run = normalizeText(ctx, 'p1', { chemistry: true });
+  assert.equal(run.sections, 1);
+  assert.equal(run.handEdited, 1, 'the hand-edited section is left alone');
+  const text = currentHead(ctx, 'p1', 's1')!.markdown;
+  assert.match(text, /^Il cloruro \$\\mathrm\{MgCl_2\}\$ e gli ioni \$\\mathrm\{Zn\^\{2\+\}\}\$\./);
+  const copy = listAssets(ctx, 'p1').find((a) => a.id !== asset.id)!;
+  assert.ok(text.includes(`src="assets/${copy.filename}" alt="Ione NH₄⁺" caption="Lo ione SO₄²⁻ (SO₄²⁻)"`), text);
+  assert.deepEqual([copy.caption, copy.alt], ['Lo ione SO₄²⁻ (SO₄²⁻)', 'Ione NH₄⁺']);
+  assert.equal(listAssets(ctx, 'p1').find((a) => a.id === asset.id)!.caption, 'Lo ione SO4 2- (SO4^2-)', 'the earlier revision keeps its figure');
+  assert.deepEqual(normalizeText(ctx, 'p1', { chemistry: true }).formulas, [], 'a second run changes nothing');
+});
+
+test('--chemistry: a dry run counts a section whose only change is the caption kept on its figure', () => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>');
+  const asset = storeAsset(ctx, 'p1', { filename: 'acqua.svg', bytes: svg, origin: 'imported', nodeId: 's1', caption: 'La molecola H2O', alt: 'Acqua' });
+  aiText('s1', `Testo.\n\n:::image{src="assets/${asset.filename}" alt="Acqua" caption="La molecola"}\n:::`);
+  const dry = normalizeText(ctx, 'p1', { dryRun: true, chemistry: true });
+  assert.deepEqual([dry.sections, dry.formulas], [1, ['s1, figure acqua.svg, caption: H2O -> H₂O']]);
+  assert.equal(normalizeText(ctx, 'p1', { chemistry: true }).sections, 1);
+  assert.match(currentHead(ctx, 'p1', 's1')!.markdown, /src="assets\/acqua-r[0-9a-z]{6}\.svg"/);
+});
+
+test('--chemistry: an image line inside fenced code is an example, so its asset is not copied (review of #171)', () => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>');
+  const asset = storeAsset(ctx, 'p1', { filename: 'esempio.svg', bytes: svg, origin: 'imported', nodeId: 's1', caption: 'La molecola H2O', alt: 'Acqua' });
+  const md = `Un esempio:\n\n\`\`\`\n:::image{src="assets/${asset.filename}" alt="H2O" caption="CO2"}\n:::\n\`\`\``;
+  aiText('s1', md);
+  assert.deepEqual(normalizeText(ctx, 'p1', { chemistry: true }), { sections: 0, questions: 0, handEdited: 0, changed: [], formulas: [] });
+  assert.equal(currentHead(ctx, 'p1', 's1')!.markdown, md);
+  assert.equal(listAssets(ctx, 'p1').length, 1);
 });
