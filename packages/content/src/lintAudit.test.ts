@@ -225,3 +225,52 @@ test('exam-stats: counts of sessions and talk about the exam papers are flagged 
   assert.deepEqual(guide('Vale $20 delle 83 sessioni$ come stringa.'), []);
   assert.deepEqual(lintSection(bad[0], { sectionId: 's', language: 'it' }).filter((f) => f.rule === 'exam-stats'), []);
 });
+
+test('exam-stats in an English book: English patterns only, with the exam format left alone', () => {
+  const guide = (md: string, language = 'en') => lintSection(md, { sectionId: 'g', language, role: 'exam-guide' }).filter((f) => f.rule === 'exam-stats');
+  // Sentences an English exam guide would write about the archive: counts, shares, the papers the author had.
+  const bad = [
+    'This chapter came up in 13 of the 83 past exam sessions.',
+    'The most common kind appears in 9 sessions out of 20.',
+    'It was asked in every session.',
+    'Both sessions asked for the same limit.',
+    'The exercise was set in a single sitting, in July 2021.',
+    'Three times out of ten the function has a parameter.',
+    'It is asked in 40% of the exams.',
+    'Half of the sessions ask for the domain.',
+    'The study of monotonicity came up only once.',
+    'The archive has no question on improper integrals.',
+    'In the papers available to me, the second part is missing.',
+    'The questions provided show only the first part of the exercise.',
+    'The papers I have collected never ask for the proof.',
+    'The statement of exercise 2 is cut short after part (a).',
+    'In the list of past exams this topic appears twice.',
+    'The question is tagged as integrals in the exam list.',
+    'This section does not cover the oral exam.',
+    'It appears in two papers of 2023.',
+  ];
+  for (const md of bad) assert.equal(guide(md).length, 1, md);
+  // The exam format, dated examples and advice: an English exam guide writes these, and none is about the archive.
+  const ok = [
+    'The exam asks about this chapter often.',
+    'Exam of 25 January 2023, exercise 2: the domain and the limits.',
+    'The written exam consists of two papers of 90 minutes each.',
+    'The exam is offered in five sessions a year, and you can sit it in any of them.',
+    'The exam is split in two papers: a multiple-choice test and three exercises.',
+    'The exam text is provided in Italian and English.',
+    'The questions are listed in order of difficulty on the paper.',
+    'Calculators are allowed in all exams, but notes are not.',
+    'In every exam you must show each step of the computation.',
+    'In both papers you may use the formula sheet that is provided.',
+    'Exercise 2 is worth 8 points out of 30.',
+    'Once you have the derivative, study its sign.',
+    'Check each step in the list of common mistakes below.',
+    'The theory question asks for one of the two proofs listed in the course program.',
+  ];
+  for (const md of ok) assert.deepEqual(guide(md), [], md);
+  // Each book gets the patterns of its own language: Italian sentences are not read with English patterns, and the other way round.
+  assert.deepEqual(guide("Questo capitolo è comparso in 20 delle 83 sessioni d'esame passate."), []);
+  assert.deepEqual(guide('This chapter came up in 13 of the 83 past exam sessions.', 'it'), []);
+  // A book in another language gets both.
+  assert.equal(guide('This chapter came up in 13 of the 83 past exam sessions.', 'de').length, 1);
+});

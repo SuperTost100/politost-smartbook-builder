@@ -37,6 +37,19 @@ export function boxOpening(line: string): BoxOpening | null {
   return { name: m[1] as BoxName, attrs, valid: BOX_ATTRS.test(raw) };
 }
 
+/**
+ * The statement kind and source id of a box opening line, as `kind|id` ("theorem|8.1", "proposition|8.1" for a theorem with
+ * kind="proposition"), or null without an id. The compiler matches references by this key, so two boxes of one name may share
+ * an id when their kinds differ; a proof never has one.
+ */
+export function boxIdKey(line: string): string | null {
+  const box = boxOpening(line);
+  const id = box?.attrs.find(([k]) => k === 'id')?.[1];
+  if (!box || id === undefined || box.name === 'proof') return null;
+  const kind = box.attrs.find(([k]) => k === 'kind')?.[1];
+  return `${box.name === 'theorem' && kind && ['proposition', 'corollary', 'lemma'].includes(kind) ? kind : box.name}|${id}`;
+}
+
 const FENCE_OPEN = /^:::([a-z]+)(\{.*\})?\s*$/;
 const FENCE_CLOSE = /^:::\s*$/;
 
@@ -165,7 +178,7 @@ export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
       // A figure is :::image{...} plus its closing ::: on the next line (see scan.ts).
       if (/^:::image\b/.test(t)) {
         if (lines[i + 1]?.trim() === ':::') { out.push('block'); i++; }
-      } else depth++;
+      } else if (depth > 0 || opensBlock(t, boxes > 0)) depth++;
     } else if (/^:::\s*$/.test(t) && depth === 0 && boxes > 0) {
       boxes--;
       out.push('box-close');
@@ -177,6 +190,17 @@ export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
     } else out.push('prose');
   }
   return out;
+}
+
+/** Directives whose ::: closes them. An indented box line is printed as text, but box-indented reports it, not its closer. */
+const BLOCK_NAMES = new RegExp(`^:::(?:formula|exercise|hint|solution|${BOX_NAMES.join('|')})(?![\\w-])`);
+
+/**
+ * Whether a ::: line opens a block whose ::: closes it. A directive the reader does not know (":::tip") is printed as text
+ * with its closing :::, except inside a box, where content-core reads ":::name{…}" as a block nested in the box.
+ */
+function opensBlock(line: string, inBox: boolean): boolean {
+  return BLOCK_NAMES.test(line) || (inBox && /^:::[a-z][\w-]*\{/.test(line));
 }
 
 /** A line that is only a bold or italic label: "**Metodo.**". */

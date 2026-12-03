@@ -82,6 +82,15 @@ test('a hover reference to another chapter becomes a link (the reader validates 
   assert.ok(!text(book, 'chapters/01-cinematica.md').includes('{{formula:2.1}}'));
 });
 
+test('a web link whose text is a reference to another chapter keeps its address, and the reference reads as its number', () => {
+  // The reference used to become a link to the formula inside the web link, "[[(1.2)](ref:formula/1.2)](https://…)",
+  // which the reader cannot read as either link. In the same chapter the reader resolves a hover in the text of a link.
+  const input = fixtureBook();
+  input.chapters[1].sections.push({ id: 'sec-web', title: 'Web', markdown: 'Si veda [{{formula:@vel-media}}](https://example.org/v) e [la {{formula:@lavoro}} qui](https://example.org/f).' });
+  const md2 = text(compileBook(input), 'chapters/02-dinamica.md');
+  assert.ok(md2.includes('Si veda [(1.2)](https://example.org/v) e [la {{formula:2.1}} qui](https://example.org/f).'), md2);
+});
+
 test('references get spaces when they touch words', () => {
   const b = compileBook(fixtureBook({
     chapters: [{ id: 'c', slug: 'c', number: 1, title: 'C', intro: '', sections: [{ id: 's', title: 'S', markdown: 'Vedi:\n\n:::formula{key="k" label="K"}\n$$a=b$$\n:::\n\nla{{formula:@k}}e[x](ref:formula/@k)y.' }] }],

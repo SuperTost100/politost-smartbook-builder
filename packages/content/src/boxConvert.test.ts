@@ -311,16 +311,37 @@ test('writeBoxes refuses an end outside the statement and overlapping statements
   assert.throws(() => writeBoxes(SECTION, 'it', f, [{ statement: def, end: def.limit }, { statement: { ...thm, block: def.limit, minEnd: def.limit, limit: def.limit }, end: def.limit }]), /overlap/);
 });
 
-test('an unused old number does not become an id, a referenced one does, and a repeated referenced id stays a label', () => {
-  const md = '**Proposizione 8.1.** Prima.\n\n**Teorema 8.1** (fondamentale). Seconda.\n\n**Corollario 8.2.** Terza.';
+test('an unused old number does not become an id, a referenced one does, and a referenced id repeated in one kind stays a label', () => {
+  // Analisi 1, "Teorema fondamentale del calcolo integrale": "Proposizione 8.1" and "Teorema 8.1", both referenced. The two
+  // boxes are :::theorem, but the compiler tells their old numbers apart by kind, so both convert.
+  const md = '**Proposizione 8.1.** Prima.\n\n**Teorema 8.1** (fondamentale). Seconda.\n\n**Corollario 8.2.** Terza.\n\n**Teorema 8.1** (copia). Quarta.';
   const f = findStatements(md, 'it');
   dropUnusedNumbers(f.statements, [md, 'Per il Teorema 8.1 e la Proposizione 8.1 vale.'], 'it');
-  assert.deepEqual(f.statements.map((s) => s.number), ['8.1', '8.1', undefined]);
+  assert.deepEqual(f.statements.map((s) => s.number), ['8.1', '8.1', undefined, '8.1']);
   f.statements = splitRepeatedIds(f, md.split('\n'));
-  assert.deepEqual(kinds(f), ['proposition', 'corollary']);
+  assert.deepEqual(kinds(f), ['proposition', 'theorem', 'corollary']);
+  assert.equal(f.skipped.length, 1);
   assert.match(f.skipped[0].reason, /would repeat the id/);
   const out = writeBoxes(md, 'it', f, f.statements.map((s) => ({ statement: s, end: s.block })));
-  assert.equal(out, ':::theorem{id="8.1" kind="proposition"}\nPrima.\n:::\n\n**Teorema 8.1** (fondamentale). Seconda.\n\n:::theorem{kind="corollary"}\nTerza.\n:::');
+  assert.equal(out, ':::theorem{id="8.1" kind="proposition"}\nPrima.\n:::\n\n:::theorem{id="8.1" title="fondamentale"}\nSeconda.\n:::\n\n:::theorem{kind="corollary"}\nTerza.\n:::\n\n**Teorema 8.1** (copia). Quarta.');
+  // A box the section already has takes its id in its own kind only.
+  const boxed = ':::theorem{id="8.1" kind="proposition"}\nPrima.\n:::\n\n**Teorema 8.1** (fondamentale). Seconda.';
+  const g = findStatements(boxed, 'it');
+  dropUnusedNumbers(g.statements, [boxed, 'Per il Teorema 8.1 vale.'], 'it');
+  assert.deepEqual(kinds({ ...g, statements: splitRepeatedIds(g, boxed.split('\n')) }), ['theorem']);
+  assert.deepEqual(kinds({ ...g, statements: splitRepeatedIds(g, boxed.split('\n'), ['theorem|8.1']) }), []);
+});
+
+test('a proposition and a theorem with the same old number become boxes whose references both follow, with no lint finding', () => {
+  const s1 = ':::theorem{id="8.1" kind="proposition"}\nPrima.\n:::\n\n:::theorem{id="8.1" title="fondamentale"}\nSeconda.\n:::';
+  const s2 = 'Per la Proposizione 8.1 e il Teorema 8.1 si conclude.';
+  const out = compileChapter({ id: 'c1', slug: 'c', number: 4, title: 'Integrali', intro: '', sections: [{ id: 's1', title: 'A', markdown: s1 }, { id: 's2', title: 'B', markdown: s2 }] }, undefined);
+  assert.match(out.markdown, /:::theorem\{id="4\.1" kind="proposition"\}[\s\S]*:::theorem\{id="4\.2" title="fondamentale"\}/);
+  assert.match(out.markdown, /Per la Proposizione 4\.1 e il Teorema 4\.2 si conclude/);
+  assert.deepEqual(lintSection(s1, { sectionId: 's1', language: 'it' }).filter((f) => f.severity !== 'minor'), []);
+  // Two boxes of one kind with one id are still an error.
+  assert.ok(lintSection(':::theorem{id="8.1"}\nA.\n:::\n\n:::theorem{id="8.1"}\nB.\n:::', { sectionId: 's1', language: 'it' }).some((f) => f.rule === 'box' && /already has id 8\.1/.test(f.message)));
+  assert.ok(lintSection(':::theorem{id="8.1" kind="lemma"}\nA.\n:::\n\n:::theorem{id="8.1" kind="lemma"}\nB.\n:::', { sectionId: 's1', language: 'it' }).some((f) => f.rule === 'box'));
 });
 
 test('a reference to an old number follows its box after compile, as it followed the bold label', () => {

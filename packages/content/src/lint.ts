@@ -2,7 +2,7 @@ import katex from 'katex';
 import { BOX_NAMES, isValidAssetPath, parseChapterMarkdown, validateChapter } from '@politost/content-core';
 import { digitCommas } from './decimalComma.ts';
 import type { LintFinding } from './types.ts';
-import { boxOpening, lineRoles, repeatedLabelLines, splitBlocks } from './blocks.ts';
+import { boxIdKey, boxOpening, lineRoles, repeatedLabelLines, splitBlocks } from './blocks.ts';
 import { GENERATOR_MARKUP } from './sanitize.ts';
 import { extractMath, isTableSeparator, parseAttrs, scan, type LineKind, type Scan, type ScannedLine } from './scan.ts';
 
@@ -51,6 +51,8 @@ export const LINT_RULES = [
   'image-plain-text',
   'exam-stats',
   'label-repeated',
+  'proof-repeated',
+  'box-heading',
 ] as const;
 export type LintRule = (typeof LINT_RULES)[number];
 
@@ -169,6 +171,8 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'same-data-exercise': 'minor',
   'exam-stats': 'major',
   'label-repeated': 'major',
+  'proof-repeated': 'major',
+  'box-heading': 'major',
 };
 
 function quoteOf(s: string, max = 200): string {
@@ -250,7 +254,7 @@ const B = String.raw`(?<![\p{L}\d])`;
 const E = String.raw`(?![\p{L}\d])`;
 const rx = (s: string) => new RegExp(s, 'iu');
 
-const EXAM_STATS: { re: RegExp; why: string }[] = [
+const EXAM_STATS_IT: { re: RegExp; why: string }[] = [
   // Counts: "20 delle 83 sessioni", "14 di queste 20 sessioni", "18 sessioni d'esame su 83", "tre volte su dieci", "3 su 4 sessioni".
   { re: rx(`${B}${NUM_IT}\\s+(?:delle|degli|dei|di\\s+queste|di\\s+questi)\\s+${NUM_IT}\\s+(?:${W}\\s+)?(?:${SESSIONS_IT}|esercizi|domande|quesiti|prove)${E}`), why: 'counts sessions' },
   { re: rx(`${B}${NUM_IT}\\s+(?:${SESSIONS_IT}|esercizi|domande|quesiti|volte|casi)\\s+(?:${W}\\s+){0,3}?su\\s+${NUM_IT}${E}`), why: 'counts sessions' },
@@ -282,20 +286,41 @@ const EXAM_STATS: { re: RegExp; why: string }[] = [
   { re: rx(`${B}quest[ao]\\s+analisi${E}(?!\\s+(?:del|della|dello|dei|delle|di)${E})|${B}su\\s+cui\\s+si\\s+basa\\s+(?:questo\\s+libro|il\\s+libro|questa\\s+sezione)${E}`), why: 'talks about the analysis behind the section' },
   { re: rx(`${B}questa\\s+sezione\\s+(?:non\\s+)?(?:dice|descrive|copre|riporta|considera|include)${E}`), why: 'talks about what the section covers' },
   { re: rx(`\\+\\s*soluzion\\p{L}*|${B}d_esame${E}`), why: 'names an exam by its file' },
-  // English.
-  { re: rx(`${B}${NUM_EN}\\s+(?:of\\s+the|out\\s+of\\s+(?:the\\s+)?)\\s*${NUM_EN}\\s+(?:past\\s+)?(?:exam\\s+)?(?:sessions|exams|papers|sittings)${E}`), why: 'counts sessions' },
-  { re: rx(`${B}${NUM_EN}\\s+(?:times|cases|sessions|papers|exams|sittings)\\s+(?:out\\s+of|in|of)\\s+${NUM_EN}${E}`), why: 'counts sessions' },
-  { re: rx(`${B}(?:in|across|of)\\s+(?:${NUM_EN}|both|all|every|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions?|papers?|sittings?)${E}`), why: 'counts sessions' },
-  { re: rx(`${B}(?:in|across|of)\\s+(?:${NUM_EN}|all|every|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?(?:past\\s+)?exams?${E}`), why: 'counts sessions' },
-  { re: rx(`${B}\\d+(?:\\.\\d+)?\\s*(?:%|per\\s*cent|percent)\\s+of\\s+(?:the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions|exams|papers|cases|times)${E}`), why: 'gives a percentage of sessions' },
-  { re: rx(`${B}(?:half|a\\s+third|a\\s+quarter|most|the\\s+majority)\\s+of\\s+(?:the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions|papers|sittings)${E}`), why: 'gives a share of sessions' },
-  { re: rx(`${B}archives?${E}|${B}available\\s+to\\s+(?:me|us)${E}|${B}(?:I|we)\\s+have\\s+(?:the\\s+)?(?:texts?|papers|statements|access)${E}|${B}the\\s+texts\\s+show${E}|${B}in\\s+the\\s+list${E}`), why: 'mentions the archive' },
-  { re: rx(`${B}${PAPERS_EN}\\s+(?:\\p{L}+\\s+){0,2}?(?:available|listed|provided|supplied|examined|analy[sz]ed|collected|at\\s+(?:my|our)\\s+disposal)${E}`), why: 'describes the exam papers the book was made from' },
 ];
 
-/** Why a prose line of an exam guide reports archive statistics, or null. Runs on the masked line: math cannot match. */
-export function examStatsReason(masked: string): string | null {
-  return EXAM_STATS.find((p) => p.re.test(masked))?.why ?? null;
+// An English guide writes the exam format with the same words as the archive ("two papers of 90 minutes", "in all exams you
+// may use a calculator", "the text is provided in English"), so the counts need a verb of the archive or a number of
+// sessions, and the format's own phrases are left out.
+/** After a count of sessions: the exam's calendar ("five sessions a year"), not the archive. */
+const PER_YEAR_EN = String.raw`(?!\s+(?:a|per|each|every)\s+(?:year|academic\s+year|session|semester))`;
+const EXAM_STATS_EN: { re: RegExp; why: string }[] = [
+  { re: rx(`${B}${NUM_EN}\\s+(?:of\\s+the|out\\s+of\\s+(?:the\\s+)?)\\s*${NUM_EN}\\s+(?:past\\s+)?(?:exam\\s+)?(?:sessions|exams|papers|sittings)${E}`), why: 'counts sessions' },
+  { re: rx(`${B}${NUM_EN}\\s+(?:times|cases|sessions|papers|exams|sittings)\\s+(?:out\\s+of|in)\\s+${NUM_EN}${E}`), why: 'counts sessions' },
+  { re: rx(`${B}(?:in|across)\\s+(?:${NUM_EN}|both|all|every|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions?|sittings?)${E}${PER_YEAR_EN}|${B}both\\s+(?:past\\s+)?(?:exam\\s+)?(?:sessions|sittings)${E}`), why: 'counts sessions' },
+  // "in two papers" counts past papers; "split in two papers" is the format.
+  { re: rx(`(?<!(?:split|divided|organi[sz]ed|held)\\s+)${B}(?:in|across)\\s+(?:${NUM_EN}|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?(?:past\\s+)?(?:exam\\s+)?papers?${E}`), why: 'counts sessions' },
+  // "It came up in all exams" counts; "Calculators are allowed in all exams" and "In every exam you must" are the format.
+  { re: rx(`(?<!(?:allowed|permitted|forbidden|banned|required|needed|used)\\s+)${B}(?:in|across)\\s+(?:${NUM_EN}|all|every|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?(?:past\\s+)?exams?${E}(?![,\\s]+(?:you|students|candidates|calculators?|notes|books?|the\\s+formula|a\\s+formula)${E})`), why: 'counts sessions' },
+  { re: rx(`${B}\\d+(?:\\.\\d+)?\\s*(?:%|per\\s*cent|percent)\\s+of\\s+(?:the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions|exams|papers|cases|times)${E}`), why: 'gives a percentage of sessions' },
+  { re: rx(`${B}(?:half|a\\s+third|a\\s+quarter|most|the\\s+majority)\\s+of\\s+(?:the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions|papers|sittings)${E}`), why: 'gives a share of sessions' },
+  { re: rx(`${B}(?:came\\s+up|appeared|was\\s+(?:asked|set|seen)|showed\\s+up|turned\\s+up)\\s+(?:only\\s+|just\\s+)?(?:once|twice)${E}`), why: 'counts how many times something came up' },
+  { re: rx(`${B}archives?${E}|${B}available\\s+to\\s+(?:me|us)${E}|${B}(?:I|we)\\s+have\\s+(?:the\\s+)?(?:texts?|papers|statements|access)${E}|${B}the\\s+texts\\s+show${E}|${B}in\\s+the\\s+list\\s+of\\s+(?:past\\s+)?(?:exams?|questions|sessions|papers)${E}`), why: 'mentions the archive' },
+  // "the questions provided", "the papers I have collected"; not "the text is provided in English", which is the format.
+  { re: rx(`${B}${PAPERS_EN}\\s+(?:(?:I|we)\\s+(?:have\\s+|had\\s+)?)?(?:available|listed|provided|supplied|examined|analy[sz]ed|collected|at\\s+(?:my|our)\\s+disposal)${E}`), why: 'describes the exam papers the book was made from' },
+  { re: rx(`${B}(?:texts?|statements?|questions?|papers?)\\s+(?:[\\p{L}\\d'’]+\\s+){0,6}?(?:(?:is|are|was|were)\\s+)?(?:cut\\s+short|truncated|incomplete|breaks\\s+off)${E}`), why: 'says an exam text is incomplete' },
+  { re: rx(`${B}tagged\\s+(?:as|with|under)${E}|${B}the\\s+(?:topic\\s+)?tags?${E}`), why: 'mentions how the questions were tagged' },
+  { re: rx(`${B}this\\s+section\\s+(?:does\\s+not\\s+|doesn['’]t\\s+)?(?:covers?|describes?|reports?|includes?|considers?)${E}`), why: 'talks about what the section covers' },
+  { re: rx(`\\+\\s*solutions?${E}`), why: 'names an exam by its file' },
+];
+
+/**
+ * Why a prose line of an exam guide reports archive statistics, or null. Runs on the masked line: math cannot match. The
+ * patterns are those of the book's language; a book in another language gets both sets.
+ */
+export function examStatsReason(masked: string, language?: string): string | null {
+  const lang = langOf(language);
+  const patterns = lang === 'it' ? EXAM_STATS_IT : lang === 'en' ? EXAM_STATS_EN : [...EXAM_STATS_IT, ...EXAM_STATS_EN];
+  return patterns.find((p) => p.re.test(masked))?.why ?? null;
 }
 
 // -- unicode math ------------------------------------------------------------------------------
@@ -562,7 +587,18 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
     for (const b of boxProblems(markdown)) add(mk('box', file, b.message, b.line, lines[b.line - 1]?.raw ?? '', b.severity));
     const fences = fenceProblems(markdown);
     for (const n of fences.indented) add(mk('box-indented', file, 'This box line starts with spaces, so the reader does not see a box and shows the ::: lines as text. Remove the spaces before ::: here and on the closing line of the box.', n, lines[n - 1]?.raw ?? ''));
-    for (const n of fences.stray) add(mk('fence-stray', file, 'This ::: closes no block, so the reader shows it as text. Remove it, or add the opening line of the box it was meant to close.', n, lines[n - 1]?.raw ?? ''));
+    for (const n of fences.stray) {
+      // The ::: line above it: a directive the reader does not know (":::tip") opens nothing, which is the usual cause.
+      const above = lines.slice(0, n - 1).reverse().find((l) => /^\s*:::/.test(l.raw))?.raw.trim() ?? '';
+      const name = /^:::([A-Za-z][\w-]*)/.exec(above)?.[1];
+      const why = name && !READER_DIRECTIVES.has(name) && name !== 'formula' && name !== 'image'
+        ? ` The line ":::${name}" above it is not a block the reader knows, so it is printed as text and opens nothing.`
+        : '';
+      add(mk('fence-stray', file, `This ::: closes no block, so the reader shows it as text.${why} Remove it, or add the opening line of the box it was meant to close.`, n, lines[n - 1]?.raw ?? ''));
+    }
+    const shape = boxShape(markdown);
+    for (const n of shape.proofs) add(mk('proof-repeated', file, 'A second :::proof follows the proof of the same theorem. The reader attaches only the first proof to the theorem and draws this one on its own. Delete it if it repeats the first, or merge the two into one proof.', n, lines[n - 1]?.raw ?? ''));
+    for (const n of shape.headings) add(mk('box-heading', file, 'A heading inside a box: the reader draws it inside the box, which usually means the box was not closed before the heading. Close the box with a ::: line before the heading, or turn the heading into a sentence of the box.', n, lines[n - 1]?.raw ?? ''));
     for (const n of boxCuts(markdown)) add(mk('box-cut', file, 'The box seems to end in the middle of a sentence: the paragraph after its closing ::: starts with a lowercase letter. Move the closing ::: after the end of the sentence.', n, lines[n - 1]?.raw ?? ''));
   }
 
@@ -603,7 +639,7 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
       if (hit) add(mk('meta-leak', file, `Model commentary leaked into the content (${hit}).`, l.n, t));
     }
     if (o.examGuide && prose(l.kind)) {
-      const why = examStatsReason(l.masked);
+      const why = examStatsReason(l.masked, o.language);
       if (why) add(mk('exam-stats', file, `The exam guide ${why}. Say how often the exam asks with the section's frequency word, and name examples by their exam and exercise number only.`, l.n, t));
     }
 
@@ -874,14 +910,57 @@ function boxMessage(message: string): string {
 function boxProblems(markdown: string): { line: number; message: string; severity: LintFinding['severity'] }[] {
   if (!BOX_LIKE.test(markdown)) return [];
   const header = '## p1 | x\n';
-  const r = validateChapter(header + markdown.replace(/\r\n?/g, '\n'), 1, { latex: false });
+  const source = markdown.replace(/\r\n?/g, '\n');
+  const r = validateChapter(header + source, 1, { latex: false });
+  const lines = source.split('\n');
   const pick = (messages: string[], error: boolean) => messages.flatMap((msg) => {
     const m = BOX_MESSAGE.exec(msg);
     if (!m) return [];
+    const line = Math.max(1, Number(m[1]) - 1);
     const severity: LintFinding['severity'] = error ? 'blocker' : BOX_LABEL_WARNING.test(m[2]) ? 'major' : 'minor';
-    return [{ line: Math.max(1, Number(m[1]) - 1), message: boxMessage(m[2]), severity }];
+    // The compiler tells source ids apart by kind, as it does references: a theorem and a kind="proposition" may share one.
+    const repeated = /^:::\w+: id \S+ già usato alla riga (\d+)/.exec(m[2]);
+    if (repeated && boxIdKey(lines[line - 1] ?? '') !== boxIdKey(lines[Number(repeated[1]) - 2] ?? '')) return [];
+    const quoted = /^:::(\w+): attributi non validi/.exec(m[2]);
+    if (quoted && quoteInValue(lines[line - 1] ?? '')) {
+      return [{ line, message: `The title of this :::${quoted[1]} box holds a double quote ("), which ends the attribute early, so the attributes cannot be read and the title is cut. Write quotes inside a title as « ».`, severity }];
+    }
+    return [{ line, message: boxMessage(m[2]), severity }];
   });
   return [...pick(r.errors, true), ...pick(r.warnings, false)];
+}
+
+/**
+ * The lines (1-based) of a second :::proof that comes right after a theorem and its proof, with only blank lines between
+ * (content-core attaches the first proof to the theorem and reads the second as a proof on its own), and of the Markdown
+ * headings inside a box. A proof on its own is allowed, and so is a heading between boxes. Lines in code are not read.
+ */
+function boxShape(markdown: string): { proofs: number[]; headings: number[] } {
+  const raw = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const roles = lineRoles(raw);
+  const proofs: number[] = [];
+  const headings: number[] = [];
+  /** The boxes in a row so far, each separated from the one before by blank lines only. */
+  let row: string[] = [];
+  let inBox = false;
+  raw.forEach((line, i) => {
+    if (roles[i] === 'box-open') {
+      let j = i - 1;
+      while (j >= 0 && !raw[j].trim()) j--;
+      const name = boxOpening(line)?.name ?? '';
+      row = j >= 0 && roles[j] === 'box-close' ? [...row, name] : [name];
+      if (row.slice(-3).join() === 'theorem,proof,proof') proofs.push(i + 1);
+      inBox = true;
+    } else if (roles[i] === 'box-close') inBox = false;
+    else if (inBox && roles[i] === 'prose' && /^#{1,6}\s/.test(line)) headings.push(i + 1);
+  });
+  return { proofs, headings };
+}
+
+/** Whether the attributes of a box line hold a double quote inside a value: more quotes than two per `name="`. */
+function quoteInValue(line: string): boolean {
+  const inner = /\{(.*)\}/.exec(line)?.[1] ?? '';
+  return (inner.match(/"/g) ?? []).length > 2 * (inner.match(/[A-Za-z][\w-]*="/g) ?? []).length;
 }
 
 /**

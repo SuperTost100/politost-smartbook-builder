@@ -17,4 +17,5 @@ export * from './displayMath.ts';
 export * from './format.ts';
 export { ALLOWED_FUNCTIONS } from './expr.ts';
 export { captionToPlain } from './plaintext.ts';
+export { chemistryPlain, chemistryText, type ChemistryChange } from './chemistry.ts';
 export * from './boxConvert.ts';

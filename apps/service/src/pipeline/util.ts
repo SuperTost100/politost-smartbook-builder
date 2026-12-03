@@ -24,6 +24,12 @@ export function loadOutline(ctx: AppContext, projectId: string, allowUnapproved 
   return row ? { revId: row.id, outline: outlineSchema.parse(json(row.outline, { chapters: [] })) } : null;
 }
 
+/** Ids of the chapters and sections of the project's outline (the approved one, else the latest), or null without one. */
+export function outlineNodeIds(ctx: AppContext, projectId: string): Set<string> | null {
+  const outline = loadOutline(ctx, projectId, true)?.outline;
+  return outline ? new Set(outline.chapters.flatMap((c) => [c.id, ...c.sections.map((s) => s.id)])) : null;
+}
+
 export function findSection(outline: Outline, nodeId: string): { chapter: OutlineChapter; section: OutlineSection; chapterIndex: number; sectionIndex: number } | null {
   for (const [ci, chapter] of outline.chapters.entries()) {
     for (const [si, section] of chapter.sections.entries()) if (section.id === nodeId) return { chapter, section, chapterIndex: ci, sectionIndex: si };

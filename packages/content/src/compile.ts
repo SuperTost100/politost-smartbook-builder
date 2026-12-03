@@ -366,12 +366,18 @@ function resolveRefs(line: string, lineNo: number, env: RefEnv): string {
   });
 }
 
+/** The text of a link to anything but a `ref:` target, as a web address: `[text](https://…)`. */
+const OTHER_LINK_TEXT = /\[([^\][]*)\]\((?!ref:)[^)\s]+\)/g;
+
 function resolveRefTokens(line: string, lineNo: number, env: RefEnv): string {
   line = protectMathBrackets(line);
+  // Where the text of a web link runs: a reference there cannot become a link of its own, which would nest two links.
+  const linkText = [...line.matchAll(OTHER_LINK_TEXT)].map((m) => [m.index + 1, m.index + 1 + m[1].length]);
   return line.replace(REF_TOKEN, (full, hoverAt: string | undefined, hoverKey: string | undefined, label: string | undefined, kind: string | undefined, target: string | undefined, offset: number) => {
     let out: string;
     if (hoverKey !== undefined) {
-      out = resolveFormula(hoverAt === '@', hoverKey, null, full, lineNo, env);
+      const inLink = linkText.some(([from, to]) => offset >= from && offset < to);
+      out = resolveFormula(hoverAt === '@', hoverKey, null, full, lineNo, env, inLink);
     } else if (kind === 'formula') {
       out = resolveFormula(target!.startsWith('@'), target!.replace(/^@/, ''), label ?? '', full, lineNo, env);
     } else if (kind === 'section') {
@@ -395,7 +401,7 @@ function resolveRefTokens(line: string, lineNo: number, env: RefEnv): string {
   });
 }
 
-function resolveFormula(byKey: boolean, key: string, label: string | null, full: string, lineNo: number, env: RefEnv): string {
+function resolveFormula(byKey: boolean, key: string, label: string | null, full: string, lineNo: number, env: RefEnv, inLink = false): string {
   let id: string | undefined;
   if (byKey) {
     id = env.formulaNumbers[key];
@@ -413,7 +419,8 @@ function resolveFormula(byKey: boolean, key: string, label: string | null, full:
   if (env.hoverSameChapterOnly && !sameChapter) {
     // The reader's validator only accepts hover references inside the same chapter; link instead. The label is "(id)",
     // as the reader shows a same-chapter chip, so text that writes "la formula" before the reference never doubles it.
-    return `[(${id})](ref:formula/${id})`;
+    // In the text of a web link the number stays plain text, so the web address keeps its link.
+    return inLink ? `(${id})` : `[(${id})](ref:formula/${id})`;
   }
   return `{{formula:${id}}}`;
 }
