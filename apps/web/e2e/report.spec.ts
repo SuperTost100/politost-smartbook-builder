@@ -287,7 +287,7 @@ test.describe('report a problem', () => {
     const dialog = page.getByRole('dialog', { name: 'Report a problem' });
     await dialog.getByLabel('What is wrong').fill('Il segno va motivato.');
     await dialog.getByRole('button', { name: 'Add to Review' }).click();
-    await expect(dialog.getByRole('alert')).toHaveText('This text is in more than one place in the section. Use Add a finding on the Review page and paste this sentence with the one after it.');
+    await expect(dialog.getByRole('alert')).toHaveText('This text is in more than one place in the section. Change one of the two sentences in the text first, or use Add a finding on the Review page and paste this sentence with the one that follows it in the same paragraph.');
     await expect(dialog).toBeVisible();
     expect((await filed(request, book)).length).toBe(before);
   });

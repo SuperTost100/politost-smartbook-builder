@@ -258,7 +258,7 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
     // A sentence copied from the rendered page has no markup; it is stored as the source text it matched.
     const place = head ? placeQuote(splitBlocks(head.markdown).map((b) => b.text), body.quote) : { ok: false as const, reason: 'not-found' as const };
     if (!place.ok && place.reason === 'ambiguous') {
-      throw new HttpError(422, 'quote_ambiguous', 'This text is in more than one place in the section.', 'Paste the whole sentence. If the same sentence is written more than once, paste the sentence after it too, so the place is clear.', 'quote');
+      throw new HttpError(422, 'quote_ambiguous', 'This text is in more than one place in the section.', 'Paste the whole sentence. If the same sentence is written twice in the section, paste it together with the sentence that follows it in the same paragraph, or change one of the two in the text first.', 'quote');
     }
     if (!head || !place.ok) {
       throw new HttpError(422, 'quote_not_found', 'The quote is not in the current text of this section.', 'Copy one sentence of the section from the builder, as it is now, without text from the paragraph before or after it.', 'quote');
