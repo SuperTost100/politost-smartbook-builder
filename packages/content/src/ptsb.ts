@@ -2,7 +2,7 @@ import { strToU8, unzipSync, zipSync } from 'fflate';
 import { readPtsb } from '@politost/content-core';
 import type { CompiledBook } from './types.ts';
 
-export const PTSB_PRODUCER = 'politost-smart-builder/0.7.0-alpha';
+export const PTSB_PRODUCER = 'politost-smart-builder/0.7.1-alpha';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();

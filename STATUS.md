@@ -1,6 +1,6 @@
 # Status
 
-Smart Builder 0.7.0 alpha, as of 1 December 2026.
+Smart Builder 0.7.1 alpha, as of 3 December 2026.
 
 ## What works today
 
@@ -104,19 +104,6 @@ The four published books (Analisi 1, Fisica 1, Chimica di base and Analisi Matem
 
 **Known and open.** The reviewer model's weekly limit can pause the second opinion. Chimica still writes some formulas with plain digits.
 
-## Since 0.7.0 (not released)
-
-Fixes to the lint, the compiler and the text tools that close part of #167:
-
-- **A web link whose text is a formula reference** keeps its address. When the formula is in another chapter, the reference used to become a link to the formula inside the web link, and the web address was lost. It now reads as the formula's number, "(4.2)", inside the web link.
-- **`fence-stray`** also flags the `:::` after a directive the reader does not know, such as `:::tip`, which the reader prints as text together with its closing line. The note names the directive.
-- **A double quote inside a box title** is named as the cause of the `box` note, which says to write quotes as « ».
-- **Two new major notes.** `proof-repeated` flags a second `:::proof` right after the proof of the same theorem, which the reader draws on its own. `box-heading` flags a Markdown heading inside a box. content-core accepts both, so the notes come from the builder.
-- **`exam-stats` reads the book's language.** An English exam section gets English patterns only, written so that the exam format ("two papers of 90 minutes", "calculators are allowed in all exams") is not flagged.
-- **Formula keys offered to the writer** are those of the sections in the outline, as the lint and the compiler count them. A section removed from the outline keeps its keys only for the check that a new formula does not take one of them.
-- **A proposition and a theorem with the same old number** both become boxes. `convert-boxes` and the `box` note now tell box ids apart by kind, as the compiler does with references, so "Proposizione 8.1" and "Teorema 8.1" each follow their own box.
-- **`normalize-text --chemistry`** turns chemical formulas written with plain digits into maths in prose and into Unicode in figure captions and alt text (see [How a book is made](docs/WORKFLOW.md)). On a copy of the live data it changes 100 formulas in prose and 130 in figure attributes in 38 sections of Chimica di base, with no wrong conversion found by reading all of them.
-
 ## What 0.7.0 added
 
 Definitions, theorems and the other statements of a book are now boxes, as the reader draws them, and the exam section of a chapter no longer counts sessions.
@@ -126,7 +113,7 @@ Definitions, theorems and the other statements of a book are now boxes, as the r
 - **Converting the existing books** (#164). `npm run convert-boxes -- --project <id> [--chapter <n>] [--write]` turns bold-label statements into boxes. Code finds the labels and writes the boxes, and Sonnet only says where a statement ends when code cannot. On a labelled set of 147 statements, 145 ends were right and both wrong ones were marked uncertain. A section is written only if undoing its boxes gives the text back and it gains no lint finding and no content-core problem. It is a dry run without `--write`, and with it each uncertain box opens a minor issue. See [How a book is made](docs/WORKFLOW.md).
 - **Better box ends and a repair of converted books** (#166). A figure no longer stops a statement: the statement runs past it and the figure is written right after the box. An end never falls inside a sentence, so not before a block in lowercase, not after a block that ends with a colon, and not between a sentence and its formula. Colon labels (`**Errore tipico:** …`) and labels with a qualifier (`**Esempio svolto in ambiente acido.**`, whose qualifier becomes the title) are converted, and the body after a colon label now starts with a capital when its first word is an ordinary word (not `pH`, `kg` or `x`). The same command repairs a book converted before: a box cut by a figure or in the middle of a sentence is decided again and can only grow. On the labelled set, now 191 statements, 190 ends were right and the wrong one was marked uncertain. The dry run on the live books grows all 8 boxes found cut by a figure. A fix no longer writes a label twice, and rule `label-repeated` (major) reports a repeated label, which the formatter removes with no model call.
 - **Formula references inside a link** (this release). A section of Analisi 1 had `([{{formula:@o-piccolo-definizione}}](ref:section/…))`, and the published chapter showed `[{{formula:@o-piccolo-definizione}}](ref:chapter/6#p3)` as raw text, with no finding from the lint or from Validate. The compiler resolves references in one pass, in which the section link is a single token, so the reference in its text was never reached. Rule `formula-in-link` (blocker) now flags such an internal `ref:` link in section and question text, and the formatter replaces the link with its text, math and code included, both when a model's text is stored and when a fix settles the note. Whatever the cause, a `{{formula:@` left where the reader reads references (not in math, code or block attributes) is now a blocker of rule `formula-unresolved`. It is reported on the section that wrote it, with the place in the compiled file, and `npm run validate-all` checks published books for it too. On a copy of the live data both find only that passage of Analisi 1, in chapter 6.
-- **Filing a finding from outside** (this release). `POST /api/projects/:id/issues` with `{ nodeId, quote, message, suggestion?, severity?, category? }` stores an open issue of source `filed` on a section or an introduction, so a finding from a review of the published books or from a reader goes through **Fix selected issues** and its checks instead of a hand edit. The quote must lie inside one block of the section's current text, which is why it should be one sentence copied from the builder. The severity defaults to major and the category to `correctness`, and only the chapter review's categories are allowed. There is no screen for it yet.
+- **Filing a finding from outside** (this release). `POST /api/projects/:id/issues` with `{ nodeId, quote, message, suggestion?, severity?, category? }` stores an open issue of source `filed` on a section or an introduction, so a finding from a review of the published books or from a reader goes through **Fix selected issues** and its checks instead of a hand edit. The quote must lie inside one block of the section's current text, which is why it should be one sentence copied from the builder. The severity defaults to major and the category to `correctness`, and only the chapter review's categories are allowed. Since 0.7.1 the Manuscript and the Review page also file one (see below).
 - **Fixes from the release check** (this release):
   - Box notes are in English and say what to do, without the "Box block:" prefix. An unclosed box now says that everything after it in the section is read as part of the box.
   - Two new major notes. `box-indented` flags a box line with spaces before `:::`, which the reader shows as text. `fence-stray` flags a closing `:::` that closes nothing. An indented `:::formula` or `:::image` needs no note, because the compiler writes those fences at the start of the line.
@@ -137,6 +124,30 @@ Definitions, theorems and the other statements of a book are now boxes, as the r
   - Review says "Select the minor note" when there is one.
 - **The exam section** (#162). "Come viene chiesto all'esame" says how often the exam asks the chapter with one word computed in code (*quasi sempre*, *spesso*, *a volte*, *raramente*) and never counts sessions or mentions the papers the book was made from. Rule `exam-stats` (major) flags such sentences in an exam section. A chapter needs at least two exam questions to get the section. `POST /api/projects/:id/exam-guides` writes the exam sections of a book again.
 - **Numeric check fixes** (#161), from CodeRabbit's review after 0.6.0. A unit written with spaces (`m / s`) is compared, `1{,}500` no longer recurses without end, a rounded print matches only if every value its digits allow does, and each stated value of a name counts on its own. On the exercise check's set of 304 cases no verdict changed.
+
+## What 0.7.1 added
+
+This release fixes lint and compile defects found in the published books, adds a way to report a problem from the app, and closes the app leftovers of 0.7.0. It closes #167, #96 and #101.
+
+- **Report a problem** (#170). In the Manuscript the author selects text and files a finding on it. On the Review page, **Add a finding** does the same. Either way the finding can be added to Review, or added and fixed at once.
+- **Eight findings of CodeRabbit's catch-up review of 0.7.0** (#169).
+- **Graph findings in Review** (#172). The findings from Validate about a graph show in Review as minor notes on the graph's section.
+- **Back to editing** (#172, #96). The button returns to the section you came from.
+- **A skipped fix** (#172) shows as a warning on the run, with its reason.
+- **History** (#172, #101). Each entry shows what changed.
+- **A refused section fix** (#172) is retried once with the writer's model when the checks refuse it.
+- **A flaky test** (#172). The `program.spec.ts` test no longer fails at random.
+
+Fixes to the lint, the compiler and the text tools (#171):
+
+- **A web link whose text is a formula reference** keeps its address. When the formula is in another chapter, the reference used to become a link to the formula inside the web link, and the web address was lost. It now reads as the formula's number, "(4.2)", inside the web link.
+- **`fence-stray`** also flags the `:::` after a directive the reader does not know, such as `:::tip`, which the reader prints as text together with its closing line. The note names the directive.
+- **A double quote inside a box title** is named as the cause of the `box` note, which says to write quotes as « ».
+- **Two new major notes.** `proof-repeated` flags a second `:::proof` right after the proof of the same theorem, which the reader draws on its own. `box-heading` flags a Markdown heading inside a box. content-core accepts both, so the notes come from the builder.
+- **`exam-stats` reads the book's language.** An English exam section gets English patterns only, written so that the exam format ("two papers of 90 minutes", "calculators are allowed in all exams") is not flagged.
+- **Formula keys offered to the writer** are those of the sections in the outline, as the lint and the compiler count them. A section removed from the outline keeps its keys only for the check that a new formula does not take one of them.
+- **A proposition and a theorem with the same old number** both become boxes. `convert-boxes` and the `box` note now tell box ids apart by kind, as the compiler does with references, so "Proposizione 8.1" and "Teorema 8.1" each follow their own box.
+- **`normalize-text --chemistry`** turns chemical formulas written with plain digits into maths in prose and into Unicode in figure captions and alt text (see [How a book is made](docs/WORKFLOW.md)). On a copy of the live data it changes 100 formulas in prose and 130 in figure attributes in 38 sections of Chimica di base, with no wrong conversion found by reading all of them.
 
 ## Decisions that still explain the design
 
