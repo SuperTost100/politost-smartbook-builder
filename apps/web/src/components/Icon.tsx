@@ -1,5 +1,5 @@
 import {
-  ArrowDown, ArrowUp, Ban, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Columns2, Copy, Download, Eye, File, Globe,
+  ArrowDown, ArrowUp, Ban, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Columns2, Copy, Download, Eye, File, Flag, Globe,
   History, Image, Info, Link, List, Menu, Merge, Moon, PanelLeft, PanelRight, Pause, PencilLine, Play, Plug, Plus, Power,
   RefreshCw, Search, Sparkles, Square, Sun, Trash2, TriangleAlert, Upload, X, type LucideIcon,
 } from 'lucide-react';
@@ -49,6 +49,7 @@ const ICONS = {
   globe: Globe,
   split: Columns2,
   image: Image,
+  flag: Flag,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;

@@ -12,10 +12,11 @@ import { useToast } from '../../components/Toast';
 import { MathText } from '../../components/MathText';
 import { ConfirmDialog } from '../../components/Dialog';
 import { AlignmentPanel } from './AlignmentPanel';
+import { FindingDialog } from './FindingDialog';
 import './review.css';
 
 const SEVERITIES: IssueSeverity[] = ['blocker', 'major', 'minor'];
-const SOURCES: IssueSource[] = ['lint', 'review', 'verification'];
+const SOURCES: IssueSource[] = ['lint', 'review', 'verification', 'filed'];
 const STATUSES: IssueStatus[] = ['open', 'proposed', 'fixed', 'accepted', 'dismissed'];
 const SEV_TONE: Record<IssueSeverity, string> = { blocker: 'danger', major: 'warning', minor: '' };
 const SEV_ORDER: Record<IssueSeverity, number> = { blocker: 0, major: 1, minor: 2 };
@@ -82,6 +83,7 @@ export default function ReviewPage() {
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
   const [confirmFull, setConfirmFull] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [confirmSweep, setConfirmSweep] = useState(false);
   const review = useMutation({
     mutationFn: (scope: { reviewMode?: 'full'; sweep?: boolean }) => api('POST /api/projects/:id/runs', { params: { id: pid }, body: { kind: 'review', scope } }),
@@ -173,6 +175,7 @@ export default function ReviewPage() {
           {summary}
         </div>
         <div className="ui-page__actions">
+          <button type="button" className="ui-btn" onClick={() => setAdding(true)} aria-haspopup="dialog"><Icon name="plus" />Add a finding</button>
           <button type="button" className="ui-btn" onClick={() => setConfirmFull(true)} disabled={review.isPending || runActive}>Full review</button>
           <button type="button" className="ui-btn" onClick={runReview} disabled={review.isPending || runActive}>{runActive ? <><span className="ui-spinner" />Reviewing…</> : 'Run review'}</button>
         </div>
@@ -216,6 +219,8 @@ export default function ReviewPage() {
           </div>
         </details>
       )}
+
+      <FindingDialog open={adding} onClose={() => setAdding(false)} pid={pid} />
 
       <ConfirmDialog
         open={confirmFull}

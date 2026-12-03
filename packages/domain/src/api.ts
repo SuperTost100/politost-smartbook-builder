@@ -4,7 +4,7 @@
 import type {
   AlignmentReport, DrawingFamily, CourseProgram, ExamFormat, ProgramInput, ProgramItem,
   Asset, BookOptions, BookOptionsPatch, ContentRevision, Enrichment, EvidencePacket, Outline, OutlineRevision, Page, Project,
-  ProjectInput, ProjectSummary, Question, Resource, ResourceRole, ReviewIssue, RunSummary, Settings,
+  IssueSeverity, ProjectInput, ProjectSummary, Question, Resource, ResourceRole, ReviewIssue, RunSummary, Settings,
   SourceIndex, TaskRow, Topic, UsageRow, UsageSummary, Role,
 } from './index.ts';
 
@@ -225,6 +225,8 @@ export interface Api {
   'POST /api/projects/:id/alignment/restore': { body: { reportId: string; nodeId: string }; res: AlignmentReport };
 
   'GET /api/projects/:id/issues': { res: ReviewIssue[] };
+  /** File a finding on a section or chapter introduction. The quote must lie inside one block of its current text. */
+  'POST /api/projects/:id/issues': { body: { nodeId: string; quote: string; message: string; suggestion?: string; severity?: IssueSeverity }; res: ReviewIssue };
   'PATCH /api/issues/:iid': { body: { status: ReviewIssue['status']; resolution?: string }; res: ReviewIssue };
   /** Ask the writer for proposals fixing the selected issues. */
   'POST /api/projects/:id/issues/fix': { body: { issueIds: string[] }; res: RunSummary };

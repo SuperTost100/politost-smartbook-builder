@@ -35,7 +35,11 @@
 .ms-nodraft { align-items: flex-start; }
 
 /* Blocks and the proofreader's margin */
-.ms-blocks { display: flex; flex-direction: column; gap: 4px; max-width: 68ch; width: 100%; margin: 0 auto; }
+.ms-blocks { position: relative; display: flex; flex-direction: column; gap: 4px; max-width: 68ch; width: 100%; margin: 0 auto; }
+/* "Report a problem" under a selection: it floats, so the text does not move when it appears. */
+.ms-report { position: absolute; z-index: 5; max-width: 100%; }
+.ms-report .ui-btn { background: var(--surface); box-shadow: var(--shadow-overlay); }
+.ms-report__note { margin: 0; max-width: min(360px, 100%); padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-overlay); font-size: 13px; line-height: 18px; color: var(--ink-muted); }
 .ms-block { position: relative; padding: 6px 10px 6px 0; border-radius: 4px; cursor: default; transition: background 0.12s var(--ease); min-width: 0; }
 .ms-block:hover { background: var(--accent-soft); }
 .ms-block.is-selected { background: var(--accent-soft); }

@@ -89,7 +89,14 @@ export const BlockView = memo(function BlockView(p: Props) {
       aria-current={selected ? 'true' : undefined}
       aria-keyshortcuts="Enter Space"
       onKeyDown={onKey}
-      onClick={(e) => { if (editing) return; if ((e.target as HTMLElement).closest('a, .formula-hover-trigger')) return; p.onSelect(block.index); }}
+      onClick={(e) => {
+        if (editing) return;
+        if ((e.target as HTMLElement).closest('a, .formula-hover-trigger')) return;
+        // A click that ends a text selection is for "Report a problem": opening the evidence would move the text under it.
+        const sel = document.getSelection();
+        if (sel && !sel.isCollapsed && e.currentTarget.contains(sel.anchorNode)) return;
+        p.onSelect(block.index);
+      }}
     >
       <span className="ms-rule" aria-hidden="true" />
       {rule === 'issue' && <span className="ms-tick" aria-hidden="true" />}
