@@ -374,6 +374,25 @@ describe('filing a finding from outside', () => {
     assert.equal((await t.req('POST', `/api/projects/${projectId}/issues`, { nodeId: 's1', quote: 'Primo paragrafo.', message: 'm', category: 'math' })).status, 400);
     assert.equal(t.ctx.db.all('SELECT 1 FROM review_issues WHERE project_id IN (?, ?)', projectId, other).length, 0);
   });
+  it('takes a sentence copied from the page without its markup, and stores the source sentence', async () => {
+    // Release check of 0.7.1-alpha: the rendered sentence has no ** around the bold words, and the route refused it.
+    const { projectId } = await projectWithOutline(t, 'filed-issue-rendered');
+    const source = "In questa sezione si studia la configurazione più semplice, l'**amplificatore invertente**, con un modello ideale del componente.";
+    saveHuman(t.ctx, projectId, 's1', `${source} Un op-amp è un componente attivo a più morsetti.\n\nL'amplificatore è un *componente* attivo.`, null);
+    const file = (quote: string) => t.req('POST', `/api/projects/${projectId}/issues`, { nodeId: 's1', quote, message: 'm' });
+    const rendered = await file("In questa sezione si studia la configurazione più semplice, l'amplificatore invertente, con un modello ideale del componente.");
+    assert.equal(rendered.status, 201);
+    assert.equal(rendered.body.quote, source);
+    // The exact source text is stored as it was sent.
+    assert.equal((await file(source)).body.quote, source);
+    // A fragment of one sentence is stored as that sentence, as the Manuscript files it.
+    assert.equal((await file('componente attivo a più')).body.quote, 'Un op-amp è un componente attivo a più morsetti.');
+    // Text that matches two sentences once its markup is dropped is refused with a reason that says so.
+    const twice = await file('*componente attivo*');
+    assert.equal(twice.status, 422);
+    assert.equal(twice.body.error.code, 'quote_ambiguous');
+    assert.equal(twice.body.error.item, 'quote');
+  });
 });
 
 describe('questions and issues', () => {

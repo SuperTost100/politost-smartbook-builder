@@ -19,3 +19,4 @@ export { ALLOWED_FUNCTIONS } from './expr.ts';
 export { captionToPlain } from './plaintext.ts';
 export { chemistryPlain, chemistryText, figureFiles, type ChemistryChange } from './chemistry.ts';
 export * from './boxConvert.ts';
+export { placeQuote, type QuotePlace } from './sentences.ts';
