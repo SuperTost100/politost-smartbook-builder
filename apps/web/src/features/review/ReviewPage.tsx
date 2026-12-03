@@ -68,6 +68,8 @@ export default function ReviewPage() {
   const openShown = shown.filter(selectable);
   const minorOpenShown = minor.filter(selectable);
   const minorPicked = minorOpenShown.filter(picked).length;
+  // A graph note has no checkbox, so "all selected" would count it among the selected.
+  const minorAllPickable = minor.every((i) => i.status !== 'open' || selectable(i));
   const serious = open.filter((i) => i.severity !== 'minor');
   const runActive = project.data?.activeRun?.kind === 'review' && !['completed', 'failed', 'cancelled'].includes(project.data.activeRun.status);
   // The service says whether every chapter was reviewed at its current text with nothing serious open (`review` in the project summary).
@@ -206,7 +208,7 @@ export default function ReviewPage() {
           <summary>
             <Icon name="chevron-right" size={16} className="rv-chev" />
             <span>{plural(minor.length, 'minor note')}</span>
-            {minorOpenShown.length > 0 && <span className={`ui-badge${minorPicked > 0 ? ' ui-badge--accent' : ''}`}>{minorPicked === 0 ? 'not selected' : minorPicked === minorOpenShown.length ? 'all selected' : `${minorPicked} selected`}</span>}
+            {minorOpenShown.length > 0 && <span className={`ui-badge${minorPicked > 0 ? ' ui-badge--accent' : ''}`}>{minorPicked === 0 ? 'not selected' : minorPicked === minorOpenShown.length && minorAllPickable ? 'all selected' : `${minorPicked} selected`}</span>}
             <span className="rv-minor__hint">Style and small wording. They do not hold back the export.</span>
           </summary>
           <div className="rv-minor__body">

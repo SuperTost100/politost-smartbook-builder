@@ -944,6 +944,8 @@ test.describe('Review: graph findings', () => {
   test('a graph note is listed with its section and the message Validate shows, and is never sent to the AI fix of the text', async ({ page }) => {
     await reviewData(page, [graph, issue('t1', 'minor', { message: 'A text note.' })]);
     await page.goto('/books/p1/review');
+    // The graph note has no checkbox, so the closed row does not say that all are selected.
+    await expect(page.locator('details.rv-minor > summary .ui-badge')).toHaveText('1 selected');
     await page.locator('details.rv-minor > summary').click();
     const card = page.getByRole('listitem').filter({ hasText: 'Carica del condensatore' });
     await expect(card).toContainText('compile:graph-lint');
