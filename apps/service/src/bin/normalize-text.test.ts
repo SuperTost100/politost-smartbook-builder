@@ -169,3 +169,13 @@ test('--chemistry: a dry run counts a section whose only change is the caption k
   assert.equal(normalizeText(ctx, 'p1', { chemistry: true }).sections, 1);
   assert.match(currentHead(ctx, 'p1', 's1')!.markdown, /src="assets\/acqua-r[0-9a-z]{6}\.svg"/);
 });
+
+test('--chemistry: an image line inside fenced code is an example, so its asset is not copied (review of #171)', () => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4"/></svg>');
+  const asset = storeAsset(ctx, 'p1', { filename: 'esempio.svg', bytes: svg, origin: 'imported', nodeId: 's1', caption: 'La molecola H2O', alt: 'Acqua' });
+  const md = `Un esempio:\n\n\`\`\`\n:::image{src="assets/${asset.filename}" alt="H2O" caption="CO2"}\n:::\n\`\`\``;
+  aiText('s1', md);
+  assert.deepEqual(normalizeText(ctx, 'p1', { chemistry: true }), { sections: 0, questions: 0, handEdited: 0, changed: [], formulas: [] });
+  assert.equal(currentHead(ctx, 'p1', 's1')!.markdown, md);
+  assert.equal(listAssets(ctx, 'p1').length, 1);
+});

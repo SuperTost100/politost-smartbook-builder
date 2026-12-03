@@ -366,8 +366,11 @@ function resolveRefs(line: string, lineNo: number, env: RefEnv): string {
   });
 }
 
-/** The text of a link to anything but a `ref:` target, as a web address: `[text](https://…)`. */
-const OTHER_LINK_TEXT = /\[([^\][]*)\]\((?!ref:)[^)\s]+\)/g;
+/**
+ * The text of a link to anything but a `ref:` target, as a web address: `[text](https://…)`, with or without a title
+ * (`[text](https://… "Title")`). A bracket escaped with a backslash opens no link.
+ */
+const OTHER_LINK_TEXT = /(?<!\\)\[((?:\\.|[^\][\\])*)\]\((?!ref:)[^)\s]+(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 
 function resolveRefTokens(line: string, lineNo: number, env: RefEnv): string {
   line = protectMathBrackets(line);

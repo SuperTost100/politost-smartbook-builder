@@ -342,6 +342,9 @@ test('a proposition and a theorem with the same old number become boxes whose re
   // Two boxes of one kind with one id are still an error.
   assert.ok(lintSection(':::theorem{id="8.1"}\nA.\n:::\n\n:::theorem{id="8.1"}\nB.\n:::', { sectionId: 's1', language: 'it' }).some((f) => f.rule === 'box' && /already has id 8\.1/.test(f.message)));
   assert.ok(lintSection(':::theorem{id="8.1" kind="lemma"}\nA.\n:::\n\n:::theorem{id="8.1" kind="lemma"}\nB.\n:::', { sectionId: 's1', language: 'it' }).some((f) => f.rule === 'box'));
+  // Review of #171: with a proposition first, two theorems that share its id still clash with each other.
+  const three = ':::theorem{id="8.1" kind="proposition"}\nP.\n:::\n\n:::theorem{id="8.1"}\nA.\n:::\n\n:::theorem{id="8.1"}\nB.\n:::';
+  assert.deepEqual(lintSection(three, { sectionId: 's1', language: 'it' }).filter((f) => f.rule === 'box').map((f) => f.line), [9]);
 });
 
 test('a reference to an old number follows its box after compile, as it followed the bold label', () => {

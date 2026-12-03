@@ -299,6 +299,8 @@ const EXAM_STATS_EN: { re: RegExp; why: string }[] = [
   { re: rx(`${B}(?:in|across)\\s+(?:${NUM_EN}|both|all|every|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions?|sittings?)${E}${PER_YEAR_EN}|${B}both\\s+(?:past\\s+)?(?:exam\\s+)?(?:sessions|sittings)${E}`), why: 'counts sessions' },
   // "in two papers" counts past papers; "split in two papers" is the format.
   { re: rx(`(?<!(?:split|divided|organi[sz]ed|held)\\s+)${B}(?:in|across)\\s+(?:${NUM_EN}|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?(?:past\\s+)?(?:exam\\s+)?papers?${E}`), why: 'counts sessions' },
+  // "past" makes any quantifier a count of the archive: "in both past papers", "in all past exams".
+  { re: rx(`${B}(?:in|across|of)\\s+(?:${NUM_EN}|both|all|every|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?past\\s+(?:exam\\s+)?(?:papers?|exams?|sessions?|sittings?)${E}`), why: 'counts sessions' },
   // "It came up in all exams" counts; "Calculators are allowed in all exams" and "In every exam you must" are the format.
   { re: rx(`(?<!(?:allowed|permitted|forbidden|banned|required|needed|used)\\s+)${B}(?:in|across)\\s+(?:${NUM_EN}|all|every|a\\s+single|one|only\\s+one)\\s+(?:of\\s+the\\s+)?(?:past\\s+)?exams?${E}(?![,\\s]+(?:you|students|candidates|calculators?|notes|books?|the\\s+formula|a\\s+formula)${E})`), why: 'counts sessions' },
   { re: rx(`${B}\\d+(?:\\.\\d+)?\\s*(?:%|per\\s*cent|percent)\\s+of\\s+(?:the\\s+)?(?:past\\s+)?(?:exam\\s+)?(?:sessions|exams|papers|cases|times)${E}`), why: 'gives a percentage of sessions' },
@@ -913,14 +915,18 @@ function boxProblems(markdown: string): { line: number; message: string; severit
   const source = markdown.replace(/\r\n?/g, '\n');
   const r = validateChapter(header + source, 1, { latex: false });
   const lines = source.split('\n');
+  const roles = lineRoles(lines);
   const pick = (messages: string[], error: boolean) => messages.flatMap((msg) => {
     const m = BOX_MESSAGE.exec(msg);
     if (!m) return [];
     const line = Math.max(1, Number(m[1]) - 1);
     const severity: LintFinding['severity'] = error ? 'blocker' : BOX_LABEL_WARNING.test(m[2]) ? 'major' : 'minor';
     // The compiler tells source ids apart by kind, as it does references: a theorem and a kind="proposition" may share one.
-    const repeated = /^:::\w+: id \S+ già usato alla riga (\d+)/.exec(m[2]);
-    if (repeated && boxIdKey(lines[line - 1] ?? '') !== boxIdKey(lines[Number(repeated[1]) - 2] ?? '')) return [];
+    // content-core names the first box of the name with that id, so the earlier boxes of the same kind are looked up here.
+    if (/^:::\w+: id \S+ già usato/.test(m[2])) {
+      const key = boxIdKey(lines[line - 1] ?? '');
+      if (key && !lines.slice(0, line - 1).some((l, i) => roles[i] === 'box-open' && boxIdKey(l) === key)) return [];
+    }
     const quoted = /^:::(\w+): attributi non validi/.exec(m[2]);
     if (quoted && quoteInValue(lines[line - 1] ?? '')) {
       return [{ line, message: `The title of this :::${quoted[1]} box holds a double quote ("), which ends the attribute early, so the attributes cannot be read and the title is cut. Write quotes inside a title as « ».`, severity }];

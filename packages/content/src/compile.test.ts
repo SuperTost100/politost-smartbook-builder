@@ -89,6 +89,10 @@ test('a web link whose text is a reference to another chapter keeps its address,
   input.chapters[1].sections.push({ id: 'sec-web', title: 'Web', markdown: 'Si veda [{{formula:@vel-media}}](https://example.org/v) e [la {{formula:@lavoro}} qui](https://example.org/f).' });
   const md2 = text(compileBook(input), 'chapters/02-dinamica.md');
   assert.ok(md2.includes('Si veda [(1.2)](https://example.org/v) e [la {{formula:2.1}} qui](https://example.org/f).'), md2);
+  // Review of #171: a link with a title is a link too, and an escaped bracket opens no link, so its reference is a formula link.
+  input.chapters[1].sections.push({ id: 'sec-web2', title: 'Web 2', markdown: 'Fonte [{{formula:@vel-media}}](https://example.org/v "Fonte") e \\[{{formula:@vel-media}}](https://example.org/w).' });
+  const md3 = text(compileBook(input), 'chapters/02-dinamica.md');
+  assert.ok(md3.includes('Fonte [(1.2)](https://example.org/v "Fonte") e \\[[(1.2)](ref:formula/1.2)](https://example.org/w).'), md3);
 });
 
 test('references get spaces when they touch words', () => {

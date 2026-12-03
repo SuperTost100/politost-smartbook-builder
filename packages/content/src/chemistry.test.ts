@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chemistryPlain, chemistryText } from './chemistry.ts';
+import { chemistryPlain, chemistryText, figureFiles } from './chemistry.ts';
 import { lintSection } from './lint.ts';
 
 const prose = (md: string) => chemistryText(md).text;
@@ -61,4 +61,24 @@ test('every change is listed with its line, and the text is lint-clean and stabl
   assert.deepEqual(r.changes.map((c) => [c.line, c.before, c.after]), [[1, 'MgCl2', '$\\mathrm{MgCl_2}$'], [3, 'NH4+', 'NH₄⁺'], [6, 'Zn2+', '$\\mathrm{Zn^{2+}}$']]);
   assert.equal(chemistryText(r.text).text, r.text);
   assert.deepEqual(lintSection(r.text, { sectionId: 's', language: 'it' }).filter((f) => f.severity !== 'minor'), []);
+});
+
+test('review of #171: a plus sign that joins two species of a reaction stays a plus sign', () => {
+  assert.equal(prose('La combustione CH4+ O2 → CO2+ H2O libera calore.'), 'La combustione $\\mathrm{CH_4}$+ $\\mathrm{O_2}$ → $\\mathrm{CO_2}$+ $\\mathrm{H_2O}$ libera calore.');
+  assert.equal(chemistryPlain('CH4+ 2O2 → CO2+ 2H2O').text, 'CH₄+ 2O₂ → CO₂+ 2H₂O');
+  // An ion keeps its charge, in a reaction too, and outside one a list of ions is a list of ions.
+  assert.equal(chemistryPlain('Fe + 2H+ → Fe2+ + H2').text, 'Fe + 2H⁺ → Fe²⁺ + H₂');
+  assert.equal(chemistryPlain('NH4+ Cl- in soluzione').text, 'NH₄⁺ Cl⁻ in soluzione');
+});
+
+test('review of #171: the number after a bracketed complex is its charge', () => {
+  assert.equal(chemistryPlain('Ferricianuro [Fe(CN)6]3- e [Cu(NH3)4]2+').text, 'Ferricianuro [Fe(CN)₆]³⁻ e [Cu(NH₃)₄]²⁺');
+  assert.equal(prose('Lo ione [Fe(CN)6]3- è stabile.'), 'Lo ione $\\mathrm{[Fe(CN)_6]^{3-}}$ è stabile.');
+});
+
+test('review of #171: an image line inside fenced code is code', () => {
+  const md = '```\n:::image{src="assets/x.svg" alt="H2O" caption="CO2"}\n:::\n```';
+  assert.equal(prose(md), md);
+  assert.deepEqual(figureFiles(md), []);
+  assert.deepEqual(figureFiles(`${md}\n\n:::image{src="assets/y.svg" alt="H2O"}\n:::`), ['y.svg']);
 });

@@ -248,6 +248,9 @@ test('exam-stats in an English book: English patterns only, with the exam format
     'The question is tagged as integrals in the exam list.',
     'This section does not cover the oral exam.',
     'It appears in two papers of 2023.',
+    // Review of #171: "past" makes it a count of the papers, not the exam format.
+    'This topic appeared in both past papers.',
+    'It was asked in all past exams.',
   ];
   for (const md of bad) assert.equal(guide(md).length, 1, md);
   // The exam format, dated examples and advice: an English exam guide writes these, and none is about the archive.

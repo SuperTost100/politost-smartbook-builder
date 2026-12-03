@@ -12,7 +12,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chemistryPlain, chemistryText, formatModelText } from '@smartbuilder/content';
+import { chemistryPlain, chemistryText, figureFiles, formatModelText } from '@smartbuilder/content';
 import type { Asset } from '@smartbuilder/domain';
 import { parseArgs, paths } from '../config.ts';
 import { createContext, type AppContext } from '../context.ts';
@@ -66,7 +66,7 @@ export function normalizeText(ctx: AppContext, projectId: string, opts: { dryRun
         for (const c of chem.changes) formulas.push(`line ${c.line}: ${c.before} -> ${c.after}`);
         // The asset record's caption and alt win over the block's attributes in the export, so they change too, on a copy.
         const assets = new Map(listAssets(ctx, projectId).map((a) => [a.filename, a]));
-        for (const filename of new Set([...text.matchAll(/:::image\{[^\n]*?\bsrc="assets\/([^"]+)"/g)].map((m) => m[1]))) {
+        for (const filename of figureFiles(text)) {
           const asset = assets.get(filename);
           const fixed = asset && figureFormulas(asset);
           if (!asset || !fixed) continue;

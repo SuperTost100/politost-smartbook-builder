@@ -34,6 +34,8 @@ interface Formula {
   end: number;
 }
 
+/** An arrow of a reaction: a line with one reads "+" between two species as "and", not as a charge. */
+const REACTION = /→|⟶|⇌|⇄|⇆|->|<=>/;
 /** A letter, digit or underscore: what may not touch a formula on either side. */
 const WORDISH = /[\p{L}\p{N}_]/u;
 
@@ -73,14 +75,18 @@ function readFormula(s: string, i: number): Formula | null {
   const rest = s.slice(j);
   // The charge: "^{2-}", "^3-", "^+", a sign right after the formula ("NH4+", "Zn2+"), or " 2-" after a space ("SO4 2-").
   const m = /^\^\{(\d?[+-])\}/.exec(rest) ?? /^\^(\d?[+-])/.exec(rest) ?? /^([+-])/.exec(rest) ?? /^ (\d[+-])/.exec(rest);
-  if (m && !WORDISH.test(rest[m[0].length] ?? '') && !/^[+-]/.test(rest.slice(m[0].length))) {
+  // In a reaction, a sign glued to one species and followed by the next one joins them: "CH4+ O2 → CO2+ H2O".
+  const joins = m?.[0] === '+' && /^ +(?:\d+ *)?[A-Z([]/.test(rest.slice(1)) && REACTION.test(s);
+  if (m && !joins && !WORDISH.test(rest[m[0].length] ?? '') && !/^[+-]/.test(rest.slice(m[0].length))) {
     f.charge = m[1];
     f.end += m[0].length;
     // Digits before a bare sign: the charge of a lone element ("Zn2+"), the last digit of a longer count ("SO42-").
     const last = pieces.at(-1)!;
     if (m[0] === m[1] && m[1].length === 1 && last.t === 'n' && !last.sub) {
       const single = pieces.length === 2 && pieces[0].t === 'el';
-      if (single) { f.charge = last.v + m[1]; pieces.pop(); }
+      // After a bracketed complex the number is the complex's charge: "[Fe(CN)6]3-".
+      const complex = pieces.at(-2)?.t === 'close' && pieces.at(-2)?.v === ']';
+      if (single || complex) { f.charge = last.v + m[1]; pieces.pop(); }
       else if (last.v.length > 1) { f.charge = last.v.slice(-1) + m[1]; last.v = last.v.slice(0, -1); }
     }
   }
@@ -169,7 +175,7 @@ export function chemistryText(markdown: string): { text: string; changes: Chemis
   const changes: ChemistryChange[] = [];
   for (const l of scan(markdown).lines) {
     const i = l.n - 1;
-    if (l.kind === 'image-open') {
+    if (l.kind === 'image-open' && roles[i] !== 'code') {
       src[i] = l.raw.replace(/\b(alt|caption)="([^"]*)"/g, (all, name: string, value: string) => {
         const r = chemistryPlain(value);
         for (const c of r.changes) changes.push({ line: l.n, ...c });
@@ -189,4 +195,11 @@ export function chemistryText(markdown: string): { text: string; changes: Chemis
     src[i] = r.text;
   }
   return { text: src.join('\n'), changes };
+}
+
+/** The file names (`x.svg` for `src="assets/x.svg"`) of the figures of a text, without the image lines inside code. */
+export function figureFiles(markdown: string): string[] {
+  const roles = lineRoles(markdown.replace(/\r\n?/g, '\n').split('\n'));
+  const files = scan(markdown).lines.filter((l) => l.kind === 'image-open' && roles[l.n - 1] !== 'code').flatMap((l) => /\bsrc="assets\/([^"]+)"/.exec(l.raw)?.[1] ?? []);
+  return [...new Set(files)];
 }
