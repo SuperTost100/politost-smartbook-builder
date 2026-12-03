@@ -236,4 +236,42 @@ test.describe('report a problem', () => {
     await expect(card.locator('.rv-quote')).toHaveText('Gli altri casi sono analoghi.');
     expect((await filed(request, book)).find((i) => i.message === 'Gli altri casi vanno scritti.')).toMatchObject({ severity: 'major', status: 'open' });
   });
+  test('a sentence copied from the Manuscript, without its bold and with its formula as the page copies it, is filed as the source sentence', async ({ page, request, context }) => {
+    // Release check of 0.7.1-alpha: Add a finding refused a sentence copied from the page when the source had markup in it.
+    const S2 = "Si studia l'**amplificatore invertente** con guadagno $A_v = -\\frac{R_2}{R_1}$. Il resto è ovvio.";
+    const put = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: S2, baseRevId: null } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto(`/books/${book}/manuscript/s2`);
+    const block = page.locator('.ms-block').first();
+    await expect(block.locator('.katex').first()).toBeVisible();
+    // The first sentence, from its first letter to the full stop after the formula, copied as the browser copies it.
+    await block.evaluate((el) => {
+      const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const r = document.createRange();
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (n.nodeValue!.includes('Si studia')) r.setStart(n, n.nodeValue!.indexOf('Si studia'));
+        if (n.nodeValue!.includes('. Il resto')) { r.setEnd(n, n.nodeValue!.indexOf('. Il resto') + 1); break; }
+      }
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(r);
+    });
+    await page.keyboard.press('Control+c');
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).not.toContain('**');
+    expect(copied).not.toContain('\\frac');
+
+    await page.goto(`/books/${book}/review`);
+    await page.locator('.ui-page__actions button').first().click();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
+    await dialog.getByLabel('Section').selectOption({ label: '1.2 Da scrivere' });
+    await dialog.getByLabel('Sentence').fill(copied);
+    await dialog.getByLabel('What is wrong').fill('Il segno del guadagno va spiegato.');
+    await dialog.getByRole('button', { name: 'Add and fix now' }).click();
+    // The fix may still wait (no model program is installed here), so the toast says only that it started.
+    const toast = page.locator('.ui-toast').filter({ hasText: 'Added to Review. The fix has started.' });
+    await expect(toast).toBeVisible();
+    await expect(toast.getByRole('link', { name: 'Open run' })).toBeVisible();
+    expect((await filed(request, book)).find((i) => i.message === 'Il segno del guadagno va spiegato.')).toMatchObject({ quote: "Si studia l'**amplificatore invertente** con guadagno $A_v = -\\frac{R_2}{R_1}$." });
+  });
 });

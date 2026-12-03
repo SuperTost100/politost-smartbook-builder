@@ -70,7 +70,7 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
       void qc.invalidateQueries({ queryKey: qk.manuscript(pid) });
       void qc.invalidateQueries({ queryKey: ['section', pid] });
       if (!fix) toast('Added to Review.');
-      else if (fix.started) { toast('Added to Review. The writer is fixing it now.', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); }
+      else if (fix.started) { toast('Added to Review. The fix has started.', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); }
       else toast(`Added to Review. ${fix.why}`, { tone: 'danger' });
       onClose();
     },
