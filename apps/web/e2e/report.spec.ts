@@ -274,4 +274,21 @@ test.describe('report a problem', () => {
     await expect(toast.getByRole('link', { name: 'Open run' })).toBeVisible();
     expect((await filed(request, book)).find((i) => i.message === 'Il segno del guadagno va spiegato.')).toMatchObject({ quote: "Si studia l'**amplificatore invertente** con guadagno $A_v = -\\frac{R_2}{R_1}$." });
   });
+  test('a sentence written twice in the section is refused from the Manuscript with a reason the author can see', async ({ page, request }) => {
+    // Release check of 0.7.1-alpha, round two: the service now refuses text that is in two places, and the Manuscript entry,
+    // whose sentence cannot be edited, has to show why.
+    const head = await (await request.get(`/api/projects/${book}/sections/s2`, { headers: H })).json();
+    const put = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: 'Il guadagno è negativo. Si vede dal segno.\n\nIl guadagno è negativo.', baseRevId: head.current?.id ?? null } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    const before = (await filed(request, book)).length;
+    await page.goto(`/books/${book}/manuscript/s2`);
+    await select(page, page.locator('.ms-block').first(), 'guadagno è');
+    await page.getByRole('button', { name: 'Report a problem' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
+    await dialog.getByLabel('What is wrong').fill('Il segno va motivato.');
+    await dialog.getByRole('button', { name: 'Add to Review' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('This text is in more than one place in the section. Use Add a finding on the Review page and paste this sentence with the one after it.');
+    await expect(dialog).toBeVisible();
+    expect((await filed(request, book)).length).toBe(before);
+  });
 });

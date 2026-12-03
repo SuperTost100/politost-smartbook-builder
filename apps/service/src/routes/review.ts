@@ -238,7 +238,8 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
   // A finding filed from outside the builder (a review of the published book, a reader's report). It is an open issue like
   // any other: the list shows it, and "Fix selected issues" fixes it with the same checks. Its quote must be text of the
   // section as it is now, inside one block, because the fix finds the passage by it: text copied from the page is matched
-  // without its markup and stored as the source sentence, and a fragment of one sentence is stored as that sentence.
+  // without its markup too, the quote is stored as the source sentence (or run of sentences) that holds it, and text that
+  // is in more than one place is refused.
   app.post('/api/projects/:id/issues', async (req, reply) => {
     const projectId = projectOf(ctx, req);
     const body = parse(z.object({
@@ -257,7 +258,7 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
     // A sentence copied from the rendered page has no markup; it is stored as the source text it matched.
     const place = head ? placeQuote(splitBlocks(head.markdown).map((b) => b.text), body.quote) : { ok: false as const, reason: 'not-found' as const };
     if (!place.ok && place.reason === 'ambiguous') {
-      throw new HttpError(422, 'quote_ambiguous', 'This text is in more than one place in the section.', 'Copy the whole sentence, so it can be told apart from the others.', 'quote');
+      throw new HttpError(422, 'quote_ambiguous', 'This text is in more than one place in the section.', 'Paste the whole sentence. If the same sentence is written more than once, paste the sentence after it too, so the place is clear.', 'quote');
     }
     if (!head || !place.ok) {
       throw new HttpError(422, 'quote_not_found', 'The quote is not in the current text of this section.', 'Copy one sentence of the section from the builder, as it is now, without text from the paragraph before or after it.', 'quote');

@@ -393,6 +393,24 @@ describe('filing a finding from outside', () => {
     assert.equal(twice.body.error.code, 'quote_ambiguous');
     assert.equal(twice.body.error.item, 'quote');
   });
+
+  it('refuses text that is in more than one place, also a whole sentence written twice, and stores nothing', async () => {
+    // Release check of 0.7.1-alpha, round two: "il modulo", in seven places of a section, was stored as the bare fragment.
+    const { projectId } = await projectWithOutline(t, 'filed-issue-twice');
+    saveHuman(t.ctx, projectId, 's1', 'Il modulo vale uno. Il guadagno è negativo.\n\nPoi il modulo scende. Il guadagno è negativo. Fine del paragrafo.', null);
+    const file = (quote: string) => t.req('POST', `/api/projects/${projectId}/issues`, { nodeId: 's1', quote, message: 'm' });
+    for (const quote of ['il modulo', 'Il guadagno è negativo.']) {
+      const res = await file(quote);
+      assert.equal(res.status, 422, quote);
+      assert.equal(res.body.error.code, 'quote_ambiguous');
+      assert.match(res.body.error.message, /more than one place/);
+    }
+    assert.equal(t.ctx.db.all('SELECT 1 FROM review_issues WHERE project_id = ?', projectId).length, 0);
+    // The sentence with the one after it is in one place, and is stored as the source text of both.
+    const pair = await file('Il guadagno è negativo. Fine del paragrafo.');
+    assert.equal(pair.status, 201);
+    assert.equal(pair.body.quote, 'Il guadagno è negativo. Fine del paragrafo.');
+  });
 });
 
 describe('questions and issues', () => {

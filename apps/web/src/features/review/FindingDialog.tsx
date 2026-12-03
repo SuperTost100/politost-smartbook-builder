@@ -77,7 +77,9 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
     onError: (e) => {
       // The service checks the quote against the section as it is now, and keeps the reason; what the author typed stays.
       if (e instanceof ApiRequestError && (e.code === 'quote_not_found' || e.code === 'quote_ambiguous')) {
-        setErrors({ quote: `${e.message} ${e.action ?? ''}`.trim() });
+        // From the Manuscript the sentence cannot be edited here, so a sentence in two places is filed from Review instead.
+        const action = target && e.code === 'quote_ambiguous' ? 'Use Add a finding on the Review page and paste this sentence with the one after it.' : e.action ?? '';
+        setErrors({ quote: `${e.message} ${action}`.trim() });
         if (!target) quoteRef.current?.focus();
       } else if (!target && e instanceof ApiRequestError && e.item === 'nodeId') {
         setErrors({ section: `${e.message} ${e.action ?? ''}`.trim() });

@@ -91,28 +91,30 @@ export type QuotePlace =
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /**
- * Where a quote pasted by the author lies in a section, given the section's blocks. A quote that is in the source as written
- * (spaces aside) is kept, or widened to its sentence when it lies inside exactly one sentence. A quote copied from the
- * rendered page lacks the source's markup, so it is then matched letters and digits only: emphasis markers and link
- * targets drop out, and an inline formula or a formula reference matches whatever the page put in its place (a browser
- * copies KaTeX as its MathML and HTML text, never as TeX, and a reference as "(1.3)"). The quote becomes the source text
- * of the sentences it covers, in one block. Text the page adds outside a sentence (a box label, a figure number, a display
- * formula) and a quote across two blocks do not match.
+ * Where a quote pasted by the author lies in a section, given the section's blocks. Every sentence that holds the quote is
+ * collected, as written (spaces aside) and as the page shows it: the page lacks the source's markup, so the quote is also
+ * matched letters and digits only, where emphasis markers and link targets drop out and an inline formula or a formula
+ * reference matches whatever the page put in its place (a browser copies KaTeX as its MathML and HTML text, never as TeX,
+ * and a reference as "(1.3)"). One place, a sentence or a run of consecutive sentences of one block, gives its source text
+ * as the quote; two places are ambiguous, even when they are the same sentence written twice. Text outside every sentence
+ * (a display formula) is kept as written when it is in one place. Text the page adds outside a sentence (a box label, a
+ * figure number) and a quote across two blocks do not match.
  */
 export function placeQuote(blocks: string[], quote: string): QuotePlace {
   const q = flat(quote);
   if (!q) return { ok: false, reason: 'not-found' };
-  if (blocks.some((b) => flat(b).includes(q))) {
-    const holding = blocks.flatMap((b) => sourceSentences(b)).filter((s) => flat(s.text).includes(q));
-    return { ok: true, quote: holding.length === 1 ? holding[0].text : quote };
-  }
   const key = looseKey(quote);
-  if (!key) return { ok: false, reason: 'not-found' };
   const found = blocks.flatMap((block, b) => {
     const sentences = sourceSentences(block);
-    return matchSentences(sentenceTokens(sentences), key).map(([first, last]) => ({ b, first, last, text: block.slice(sentences[first].start, sentences[last].end) }));
+    const place = (first: number, last: number) => ({ b, first, last, text: block.slice(sentences[first].start, sentences[last].end) });
+    const written = sentences.flatMap((x, i) => (flat(x.text).includes(q) ? [place(i, i)] : []));
+    return [...written, ...(key ? matchSentences(sentenceTokens(sentences), key).map(([first, last]) => place(first, last)) : [])];
   });
-  if (found.length === 0) return { ok: false, reason: 'not-found' };
+  if (found.length === 0) {
+    let count = 0;
+    for (const block of blocks.map(flat)) for (let at = block.indexOf(q); at >= 0; at = block.indexOf(q, at + q.length)) count++;
+    return count === 1 ? { ok: true, quote } : { ok: false, reason: count ? 'ambiguous' : 'not-found' };
+  }
   // Matches that share a sentence are one place read with a gap more or less (a formula at the end of the sentence before,
   // say); two that share none are two places.
   if (found.some((x) => found.some((y) => x.b !== y.b || x.last < y.first || y.last < x.first))) return { ok: false, reason: 'ambiguous' };
