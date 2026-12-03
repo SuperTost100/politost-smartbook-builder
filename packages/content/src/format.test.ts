@@ -196,7 +196,8 @@ test('the body of a box is formatted like the text around it; its opening and cl
   const out = formatModelText(md);
   assert.equal(out, ':::theorem{title="di $x$"  kind="lemma"}\nSia $f$ tale che\n\n$$\n\\int f = 1\n$$\n\nallora vale.\n### Caso\n:::\n\n:::proof\nOvvio $a$:\n\n$$\nB = 1\n$$\n\n:::');
   assert.equal(formatModelText(out), out);
-  assert.deepEqual(lintSection(out, { sectionId: 's', language: 'it' }).filter((f) => f.severity !== 'minor'), []);
+  // The heading is in the box to show it is demoted there too; the only note left is box-heading's, which no formatter fixes.
+  assert.deepEqual(lintSection(out, { sectionId: 's', language: 'it' }).filter((f) => f.severity !== 'minor').map((f) => [f.rule, f.line]), [['box-heading', 9]]);
 });
 
 test('formula-in-link: the formatter drops the link and keeps the reference, and the note is gone', () => {

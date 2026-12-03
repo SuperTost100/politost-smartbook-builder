@@ -417,12 +417,13 @@ test('a box that would not be read back as a statement is not undone, and keeps 
 });
 
 test('the id of a box decided again counts in the repeated-id check, so a label with the same number stays a label', async () => {
-  const text = `:::theorem{id="8.1" kind="proposition"}\nPrima.\n:::\n\n${FIG}\n\nSegue.\n\n**Teorema 8.1** (fondamentale). Seconda.`;
-  seedBook({ s1: text, s2: 'Per il Teorema 8.1 e la Proposizione 8.1 vale.' });
+  // Two theorems with one old number: a proposition and a theorem no longer clash, because ids are told apart by kind.
+  const text = `:::theorem{id="8.1"}\nPrima.\n:::\n\n${FIG}\n\nSegue.\n\n**Teorema 8.1** (fondamentale). Seconda.`;
+  seedBook({ s1: text, s2: 'Per il Teorema 8.1 vale.' });
   const plans = await planConversion(ctx, P, { decide: (async (_c: AppContext, _call: unknown, a: { statement: { block: number; limit: number } }) => ({ end: a.statement.limit, how: 'agreement', answers: [0, 0], uncertain: false })) as never });
   const plan = plans.find((p) => p.nodeId === 's1')!;
   assert.deepEqual(plan.refused, []);
   assert.match(plan.skipped.map((s) => s.reason).join(), /would repeat the id/);
-  assert.match(plan.converted!, /^:::theorem\{id="8\.1" kind="proposition"\}\nPrima\.\n\nSegue\.\n:::/);
+  assert.match(plan.converted!, /^:::theorem\{id="8\.1"\}\nPrima\.\n\nSegue\.\n:::/);
   assert.match(plan.converted!, /\*\*Teorema 8\.1\*\* \(fondamentale\)\. Seconda\.$/);
 });

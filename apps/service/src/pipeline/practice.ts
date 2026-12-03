@@ -15,7 +15,6 @@ import { isFormatIssue, settleQuestionFormatting } from './formatting.ts';
 import { compareValues, mismatchMessage, parseQuantity, printedValues, roundsOutput, readMismatches, recomputeFinalValues, runConsistency, type Comparison, type ConsistencyCheck, type NumericCheck, type StatedValue } from './numeric.ts';
 import { runPython, type PythonResult } from './python.ts';
 import { issuesChanged } from '../repo/issues.ts';
-import { effectiveOutline } from '../repo/outline.ts';
 import { getQuestion, questionsChanged, recordQuestionRevision, type QuestionText } from '../repo/questions.ts';
 import { COUNTED_QUESTION_SQL, loadOutline, loadProject, loadTopics, truncate } from './util.ts';
 
@@ -1069,10 +1068,8 @@ export async function questionRevise(ctx: AppContext, t: TaskContext) {
   // The model works on the text the formatter left.
   if (settled.changed) q = getQuestion(ctx, q.id);
   // The editor cannot tell which formula keys exist, so a note about an unknown reference comes with the book's keys and labels.
-  // Only sections of the outline count: a section taken out of it keeps its text, and the book does not define its formulas.
-  const inBook = new Set(effectiveOutline(ctx, q.projectId)?.revision.outline.chapters.flatMap((c) => [c.id, ...c.sections.map((s) => s.id)]));
   const keyList = issues.some((i) => ruleOf(i.category) === 'formula-ref-unknown')
-    ? `\n\nNUMBERED FORMULAS OF THE BOOK (key: label):\n${bookFormulaKeys(ctx, q.projectId, undefined, inBook).map((k) => `${k.key}: ${k.label}`).join('\n') || '(none)'}\nFor an unknown formula reference, point {{formula:@key}} at one of these keys only when that formula states the same result. Otherwise replace the reference with plain words.`
+    ? `\n\nNUMBERED FORMULAS OF THE BOOK (key: label):\n${bookFormulaKeys(ctx, q.projectId).map((k) => `${k.key}: ${k.label}`).join('\n') || '(none)'}\nFor an unknown formula reference, point {{formula:@key}} at one of these keys only when that formula states the same result. Otherwise replace the reference with plain words.`
     : '';
   // A fix the check undid failed on the editor's route once already: the next attempt is written by the route that writes
   // exercises, with the reason it was undone. The issues keep that resolution until a fix closes them, so every further

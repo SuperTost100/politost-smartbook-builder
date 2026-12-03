@@ -2,7 +2,7 @@
 // box blocks (":::definition{id="1.1" title="palla"}" … ":::"). Finding the labels, writing the boxes and undoing them are
 // done here, in code. Where a statement ends is decided by the caller (see apps/service/src/pipeline/boxConvert.ts).
 import { validateChapter, type BoxName } from '@politost/content-core';
-import { boxOpening, lineRoles, splitBlockSpans, type BlockSpan } from './blocks.ts';
+import { boxIdKey, boxOpening, lineRoles, splitBlockSpans, type BlockSpan } from './blocks.ts';
 import { LABEL_BOX, STATEMENT_KINDS, statementNumberDeclarations, statementNumberMentions } from './compile.ts';
 import { langOf } from './lint.ts';
 
@@ -449,17 +449,19 @@ export function dropUnusedNumbers(statements: FoundStatement[], chapterTexts: st
 }
 
 /**
- * The statements whose box would repeat the id of an earlier box of the same name in the section, or of a box it already has,
- * which content-core refuses: they stay bold labels, and the rest of the section is converted. Call after dropUnusedNumbers.
+ * The statements whose box would repeat the id of an earlier box of the same kind in the section, or of a box it already has:
+ * they stay bold labels, and the rest of the section is converted. Call after dropUnusedNumbers. Kinds are told apart as
+ * the compiler tells references apart: a "Proposizione 8.1" and a "Teorema 8.1" both become :::theorem with id 8.1, and
+ * each reference follows its own box.
  */
 export function splitRepeatedIds(found: FoundStatements, lines: string[], taken: string[] = []): FoundStatement[] {
-  // The boxes the section already has count too, and so do the ids in `taken` (`box|number`): boxes undone to be decided again.
-  const seen = new Set<string>([...taken, ...lines.flatMap((l) => { const b = boxOpening(l); const id = b?.attrs.find(([k]) => k === 'id')?.[1]; return b && id ? [`${b.name}|${id}`] : []; })]);
+  // The boxes the section already has count too, and so do the ids in `taken` (`kind|number`): boxes undone to be decided again.
+  const seen = new Set<string>([...taken, ...lines.flatMap((l) => boxIdKey(l) ?? [])]);
   const kept: FoundStatement[] = [];
   for (const s of found.statements) {
-    const id = s.number && s.to.box !== 'proof' ? `${s.to.box}|${s.number}` : null;
+    const id = s.number && s.to.box !== 'proof' ? `${s.to.kind ?? s.to.box}|${s.number}` : null;
     if (id && seen.has(id)) {
-      found.skipped.push({ line: s.line, text: snippet(lines[s.line]), reason: `its number ${s.number} would repeat the id of another :::${s.to.box} of the section, and a reference uses it` });
+      found.skipped.push({ line: s.line, text: snippet(lines[s.line]), reason: `its number ${s.number} would repeat the id of another ${s.to.kind ?? s.to.box} of the section, and a reference uses it` });
       continue;
     }
     if (id) seen.add(id);

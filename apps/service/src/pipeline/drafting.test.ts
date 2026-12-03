@@ -8,7 +8,8 @@ import { META_SEPARATOR } from '../llm/body.ts';
 import { FakeFunnel, makeCtx, seedPage, seedProject, seedResource, usageOf, written } from '../llm/testkit.ts';
 import { Queue, TaskError, type TaskContext } from '../queue/queue.ts';
 import type { AppContext } from '../context.ts';
-import { evidenceText, sectionDraft } from './draft.ts';
+import { bookFormulaKeys, evidenceText, sectionDraft } from './draft.ts';
+import { knownFormulaKeys } from '../routes/views.ts';
 import { symbolsIn } from './exam.ts';
 import { draftPrompt, formatRules, selfCheckPrompt } from './prompts.ts';
 import { generateSpecs } from './runs.ts';
@@ -225,6 +226,16 @@ describe('the draft prompt goes from what every section shares to what only this
     const [, b] = await twoSections();
     assert.match(b.prompt, /Already written earlier in the book[^\n]*\n- Sezione 1\.1 \[s1\]: Definita la resistenza e la legge di Ohm\./);
     assert.match(b.prompt, /Known formula keys[^\n]*\nlegge-ohm: Legge di Ohm/);
+  });
+
+  test('the writer is offered only the formula keys of sections in the outline, as the lint and the compiler know them', async () => {
+    // A section taken out of the outline keeps its text for Put back, but the book no longer defines its formulas.
+    ctx.db.insert('content_revisions', { id: newId(), project_id: P, node_id: 'removed', kind: 'section', markdown: ':::formula{key="chiave-tolta" label="Formula tolta"}\n$$b$$\n:::', origin: 'ai', model: null, parent_rev_id: null, status: 'current', citations: {}, created_at: now() });
+    const [a, b] = await twoSections();
+    for (const call of [a, b]) assert.doesNotMatch(call.prompt, /chiave-tolta/);
+    assert.match(b.prompt, /Known formula keys[^\n]*\nlegge-ohm: Legge di Ohm/);
+    assert.deepEqual([...knownFormulaKeys(ctx, P)], ['legge-ohm']);
+    assert.deepEqual(bookFormulaKeys(ctx, P, undefined, null).map((k) => k.key).sort(), ['chiave-tolta', 'legge-ohm'], 'with null, every current text counts');
   });
 
   test('the repair prompt has the static rules in the system prompt, then the section, then the problems', async () => {

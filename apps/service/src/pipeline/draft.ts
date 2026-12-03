@@ -15,7 +15,7 @@ import { readyProgram } from '../repo/program.ts';
 import { chapterExamStats, examFrequency, examLabel, examSessionTotal, examSymbols, frequencyWord, MIN_GUIDE_QUESTIONS } from './exam.ts';
 import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, selfCheckPrompt } from './prompts.ts';
 import { dropDecorative, figurePlaces } from './figureCheck.ts';
-import { chapterPlanText, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, revisionForTask, truncate } from './util.ts';
+import { chapterPlanText, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, outlineNodeIds, revisionForTask, truncate } from './util.ts';
 
 const MAX_TRANSCRIBED_PAGES = 4;
 /** The writer gets the clean text of at most this many cited pages. The quotes already carry the rest. */
@@ -119,8 +119,8 @@ export function evidenceText(ctx: AppContext, packet: EvidencePacket | null, max
 export function commitAiRevision(ctx: AppContext, p: { projectId: string; nodeId: string; kind: 'section' | 'chapter-intro'; markdown: string; baseRevId: string | null; model: string; origin?: 'ai' | 'repair'; citations?: Record<string, string[]>; forceProposal?: boolean; runId?: string; taskId?: string; format?: boolean }) {
   return ctx.db.tx(() => {
     // A formula key another section already defines is unwrapped; the formatter fixes the layout of model text for good
-    // (human saves are never touched). Block citations follow.
-    const taken = new Set(bookFormulaKeys(ctx, p.projectId, p.nodeId).map((k) => k.key));
+    // (human saves are never touched). Block citations follow. A section out of the outline counts: Put back brings its keys back.
+    const taken = new Set(bookFormulaKeys(ctx, p.projectId, p.nodeId, null).map((k) => k.key));
     // Links to an id the model miscopied point at the node it meant, or lose the link.
     const nodes = (loadOutline(ctx, p.projectId)?.outline.chapters ?? []).flatMap((c) => [{ id: c.id, slug: c.slug }, ...c.sections.map((s) => ({ id: s.id }))]);
     const linked = nodes.length ? repairSectionRefs(p.markdown, nodes) : p.markdown;
@@ -145,8 +145,12 @@ export function recordLintIssues(ctx: AppContext, projectId: string, nodeId: str
   });
 }
 
-/** Known formula keys across the book (current revisions), excluding one node. With `only`, just the keys of those nodes. */
-export function bookFormulaKeys(ctx: AppContext, projectId: string, excludeNode?: string, only?: Set<string>) {
+/**
+ * Formula keys of the book (current revisions), excluding one node. Only the chapters and sections of the outline count by
+ * default: a section taken out of it keeps its text for Put back, but the book does not define its formulas. `only` names
+ * the nodes instead, and null counts every current text.
+ */
+export function bookFormulaKeys(ctx: AppContext, projectId: string, excludeNode?: string, only: Set<string> | null = outlineNodeIds(ctx, projectId)) {
   const rows = ctx.db.all<{ node_id: string; markdown: string }>(`SELECT node_id, markdown FROM content_revisions WHERE project_id = ? AND status = 'current'`, projectId);
   return rows.filter((r) => r.node_id !== excludeNode && (!only || only.has(r.node_id))).flatMap((r) => formulaKeyLabels(r.markdown));
 }

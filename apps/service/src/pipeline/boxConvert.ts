@@ -426,7 +426,7 @@ export async function planConversion(ctx: AppContext, projectId: string, opts: C
       }
       const fresh = f.statements.filter((x) => !repairs.has(x.line));
       dropUnusedNumbers(fresh, chapterTexts, language);
-      const taken = f.statements.filter((x) => repairs.has(x.line) && x.number && x.to.box !== 'proof').map((x) => `${x.to.box}|${x.number}`);
+      const taken = f.statements.filter((x) => repairs.has(x.line) && x.number && x.to.box !== 'proof').map((x) => `${x.to.kind ?? x.to.box}|${x.number}`);
       const kept = splitRepeatedIds({ ...f, statements: fresh }, source.split('\n'), taken);
       f.statements = f.statements.filter((x) => repairs.has(x.line) || kept.includes(x));
       const plan: SectionPlan = { nodeId: node.id, title: node.title, chapter: ci + 1, revisionId: head.id, chapterRevisions, skipped: f.skipped, statements: [], converted: null, refused: [], citations: {}, source, repairs };
