@@ -15,4 +15,7 @@ test('a run without a recorded scope keeps the name of its kind', () => {
   assert.equal(runTitle({ kind: 'review', reviewScope: null }), 'Reviewing');
   assert.equal(runTitle({ kind: 'review' }), 'Reviewing');
   assert.equal(runTitle({ kind: 'generate', reviewScope: null }), 'Drafting');
+  assert.equal(runTitle({ kind: 'regenerate', fixesIssues: true }), 'Fixing issues');
+  assert.equal(runTitle({ kind: 'regenerate', fixesIssues: false }), 'Regenerating');
+  assert.equal(runTitle({ kind: 'regenerate' }), 'Regenerating');
 });

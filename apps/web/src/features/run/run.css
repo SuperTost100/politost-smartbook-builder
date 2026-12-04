@@ -31,3 +31,4 @@
 .rn-run[aria-current='true'] { border-color: var(--accent); background: var(--accent-soft); }
 .rn-run__time { margin-left: auto; font-size: 12px; }
 .rn-calls { white-space: nowrap; }
+.rn-model { font-size: 12px; }

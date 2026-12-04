@@ -9,7 +9,15 @@ const SNIPPET = 180;
 const LEAD = 40;
 
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
-const cut = (s: string) => (s.length > SNIPPET ? `${s.slice(0, SNIPPET)}…` : s);
+/** Maths, formula references and links: a snippet is shown rendered, so it neither starts nor ends inside one. */
+const TOKEN = /\$\$[\s\S]*?\$\$|\$[^$\n]*\$|\{\{[^}\n]*\}\}|!?\[[^\]\n]*\]\([^)\n]*\)/g;
+const tokens = (s: string) => [...s.matchAll(TOKEN)].map((m) => [m.index, m.index + m[0].length] as const);
+const cut = (s: string) => {
+  if (s.length <= SNIPPET) return s;
+  // A formula longer than a snippet that opens it is cut as text, as before.
+  const inside = tokens(s).find(([a, b]) => a > 1 && a < SNIPPET && SNIPPET < b);
+  return `${s.slice(0, inside ? inside[0] : SNIPPET)}…`;
+};
 
 /** Maths and code, where `_` and `*` are part of the text. */
 const LITERAL = /(```[\s\S]*?```|`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]*\$)/;
@@ -62,7 +70,10 @@ export function changeSnippet(r: HistoryRevision, revs: HistoryRevision[]): stri
       while (same < before.length && same < after.length && before[same] === after[same]) same++;
       // From the word that starts LEAD characters before the change, or from inside a long token (a formula) there.
       const word = after.slice(0, Math.max(0, same - LEAD)).lastIndexOf(' ') + 1;
-      const from = same - word > LEAD * 1.5 ? same - LEAD : word;
+      let from = same - word > LEAD * 1.5 ? same - LEAD : word;
+      // A start inside a formula moves past it when the change comes after it, and to its start when the change is in it.
+      const inside = tokens(after).find(([a, b]) => a < from && from < b);
+      if (inside) from = same >= inside[1] ? inside[1] : inside[0];
       return cut(`${from > 0 ? '…' : ''}${after.slice(from)}`);
     }
   }

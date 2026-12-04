@@ -22,7 +22,13 @@ test('each version shows what it changed, not the same first paragraph', () => {
   // A long formula before the change does not push the change out of the snippet.
   const long = `Vale $${'x+'.repeat(120)}1$ crescente.`;
   const g = rev('g', long.replace('crescente', 'decrescente'), { parentRevId: 'f' });
-  assert.match(changeSnippet(g, [g, rev('f', long)]), /^….*decrescente\.$/);
+  assert.match(changeSnippet(g, [g, rev('f', long)]), /^… decrescente\.$/);
+  // A change inside a formula starts the snippet at the formula; one longer than a snippet is cut as text. Otherwise the cut
+  // never splits a formula, a reference or a link, so the snippet can be drawn.
+  const inFormula = rev('h', long.replace('1$', '2$'), { parentRevId: 'f' });
+  assert.match(changeSnippet(inFormula, [inFormula, rev('f', long)]), /^…\$x\+x\+.*…$/);
+  const ref = `${'Parola '.repeat(24)}come in {{formula:@decibel}} e [la sezione](ref:section/s2) e altro testo ancora.`;
+  assert.equal(changeSnippet(rev('r', ref), []), `${'Parola '.repeat(24)}come in …`);
 });
 
 test('a Restore shows what it changed against the text it replaced, not the unchanged first paragraph', () => {

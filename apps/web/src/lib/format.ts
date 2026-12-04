@@ -75,7 +75,8 @@ export const RUN_KIND_LABEL: Record<RunSummary['kind'], string> = {
 };
 
 /** The name of a run on the run screen. A review run is named for what it was started for, when the service recorded it. */
-export function runTitle(run: Pick<RunSummary, 'kind' | 'reviewScope'>): string {
+export function runTitle(run: Pick<RunSummary, 'kind' | 'reviewScope' | 'fixesIssues'>): string {
+  if (run.kind === 'regenerate' && run.fixesIssues) return 'Fixing issues';
   const scope = run.kind === 'review' ? run.reviewScope : null;
   if (!scope) return RUN_KIND_LABEL[run.kind];
   if ('exercises' in scope) return `Checking ${plural(scope.exercises, 'exercise')}`;

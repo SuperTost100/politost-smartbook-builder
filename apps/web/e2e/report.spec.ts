@@ -204,7 +204,7 @@ test.describe('report a problem', () => {
     const dialog = page.getByRole('dialog', { name: 'Report a problem' });
     await expect(dialog.getByLabel('Section')).toBeFocused();
     await expect(dialog.getByRole('option', { name: '1.2 Da scrivere (no text yet)' })).toBeDisabled();
-    await expect(dialog.getByText('It must be in the section\'s current text, so the fix knows where to work.')).toBeVisible();
+    await expect(dialog.getByText('One sentence of the section\'s current text, or two that follow each other. The fix works where this text is.')).toBeVisible();
     await expect(dialog.getByText('A run is in progress, so Add and fix now adds the finding and leaves the fix for later.')).toBeVisible();
 
     await dialog.getByRole('button', { name: 'Add and fix now' }).click();
@@ -290,5 +290,41 @@ test.describe('report a problem', () => {
     await expect(dialog.getByRole('alert')).toHaveText('This text is in more than one place in the section. Change one of the two sentences in the text first, or use Add a finding on the Review page and paste this sentence with the one that follows it in the same paragraph.');
     await expect(dialog).toBeVisible();
     expect((await filed(request, book)).length).toBe(before);
+  });
+  test('a quote reads with its formula number and link text, History draws its maths, and a quote no longer in the text says so', async ({ page, request }) => {
+    // Release check of 0.7.1-alpha: quotes and History showed {{formula:@key}}, [text](ref:…) and $…$ as written in the source.
+    const sentence = 'Il segno di $G$ segue da {{formula:@guadagno}}, come in [la sezione sulle funzioni](ref:section/s1).';
+    const markdown = `:::formula{key="guadagno" label="Guadagno"}\n$$G = -R_2/R_1$$\n:::\n\n${sentence}`;
+    const head = await (await request.get(`/api/projects/${book}/sections/s2`, { headers: H })).json();
+    const put = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown, baseRevId: head.current?.id ?? null } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    const issue = await request.post(`/api/projects/${book}/issues`, { headers: H, data: { nodeId: 's2', quote: sentence, message: 'Spiegare il segno.' } });
+    expect(issue.ok(), await issue.text()).toBeTruthy();
+
+    await page.goto(`/books/${book}/review`);
+    await page.getByLabel('Source').selectOption('filed');
+    const quote = page.locator('.rv-item').filter({ hasText: 'Spiegare il segno.' }).locator('.rv-quote');
+    await expect(quote).toContainText('segue da (1.1), come in la sezione sulle funzioni.');
+    await expect(quote.locator('.katex')).toHaveCount(1);
+    await expect(quote).not.toContainText('{{');
+
+    await page.goto(`/books/${book}/manuscript/s2`);
+    await page.locator('.ms-block').filter({ hasText: 'Il segno di' }).click();
+    const panelQuote = page.locator('.ev-issue').filter({ hasText: 'Spiegare il segno.' }).locator('.ev-quote');
+    await expect(panelQuote).toContainText('segue da (1.1), come in la sezione sulle funzioni.');
+
+    // The author rewrites the sentence: the finding stays open and says that its quote has left the text.
+    const now = await (await request.get(`/api/projects/${book}/sections/s2`, { headers: H })).json();
+    const edit = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: markdown.replace(sentence, 'Il segno di $G$ è negativo.'), baseRevId: now.current.id } });
+    expect(edit.ok(), await edit.text()).toBeTruthy();
+    await page.reload();
+    const whole = page.locator('.ms-unloc').locator('.ev-issue').filter({ hasText: 'Spiegare il segno.' });
+    await expect(whole).toContainText('The quoted text is no longer in the section.');
+
+    await page.getByRole('button', { name: 'History' }).click();
+    const latest = page.locator('.hi-snippet').first();
+    await expect(latest).toContainText('è negativo.');
+    await expect(latest.locator('.katex')).toHaveCount(1);
+    await expect(latest).not.toContainText('$');
   });
 });

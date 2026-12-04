@@ -4194,6 +4194,18 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
     assert.equal(ctx.queue.runSummary(ctx.queue.createRun(P, 'plan', []))!.reviewScope, null);
   });
 
+  test('a regenerate run that fixes issues says so, and one that rewrites a selection does not', () => {
+    // Release check of 0.7.1-alpha: a run started by Add and fix now was titled "Regenerating".
+    seedOutline([['c1', ['s1']]]);
+    seedRevision('s1', 'Una frase.');
+    (ctx.queue as unknown as { wake(): void }).wake = () => undefined;
+    ctx.db.insert('review_issues', { id: 'i1', project_id: P, node_id: 's1', source: 'filed', severity: 'major', category: 'correctness', quote: 'Una frase.', message: 'm', status: 'open', resolution: '', created_at: now() });
+    const fixes = (scope: Record<string, unknown>) => ctx.queue.runSummary(startRun(ctx, P, 'regenerate', scope).id)!.fixesIssues;
+    assert.equal(fixes({ issueIds: ['i1'] }), true);
+    assert.equal(fixes({ nodeIds: ['s1'], instruction: 'più breve', selection: 'frase' }), false);
+    assert.equal(ctx.queue.runSummary(ctx.queue.createRun(P, 'plan', []))!.fixesIssues, false);
+  });
+
   test('a fix of a wrong formula rewrites its body under the same key', () => {
     const base = { language: 'it', blocks: '[B0]\nx', requests: '1. y', evidence: '', knownFormulas: '', sectionIds: '' };
     assert.match(patchPrompt({ ...base, minimal: true }).system, /When a formula is wrong, rewrite its body in the same block and keep its key/);

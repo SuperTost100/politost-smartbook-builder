@@ -120,6 +120,10 @@
 @keyframes ui-shimmer { to { background-position: -200% 0; } }
 
 /* Tables */
+/* Fade the edge of a sideways scroller that has more behind it (data-more is set by useScrollMore). */
+.ui-more[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+.ui-more[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
+.ui-more[data-more="start end"] { mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
 .ui-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .ui-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .ui-table th { text-align: left; font: 500 12px/16px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-muted); padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--surface); white-space: nowrap; }

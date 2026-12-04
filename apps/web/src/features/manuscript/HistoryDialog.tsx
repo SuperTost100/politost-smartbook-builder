@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { HistoryRevision, SectionView } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
-import { qk } from '../../lib/queries';
+import { qk, useManuscript } from '../../lib/queries';
 import { dateTime } from '../../lib/format';
 import { changeSnippet, restoredNote } from '../../lib/history';
+import { formulaNumbers, readable } from '../../lib/readable';
+import { MathText } from '../../components/MathText';
 import { Dialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 
@@ -35,6 +37,8 @@ export function HistoryDialog({ open, onClose, pid, nodeId, currentId, onRestore
     onSuccess: (sv) => { toast('Revision restored'); void qc.invalidateQueries({ queryKey: qk.history(pid, nodeId) }); onRestored(sv); onClose(); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
+  const manuscript = useManuscript(pid);
+  const numbers = useMemo(() => formulaNumbers(manuscript.data), [manuscript.data]);
   const revs = [...(history.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const groups = groupRevisions(revs);
   const [shown, setShown] = useState<Set<string>>(new Set());
@@ -52,7 +56,7 @@ export function HistoryDialog({ open, onClose, pid, nodeId, currentId, onRestore
       {r.restoredFromId
         ? <p className="hi-note">{restoredNote(r.restoredFromId, revs)}</p>
         : r.figureNote && <p className="hi-note">{r.figureNote}</p>}
-      <p className="hi-snippet">{changeSnippet(r, revs)}</p>
+      <p className="hi-snippet"><MathText text={readable(changeSnippet(r, revs), numbers)} /></p>
       <div className="ui-row">
         <button type="button" className="ui-btn ui-btn--sm" disabled={r.id === currentId || restore.isPending} onClick={() => restore.mutate(r.id)}>Restore</button>
         {earlier.length > 0 && (

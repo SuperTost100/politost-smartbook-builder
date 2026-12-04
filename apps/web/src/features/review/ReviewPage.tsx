@@ -5,6 +5,7 @@ import { isGraphNote, type Asset, type IssueSeverity, type IssueSource, type Iss
 import { api, apiUrl, errorText } from '../../lib/api';
 import { qk, useAssets, useIssues, useManuscript, useProject, useQuestions } from '../../lib/queries';
 import { figureOfIssue } from '../../lib/figureIssue';
+import { formulaNumbers, readable } from '../../lib/readable';
 import { plural, timeAgo } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
@@ -29,6 +30,7 @@ export default function ReviewPage() {
   const pid = useBookId();
   const issuesQ = useIssues(pid);
   const manuscript = useManuscript(pid);
+  const numbers = useMemo(() => formulaNumbers(manuscript.data), [manuscript.data]);
   const questions = useQuestions(pid);
   const project = useProject(pid);
   const assets = useAssets(pid);
@@ -130,7 +132,7 @@ export default function ReviewPage() {
     const figure = figureOfIssue(i, assets.data ?? []);
     const text = (
       <>
-        {i.quote && <blockquote className="rv-quote"><MathText text={i.quote} /></blockquote>}
+        {i.quote && <blockquote className="rv-quote"><MathText text={readable(i.quote, numbers)} /></blockquote>}
         {/* A lint message is the builder's own English and names delimiters such as "$$": it is shown as written. A reviewer's message may hold formulas. */}
         <p className="rv-msg">{i.source === 'lint' ? i.message : <MathText text={i.message} />}</p>
         {i.suggestion && <p className="rv-sug"><strong>Suggestion:</strong> <MathText text={i.suggestion} /></p>}
@@ -138,6 +140,8 @@ export default function ReviewPage() {
         <div className="ui-row">
           {i.status === 'open' || i.status === 'proposed' ? (
             <>
+              {/* A graph is fixed in Extras, which lists the graphs but cannot open one by itself. */}
+              {isGraphNote(i.category) && <Link to={`/books/${pid}/extras?tab=graphs`} className="ui-btn ui-btn--sm">Open in Extras</Link>}
               <button type="button" className="ui-btn ui-btn--sm" onClick={() => setIssue.mutate({ id: i.id, status: 'accepted', msg: 'Issue accepted as is' })}>Accept as is</button>
               <button type="button" className="ui-btn ui-btn--sm" onClick={() => setIssue.mutate({ id: i.id, status: 'dismissed', msg: 'Issue dismissed' })}>Dismiss</button>
               <button type="button" className="ui-btn ui-btn--sm" onClick={() => setIssue.mutate({ id: i.id, status: 'fixed', msg: 'Issue marked fixed' })}>Mark fixed</button>

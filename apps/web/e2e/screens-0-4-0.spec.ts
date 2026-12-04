@@ -583,13 +583,15 @@ test.describe('Run panel: warnings', () => {
     await expect(page.getByText('Completed', { exact: true })).toHaveCount(1); // the other run has no warnings
   });
 
-  test('at 375px the run drawer keeps the status badge inside the run card', async ({ page }) => {
+  test('at 375px the run drawer keeps the status badge inside the run card, names a fix run and scrolls its Usage table', async ({ page }) => {
     // Release check of 0.7.1-alpha: "Completed with warnings" stuck out of the card on the right.
     await page.setViewportSize({ width: 375, height: 800 });
     await mockApi(page);
-    const run = aiRun('completed', [{ taskId: 'tk', label: 'Fix 1 issue', message: 'Skipped while it waited for you.' }]);
+    // A run of Add and fix now: titled for what it does, with a Usage table wider than the drawer.
+    const run = { ...aiRun('completed', [{ taskId: 'tk', label: 'Fix 1 issue', message: 'Skipped while it waited for you.' }]), kind: 'regenerate', fixesIssues: true };
+    const usage = [{ provider: 'claude', model: 'claude-sonnet-5-5', role: 'editor', calls: 1, failed: 1, inputTokens: null, outputTokens: null }];
     await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [run]));
-    await page.route(/\/api\/runs\/r7$/, (route) => answer(route, { ...run, tasks: [], usage: [] }));
+    await page.route(/\/api\/runs\/r7$/, (route) => answer(route, { ...run, tasks: [], usage }));
     await page.goto('/books/p1/review');
     await page.locator('.sh-pill').click();
     const head = page.locator('.sh-run-dialog .rn-head');
@@ -600,6 +602,13 @@ test.describe('Run panel: warnings', () => {
       const [h, b] = await Promise.all([head.boundingBox(), badge.boundingBox()]);
       return h && b ? Math.round(h.x + h.width - (b.x + b.width)) : -1;
     }).toBeGreaterThanOrEqual(16);
+    await expect(page.locator('.sh-run-dialog .rn-title')).toHaveText('Fixing issues');
+    // The Usage table scrolls sideways in a labelled region, and its right edge fades while there is more to see.
+    const table = page.getByRole('region', { name: 'Model calls of this run' });
+    await expect(table).toContainText('claude-sonnet-5-5');
+    await expect(table).toHaveAttribute('data-more', 'end');
+    await table.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+    await expect(table).toHaveAttribute('data-more', 'start');
   });
 });
 
@@ -971,6 +980,8 @@ test.describe('Review: graph findings', () => {
     await expect(card.getByRole('link', { name: /Definizione di limite/ })).toBeVisible();
     await expect(card.getByRole('checkbox')).toHaveCount(0);
     await expect(card.getByRole('button', { name: 'Accept as is' })).toBeVisible();
+    await expect(card.getByRole('link', { name: 'Open in Extras' })).toHaveAttribute('href', '/books/p1/extras?tab=graphs');
+    await expect(page.getByRole('listitem').filter({ hasText: 'A text note.' }).getByRole('link', { name: 'Open in Extras' })).toHaveCount(0);
     // The text note is selected as every open note is; the graph note is not counted.
     await expect(page.getByText('1 of 1 selected')).toBeVisible();
     const fix = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/issues/fix'));
@@ -987,6 +998,7 @@ test.describe('Review: graph findings', () => {
     await expect(note).toBeVisible();
     await expect(note.getByRole('button', { name: 'Accept as is' })).toBeVisible();
     await expect(note.getByRole('button', { name: 'Ask AI to fix' })).toHaveCount(0);
+    await expect(note.getByRole('link', { name: 'Open in Extras' })).toHaveAttribute('href', '/books/p1/extras?tab=graphs');
   });
 });
 

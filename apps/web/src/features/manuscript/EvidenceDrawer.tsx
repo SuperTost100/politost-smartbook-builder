@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isGraphNote, type EvidenceNote, type ReviewIssue, type Resource, type SectionView } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
-import { qk } from '../../lib/queries';
+import { qk, useManuscript } from '../../lib/queries';
+import { formulaNumbers, readable } from '../../lib/readable';
+import { MathText } from '../../components/MathText';
 import type { MappedBlock } from '../../lib/blocks';
 import { CiteMark } from '../../components/CiteMark';
 import { Icon } from '../../components/Icon';
@@ -129,8 +132,11 @@ function NoteCard({ n, note, resources, highlighted }: { n: number; note: Eviden
   );
 }
 
-export function IssueGroup({ title, pid, issues, block, onEdit }: { title: string; pid: string; issues: ReviewIssue[]; block?: MappedBlock; onEdit?: (i: number) => void }) {
+/** `unplaced`: the issues of the section as a whole, so one with a quote quotes text the section no longer has. */
+export function IssueGroup({ title, pid, issues, block, onEdit, unplaced }: { title: string; pid: string; issues: ReviewIssue[]; block?: MappedBlock; onEdit?: (i: number) => void; unplaced?: boolean }) {
   const qc = useQueryClient();
+  const manuscript = useManuscript(pid);
+  const numbers = useMemo(() => formulaNumbers(manuscript.data), [manuscript.data]);
   const toast = useToast();
   const refresh = () => { void qc.invalidateQueries({ queryKey: qk.issues(pid) }); void qc.invalidateQueries({ queryKey: ['section', pid] }); void qc.invalidateQueries({ queryKey: qk.manuscript(pid) }); };
   const fix = useMutation({
@@ -155,11 +161,14 @@ export function IssueGroup({ title, pid, issues, block, onEdit }: { title: strin
               {i.status === 'proposed' && <span className="ui-badge ui-badge--info">fix proposed</span>}
             </div>
             <p className="ev-issue__msg">{i.message}</p>
-            {i.quote && <blockquote className="ev-quote ev-quote--small">{i.quote}</blockquote>}
+            {i.quote && <blockquote className="ev-quote ev-quote--small"><MathText text={readable(i.quote, numbers)} /></blockquote>}
+            {unplaced && i.quote && <p className="ev-issue__gone">The quoted text is no longer in the section.</p>}
             {i.suggestion && <p className="ev-issue__sug"><strong>Suggestion:</strong> {i.suggestion}</p>}
             <div className="ui-row">
               {block && onEdit && <button type="button" className="ui-btn ui-btn--sm" onClick={() => onEdit(block.index)}><Icon name="edit" />Edit</button>}
-              {!isGraphNote(i.category) && <button type="button" className="ui-btn ui-btn--sm" onClick={() => fix.mutate(i.id)} disabled={fix.isPending || i.status === 'proposed'}><Icon name="sparkle" />Ask AI to fix</button>}
+              {isGraphNote(i.category)
+                ? <Link to={`/books/${pid}/extras?tab=graphs`} className="ui-btn ui-btn--sm">Open in Extras</Link>
+                : <button type="button" className="ui-btn ui-btn--sm" onClick={() => fix.mutate(i.id)} disabled={fix.isPending || i.status === 'proposed'}><Icon name="sparkle" />Ask AI to fix</button>}
               <button type="button" className="ui-btn ui-btn--sm" onClick={() => accept.mutate(i.id)} disabled={accept.isPending}>Accept as is</button>
             </div>
           </li>

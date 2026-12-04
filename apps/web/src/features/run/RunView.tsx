@@ -7,7 +7,7 @@ import { RUN_KIND_LABEL, TASK_STATE_LABEL, runTitle, TERMINAL_RUN, dateTime, plu
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
-import { useFocusWhenLost } from '../../lib/hooks';
+import { useFocusWhenLost, useScrollMore } from '../../lib/hooks';
 import './run.css';
 
 const STATE_ORDER: TaskState[] = ['waiting_for_user', 'running', 'retry_wait', 'queued', 'failed', 'interrupted', 'succeeded', 'skipped', 'cancelled'];
@@ -50,6 +50,8 @@ export function RunView({ projectId }: { projectId: string }) {
   const summary = list.find((r) => r.id === selectedId);
   const live = !!summary && !TERMINAL_RUN.has(summary.status);
   const detail = useRun(selectedId, live);
+  const usageRef = useRef<HTMLDivElement>(null);
+  useScrollMore(usageRef, `${selectedId}|${detail.data?.usage.length ?? 0}`);
   const run = detail.data ?? summary;
 
   useEffect(() => { if (picked && !list.some((r) => r.id === picked)) setPicked(null); }, [list, picked]);
@@ -227,14 +229,15 @@ export function RunView({ projectId }: { projectId: string }) {
       <section aria-label="Usage" className="rn-section">
         <h3 className="ui-panel-title">Usage</h3>
         {(detail.data?.usage ?? []).length === 0 ? <p className="ui-muted">No model calls yet.</p> : (
-          <div className="ui-table-wrap">
+          // On a phone the table scrolls sideways, with the model under its provider as on Connections, and a fade at the edge with more.
+          <div ref={usageRef} className="ui-table-wrap ui-more" tabIndex={0} role="region" aria-label="Model calls of this run">
             <table className="ui-table">
-              <thead><tr><th>Provider</th><th>Model</th><th>Role</th><th className="ui-num">Calls</th><th className="ui-num">Input tokens</th><th className="ui-num">Output tokens</th></tr></thead>
+              <thead><tr><th>Provider and model</th><th>Role</th><th className="ui-num">Calls</th><th className="ui-num">Input tokens</th><th className="ui-num">Output tokens</th></tr></thead>
               <tbody>
                 {detail.data!.usage.map((u, i) => (
                   <tr key={i}>
-                    <td className="ui-mono">{u.provider}</td><td className="ui-mono">{u.model}</td><td>{u.role}</td>
-                    <td className="ui-num rn-calls">{u.calls}{u.failed > 0 && <span className="ui-muted"> ({u.failed} failed)</span>}</td>
+                    <td className="ui-mono">{u.provider}<br /><span className="ui-muted rn-model">{u.model}</span></td><td>{u.role}</td>
+                    <td className="ui-num rn-calls">{u.calls}{u.failed > 0 && <><br /><span className="ui-muted">{u.failed} failed</span></>}</td>
                     <td className={`ui-num${u.inputTokens === null ? ' ui-muted' : ''}`}>{tokenCount(u.inputTokens)}</td>
                     <td className={`ui-num${u.outputTokens === null ? ' ui-muted' : ''}`}>{tokenCount(u.outputTokens)}</td>
                   </tr>

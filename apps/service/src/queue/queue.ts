@@ -228,6 +228,9 @@ export class Queue {
         kind: w.state === 'waiting_for_user' ? 'author' : 'quota', retryAt: w.state === 'retry_wait' && w.retry_at ? new Date(w.retry_at).toISOString() : null,
       } : null,
       reviewScope: json<{ reviewScope?: RunSummary['reviewScope'] }>(r.snapshot as string, {}).reviewScope ?? null,
+      // Read from the tasks, so runs started before this was recorded are named too: a fix task holds issue ids, a rewrite an instruction.
+      fixesIssues: r.kind === 'regenerate' && !!this.db.get(
+        `SELECT 1 FROM tasks WHERE run_id = ? AND input LIKE '%"issueIds":%' AND NOT EXISTS (SELECT 1 FROM tasks WHERE run_id = ? AND input LIKE '%"instruction":%')`, runId, runId),
       // A task's own warning, and a task the author skipped while it waited (a gate skipped is a choice, not trouble), with the reason it waited.
       warnings: this.db.all<{ id: string; kind: string; label: string; state: TaskState; input: string; result: string | null; wait_reason: string | null }>(
         `SELECT id, kind, label, state, input, result, wait_reason FROM tasks WHERE run_id = ? AND ((state = 'succeeded' AND result LIKE '%"warning":%') OR (state = 'skipped' AND kind != 'gate' AND wait_reason IS NOT NULL)) ORDER BY created_at, rowid`, runId)

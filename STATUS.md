@@ -146,6 +146,12 @@ Fixes from the release check of 0.7.1:
 - **The toast after Add and fix now** says "The fix has started.", which is true also when the fix then waits.
 - **The run card on a phone** puts its status badge under the title instead of past the card's edge.
 - **Review's row of minor notes** says "all selected" only when every note can be selected, because graph notes have no checkbox.
+- **Quotes and History read as the page does.** A formula reference in a quote shows as its number, such as "(1.10)", or as "(formula)" when the number is not known there, and a link shows as its text. History draws the maths of its snippets. The stored quote stays the source text.
+- **Add a finding's hint** says that the sentence may also be two that follow each other.
+- **Graph notes link to Extras.** In Review and in the Manuscript, **Open in Extras** opens the list of graphs, because Extras cannot open one graph by itself.
+- **A run that fixes issues is titled "Fixing issues"** in the run drawer, on the Run page and in its list of runs, older runs included. A rewrite of a selection stays "Regenerating".
+- **The Usage table of a run** puts the model under its provider and fades its right edge while more columns are hidden, as the book tabs do.
+- **An issue whose quoted text has left the section** says so on its card in the Manuscript.
 
 Fixes to the lint, the compiler and the text tools (#171):
 
@@ -198,7 +204,7 @@ Small shortcuts, each with a comment in the code that says how to upgrade it: a 
 
 ## Tests and CI
 
-`npm test` runs 370 content tests (368 pass and 2 are skipped because they need two real books that are not in the repository) and 1,159 service tests and 40 web tests. `npm run test:e2e` runs 262 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
+`npm test` runs 370 content tests (368 pass and 2 are skipped because they need two real books that are not in the repository) and 1,160 service tests and 42 web tests. `npm run test:e2e` runs 263 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
 
 The figure renderers have a snapshot test, and every code block in the drawing cheat sheets is compiled by a test, so a sheet cannot go stale.
 

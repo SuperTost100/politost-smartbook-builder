@@ -354,7 +354,7 @@ export default function ManuscriptPage() {
             {unlocated.length > 0 && (
               <details className="ms-unloc ms-banner" open>
                 <summary>{unlocated.length} open {unlocated.length === 1 ? 'issue' : 'issues'} on this section as a whole</summary>
-                <IssueGroup title="Issues" pid={pid} issues={unlocated} />
+                <IssueGroup title="Issues" pid={pid} issues={unlocated} unplaced />
               </details>
             )}
 
