@@ -151,7 +151,7 @@ Fixes from the release check of 0.7.1:
 - **Graph notes link to Extras.** In Review and in the Manuscript, **Open in Extras** opens the list of graphs, because Extras cannot open one graph by itself.
 - **A run that fixes issues is titled "Fixing issues"** in the run drawer, on the Run page and in its list of runs, older runs included. A rewrite of a selection stays "Regenerating".
 - **The Usage table of a run** puts the model under its provider and fades its right edge while more columns are hidden, as the book tabs do.
-- **An issue whose quoted text has left the section** says so on its card in the Manuscript.
+- **An issue whose quoted text has changed or left the section** says so on its card in the Manuscript and in Review: "The text has changed since this was reported." when its paragraph is still found by the start of the quote, and "The quoted text is no longer in the section." when it is not.
 
 Fixes to the lint, the compiler and the text tools (#171):
 

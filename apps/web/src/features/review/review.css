@@ -38,6 +38,7 @@
 .rv-time { margin-left: auto; font-size: 12.5px; }
 .rv-where { font-size: 14px; }
 .rv-loc { font-weight: 600; }
+.rv-gone { font-size: 13.5px; color: var(--warning); }
 .rv-quote { margin: 0; padding: 6px 12px; background: var(--marker); border-radius: var(--radius-sm); font-family: var(--font-serif); font-size: 15px; overflow-wrap: anywhere; }
 .rv-msg { font-size: 15px; }
 .rv-sug { font-size: 14px; color: var(--ink-muted); }

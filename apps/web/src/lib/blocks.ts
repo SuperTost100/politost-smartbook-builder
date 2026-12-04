@@ -48,6 +48,20 @@ export function blockOfIssue(issue: ReviewIssue, blocks: MappedBlock[]): number 
   return null;
 }
 
+/**
+ * What became of an issue's quote in the section's blocks: null while a block holds it whole, 'changed' when its block is
+ * still found by the start of the quote (blockOfIssue) but no block holds the whole quote, 'gone' when no block is found.
+ */
+export function quoteState(issue: Pick<ReviewIssue, 'quote'>, blocks: MappedBlock[]): 'changed' | 'gone' | null {
+  const q = norm(issue.quote);
+  if (!q) return null;
+  if (blocks.some((b) => norm(b.source).includes(q) || (b.compiled && norm(b.compiled).includes(q)))) return null;
+  return blockOfIssue(issue as ReviewIssue, blocks) === null ? 'gone' : 'changed';
+}
+
+/** The line an issue card shows for each quoteState. */
+export const QUOTE_NOTE = { changed: 'The text has changed since this was reported.', gone: 'The quoted text is no longer in the section.' } as const;
+
 export const OPEN_ISSUE = new Set(['open', 'proposed']);
 
 export const BLOCK_LABEL: Record<Block['kind'], string> = {

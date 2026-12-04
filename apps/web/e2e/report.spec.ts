@@ -327,4 +327,29 @@ test.describe('report a problem', () => {
     await expect(latest.locator('.katex')).toHaveCount(1);
     await expect(latest).not.toContainText('$');
   });
+  test('a quote changed inside its block says so on the Manuscript issue and on the Review card', async ({ page, request }) => {
+    // Release check of 0.7.1-alpha: the issue stays on its block, found by the start of its quote, and showed the old sentence
+    // with no word that the text had changed.
+    const sentence = 'Nella sezione sulle funzioni monotone il limite destro è stato calcolato con la definizione, senza altri strumenti.';
+    const head = await (await request.get(`/api/projects/${book}/sections/s2`, { headers: H })).json();
+    const put = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: `${sentence} Poi si passa oltre.`, baseRevId: head.current?.id ?? null } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    const filed = await request.post(`/api/projects/${book}/issues`, { headers: H, data: { nodeId: 's2', quote: sentence, message: 'Serve un esempio.' } });
+    expect(filed.ok(), await filed.text()).toBeTruthy();
+    const now = await (await request.get(`/api/projects/${book}/sections/s2`, { headers: H })).json();
+    const edit = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: `${sentence.replace('è stato calcolato', 'venne ricavato')} Poi si passa oltre.`, baseRevId: now.current.id } });
+    expect(edit.ok(), await edit.text()).toBeTruthy();
+
+    await page.goto(`/books/${book}/manuscript/s2`);
+    await page.locator('.ms-block').first().click();
+    const panel = page.locator('.ev-issue').filter({ hasText: 'Serve un esempio.' });
+    await expect(panel).toContainText('The text has changed since this was reported.');
+    await expect(page.locator('.ms-unloc').filter({ hasText: 'Serve un esempio.' })).toHaveCount(0);
+
+    await page.goto(`/books/${book}/review`);
+    await page.getByLabel('Source').selectOption('filed');
+    await expect(page.locator('.rv-item').filter({ hasText: 'Serve un esempio.' }).locator('.rv-gone')).toHaveText('The text has changed since this was reported.');
+    // A quote still in the text has no such line.
+    await expect(page.locator('.rv-item').filter({ hasText: 'Gli altri casi vanno scritti.' }).locator('.rv-gone')).toHaveCount(0);
+  });
 });

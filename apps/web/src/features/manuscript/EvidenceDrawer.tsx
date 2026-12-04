@@ -26,6 +26,8 @@ interface Props {
   block: MappedBlock;
   notes: { n: number; note: EvidenceNote }[];
   issues: ReviewIssue[];
+  /** A line per issue whose quote changed or left the text (QUOTE_NOTE). */
+  quoteNotes?: Map<string, string>;
   /** Undefined until the source list has loaded: a note cannot tell a Markdown file from a PDF before that. */
   resources: Resource[] | undefined;
   focusNote?: string;
@@ -35,7 +37,7 @@ interface Props {
   onEditFigure?: (opener: HTMLElement) => void;
 }
 
-export function EvidenceDrawer({ pid, section, block, notes, issues, resources, focusNote, onClose, onEdit, onEditFigure }: Props) {
+export function EvidenceDrawer({ pid, section, block, notes, issues, quoteNotes, resources, focusNote, onClose, onEdit, onEditFigure }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const checks = issues.filter((i) => i.source !== 'review');
   const review = issues.filter((i) => i.source === 'review');
@@ -68,8 +70,8 @@ export function EvidenceDrawer({ pid, section, block, notes, issues, resources, 
 
         {(checks.length > 0 || review.length > 0) && (
           <section className="ev-issues" aria-label="Checks and review issues">
-            {checks.length > 0 && <IssueGroup title="Checks" pid={pid} issues={checks} block={block} onEdit={onEdit} />}
-            {review.length > 0 && <IssueGroup title="Review issues" pid={pid} issues={review} block={block} onEdit={onEdit} />}
+            {checks.length > 0 && <IssueGroup title="Checks" pid={pid} issues={checks} block={block} onEdit={onEdit} quoteNotes={quoteNotes} />}
+            {review.length > 0 && <IssueGroup title="Review issues" pid={pid} issues={review} block={block} onEdit={onEdit} quoteNotes={quoteNotes} />}
           </section>
         )}
         {section.evidence && notes.length === 0 && section.evidence.notes.length > 0 && (
@@ -132,8 +134,8 @@ function NoteCard({ n, note, resources, highlighted }: { n: number; note: Eviden
   );
 }
 
-/** `unplaced`: the issues of the section as a whole, so one with a quote quotes text the section no longer has. */
-export function IssueGroup({ title, pid, issues, block, onEdit, unplaced }: { title: string; pid: string; issues: ReviewIssue[]; block?: MappedBlock; onEdit?: (i: number) => void; unplaced?: boolean }) {
+/** `quoteNotes`: a line per issue whose quote changed or left the section's text. */
+export function IssueGroup({ title, pid, issues, block, onEdit, quoteNotes }: { title: string; pid: string; issues: ReviewIssue[]; block?: MappedBlock; onEdit?: (i: number) => void; quoteNotes?: Map<string, string> }) {
   const qc = useQueryClient();
   const manuscript = useManuscript(pid);
   const numbers = useMemo(() => formulaNumbers(manuscript.data), [manuscript.data]);
@@ -162,7 +164,7 @@ export function IssueGroup({ title, pid, issues, block, onEdit, unplaced }: { ti
             </div>
             <p className="ev-issue__msg">{i.message}</p>
             {i.quote && <blockquote className="ev-quote ev-quote--small"><MathText text={readable(i.quote, numbers)} /></blockquote>}
-            {unplaced && i.quote && <p className="ev-issue__gone">The quoted text is no longer in the section.</p>}
+            {quoteNotes?.has(i.id) && <p className="ev-issue__gone">{quoteNotes.get(i.id)}</p>}
             {i.suggestion && <p className="ev-issue__sug"><strong>Suggestion:</strong> {i.suggestion}</p>}
             <div className="ui-row">
               {block && onEdit && <button type="button" className="ui-btn ui-btn--sm" onClick={() => onEdit(block.index)}><Icon name="edit" />Edit</button>}

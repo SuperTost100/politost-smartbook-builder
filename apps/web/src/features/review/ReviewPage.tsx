@@ -6,6 +6,7 @@ import { api, apiUrl, errorText } from '../../lib/api';
 import { qk, useAssets, useIssues, useManuscript, useProject, useQuestions } from '../../lib/queries';
 import { figureOfIssue } from '../../lib/figureIssue';
 import { formulaNumbers, readable } from '../../lib/readable';
+import { OPEN_ISSUE, QUOTE_NOTE, mapSection, quoteState } from '../../lib/blocks';
 import { plural, timeAgo } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
@@ -31,6 +32,8 @@ export default function ReviewPage() {
   const issuesQ = useIssues(pid);
   const manuscript = useManuscript(pid);
   const numbers = useMemo(() => formulaNumbers(manuscript.data), [manuscript.data]);
+  // The blocks of each section, to say on a card when its quote changed or left the text (as the Manuscript does).
+  const blocksOf = useMemo(() => new Map((manuscript.data ?? []).flatMap((c) => c.sections.map((s) => [s.sectionId, mapSection(s).blocks] as const))), [manuscript.data]);
   const questions = useQuestions(pid);
   const project = useProject(pid);
   const assets = useAssets(pid);
@@ -130,9 +133,12 @@ export default function ReviewPage() {
 
   const card = (i: ReviewIssue, compact = false) => {
     const figure = figureOfIssue(i, assets.data ?? []);
+    const blocks = OPEN_ISSUE.has(i.status) && !i.questionId && i.nodeId ? blocksOf.get(i.nodeId) : undefined;
+    const quoteNow = blocks ? quoteState(i, blocks) : null;
     const text = (
       <>
         {i.quote && <blockquote className="rv-quote"><MathText text={readable(i.quote, numbers)} /></blockquote>}
+        {quoteNow && <p className="rv-gone">{QUOTE_NOTE[quoteNow]}</p>}
         {/* A lint message is the builder's own English and names delimiters such as "$$": it is shown as written. A reviewer's message may hold formulas. */}
         <p className="rv-msg">{i.source === 'lint' ? i.message : <MathText text={i.message} />}</p>
         {i.suggestion && <p className="rv-sug"><strong>Suggestion:</strong> <MathText text={i.suggestion} /></p>}
