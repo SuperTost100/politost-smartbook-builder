@@ -43,10 +43,10 @@ const row = (id: string) => ctx.db.get<{ status: string; checks: string; checked
 
 test('a dry run prints the verdict of a graph without a spec and writes nothing', async () => {
   const { graph } = seed();
-  fake.next(verdict('3*x'));
+  fake.next(verdict('3*x'), verdict('3*x'));
   const [r] = await checkGraphs(ctx, P);
   assert.equal(r!.verdict, 'fail');
-  assert.match(r!.detail, /points differ from 3\*x/);
+  assert.match(r!.detail, /points differ from 3\*x[^\n]*\nConfirmed by a second, independent derivation:\n"v = 2 t": \d+\/\d+ points differ from 3\*x/);
   assert.match(fake.calls[0]!.prompt, /1\. v = 2 t: a curve y = f\(x\) drawn for x from 0 to 5/, 'the checker is told the trace read from the payload');
   assert.deepEqual({ ...row(graph) }, { status: 'verified', checks: JSON.stringify([{ method: 'numeric', ok: true, detail: 'ok' }]), checked_rev_id: null });
   assert.equal(ctx.db.all('SELECT 1 FROM review_issues').length, 0);
@@ -59,7 +59,7 @@ test('--write stores the check with the revision it read; a failing graph become
   assert.deepEqual([pass!.verdict, pass!.written], ['pass', true]);
   assert.equal(row(graph).checked_rev_id, rev);
   assert.deepEqual(json<{ method: string }[]>(row(graph).checks, []).map((c) => c.method), ['numeric', 'independent']);
-  fake.next(verdict('3*x'), verdict('3*x'));
+  fake.next(verdict('3*x'), verdict('3*x'), verdict('3*x'), verdict('3*x'));
   await checkGraphs(ctx, P, { write: true });
   await checkGraphs(ctx, P, { write: true });
   assert.equal(row(graph).status, 'issue');
@@ -90,14 +90,14 @@ test('a trace without x and a graph of the reader\'s own function type are read 
   // Plotly counts x up from x0: the points are (1, 3), (2, 6), ... on the line 3x, not 2x.
   const implicit = { id: 'v', title: 'Velocità', type: 'plotly', config: { data: [{ type: 'scatter', mode: 'lines', name: 'v = 2 t', x0: 1, y: Array.from({ length: 20 }, (_, k) => 3 * (k + 1)) }], layout: { xaxis: { title: 't' }, yaxis: { title: 'v', range: [0, 60] } } } };
   ctx.db.run('UPDATE enrichments SET payload = ? WHERE id = ?', JSON.stringify(implicit), graph);
-  fake.next(verdict('2*x'));
+  fake.next(verdict('2*x'), verdict('2*x'));
   const [r] = await checkGraphs(ctx, P);
   assert.equal(r!.verdict, 'fail');
   assert.match(r!.detail, /points differ from 2\*x/);
   const fn = { id: 'v', title: 'Velocità', type: 'function', config: { functions: [{ fn: '2*x', label: 'v = 2 t' }], xDomain: [0, 5], yDomain: [0, 10], xLabel: 't', yLabel: 'v' } };
   ctx.db.run('UPDATE enrichments SET payload = ? WHERE id = ?', JSON.stringify(fn), graph);
   // An answer for no trace cannot vouch for a graph that has one.
-  fake.next(answer({ traces: [], fit: 'fits' }), verdict('2*x'));
+  fake.next(answer({ traces: [], fit: 'fits' }), answer({ traces: [], fit: 'fits' }), verdict('2*x'));
   assert.equal((await checkGraphs(ctx, P))[0]!.verdict, 'fail');
   const [ok] = await checkGraphs(ctx, P);
   assert.equal(ok!.verdict, 'pass', ok!.detail);
@@ -106,7 +106,7 @@ test('a trace without x and a graph of the reader\'s own function type are read 
 
 test('a passing check leaves the issue open when its section changed during the check, or another graph has the same title', async () => {
   const { rev, graph } = seed();
-  fake.next(verdict('3*x'));
+  fake.next(verdict('3*x'), verdict('3*x'));
   await checkGraphs(ctx, P, { write: true });
   const open = () => ctx.db.all(`SELECT 1 FROM review_issues WHERE source = 'verification' AND status = 'open'`).length;
   assert.equal(open(), 1);
@@ -125,4 +125,16 @@ test('a passing check leaves the issue open when its section changed during the 
   await checkGraphs(ctx, P, { write: true });
   assert.equal(row(graph).status, 'verified');
   assert.equal(open(), 1, 'not closed while the title names two graphs');
+});
+
+test('a failed derivation that a second one does not confirm leaves the graph verified and opens no issue', async () => {
+  const { graph } = seed();
+  fake.next(verdict('3*x'), verdict('2*x'));
+  const [r] = await checkGraphs(ctx, P, { write: true });
+  assert.equal(r!.verdict, 'pass');
+  assert.match(r!.detail, /^"v = 2 t": matches 2\*x at \d+\/\d+ points\nA first derivation failed and this second one passes/);
+  assert.equal(fake.calls.length, 2);
+  assert.equal(fake.calls[1]!.prompt, fake.calls[0]!.prompt, 'the second derivation starts from scratch');
+  assert.equal(row(graph).status, 'verified');
+  assert.equal(ctx.db.all('SELECT 1 FROM review_issues').length, 0);
 });

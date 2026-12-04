@@ -282,6 +282,9 @@ function asPlotly(payload: Record<string, unknown>): Record<string, unknown> {
  * A mismatch, a contradiction, a constant fitted to different values in different traces, or its verdict that the section
  * states no relation for this graph fails the check, and the detail carries the expected curve for a redraw. It needs only the
  * payload, so graphs drawn before specs were kept can be checked too (check-graphs).
+ * A failed derivation is confirmed by a second one, made from scratch, and the graph fails only when both fail: on the books
+ * one derivation in about a hundred misread a correct graph (which quantity is held fixed, what a label names), and a second
+ * misreading of the same graph was not seen, while every planted error was caught by every derivation.
  * shortcut: traces on a log y axis are not compared numerically (1% of a window spanning decades says little), upgrade by
  * comparing in the exponent.
  */
@@ -291,9 +294,25 @@ export async function independentGraphCheck(
   p: { language: string; section: string; payload: Record<string, unknown>; spec?: GraphSpec | null },
 ): Promise<QuestionCheck> {
   const payload = asPlotly(p.payload);
-  const layout = ((payload.config as { layout?: unknown } | undefined)?.layout ?? {}) as { xaxis?: unknown; yaxis?: { type?: unknown; range?: unknown } };
   const traces = checkedTraces(payload, p.spec);
   if (!traces.length) return { method: 'independent', ok: false, detail: 'The graph has no trace to check.' };
+  const first = await deriveAndCompare(ctx, call, p, payload, traces);
+  if (first.ok) return first;
+  const second = await deriveAndCompare(ctx, call, p, payload, traces);
+  return second.ok
+    ? { ...second, detail: `${second.detail}\nA first derivation failed and this second one passes, so the first is taken as the checker's mistake:\n${first.detail}` }
+    : { ...second, detail: `${first.detail}\nConfirmed by a second, independent derivation:\n${second.detail}` };
+}
+
+/** One derivation on the checker route and its comparison with the data. */
+async function deriveAndCompare(
+  ctx: AppContext,
+  call: { projectId: string; runId?: string | null; taskId?: string | null; signal?: AbortSignal },
+  p: { language: string; section: string; payload: Record<string, unknown> },
+  payload: Record<string, unknown>,
+  traces: CheckedTrace[],
+): Promise<QuestionCheck> {
+  const layout = ((payload.config as { layout?: unknown } | undefined)?.layout ?? {}) as { xaxis?: unknown; yaxis?: { type?: unknown; range?: unknown } };
   const r = await runRole(ctx, {
     role: 'checker',
     ...graphCheckPrompt({ language: p.language, section: p.section, graph: { title: typeof p.payload.title === 'string' ? p.payload.title : '', xLabel: axisTitleOf(layout.xaxis), yLabel: axisTitleOf(layout.yaxis), traces } }),

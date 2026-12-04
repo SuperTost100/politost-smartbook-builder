@@ -179,3 +179,20 @@ test('--chemistry: an image line inside fenced code is an example, so its asset 
   assert.equal(currentHead(ctx, 'p1', 's1')!.markdown, md);
   assert.equal(listAssets(ctx, 'p1').length, 1);
 });
+
+test('a section taken out of the outline is left alone by every pass, since the author can no longer save it', () => {
+  const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', objectives: [], prerequisites: [], sections: [{ id: 's1', title: 'Dentro', objectives: [], topicIds: [], depth: 'standard', subsections: [] }] }], exclusions: [], notation: '' };
+  ctx.db.insert('outline_revisions', { id: 'o1', project_id: 'p1', outline, origin: 'human', note: '', created_at: '2026-01-01T00:00:00Z', approved_at: '2026-01-01T00:00:00Z' });
+  ctx.db.run(`UPDATE projects SET outline_rev_id = 'o1' WHERE id = 'p1'`);
+  const text = `${MIXED}\n\nIl cloruro MgCl2.`;
+  aiText('s1', text);
+  const out = aiText('s9', text);
+
+  assert.deepEqual(normalizeText(ctx, 'p1', { dryRun: true, chemistry: true }).changed, ['Uno: Dentro']);
+  const run = normalizeText(ctx, 'p1', { chemistry: true });
+  assert.deepEqual([run.sections, run.changed], [1, ['Uno: Dentro']]);
+  assert.ok(run.formulas!.every((f) => f.startsWith('Uno: Dentro, ')), run.formulas!.join('\n'));
+  assert.notEqual(currentHead(ctx, 'p1', 's1')!.markdown, text);
+  assert.equal(currentHead(ctx, 'p1', 's9')!.id, out.id, 'the section out of the outline keeps its revision');
+  assert.equal(listIssues(ctx, 'p1', { nodeId: 's9' }).length, 0, 'and gets no lint issue');
+});

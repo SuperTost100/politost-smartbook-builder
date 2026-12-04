@@ -461,8 +461,9 @@ function solve(A: number[][], b: number[]): number[] | null {
  * Compares the curve an independent checker expects (an expression in x) with a trace's stored points. The expression may
  * use free constants C, C1 and C2 where the section gives no value (an additive constant, a reference level); they are
  * fitted to the data by least squares when the expression is affine in them. A point differs when it is off by more than
- * 1% of the y window. Returns null when there is nothing to compare: no expression, one that does not compile or is not
- * affine in its constants, or fewer than 5 comparable points.
+ * 1% of the y window, or by more than 2% of its expected value and 0.1% of the window: a trace that spans a small part of
+ * the window (oil beside mercury) would otherwise pass 12% off. Returns null when there is nothing to compare: no expression,
+ * one that does not compile or is not affine in its constants, or fewer than 5 comparable points.
  */
 export function compareExpected(expected: string, xs: unknown[], ys: unknown[], yspan: number): { ok: boolean; detail: string; constants: Record<string, number> } | null {
   if (!expected.trim()) return null;
@@ -482,14 +483,18 @@ export function compareExpected(expected: string, xs: unknown[], ys: unknown[], 
   // The points the fit below uses: x and y both finite numbers. An x with no y (a jump, a gap) is not drawn.
   const drawn = (x: unknown, y: unknown): x is number => typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y);
   if (names.length && xs.some((x, k) => drawn(x, ys[k]) && Number.isFinite(at(x, names.map(() => 0))) !== Number.isFinite(at(x, names.map(() => 2))))) return null;
-  // A drawn point where the expected curve is undefined is a branch the section does not have: it counts as a difference.
+  // Drawn points where the expected curve is undefined are a branch the section does not have: they count as differences.
+  // One such point between two where the curve is defined is a singularity of how the checker wrote the curve (0/0 where the
+  // section's function is continuous, log 0 at the equivalence point of a titration), not a branch, so it is not compared.
   const pts: [number, number][] = [];
   let undefinedAt: number | null = null;
   let undefinedCount = 0;
-  xs.forEach((x, k) => {
-    const y = ys[k];
-    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return;
-    if (Number.isFinite(at(x, names.map(() => 0)))) pts.push([x, y]);
+  const skipped: number[] = [];
+  const all = xs.flatMap((x, k) => (drawn(x, ys[k]) ? [[x, ys[k] as number] as [number, number]] : []));
+  const defined = all.map(([x]) => Number.isFinite(at(x, names.map(() => 0))));
+  all.forEach(([x, y], i) => {
+    if (defined[i]) pts.push([x, y]);
+    else if (defined[i - 1] !== false && defined[i + 1] !== false) skipped.push(x);
     else { undefinedCount++; undefinedAt ??= x; }
   });
   if (pts.length < 5) return undefinedCount >= 5 ? { ok: false, detail: `${expected} is undefined at ${undefinedCount} of the ${undefinedCount + pts.length} drawn points, from x=${undefinedAt}`, constants: {} } : null;
@@ -515,7 +520,8 @@ export function compareExpected(expected: string, xs: unknown[], ys: unknown[], 
   let worst = undefinedAt === null ? '' : `at x=${undefinedAt} the data has a value and ${expected} is undefined`;
   for (const [x, y] of pts) {
     const e = at(x, fitted);
-    if (Math.abs(e - y) > 0.01 * yspan + 1e-6 * Math.abs(e)) {
+    const off = Math.abs(e - y);
+    if (off > 0.01 * yspan + 1e-6 * Math.abs(e) || (off > 0.02 * Math.abs(e) && off > 0.001 * yspan)) {
       bad++;
       worst ||= `at x=${x} the data is ${y}, expected ${Number(e.toPrecision(6))}`;
     }
@@ -525,5 +531,5 @@ export function compareExpected(expected: string, xs: unknown[], ys: unknown[], 
   const values = Object.fromEntries(names.map((name, i) => [name, fitted[i]!]));
   return bad > 0.05 * n
     ? { ok: false, detail: `${bad}/${n} points differ from ${expected}${constants}; ${worst}`, constants: values }
-    : { ok: true, detail: `matches ${expected}${constants} at ${n - bad}/${n} points`, constants: values };
+    : { ok: true, detail: `matches ${expected}${constants} at ${n - bad}/${n} points${skipped.length ? `; not compared at x=${skipped.map((x) => Number(x.toPrecision(6))).join(', ')}, where it is undefined` : ''}`, constants: values };
 }
