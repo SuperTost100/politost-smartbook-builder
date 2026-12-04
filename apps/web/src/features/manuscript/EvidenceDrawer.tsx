@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isGraphNote, type EvidenceNote, type ReviewIssue, type Resource, type SectionView } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
-import { qk } from '../../lib/queries';
+import { qk, useManuscript } from '../../lib/queries';
+import { formulaNumbers, readable } from '../../lib/readable';
+import { MathText } from '../../components/MathText';
 import type { MappedBlock } from '../../lib/blocks';
 import { CiteMark } from '../../components/CiteMark';
 import { Icon } from '../../components/Icon';
@@ -23,6 +26,8 @@ interface Props {
   block: MappedBlock;
   notes: { n: number; note: EvidenceNote }[];
   issues: ReviewIssue[];
+  /** A line per issue whose quote changed or left the text (QUOTE_NOTE). */
+  quoteNotes?: Map<string, string>;
   /** Undefined until the source list has loaded: a note cannot tell a Markdown file from a PDF before that. */
   resources: Resource[] | undefined;
   focusNote?: string;
@@ -32,7 +37,7 @@ interface Props {
   onEditFigure?: (opener: HTMLElement) => void;
 }
 
-export function EvidenceDrawer({ pid, section, block, notes, issues, resources, focusNote, onClose, onEdit, onEditFigure }: Props) {
+export function EvidenceDrawer({ pid, section, block, notes, issues, quoteNotes, resources, focusNote, onClose, onEdit, onEditFigure }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const checks = issues.filter((i) => i.source !== 'review');
   const review = issues.filter((i) => i.source === 'review');
@@ -65,8 +70,8 @@ export function EvidenceDrawer({ pid, section, block, notes, issues, resources, 
 
         {(checks.length > 0 || review.length > 0) && (
           <section className="ev-issues" aria-label="Checks and review issues">
-            {checks.length > 0 && <IssueGroup title="Checks" pid={pid} issues={checks} block={block} onEdit={onEdit} />}
-            {review.length > 0 && <IssueGroup title="Review issues" pid={pid} issues={review} block={block} onEdit={onEdit} />}
+            {checks.length > 0 && <IssueGroup title="Checks" pid={pid} issues={checks} block={block} onEdit={onEdit} quoteNotes={quoteNotes} />}
+            {review.length > 0 && <IssueGroup title="Review issues" pid={pid} issues={review} block={block} onEdit={onEdit} quoteNotes={quoteNotes} />}
           </section>
         )}
         {section.evidence && notes.length === 0 && section.evidence.notes.length > 0 && (
@@ -129,8 +134,11 @@ function NoteCard({ n, note, resources, highlighted }: { n: number; note: Eviden
   );
 }
 
-export function IssueGroup({ title, pid, issues, block, onEdit }: { title: string; pid: string; issues: ReviewIssue[]; block?: MappedBlock; onEdit?: (i: number) => void }) {
+/** `quoteNotes`: a line per issue whose quote changed or left the section's text. */
+export function IssueGroup({ title, pid, issues, block, onEdit, quoteNotes }: { title: string; pid: string; issues: ReviewIssue[]; block?: MappedBlock; onEdit?: (i: number) => void; quoteNotes?: Map<string, string> }) {
   const qc = useQueryClient();
+  const manuscript = useManuscript(pid);
+  const numbers = useMemo(() => formulaNumbers(manuscript.data), [manuscript.data]);
   const toast = useToast();
   const refresh = () => { void qc.invalidateQueries({ queryKey: qk.issues(pid) }); void qc.invalidateQueries({ queryKey: ['section', pid] }); void qc.invalidateQueries({ queryKey: qk.manuscript(pid) }); };
   const fix = useMutation({
@@ -155,11 +163,14 @@ export function IssueGroup({ title, pid, issues, block, onEdit }: { title: strin
               {i.status === 'proposed' && <span className="ui-badge ui-badge--info">fix proposed</span>}
             </div>
             <p className="ev-issue__msg">{i.message}</p>
-            {i.quote && <blockquote className="ev-quote ev-quote--small">{i.quote}</blockquote>}
+            {i.quote && <blockquote className="ev-quote ev-quote--small"><MathText text={readable(i.quote, numbers)} /></blockquote>}
+            {quoteNotes?.has(i.id) && <p className="ev-issue__gone">{quoteNotes.get(i.id)}</p>}
             {i.suggestion && <p className="ev-issue__sug"><strong>Suggestion:</strong> {i.suggestion}</p>}
             <div className="ui-row">
               {block && onEdit && <button type="button" className="ui-btn ui-btn--sm" onClick={() => onEdit(block.index)}><Icon name="edit" />Edit</button>}
-              {!isGraphNote(i.category) && <button type="button" className="ui-btn ui-btn--sm" onClick={() => fix.mutate(i.id)} disabled={fix.isPending || i.status === 'proposed'}><Icon name="sparkle" />Ask AI to fix</button>}
+              {isGraphNote(i.category)
+                ? <Link to={`/books/${pid}/extras?tab=graphs`} className="ui-btn ui-btn--sm">Open in Extras</Link>
+                : <button type="button" className="ui-btn ui-btn--sm" onClick={() => fix.mutate(i.id)} disabled={fix.isPending || i.status === 'proposed'}><Icon name="sparkle" />Ask AI to fix</button>}
               <button type="button" className="ui-btn ui-btn--sm" onClick={() => accept.mutate(i.id)} disabled={accept.isPending}>Accept as is</button>
             </div>
           </li>

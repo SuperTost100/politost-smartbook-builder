@@ -6,7 +6,7 @@ import type { SectionView } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { resolveAssetFrom } from '../../lib/assets';
 import { qk, useAssets, useIssues, useManuscript, useProject, useResources, useRun } from '../../lib/queries';
-import { OPEN_ISSUE, blockOfIssue, figureNumber, imageFilename, mapSection } from '../../lib/blocks';
+import { OPEN_ISSUE, QUOTE_NOTE, blockOfIssue, figureNumber, imageFilename, mapSection, quoteState } from '../../lib/blocks';
 import { timeAgo } from '../../lib/format';
 import { useBookId, useDocumentTitle, useMediaQuery } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
@@ -166,6 +166,10 @@ export default function ManuscriptPage() {
     }
     return { byBlock, unlocated };
   }, [openIssues, blocks]);
+  const quoteNotes = useMemo(() => new Map(openIssues.flatMap((i) => {
+    const state = quoteState(i, blocks);
+    return state ? [[i.id, QUOTE_NOTE[state]] as const] : [];
+  })), [openIssues, blocks]);
 
   // Deep link from Review: ?issue=<id> selects the block that issue points at.
   const issueParam = search.get('issue');
@@ -354,7 +358,7 @@ export default function ManuscriptPage() {
             {unlocated.length > 0 && (
               <details className="ms-unloc ms-banner" open>
                 <summary>{unlocated.length} open {unlocated.length === 1 ? 'issue' : 'issues'} on this section as a whole</summary>
-                <IssueGroup title="Issues" pid={pid} issues={unlocated} />
+                <IssueGroup title="Issues" pid={pid} issues={unlocated} quoteNotes={quoteNotes} />
               </details>
             )}
 
@@ -412,6 +416,7 @@ export default function ManuscriptPage() {
             block={selBlock}
             notes={citesFor(selBlock.index)}
             issues={byBlock.get(selBlock.index) ?? []}
+            quoteNotes={quoteNotes}
             resources={resources.data}
             focusNote={focusNote}
             onClose={closeEvidence}

@@ -47,7 +47,8 @@ function safeCompile(chapter: ChapterInput, known: Known, opts: CompileOpts): st
  * Compiled Markdown per section with the numbers the section has in the book: the whole chapter is compiled once and cut at
  * its `## pN` headings, so every statement and formula has the number the preview and the export give it. Numbers depend
  * on the whole chapter, not only on the sections before: a box anywhere in it makes theorems, propositions, corollaries and
- * lemmas share one counter. `intro` is the compiled chapter introduction, with the front matter. When the whole chapter does
+ * lemmas share one counter. `intro` is the compiled chapter introduction without the front matter, so its blocks are the
+ * heading and then the introduction's own blocks, as for a section. When the whole chapter does
  * not compile, or its output has no heading for a section with text or a heading line the compiler did not write (a
  * repeated or unknown paragraph number), each section is compiled with the sections before it,
  * and a section whose compile failed maps to ''.
@@ -79,7 +80,12 @@ export function compileSections(chapter: ChapterInput, known: Known, opts: Compi
     const next = at === undefined ? undefined : starts.find((k) => k > at) ?? lines.length;
     sections[chapter.sections[i].id] = at === undefined ? '' : lines.slice(at, next).join('\n').trim();
   }
-  return { intro: lines.slice(0, firstSection).join('\n').trim(), sections };
+  return { intro: withoutFrontMatter(lines.slice(0, firstSection).join('\n')), sections };
+}
+
+/** The chapter file's `---` front matter is not part of the introduction: a block of it would shift every block after it. */
+function withoutFrontMatter(markdown: string): string {
+  return markdown.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '').trim();
 }
 
 /** The fallback of compileSections: each section is the part that adding it to the sections before it appended. */
@@ -93,7 +99,7 @@ function compileSectionsInTurn(chapter: ChapterInput, known: Known, opts: Compil
     sections[chapter.sections[i].id] = (out.startsWith(prev) ? out.slice(prev.length) : out).trim();
     prev = out;
   }
-  return { intro: introOut.trim(), sections };
+  return { intro: withoutFrontMatter(introOut), sections };
 }
 
 /** Reference context of the whole book: section and formula numbers of every chapter, and the known assets. */

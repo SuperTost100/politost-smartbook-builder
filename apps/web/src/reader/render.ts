@@ -9,6 +9,12 @@ import {
   type FormulaRef,
 } from '@politost/content-core';
 
+/** The word of a box's label. The reader writes them in Italian whatever the book's language, and the preview shows what it shows. */
+export const BOX_WORDS = {
+  definition: 'Definizione', theorem: 'Teorema', proposition: 'Proposizione', corollary: 'Corollario', lemma: 'Lemma',
+  proof: 'Dimostrazione', example: 'Esempio', mistake: 'Errore tipico', remark: 'Osservazione',
+} as const;
+
 export interface PreparedSnippet {
   /** Content ready for ContentFlow (formula and image markers, hover refs). */
   content: string;

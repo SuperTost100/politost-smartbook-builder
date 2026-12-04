@@ -1,4 +1,6 @@
-import { boxOpening, lineRoles, maskMath } from '@smartbuilder/content/blocks';
+import { sentenceKey, sourceSentences, textKey } from '@smartbuilder/content/sentences';
+
+export { sourceSentences, textKey, type SourceSentence } from '@smartbuilder/content/sentences';
 
 /**
  * From text the author selected in the Manuscript, which is rendered (KaTeX maths, box labels, formula numbers), to the
@@ -9,87 +11,6 @@ import { boxOpening, lineRoles, maskMath } from '@smartbuilder/content/blocks';
  * lacks (a box's "Teorema 2.1", a formula number "(1.3)") makes no match, so the selection is placed by short probes of the
  * rendered text found in the source rather than by counting characters.
  */
-
-/** One sentence of a block's source: its text as written and where it lies in the block. */
-export interface SourceSentence { text: string; start: number; end: number }
-
-/** A list item, a heading or a box title: a run of text that a sentence never crosses. */
-interface Run { start: number; end: number }
-
-const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+/;
-const HEADING = /^#{1,6}\s+/;
-
-/**
- * The sentences of a block's source, in order: paragraphs, list items, headings, the body of a box and its title. Display
- * maths, :::formula and :::image blocks and the box fences hold no sentence. A sentence ends at ".", "!", "?" or "…"
- * outside maths, followed by a space and by anything but a lowercase letter, so "ecc. e" and "3.5" stay whole.
- */
-export function sourceSentences(block: string): SourceSentence[] {
-  const lines = block.split('\n');
-  const roles = lineRoles(lines);
-  const runs: Run[] = [];
-  let run: Run | null = null;
-  const flush = () => { if (run) runs.push(run); run = null; };
-  let display = false;
-  let at = 0;
-  lines.forEach((line, i) => {
-    const from = at;
-    at += line.length + 1;
-    if (roles[i] === 'box-open') {
-      flush();
-      const title = boxOpening(line)?.attrs.find(([k]) => k === 'title')?.[1];
-      if (title?.trim()) { const s = from + line.indexOf(`"${title}"`) + 1; runs.push({ start: s, end: s + title.length }); }
-      return;
-    }
-    if (roles[i] !== 'prose') { flush(); display = false; return; }
-    const m = maskMath(line, display);
-    display = m.inDisplay;
-    if (m.startedInDisplay || m.inDisplay || line.includes('$$') || !line.trim()) { flush(); return; }
-    const marker = LIST_ITEM.exec(line) ?? HEADING.exec(line);
-    if (marker) { flush(); run = { start: from + marker[0].length, end: from + line.length }; return; }
-    if (run) run.end = from + line.length;
-    else run = { start: from + line.length - line.trimStart().length, end: from + line.length };
-  });
-  flush();
-  return runs.flatMap((r) => splitRun(block, r));
-}
-
-const CLOSERS = new Set([')', ']', '"', "'", '»', '”', '*', '_']);
-
-function splitRun(block: string, r: Run): SourceSentence[] {
-  const text = block.slice(r.start, r.end);
-  // The maths of the run blanked out, so a full stop inside a formula never ends a sentence. The lines of a run are plain
-  // prose (display maths ended it), so each line is masked on its own.
-  const masked = text.split('\n').map((l) => maskMath(l, false).masked).join('\n').replace(/\{\{[^}\n]*\}\}|\]\([^)\n]*\)/g, (m) => ' '.repeat(m.length));
-  const out: SourceSentence[] = [];
-  let start = 0;
-  const push = (end: number) => {
-    const raw = text.slice(start, end);
-    const lead = raw.length - raw.trimStart().length;
-    const body = raw.trim();
-    if (/[\p{L}\p{N}]/u.test(masked.slice(start, end)) || /\$/.test(body)) out.push({ text: body, start: r.start + start + lead, end: r.start + start + lead + body.length });
-    start = end;
-  };
-  for (let i = 0; i < masked.length; i++) {
-    if (!'.!?…'.includes(masked[i])) continue;
-    let j = i + 1;
-    while (j < masked.length && ('.!?…'.includes(masked[j]) || CLOSERS.has(masked[j]))) j++;
-    if (j < masked.length && !/\s/.test(masked[j])) { i = j - 1; continue; }
-    let k = j;
-    while (k < masked.length && /\s/.test(masked[k])) k++;
-    if (k < masked.length && /\p{Ll}/u.test(masked[k])) { i = j - 1; continue; }
-    push(j);
-    i = j - 1;
-  }
-  push(masked.length);
-  return out;
-}
-
-/** Letters and digits only, lower case: what the source and the screen have in common. */
-export const textKey = (s: string): string => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-
-/** The key of a sentence: a link keeps its text, a formula reference and an image leave nothing (the screen shows a number or a picture). */
-const sentenceKey = (s: string) => textKey(s.replace(/!\[[^\]\n]*\]\([^)\n]*\)|\{\{[^}\n]*\}\}|\]\([^)\n]*\)/g, ' '));
 
 export type SentencePick =
   | { ok: true; quote: string; /** The selection runs past the end of this sentence. */ several: boolean }

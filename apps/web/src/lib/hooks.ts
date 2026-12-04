@@ -58,6 +58,25 @@ export function useInlineConfirm() {
 }
 
 /**
+ * Marks a sideways scroller with data-more="start", "end" or both while it has more content on that side, for the fade of
+ * `.ui-more` (ui.css). `key` re-runs the check when the content changes width without a resize.
+ */
+export function useScrollMore(ref: RefObject<HTMLElement | null>, key: unknown) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const mark = () => {
+      el.dataset.more = [el.scrollLeft > 1 ? 'start' : '', el.scrollLeft + el.clientWidth < el.scrollWidth - 1 ? 'end' : ''].filter(Boolean).join(' ');
+    };
+    mark();
+    el.addEventListener('scroll', mark, { passive: true });
+    const ro = new ResizeObserver(mark);
+    ro.observe(el);
+    return () => { el.removeEventListener('scroll', mark); ro.disconnect(); };
+  }, [ref, key]);
+}
+
+/**
  * Focus `target` when `key` changes and the control that had focus went away with the change (focus is on the body): a run's
  * Cancel button once it is cancelled, a card's Delete button once the card is gone.
  */

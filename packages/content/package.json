@@ -1,12 +1,13 @@
 {
   "name": "@smartbuilder/content",
-  "version": "0.7.0-alpha",
+  "version": "0.7.1-alpha",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-or-later",
   "exports": {
     ".": "./src/index.ts",
-    "./blocks": "./src/blocks.ts"
+    "./blocks": "./src/blocks.ts",
+    "./sentences": "./src/sentences.ts"
   },
   "scripts": {
     "test": "tsx --test \"src/**/*.test.ts\""

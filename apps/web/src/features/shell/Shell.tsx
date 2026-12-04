@@ -6,6 +6,7 @@ import { Dialog } from '../../components/Dialog';
 import { useServiceEvents } from '../../lib/events';
 import { useIssues, useProject, useProjects } from '../../lib/queries';
 import { runPill } from '../../lib/format';
+import { useScrollMore } from '../../lib/hooks';
 import { useTheme } from '../../lib/theme';
 import { RunView } from '../run/RunView';
 import './shell.css';
@@ -61,19 +62,9 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
   const tabs = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   useEffect(() => {
-    const el = tabs.current;
-    if (!el) return;
-    el.querySelector('.sh-tab.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
-    const mark = () => {
-      const more = [el.scrollLeft > 1 ? 'start' : '', el.scrollLeft + el.clientWidth < el.scrollWidth - 1 ? 'end' : ''].filter(Boolean).join(' ');
-      el.dataset.more = more;
-    };
-    mark();
-    el.addEventListener('scroll', mark, { passive: true });
-    const ro = new ResizeObserver(mark);
-    ro.observe(el);
-    return () => { el.removeEventListener('scroll', mark); ro.disconnect(); };
-  }, [pathname, bookId, openIssues]);
+    tabs.current?.querySelector('.sh-tab.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }, [pathname, bookId]);
+  useScrollMore(tabs, `${pathname}|${bookId}|${openIssues}`);
 
   return (
     <header className="sh-bar" ref={bar}>
@@ -106,7 +97,7 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
 
       {bookId && (
         <div className="sh-tabs-row">
-          <nav ref={tabs} className="sh-tabs" aria-label="Book sections">
+          <nav ref={tabs} className="sh-tabs ui-more" aria-label="Book sections">
             {TABS.map((t) => (
               <NavLink key={t.to} to={`/books/${bookId}/${t.to}`} className="sh-tab">
                 {t.label}

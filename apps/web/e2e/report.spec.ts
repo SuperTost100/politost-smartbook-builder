@@ -204,7 +204,7 @@ test.describe('report a problem', () => {
     const dialog = page.getByRole('dialog', { name: 'Report a problem' });
     await expect(dialog.getByLabel('Section')).toBeFocused();
     await expect(dialog.getByRole('option', { name: '1.2 Da scrivere (no text yet)' })).toBeDisabled();
-    await expect(dialog.getByText('It must be in the section\'s current text, so the fix knows where to work.')).toBeVisible();
+    await expect(dialog.getByText('One sentence of the section\'s current text, or two that follow each other. The fix works where this text is.')).toBeVisible();
     await expect(dialog.getByText('A run is in progress, so Add and fix now adds the finding and leaves the fix for later.')).toBeVisible();
 
     await dialog.getByRole('button', { name: 'Add and fix now' }).click();
@@ -235,5 +235,121 @@ test.describe('report a problem', () => {
     await expect(card.locator('.ui-badge--mono')).toHaveText('filed');
     await expect(card.locator('.rv-quote')).toHaveText('Gli altri casi sono analoghi.');
     expect((await filed(request, book)).find((i) => i.message === 'Gli altri casi vanno scritti.')).toMatchObject({ severity: 'major', status: 'open' });
+  });
+  test('a sentence copied from the Manuscript, without its bold and with its formula as the page copies it, is filed as the source sentence', async ({ page, request, context }) => {
+    // Release check of 0.7.1-alpha: Add a finding refused a sentence copied from the page when the source had markup in it.
+    const S2 = "Si studia l'**amplificatore invertente** con guadagno $A_v = -\\frac{R_2}{R_1}$. Il resto è ovvio.";
+    const put = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: S2, baseRevId: null } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto(`/books/${book}/manuscript/s2`);
+    const block = page.locator('.ms-block').first();
+    await expect(block.locator('.katex').first()).toBeVisible();
+    // The first sentence, from its first letter to the full stop after the formula, copied as the browser copies it.
+    await block.evaluate((el) => {
+      const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const r = document.createRange();
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        if (n.nodeValue!.includes('Si studia')) r.setStart(n, n.nodeValue!.indexOf('Si studia'));
+        if (n.nodeValue!.includes('. Il resto')) { r.setEnd(n, n.nodeValue!.indexOf('. Il resto') + 1); break; }
+      }
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(r);
+    });
+    await page.keyboard.press('Control+c');
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).not.toContain('**');
+    expect(copied).not.toContain('\\frac');
+
+    await page.goto(`/books/${book}/review`);
+    await page.locator('.ui-page__actions button').first().click();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
+    await dialog.getByLabel('Section').selectOption({ label: '1.2 Da scrivere' });
+    await dialog.getByLabel('Sentence').fill(copied);
+    await dialog.getByLabel('What is wrong').fill('Il segno del guadagno va spiegato.');
+    await dialog.getByRole('button', { name: 'Add and fix now' }).click();
+    // The fix may still wait (no model program is installed here), so the toast says only that it started.
+    const toast = page.locator('.ui-toast').filter({ hasText: 'Added to Review. The fix has started.' });
+    await expect(toast).toBeVisible();
+    await expect(toast.getByRole('link', { name: 'Open run' })).toBeVisible();
+    expect((await filed(request, book)).find((i) => i.message === 'Il segno del guadagno va spiegato.')).toMatchObject({ quote: "Si studia l'**amplificatore invertente** con guadagno $A_v = -\\frac{R_2}{R_1}$." });
+  });
+  test('a sentence written twice in the section is refused from the Manuscript with a reason the author can see', async ({ page, request }) => {
+    // Release check of 0.7.1-alpha, round two: the service now refuses text that is in two places, and the Manuscript entry,
+    // whose sentence cannot be edited, has to show why.
+    const head = await (await request.get(`/api/projects/${book}/sections/s2`, { headers: H })).json();
+    const put = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: 'Il guadagno è negativo. Si vede dal segno.\n\nIl guadagno è negativo.', baseRevId: head.current?.id ?? null } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    const before = (await filed(request, book)).length;
+    await page.goto(`/books/${book}/manuscript/s2`);
+    await select(page, page.locator('.ms-block').first(), 'guadagno è');
+    await page.getByRole('button', { name: 'Report a problem' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
+    await dialog.getByLabel('What is wrong').fill('Il segno va motivato.');
+    await dialog.getByRole('button', { name: 'Add to Review' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('This text is in more than one place in the section. Change one of the two sentences in the text first, or use Add a finding on the Review page and paste this sentence with the one that follows it in the same paragraph.');
+    await expect(dialog).toBeVisible();
+    expect((await filed(request, book)).length).toBe(before);
+  });
+  test('a quote reads with its formula number and link text, History draws its maths, and a quote no longer in the text says so', async ({ page, request }) => {
+    // Release check of 0.7.1-alpha: quotes and History showed {{formula:@key}}, [text](ref:…) and $…$ as written in the source.
+    const sentence = 'Il segno di $G$ segue da {{formula:@guadagno}}, come in [la sezione sulle funzioni](ref:section/s1).';
+    const markdown = `:::formula{key="guadagno" label="Guadagno"}\n$$G = -R_2/R_1$$\n:::\n\n${sentence}`;
+    const head = await (await request.get(`/api/projects/${book}/sections/s2`, { headers: H })).json();
+    const put = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown, baseRevId: head.current?.id ?? null } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    const issue = await request.post(`/api/projects/${book}/issues`, { headers: H, data: { nodeId: 's2', quote: sentence, message: 'Spiegare il segno.' } });
+    expect(issue.ok(), await issue.text()).toBeTruthy();
+
+    await page.goto(`/books/${book}/review`);
+    await page.getByLabel('Source').selectOption('filed');
+    const quote = page.locator('.rv-item').filter({ hasText: 'Spiegare il segno.' }).locator('.rv-quote');
+    await expect(quote).toContainText('segue da (1.1), come in la sezione sulle funzioni.');
+    await expect(quote.locator('.katex')).toHaveCount(1);
+    await expect(quote).not.toContainText('{{');
+
+    await page.goto(`/books/${book}/manuscript/s2`);
+    await page.locator('.ms-block').filter({ hasText: 'Il segno di' }).click();
+    const panelQuote = page.locator('.ev-issue').filter({ hasText: 'Spiegare il segno.' }).locator('.ev-quote');
+    await expect(panelQuote).toContainText('segue da (1.1), come in la sezione sulle funzioni.');
+
+    // The author rewrites the sentence: the finding stays open and says that its quote has left the text.
+    const now = await (await request.get(`/api/projects/${book}/sections/s2`, { headers: H })).json();
+    const edit = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: markdown.replace(sentence, 'Il segno di $G$ è negativo.'), baseRevId: now.current.id } });
+    expect(edit.ok(), await edit.text()).toBeTruthy();
+    await page.reload();
+    const whole = page.locator('.ms-unloc').locator('.ev-issue').filter({ hasText: 'Spiegare il segno.' });
+    await expect(whole).toContainText('The quoted text is no longer in the section.');
+
+    await page.getByRole('button', { name: 'History' }).click();
+    const latest = page.locator('.hi-snippet').first();
+    await expect(latest).toContainText('è negativo.');
+    await expect(latest.locator('.katex')).toHaveCount(1);
+    await expect(latest).not.toContainText('$');
+  });
+  test('a quote changed inside its block says so on the Manuscript issue and on the Review card', async ({ page, request }) => {
+    // Release check of 0.7.1-alpha: the issue stays on its block, found by the start of its quote, and showed the old sentence
+    // with no word that the text had changed.
+    const sentence = 'Nella sezione sulle funzioni monotone il limite destro è stato calcolato con la definizione, senza altri strumenti.';
+    const head = await (await request.get(`/api/projects/${book}/sections/s2`, { headers: H })).json();
+    const put = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: `${sentence} Poi si passa oltre.`, baseRevId: head.current?.id ?? null } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    const filed = await request.post(`/api/projects/${book}/issues`, { headers: H, data: { nodeId: 's2', quote: sentence, message: 'Serve un esempio.' } });
+    expect(filed.ok(), await filed.text()).toBeTruthy();
+    const now = await (await request.get(`/api/projects/${book}/sections/s2`, { headers: H })).json();
+    const edit = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: `${sentence.replace('è stato calcolato', 'venne ricavato')} Poi si passa oltre.`, baseRevId: now.current.id } });
+    expect(edit.ok(), await edit.text()).toBeTruthy();
+
+    await page.goto(`/books/${book}/manuscript/s2`);
+    await page.locator('.ms-block').first().click();
+    const panel = page.locator('.ev-issue').filter({ hasText: 'Serve un esempio.' });
+    await expect(panel).toContainText('The text has changed since this was reported.');
+    await expect(page.locator('.ms-unloc').filter({ hasText: 'Serve un esempio.' })).toHaveCount(0);
+
+    await page.goto(`/books/${book}/review`);
+    await page.getByLabel('Source').selectOption('filed');
+    await expect(page.locator('.rv-item').filter({ hasText: 'Serve un esempio.' }).locator('.rv-gone')).toHaveText('The text has changed since this was reported.');
+    // A quote still in the text has no such line.
+    await expect(page.locator('.rv-item').filter({ hasText: 'Gli altri casi vanno scritti.' }).locator('.rv-gone')).toHaveCount(0);
   });
 });

@@ -4,7 +4,7 @@ import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, statSync, 
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { sameQuote, splitBlocks, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
+import { placeQuote, sameQuote, splitBlocks, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
 import { GRAPH_NOTE_CATEGORIES, isGraphNote, type ExportRow, type ReportFile, type ValidationReport } from '@smartbuilder/domain';
 import { newId, now } from '../db/db.ts';
 import { loadOutline } from '../pipeline/util.ts';
@@ -237,7 +237,9 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
 
   // A finding filed from outside the builder (a review of the published book, a reader's report). It is an open issue like
   // any other: the list shows it, and "Fix selected issues" fixes it with the same checks. Its quote must be text of the
-  // section as it is now, inside one block, because the fix finds the passage by it.
+  // section as it is now, inside one block, because the fix finds the passage by it: text copied from the page is matched
+  // without its markup too, the quote is stored as the source sentence (or run of sentences) that holds it, and text that
+  // is in more than one place is refused.
   app.post('/api/projects/:id/issues', async (req, reply) => {
     const projectId = projectOf(ctx, req);
     const body = parse(z.object({
@@ -253,13 +255,17 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
       throw new HttpError(404, 'not_found', 'This section is not in this book.', 'Use the id of a section or chapter introduction of this book.', 'nodeId');
     }
     const head = currentHead(ctx, projectId, body.nodeId);
-    const flat = (x: string) => x.replace(/\s+/g, ' ').trim();
-    if (!head || !splitBlocks(head.markdown).some((b) => flat(b.text).includes(flat(body.quote)))) {
+    // A sentence copied from the rendered page has no markup; it is stored as the source text it matched.
+    const place = head ? placeQuote(splitBlocks(head.markdown).map((b) => b.text), body.quote) : { ok: false as const, reason: 'not-found' as const };
+    if (!place.ok && place.reason === 'ambiguous') {
+      throw new HttpError(422, 'quote_ambiguous', 'This text is in more than one place in the section.', 'Paste the whole sentence. If the same sentence is written twice in the section, paste it together with the sentence that follows it in the same paragraph, or change one of the two in the text first.', 'quote');
+    }
+    if (!head || !place.ok) {
       throw new HttpError(422, 'quote_not_found', 'The quote is not in the current text of this section.', 'Copy one sentence of the section from the builder, as it is now, without text from the paragraph before or after it.', 'quote');
     }
     const issue = insertIssue(ctx, {
       projectId, nodeId: body.nodeId, revId: head.id, source: 'filed', severity: body.severity ?? 'major', category: body.category ?? 'correctness',
-      quote: body.quote, message: body.message, suggestion: body.suggestion ?? '',
+      quote: place.quote, message: body.message, suggestion: body.suggestion ?? '',
     });
     ctx.events.emit('issue.created', { nodeId: body.nodeId, severity: issue.severity }, { projectId });
     return reply.code(201).send(issue);

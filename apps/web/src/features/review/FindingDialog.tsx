@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { IssueSeverity } from '@smartbuilder/domain';
 import { ApiRequestError, api, errorText } from '../../lib/api';
 import { qk, useManuscript, useProject } from '../../lib/queries';
+import { formulaNumbers, readable } from '../../lib/readable';
 import { Dialog } from '../../components/Dialog';
 import { MathText } from '../../components/MathText';
 import { useToast } from '../../components/Toast';
@@ -28,6 +29,7 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
   const qc = useQueryClient();
   const toast = useToast();
   const manuscript = useManuscript(pid);
+  const numbers = useMemo(() => formulaNumbers(manuscript.data), [manuscript.data]);
   const project = useProject(pid);
   const id = useId();
   const [nodeId, setNodeId] = useState('');
@@ -70,14 +72,16 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
       void qc.invalidateQueries({ queryKey: qk.manuscript(pid) });
       void qc.invalidateQueries({ queryKey: ['section', pid] });
       if (!fix) toast('Added to Review.');
-      else if (fix.started) { toast('Added to Review. The writer is fixing it now.', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); }
+      else if (fix.started) { toast('Added to Review. The fix has started.', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); }
       else toast(`Added to Review. ${fix.why}`, { tone: 'danger' });
       onClose();
     },
     onError: (e) => {
       // The service checks the quote against the section as it is now, and keeps the reason; what the author typed stays.
-      if (e instanceof ApiRequestError && e.code === 'quote_not_found') {
-        setErrors({ quote: `${e.message} ${e.action ?? ''}`.trim() });
+      if (e instanceof ApiRequestError && (e.code === 'quote_not_found' || e.code === 'quote_ambiguous')) {
+        // From the Manuscript the sentence cannot be edited here, so a sentence in two places is filed from Review instead.
+        const action = target && e.code === 'quote_ambiguous' ? 'Change one of the two sentences in the text first, or use Add a finding on the Review page and paste this sentence with the one that follows it in the same paragraph.' : e.action ?? '';
+        setErrors({ quote: `${e.message} ${action}`.trim() });
         if (!target) quoteRef.current?.focus();
       } else if (!target && e instanceof ApiRequestError && e.item === 'nodeId') {
         setErrors({ section: `${e.message} ${e.action ?? ''}`.trim() });
@@ -117,7 +121,7 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
         {target ? (
           <div className="ui-field">
             <span className="ui-field__label" id={`${id}-quote`}>Sentence</span>
-            <blockquote className="fn-quote" aria-labelledby={`${id}-quote`}><MathText text={target.quote} /></blockquote>
+            <blockquote className="fn-quote" aria-labelledby={`${id}-quote`}><MathText text={readable(target.quote, numbers)} /></blockquote>
             {target.several && <span className="ui-field__hint">Your selection runs over more than one sentence. The finding is filed on the first one.</span>}
             {err('quote')}
           </div>
@@ -138,7 +142,7 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
             <div className="ui-field">
               <label className="ui-field__label" htmlFor={`${id}-sentence`}>Sentence</label>
               <textarea ref={quoteRef} id={`${id}-sentence`} className="ui-textarea" rows={3} value={quote} placeholder="Paste one sentence from the section" onChange={(e) => { setQuote(e.target.value); setErrors((x) => ({ ...x, quote: undefined })); }} aria-invalid={!!errors.quote} aria-describedby={described('quote', `${id}-sentence-hint`)} />
-              <span id={`${id}-sentence-hint`} className="ui-field__hint">It must be in the section's current text, so the fix knows where to work.</span>
+              <span id={`${id}-sentence-hint`} className="ui-field__hint">One sentence of the section's current text, or two that follow each other. The fix works where this text is.</span>
               {err('quote')}
             </div>
           </>

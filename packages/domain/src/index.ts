@@ -515,6 +515,8 @@ export interface RunSummary {
    * checked again. Null for other kinds and for review runs started before it was recorded. Optional so older fixtures still type.
    */
   reviewScope?: ReviewScope | null;
+  /** A regenerate run whose tasks all fix issues (Fix selected issues, Ask AI to fix, Add and fix now), not a rewrite of a selection. */
+  fixesIssues?: boolean;
 }
 
 export type ReviewScope = { mode: 'changed' | 'sweep' | 'full' | 'recheck' } | { exercises: number };

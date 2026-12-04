@@ -101,7 +101,7 @@ test('the Manuscript shows each section with the numbers the whole chapter gives
   for (const id of ['s1', 's2']) assert.ok(parts.sections[id] && whole.includes(parts.sections[id]), `${id}: ${parts.sections[id]}`);
   assert.match(parts.sections.s1, /Proposizione 1\.2/);
   assert.match(parts.sections.s2, /^## p3 \| Seconda/);
-  assert.ok(whole.startsWith(parts.intro));
+  assert.ok(whole.includes(parts.intro) && parts.intro.startsWith('## p1 | '));
   // Only the sections up to the one asked for, still numbered as in the whole chapter.
   assert.deepEqual(Object.keys(compileSections(chapter, {}, {}, 0).sections), ['s1']);
   assert.match(compileSections(chapter, {}, {}, 0).sections.s1, /Proposizione 1\.2/);
@@ -120,5 +120,24 @@ test('a heading line written inside a section does not cut it in the Manuscript'
   assert.match(parts.sections.s1, /E il testo va avanti qui\./);
   assert.match(parts.sections.s1, /^## p2 \| Prima/);
   assert.ok(whole.includes(parts.sections.s1) && whole.includes(parts.sections.s2));
-  assert.ok(whole.startsWith(parts.intro) && !/Un capitolo/.test(parts.intro));
+  assert.ok(whole.includes(parts.intro) && parts.intro.startsWith('## p1 | ') && !/Un capitolo/.test(parts.intro));
+});
+
+test('the compiled text of an introduction is its heading and its own blocks, without the chapter front matter', async () => {
+  // Release check of 0.7.1-alpha: the intro's compiled text started with the chapter file's front matter, so the Manuscript
+  // showed "chapter: 1 title: Uno" as its first block, shifted every block after it and lost the last paragraphs.
+  const { splitBlocks } = await import('@smartbuilder/content/blocks');
+  const p = (await t.req('POST', '/api/projects', projectBody('intro'))).body;
+  const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }] }] };
+  const rev = (await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null })).body;
+  await t.req('POST', `/api/projects/${p.id}/outline/approve`, { revId: rev.id });
+  const put = (node: string, markdown: string, kind = 'section') =>
+    t.ctx.db.insert('content_revisions', { id: newId(), project_id: p.id, node_id: node, kind, markdown, origin: 'human', status: 'current', citations: {}, created_at: now() });
+  put('c1', 'Primo paragrafo.\n\nSecondo paragrafo.\n\nTerzo paragrafo.', 'chapter-intro');
+  put('s1', 'Testo della sezione.');
+
+  const intro = (await t.req('GET', `/api/projects/${p.id}/sections/c1`)).body;
+  assert.deepEqual(splitBlocks(intro.compiled).map((b) => b.text), ['## p1 | Introduzione', 'Primo paragrafo.', 'Secondo paragrafo.', 'Terzo paragrafo.']);
+  const manuscript = (await t.req('GET', `/api/projects/${p.id}/manuscript`)).body;
+  assert.equal(manuscript[0].sections[0].compiled, '## p2 | Prima\n\nTesto della sezione.');
 });
