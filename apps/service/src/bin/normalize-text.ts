@@ -4,6 +4,8 @@
 // inside $$, display math separated from inline math).
 // A section whose current text the author wrote or edited by hand, and a question the author edited, are left alone and counted,
 // unless --include-hand-edits is given. --dry-run changes nothing and lists what a real run would change.
+// A section taken out of the outline keeps its text for Put back but is not in the book, and the author cannot save it, so it
+// is left alone too (by every pass, --chemistry included).
 // --chemistry is for chemistry books only: a chemical formula written with plain digits ("MgCl2", "Zn2+") becomes inline maths
 // in the sections' prose ($\mathrm{MgCl_2}$) and Unicode in the alt and caption of their figures (MgCl₂, Zn²⁺). Each change
 // is printed, before and after. A figure whose caption or alt changes gets a copy with the new text, as an author's edit does,
@@ -16,7 +18,7 @@ import { chemistryPlain, chemistryText, figureFiles, formatModelText } from '@sm
 import type { Asset } from '@smartbuilder/domain';
 import { parseArgs, paths } from '../config.ts';
 import { createContext, type AppContext } from '../context.ts';
-import { findSection, loadOutline } from '../pipeline/util.ts';
+import { findSection, loadOutline, outlineNodeIds } from '../pipeline/util.ts';
 import { copyAsset, swapSrc } from '../figures/author.ts';
 import { currentHead, currentHeads, getProject, getQuestion, listAssets, listQuestions, repairHead, repairQuestionText } from '../repo/index.ts';
 import { relint } from '../routes/views.ts';
@@ -52,8 +54,11 @@ export function normalizeText(ctx: AppContext, projectId: string, opts: { dryRun
     return chapter ? `Introduction of ${chapter.title}` : nodeId;
   };
   const out: NormalizeResult = { sections: 0, questions: 0, handEdited: 0, changed: [], ...(opts.chemistry ? { formulas: [] } : {}) };
+  // Without an outline every text counts, as for the book's formula keys.
+  const inBook = outlineNodeIds(ctx, projectId);
   // The running service can save a hand edit at any time, so each text is checked and written in one transaction.
   for (const nodeId of currentHeads(ctx, projectId).keys()) {
+    if (inBook && !inBook.has(nodeId)) continue;
     const formulas: string[] = [];
     const result = ctx.db.tx(() => {
       const head = currentHead(ctx, projectId, nodeId);

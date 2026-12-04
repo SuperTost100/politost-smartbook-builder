@@ -164,6 +164,18 @@ Fixes to the lint, the compiler and the text tools (#171):
 - **A proposition and a theorem with the same old number** both become boxes. `convert-boxes` and the `box` note now tell box ids apart by kind, as the compiler does with references, so "Proposizione 8.1" and "Teorema 8.1" each follow their own box.
 - **`normalize-text --chemistry`** turns chemical formulas written with plain digits into maths in prose and into Unicode in figure captions and alt text (see [How a book is made](docs/WORKFLOW.md)). On a copy of the live data it changes 100 formulas in prose and 130 in figure attributes in 38 sections of Chimica di base, with no wrong conversion found by reading all of them.
 
+## Since 0.7.1 (not released)
+
+- **The graph check no longer drops a correct graph by chance.** On the live Chimica book three full `check-graphs` runs each failed one correct graph, a different one each time. A failed derivation is now confirmed by a second checker call made from scratch, and the graph fails only when both fail. A later derivation clears a trace whose data differed only when it compares that trace and matches, and a third call decides when the second compares nothing. The comparison also skips a single point where the checker's curve is undefined between two where it is defined (0/0, or log 0 at the equivalence point of a titration), and it holds a trace that fills a small part of the y window to 2% of its own values, so oil drawn with ρ = 900 beside mercury is caught. On a copy of the live data, Chimica, Fisica 1 and Analisi 2 (56 graphs):
+
+  | | Before | After |
+  |---|---|---|
+  | Correct graphs failed | 2 of 280 checks in 5 full runs (a bond-length bar graph and the limits in the Gibbs graph) | 0 of 168 checks in 3 full runs |
+  | Planted errors caught (15 errors in real graphs, 3 runs each) | 42 of 45: oil drawn with ρ = 900 passed every time | 45 of 45, each failed by both derivations |
+
+  The bond-length graph of Chimica shows values its section does not state, so the check cannot verify them: 8 derivations in 9 answer "nothing to compare", and the ninth is overturned by its second derivation.
+- **`normalize-text` leaves alone a section taken out of the outline**, in every pass including `--chemistry`. It used to rewrite such a section, and the lint then opened an issue on it that nobody could fix, because the editor refuses to save a section that is not in the outline.
+
 ## Decisions that still explain the design
 
 - **Antigravity is a fallback.** Gemini through Antigravity took 4 to 5 minutes and about 90k input tokens per call, because the CLI runs a whole agent each time. Batch roles default to GPT-6-Luna.
@@ -204,7 +216,7 @@ Small shortcuts, each with a comment in the code that says how to upgrade it: a 
 
 ## Tests and CI
 
-`npm test` runs 371 content tests (369 pass and 2 are skipped because they need two real books that are not in the repository) and 1,160 service tests and 43 web tests. `npm run test:e2e` runs 264 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
+`npm test` runs 373 content tests (371 pass and 2 are skipped because they need two real books that are not in the repository) and 1,165 service tests and 43 web tests. `npm run test:e2e` runs 264 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
 
 The figure renderers have a snapshot test, and every code block in the drawing cheat sheets is compiled by a test, so a sheet cannot go stale.
 

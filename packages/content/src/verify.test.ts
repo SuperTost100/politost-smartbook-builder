@@ -447,3 +447,30 @@ test('compareExpected gives no verdict on an expression not affine in its consta
   assert.equal(compareExpected('C*x', [...xs, 1e308], [...xs.map((x) => x * x), null], 1)!.ok, false);
   assert.equal(compareExpected('C + log(x)', [-5, -4, -3, -2, -1], [1, 2, 3, 4, 5], 10)!.ok, false, 'affine and undefined where drawn');
 });
+
+test('compareExpected skips one point where the expected curve is undefined between defined ones, and still counts a run', async () => {
+  const { compareExpected } = await import('./verify.ts');
+  // 0/0 at x = 10 where the section's function is continuous: one undefined point of 11 used to be 9% of the points.
+  const xs = Array.from({ length: 11 }, (_, k) => 5 + k);
+  const hole = compareExpected('(x^2 - 100)/(x - 10)', xs, xs.map((x) => x + 10), 20)!;
+  assert.equal(hole.ok, true, hole.detail);
+  assert.match(hole.detail, /matches .* at 10\/10 points; not compared at x=10, where it is undefined/);
+  // The same singularity at the end of the trace is skipped too: the data has the limit there (pH at the equivalence point).
+  assert.equal(compareExpected('(x^2 - 225)/(x - 15)', xs, xs.map((x) => x + 15), 30)!.ok, true);
+  // Two undefined points in a row are a branch the expression does not have.
+  const run = compareExpected('log(x - 13)', xs, xs.map((x) => (x > 13 ? Math.log(x - 13) : -1)), 10)!;
+  assert.equal(run.ok, false);
+  assert.match(run.detail, /log\(x - 13\) is undefined at 9 of the 11 drawn points, from x=5/);
+});
+
+test('compareExpected fails a trace that is off by a share of its own values though it spans a small part of the window', async () => {
+  const { compareExpected } = await import('./verify.ts');
+  // Hydrostatic pressure of oil (800 kg/m³) beside mercury: the window reaches 450 000 Pa, the oil trace 23 544 Pa.
+  const xs = Array.from({ length: 31 }, (_, k) => k / 10);
+  const wrong = compareExpected('800*9.81*x', xs, xs.map((x) => 900 * 9.81 * x), 450000)!;
+  assert.equal(wrong.ok, false, 'drawn with 900 kg/m³, 12.5% off');
+  assert.equal(compareExpected('800*9.81*x', xs, xs.map((x) => 800 * 9.8 * x), 450000)!.ok, true, 'g rounded to 9.8 is 0.1% off');
+  // Near zero a relative difference says nothing: a curve through 0 with data rounded to 0.001 of the window still matches.
+  const sine = Array.from({ length: 41 }, (_, k) => -2 + k / 10);
+  assert.equal(compareExpected('sin(x)', sine, sine.map((x) => Math.round(Math.sin(x) * 1000) / 1000), 2)!.ok, true);
+});

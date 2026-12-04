@@ -282,6 +282,11 @@ function asPlotly(payload: Record<string, unknown>): Record<string, unknown> {
  * A mismatch, a contradiction, a constant fitted to different values in different traces, or its verdict that the section
  * states no relation for this graph fails the check, and the detail carries the expected curve for a redraw. It needs only the
  * payload, so graphs drawn before specs were kept can be checked too (check-graphs).
+ * A failed derivation is confirmed by a second one, made from scratch, and the graph fails only when both fail: on the books
+ * one derivation in about a hundred misread a correct graph (which quantity is held fixed, what a label names), and a second
+ * misreading of the same graph was not seen, while every planted error was caught by every derivation. A derivation clears a
+ * trace whose data differed only when it compares that trace and matches: one that writes no curve for it, or one that cannot
+ * be compared, says nothing about the data, so a third derivation is asked, and with no comparison after it the graph fails.
  * shortcut: traces on a log y axis are not compared numerically (1% of a window spanning decades says little), upgrade by
  * comparing in the exponent.
  */
@@ -291,9 +296,42 @@ export async function independentGraphCheck(
   p: { language: string; section: string; payload: Record<string, unknown>; spec?: GraphSpec | null },
 ): Promise<QuestionCheck> {
   const payload = asPlotly(p.payload);
-  const layout = ((payload.config as { layout?: unknown } | undefined)?.layout ?? {}) as { xaxis?: unknown; yaxis?: { type?: unknown; range?: unknown } };
   const traces = checkedTraces(payload, p.spec);
   if (!traces.length) return { method: 'independent', ok: false, detail: 'The graph has no trace to check.' };
+  const derive = () => deriveAndCompare(ctx, call, p, payload, traces);
+  const first = await derive();
+  if (first.check.ok) return first.check;
+  // A pass clears the failure only when it matched every trace whose data the first derivation found different.
+  const clears = (d: Derivation) => d.check.ok && first.differs.every((k) => d.matched.has(k));
+  const conclusive = (d: Derivation) => !d.check.ok || clears(d);
+  let second = await derive();
+  let skipped = '';
+  if (!conclusive(second)) {
+    const third = await derive();
+    const names = first.differs.map((k) => `"${traces[k]!.label}"`).join(', ');
+    if (!conclusive(third)) {
+      return { ...third.check, ok: false, detail: `${first.check.detail}\nThe failure could not be checked a second time: two more derivations passed without comparing ${names}:\n${second.check.detail}\n${third.check.detail}` };
+    }
+    skipped = `A second derivation did not compare ${names}, so a third one was asked:\n${second.check.detail}\n`;
+    second = third;
+  }
+  return clears(second)
+    ? { ...second.check, detail: `${second.check.detail}\nA first derivation failed and a later one passes, so the first is taken as the checker's mistake:\n${first.check.detail}${skipped ? `\n${skipped.trimEnd()}` : ''}` }
+    : { ...second.check, detail: `${first.check.detail}\nConfirmed by a second, independent derivation:\n${skipped}${second.check.detail}` };
+}
+
+/** A derivation's check, the traces whose data differed from its curve (or from a constant shared with another trace), and the traces it compared and matched. */
+interface Derivation { check: QuestionCheck; differs: number[]; matched: Set<number> }
+
+/** One derivation on the checker route and its comparison with the data. */
+async function deriveAndCompare(
+  ctx: AppContext,
+  call: { projectId: string; runId?: string | null; taskId?: string | null; signal?: AbortSignal },
+  p: { language: string; section: string; payload: Record<string, unknown> },
+  payload: Record<string, unknown>,
+  traces: CheckedTrace[],
+): Promise<Derivation> {
+  const layout = ((payload.config as { layout?: unknown } | undefined)?.layout ?? {}) as { xaxis?: unknown; yaxis?: { type?: unknown; range?: unknown } };
   const r = await runRole(ctx, {
     role: 'checker',
     ...graphCheckPrompt({ language: p.language, section: p.section, graph: { title: typeof p.payload.title === 'string' ? p.payload.title : '', xLabel: axisTitleOf(layout.xaxis), yLabel: axisTitleOf(layout.yaxis), traces } }),
@@ -311,13 +349,16 @@ export async function independentGraphCheck(
     ok = false;
     lines.push(`The checker answered for ${r.data.traces.length} of ${traces.length} traces.`);
   }
-  const fitted = new Map<string, { label: string; value: number }[]>();
+  const fitted = new Map<string, { k: number; label: string; value: number }[]>();
+  const differing = new Set<number>();
+  const matched = new Set<number>();
   traces.forEach((tr, k) => {
     const answer = r.data.traces[k];
     if (!answer) return;
     const cmp = tr.kind === 'function' && !yLog && tr.x && tr.y ? compareExpected(answer.expected, tr.x, tr.y, yspan) : null;
-    if (cmp && !cmp.ok) ok = false;
-    for (const [name, value] of Object.entries(cmp?.constants ?? {})) fitted.set(name, [...(fitted.get(name) ?? []), { label: tr.label, value }]);
+    if (cmp && !cmp.ok) { ok = false; differing.add(k); }
+    if (cmp?.ok) matched.add(k);
+    for (const [name, value] of Object.entries(cmp?.constants ?? {})) fitted.set(name, [...(fitted.get(name) ?? []), { k, label: tr.label, value }]);
     if (answer.problem.trim()) ok = false;
     const parts = [cmp ? cmp.detail : answer.expected.trim() ? `expected ${answer.expected} (not compared)` : '', answer.problem.trim() ? `problem: ${answer.problem.trim()}` : ''].filter(Boolean);
     if (parts.length) lines.push(`"${tr.label}": ${parts.join('; ')}`);
@@ -328,9 +369,11 @@ export async function independentGraphCheck(
     const differs = values.some((v) => Math.abs(v.value - first) > 0.01 * Math.max(Math.abs(v.value), Math.abs(first)) && Math.max(Math.abs(v.value), Math.abs(first)) > 1e-12);
     if (!differs) continue;
     ok = false;
+    for (const v of values) differing.add(v.k);
     lines.push(`${name} is fitted to ${values.map((v) => `${short(v.value)} on "${v.label}"`).join(', ')}: one constant has one value in a graph, so the traces are not in the ratio the section states.`);
   }
-  return { method: 'independent', ok, detail: lines.join('\n') || 'The checker found nothing to compare.', model: `${r.route.provider}:${r.route.model}` };
+  const check: QuestionCheck = { method: 'independent', ok, detail: lines.join('\n') || 'The checker found nothing to compare.', model: `${r.route.provider}:${r.route.model}` };
+  return { check, differs: [...differing].sort((a, b) => a - b), matched };
 }
 
 /** One lab example (Python or MATLAB) for one section, run in its sandbox. Idempotent: skipped when the section already has one. */

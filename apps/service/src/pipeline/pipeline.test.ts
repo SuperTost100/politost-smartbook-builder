@@ -2124,14 +2124,17 @@ describe('5. enrichment: pick once, one child task per extra', () => {
     seedOutline([['c1', ['s1']]]);
     seedRevision('s1', 'Testo: la parabola $$y = x^2$$');
     // The label states no formula, so the lint cannot see that the curve is shifted up by one.
+    // A failed derivation is confirmed by a second one before the graph counts as failed.
     fake.next(answer({ ...graph, traces: [{ kind: 'function', fn: 'x^2 + 1', label: 'parabola', source: 'y = x^2' }], yDomain: [0, 6] }),
+      answer({ traces: [{ label: 'parabola', expected: 'x^2', problem: '' }], fit: 'fits' }),
       answer({ traces: [{ label: 'parabola', expected: 'x^2', problem: '' }], fit: 'fits' }),
       answer({ ...graph, traces: [{ kind: 'function', fn: 'x^2', label: 'parabola', source: 'y = x^2' }], yDomain: [0, 6] }),
       answer({ traces: [{ label: 'parabola', expected: 'x^2', problem: '' }], fit: 'fits' }));
     assert.deepEqual(await enrichGraph(ctx, startTask('enrich.graph', { nodeId: 's1', purpose: 'parabola' })), { made: 1 });
     assert.match(fake.calls[1]!.prompt, /1\. parabola: a curve y = f\(x\) drawn for x from -2 to 2   \(source: y = x\^2\)/, 'the checker sees labels, intervals and sources, not the formulas');
     assert.doesNotMatch(fake.calls[1]!.prompt, /x\^2 \+ 1/);
-    assert.match(fake.calls[2]!.prompt, /A first draft failed its checks: "parabola": \d+\/\d+ points differ from x\^2/, 'the second drawing is told the expected curve');
+    assert.equal(fake.calls[2]!.prompt, fake.calls[1]!.prompt, 'the second derivation is asked the same question from scratch');
+    assert.match(fake.calls[3]!.prompt, /A first draft failed its checks: "parabola": \d+\/\d+ points differ from x\^2; [^\n]*\nConfirmed by a second, independent derivation:\n"parabola": \d+\/\d+ points differ from x\^2/, 'the second drawing is told the expected curve');
     const row = ctx.db.get<{ status: string; checks: string; spec: string }>('SELECT status, checks, spec FROM enrichments')!;
     assert.equal(row.status, 'verified');
     const independent = json<{ method: string; ok: boolean; detail: string; model?: string }[]>(row.checks, []).find((c) => c.method === 'independent')!;
@@ -2144,7 +2147,7 @@ describe('5. enrichment: pick once, one child task per extra', () => {
     seedRevision('s1', 'Testo: la parabola $$y = x^2$$');
     const drawn = answer({ ...graph, traces: [{ kind: 'function', fn: 'x^2', label: 'y = x^2', source: 'y = x^2' }] });
     const twice = async (check: ReturnType<typeof answer>) => {
-      fake.next(drawn, check, drawn, check);
+      fake.next(drawn, check, check, drawn, check, check);
       return String((await enrichGraph(ctx, startTask('enrich.graph', { nodeId: 's1', purpose: 'parabola', force: true }))).skipped);
     };
     assert.match(await twice(answer({ traces: [{ label: 'y = x^2', expected: 'x^2', problem: '' }], fit: 'not-a-function-graph' })), /finds no relation in the section/);
@@ -2162,13 +2165,13 @@ describe('5. enrichment: pick once, one child task per extra', () => {
       { kind: 'points', label: 'Punto angoloso', source: 'x = 0', points: [{ x: 0, y: 0 }] },
     ] });
     const verdict = (problem: string) => answer({ traces: [{ label: 'y = -x', expected: '-x', problem }, { label: 'Punto angoloso', expected: '', problem: '' }], fit: 'fits' });
-    fake.next(branch([0, 5]), verdict('Il ramo sinistro è disegnato per x da 0 a 5.'), branch([-5, 0]), verdict(''));
+    fake.next(branch([0, 5]), verdict('Il ramo sinistro è disegnato per x da 0 a 5.'), verdict('Il ramo sinistro è disegnato per x da 0 a 5.'), branch([-5, 0]), verdict(''));
     assert.deepEqual(await enrichGraph(ctx, startTask('enrich.graph', { nodeId: 's1', purpose: 'modulo' })), { made: 1 });
     assert.match(fake.calls[1]!.prompt, /1\. y = −x \(ramo sinistro, x < 0\): a curve y = f\(x\) drawn for x from 0 to 5/, 'the label as the reader shows it, with a minus sign');
     assert.match(fake.calls[1]!.prompt, /2\. Punto angoloso: points \(0, 0\)/);
     assert.match(fake.calls[1]!.system ?? '', /only for a contradiction/);
-    assert.match(fake.calls[2]!.prompt, /problem: Il ramo sinistro è disegnato per x da 0 a 5/);
-    assert.match(fake.calls[3]!.prompt, /drawn for x from -5 to 0/);
+    assert.match(fake.calls[3]!.prompt, /problem: Il ramo sinistro è disegnato per x da 0 a 5/);
+    assert.match(fake.calls[4]!.prompt, /drawn for x from -5 to 0/);
   });
 
   test('a constant fitted to different values in the traces of one graph fails the check; one value for all passes', async () => {
@@ -2178,12 +2181,27 @@ describe('5. enrichment: pick once, one child task per extra', () => {
     const lattice = (factors: number[]) => answer({ ...graph, xDomain: [0.5, 4], yDomain: [-20, 0], traces: traces(factors) });
     // What the checker wrote for the published graph: the charges squared, with one unknown k.
     const expected = answer({ traces: ['-C/x', '-4*C/x', '-9*C/x'].map((e, k) => ({ label: `Cariche ±${k + 1}`, expected: e, problem: '' })), fit: 'fits' });
-    fake.next(lattice([1, 2, 3]), expected, lattice([1, 4, 9]), expected);
+    fake.next(lattice([1, 2, 3]), expected, expected, lattice([1, 4, 9]), expected);
     assert.deepEqual(await enrichGraph(ctx, startTask('enrich.graph', { nodeId: 's1', purpose: 'reticolo' })), { made: 1 });
-    assert.match(fake.calls[2]!.prompt, /C is fitted to 1 on "Cariche ±1", 0\.5 on "Cariche ±2", 0\.3333 on "Cariche ±3"/);
+    assert.match(fake.calls[3]!.prompt, /C is fitted to 1 on "Cariche ±1", 0\.5 on "Cariche ±2", 0\.3333 on "Cariche ±3"/);
     const independent = json<{ method: string; ok: boolean; detail: string }[]>(ctx.db.get<{ checks: string }>('SELECT checks FROM enrichments')!.checks, []).find((c) => c.method === 'independent')!;
     assert.equal(independent.ok, true);
     assert.doesNotMatch(independent.detail, /is fitted to/);
+  });
+
+  test('a derivation that fails while a second one passes is taken as the checker\'s mistake, and the graph is saved', async () => {
+    seedOutline([['c1', ['s1']]]);
+    seedRevision('s1', 'Testo: la parabola $$y = x^2$$');
+    fake.next(answer({ ...graph, traces: [{ kind: 'function', fn: 'x^2', label: 'parabola', source: 'y = x^2' }], yDomain: [0, 6] }),
+      answer({ traces: [{ label: 'parabola', expected: 'x^2 + 1', problem: '' }], fit: 'fits' }),
+      answer({ traces: [{ label: 'parabola', expected: 'x^2', problem: '' }], fit: 'fits' }));
+    assert.deepEqual(await enrichGraph(ctx, startTask('enrich.graph', { nodeId: 's1', purpose: 'parabola' })), { made: 1 });
+    assert.equal(fake.calls.length, 3, 'one drawing and two derivations, no redraw');
+    const row = ctx.db.get<{ status: string; checks: string }>('SELECT status, checks FROM enrichments')!;
+    assert.equal(row.status, 'verified');
+    const independent = json<{ method: string; ok: boolean; detail: string }[]>(row.checks, []).find((c) => c.method === 'independent')!;
+    assert.equal(independent.ok, true);
+    assert.match(independent.detail, /^"parabola": matches x\^2 at \d+\/\d+ points\nA first derivation failed and a later one passes, so the first is taken as the checker's mistake:\n"parabola": \d+\/\d+ points differ from x\^2 \+ 1/);
   });
 
   test('writer and checker read the whole section, past the first 8000 characters', async () => {
