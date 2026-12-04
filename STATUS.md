@@ -166,7 +166,7 @@ Fixes to the lint, the compiler and the text tools (#171):
 
 ## Since 0.7.1 (not released)
 
-- **The graph check no longer drops a correct graph by chance.** On the live Chimica book three full `check-graphs` runs each failed one correct graph, a different one each time. A failed derivation is now confirmed by a second checker call made from scratch, and the graph fails only when both fail. The comparison also skips a single point where the checker's curve is undefined between two where it is defined (0/0, or log 0 at the equivalence point of a titration), and it holds a trace that fills a small part of the y window to 2% of its own values, so oil drawn with ρ = 900 beside mercury is caught. On a copy of the live data, Chimica, Fisica 1 and Analisi 2 (56 graphs):
+- **The graph check no longer drops a correct graph by chance.** On the live Chimica book three full `check-graphs` runs each failed one correct graph, a different one each time. A failed derivation is now confirmed by a second checker call made from scratch, and the graph fails only when both fail. A later derivation clears a trace whose data differed only when it compares that trace and matches, and a third call decides when the second compares nothing. The comparison also skips a single point where the checker's curve is undefined between two where it is defined (0/0, or log 0 at the equivalence point of a titration), and it holds a trace that fills a small part of the y window to 2% of its own values, so oil drawn with ρ = 900 beside mercury is caught. On a copy of the live data, Chimica, Fisica 1 and Analisi 2 (56 graphs):
 
   | | Before | After |
   |---|---|---|
@@ -216,7 +216,7 @@ Small shortcuts, each with a comment in the code that says how to upgrade it: a 
 
 ## Tests and CI
 
-`npm test` runs 373 content tests (371 pass and 2 are skipped because they need two real books that are not in the repository) and 1,163 service tests and 43 web tests. `npm run test:e2e` runs 264 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
+`npm test` runs 373 content tests (371 pass and 2 are skipped because they need two real books that are not in the repository) and 1,165 service tests and 43 web tests. `npm run test:e2e` runs 264 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
 
 The figure renderers have a snapshot test, and every code block in the drawing cheat sheets is compiled by a test, so a sheet cannot go stale.
 

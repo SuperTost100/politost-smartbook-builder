@@ -132,9 +132,41 @@ test('a failed derivation that a second one does not confirm leaves the graph ve
   fake.next(verdict('3*x'), verdict('2*x'));
   const [r] = await checkGraphs(ctx, P, { write: true });
   assert.equal(r!.verdict, 'pass');
-  assert.match(r!.detail, /^"v = 2 t": matches 2\*x at \d+\/\d+ points\nA first derivation failed and this second one passes/);
+  assert.match(r!.detail, /^"v = 2 t": matches 2\*x at \d+\/\d+ points\nA first derivation failed and a later one passes/);
   assert.equal(fake.calls.length, 2);
   assert.equal(fake.calls[1]!.prompt, fake.calls[0]!.prompt, 'the second derivation starts from scratch');
   assert.equal(row(graph).status, 'verified');
   assert.equal(ctx.db.all('SELECT 1 FROM review_issues').length, 0);
+});
+
+test('a second derivation that compares nothing does not clear a trace whose data differed: a third one decides', async () => {
+  const { graph } = seed();
+  // Data 2t, a first curve 3t, then an answer with no curve for the trace: it compared nothing, so a third call is asked.
+  fake.next(verdict('3*x'), verdict(''), verdict('2*x'));
+  const [cleared] = await checkGraphs(ctx, P, { write: true });
+  assert.equal(fake.calls.length, 3);
+  assert.equal(cleared!.verdict, 'pass', cleared!.detail);
+  assert.match(cleared!.detail, /^"v = 2 t": matches 2\*x[^\n]*\nA first derivation failed and a later one passes[^\n]*\n"v = 2 t": \d+\/\d+ points differ from 3\*x[^\n]*\nA second derivation did not compare "v = 2 t", so a third one was asked:\nThe checker found nothing to compare\.$/);
+  assert.equal(row(graph).status, 'verified');
+
+  fake.next(verdict('3*x'), verdict(''), verdict('3*x'));
+  const [confirmed] = await checkGraphs(ctx, P, { write: true });
+  assert.equal(confirmed!.verdict, 'fail');
+  assert.match(confirmed!.detail, /points differ from 3\*x[^\n]*\nConfirmed by a second, independent derivation:\nA second derivation did not compare "v = 2 t", so a third one was asked:\nThe checker found nothing to compare\.\n"v = 2 t": \d+\/\d+ points differ from 3\*x/);
+  assert.equal(row(graph).status, 'issue');
+
+  // An expression that does not compile compares nothing either: with no comparison in two more calls the graph fails.
+  fake.next(verdict('3*x'), verdict(''), verdict('sum(x)'));
+  const [unchecked] = await checkGraphs(ctx, P);
+  assert.equal(unchecked!.verdict, 'fail');
+  assert.match(unchecked!.detail, /points differ from 3\*x[^\n]*\nThe failure could not be checked a second time: two more derivations passed without comparing "v = 2 t":\nThe checker found nothing to compare\.\n"v = 2 t": expected sum\(x\) \(not compared\)$/);
+  assert.equal(fake.calls.length, 9);
+});
+
+test('a first failure that compared no data keeps the rule of two: a second derivation that passes clears it', async () => {
+  seed();
+  fake.next(answer({ traces: [{ label: 'v = 2 t', expected: '', problem: '' }], fit: 'not-a-function-graph' }), verdict(''));
+  const [r] = await checkGraphs(ctx, P);
+  assert.equal(r!.verdict, 'pass', r!.detail);
+  assert.equal(fake.calls.length, 2);
 });

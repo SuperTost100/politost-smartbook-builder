@@ -2201,7 +2201,7 @@ describe('5. enrichment: pick once, one child task per extra', () => {
     assert.equal(row.status, 'verified');
     const independent = json<{ method: string; ok: boolean; detail: string }[]>(row.checks, []).find((c) => c.method === 'independent')!;
     assert.equal(independent.ok, true);
-    assert.match(independent.detail, /^"parabola": matches x\^2 at \d+\/\d+ points\nA first derivation failed and this second one passes, so the first is taken as the checker's mistake:\n"parabola": \d+\/\d+ points differ from x\^2 \+ 1/);
+    assert.match(independent.detail, /^"parabola": matches x\^2 at \d+\/\d+ points\nA first derivation failed and a later one passes, so the first is taken as the checker's mistake:\n"parabola": \d+\/\d+ points differ from x\^2 \+ 1/);
   });
 
   test('writer and checker read the whole section, past the first 8000 characters', async () => {
