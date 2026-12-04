@@ -1015,6 +1015,18 @@ test.describe('Reader preview', () => {
     await page.getByRole('link', { name: 'Back to editing' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/manuscript\/s4$/);
   });
+
+  test('right after a reload, Back to editing waits for the chapters and still returns to the section', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/books/p1/manuscript/s2');
+    await page.getByRole('link', { name: 'Reader preview' }).click();
+    await expect(page).toHaveURL(/\/books\/p1\/preview\/c1$/);
+    // The chapters arrive late after the reload, as on a slow connection.
+    await page.route(/\/api\/projects\/p1\/manuscript$/, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.fallback(); });
+    await page.reload();
+    await page.getByText('Back to editing').click();
+    await expect(page).toHaveURL(/\/books\/p1\/manuscript\/s2$/);
+  });
 });
 
 // ---------- Connections ----------

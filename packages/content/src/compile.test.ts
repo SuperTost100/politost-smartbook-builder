@@ -640,6 +640,16 @@ test('an exported graph is linted, and a finding the author accepted is not repo
   assert.deepEqual(lint(['duplicate:Gay-Lussac']), []);
 });
 
+test('two graphs with the same title and the same finding each keep their finding, with their own enrichment id', () => {
+  const trace = (name: string) => ({ type: 'scatter', mode: 'lines', name, x: [0, 1, 2, 3], y: [0, 1, 2, 3] });
+  const payload = { id: 'gas', title: 'Leggi dei gas', type: 'plotly', config: { data: [trace('Charles'), trace('Gay-Lussac')], layout: {} } };
+  const found = compileBook(fixtureBook({ enrichments: [
+    enrichment({ id: 'g1', kind: 'graph', nodeId: 'sec-vel', payload }),
+    enrichment({ id: 'g2', kind: 'graph', nodeId: 'sec-acc', payload }),
+  ] })).findings.filter((f) => f.rule === 'graph-lint');
+  assert.deepEqual(found.map((f) => f.enrichmentId), ['g1', 'g2']);
+});
+
 test('a graph checked against an earlier revision of its section is reported as stale; one never checked is not', () => {
   const payload = { id: 'v', title: 'Velocità', type: 'plotly', config: { data: [{ type: 'scatter', mode: 'lines', name: 'v = a t', x: [0, 1, 2], y: [0, 2, 4] }], layout: {} } };
   const stale = (checkedRevisionId: string | null, head: string | undefined) => {

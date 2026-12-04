@@ -42,6 +42,14 @@ test('text that is not a chemical formula is left alone', () => {
   assert.equal(prose('```\nH2O = 1\n```'), '```\nH2O = 1\n```');
 });
 
+test('an indexed quantity on a line holds back only the tokens made of its own letters, and a file name is no formula', () => {
+  assert.equal(prose('A T1, H2O e CO2.'), 'A T1, $\\mathrm{H_2O}$ e $\\mathrm{CO_2}$.');
+  assert.equal(prose('Con C1V1 = C2V2 si diluisce, e si libera CO2.'), 'Con C1V1 = C2V2 si diluisce, e si libera $\\mathrm{CO_2}$.');
+  assert.equal(prose('Il file CO2.svg mostra la molecola.'), 'Il file CO2.svg mostra la molecola.');
+  assert.equal(chemistryPlain('Figura in CO2.png').text, 'Figura in CO2.png');
+  assert.equal(prose('Si libera CO2.'), 'Si libera $\\mathrm{CO_2}$.');
+});
+
 test('an element written twice is a formula when the sentence is about molecular orbitals', () => {
   assert.equal(prose('Il diagramma MO di B2 mostra due elettroni spaiati.'), 'Il diagramma MO di $\\mathrm{B_2}$ mostra due elettroni spaiati.');
   assert.equal(prose('Lo ione C2 compare nella domanda.'), 'Lo ione C2 compare nella domanda.');

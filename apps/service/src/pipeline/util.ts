@@ -4,6 +4,7 @@ import type { AppContext } from '../context.ts';
 import { boxOpening } from '@smartbuilder/content/blocks';
 import { json } from '../db/db.ts';
 import { TaskError } from '../queue/queue.ts';
+import { effectiveOutline } from '../repo/outline.ts';
 
 export function loadProject(ctx: AppContext, projectId: string): Project {
   const r = ctx.db.get('SELECT * FROM projects WHERE id = ?', projectId);
@@ -24,9 +25,12 @@ export function loadOutline(ctx: AppContext, projectId: string, allowUnapproved 
   return row ? { revId: row.id, outline: outlineSchema.parse(json(row.outline, { chapters: [] })) } : null;
 }
 
-/** Ids of the chapters and sections of the project's outline (the approved one, else the latest), or null without one. */
+/**
+ * Ids of the chapters and sections of the project's outline (the approved one, else the latest), or null without one. The
+ * outline is chosen as the compiler chooses it (effectiveOutline), so the formula keys it lets through are the ones it compiles.
+ */
 export function outlineNodeIds(ctx: AppContext, projectId: string): Set<string> | null {
-  const outline = loadOutline(ctx, projectId, true)?.outline;
+  const outline = effectiveOutline(ctx, projectId)?.revision.outline;
   return outline ? new Set(outline.chapters.flatMap((c) => [c.id, ...c.sections.map((s) => s.id)])) : null;
 }
 

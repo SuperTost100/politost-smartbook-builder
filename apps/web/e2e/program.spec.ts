@@ -66,8 +66,12 @@ test.describe('course program card', () => {
     });
     await page.goto('/books/p1/settings');
     const card = page.getByRole('region', { name: 'Course program' });
+    // While it loads, the card says so above its disabled fields.
+    await expect(card.getByRole('status').filter({ hasText: 'Loading the saved program' })).toBeVisible();
+    await expect(card.getByLabel('Course guide address')).toBeDisabled();
     await card.getByLabel('Course guide address').fill('not an address');
     await expect(card.getByLabel('Program text')).toHaveValue(/Modalità d’esame/);
+    await expect(card.getByText('Loading the saved program')).toHaveCount(0);
     await expect(card.getByLabel('Course guide address')).toHaveValue('not an address');
     await expect(card.getByText('Use a full address that starts with https://.')).toBeVisible();
   });
