@@ -40,8 +40,12 @@ export default function PreviewPage() {
   useEffect(() => { if (parsed && hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [parsed, hash]);
 
   // Back to the section the preview was opened from, while this chapter is the one shown; otherwise the chapter's first section.
+  // The chapters must have loaded to tell which: until then the button waits. Without them (a failed load) it trusts the origin.
   const from = (state as { from?: unknown } | null)?.from;
-  const back = typeof from === 'string' && (from === chapter?.chapterId || chapter?.sections.some((s) => s.sectionId === from)) ? from : chapter?.sections[0]?.sectionId;
+  const origin = typeof from === 'string' ? from : undefined;
+  const back = ms.isPending ? null
+    : chapter ? (origin && (origin === chapter.chapterId || chapter.sections.some((s) => s.sectionId === origin)) ? origin : chapter.sections[0]?.sectionId)
+      : origin;
   const prev = chapters[idx - 1];
   const next = chapters[idx + 1];
 
@@ -52,7 +56,9 @@ export default function PreviewPage() {
           <div className="ui-meta">Reader preview</div>
         </div>
         <div className="ui-page__actions">
-          <Link className="ui-btn" to={`/books/${pid}/manuscript/${back ?? ''}`}><Icon name="edit" />Back to editing</Link>
+          {back === null
+            ? <button type="button" className="ui-btn" disabled><Icon name="edit" />Back to editing</button>
+            : <Link className="ui-btn" to={`/books/${pid}/manuscript/${back ?? ''}`}><Icon name="edit" />Back to editing</Link>}
         </div>
       </div>
 

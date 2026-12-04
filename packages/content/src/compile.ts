@@ -879,7 +879,8 @@ export function compileBook(input: BookInput): CompiledBook {
 function dedupe(findings: LintFinding[]): LintFinding[] {
   const seen = new Set<string>();
   return findings.filter((f) => {
-    const k = `${f.rule}|${f.file}|${f.line ?? ''}|${f.message}`;
+    // Graphs of one title in different sections are told apart by their enrichment id.
+    const k = `${f.rule}|${f.file}|${f.line ?? ''}|${f.message}|${f.enrichmentId ?? ''}`;
     if (seen.has(k)) return false;
     seen.add(k);
     return true;

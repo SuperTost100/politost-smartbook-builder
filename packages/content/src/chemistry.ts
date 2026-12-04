@@ -17,7 +17,9 @@ const MO_CONTEXT = /\bMO\b|orbital[ei]\s+molecolar|ordine\s+di\s+legame|molecula
 const SUB: Record<string, string> = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉' };
 const SUP: Record<string, string> = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻' };
 /** A quantity with index 1 ("C1", "P1V1"): the line numbers states, so "C2V2" or "P2" there are quantities too. */
-const STATE_INDEX = /(?<![\p{L}\p{N}])[A-Z]1(?!\p{N})|[A-Z]1[A-Z]/u;
+const STATE_INDEX = /(?<!\p{L})([A-Z])1(?!\p{N})/gu;
+/** The letters a line uses as indexed quantities: C and V in "C1V1 = C2V2", T in "A T1". */
+const indexedLetters = (line: string) => new Set([...line.matchAll(STATE_INDEX)].map((m) => m[1]));
 /** A count as chemists write it: never 1, never with a leading zero. */
 const COUNT = /^(?:[2-9]|[1-9]\d+)$/;
 
@@ -109,7 +111,10 @@ function isFormula(f: Formula, context: string): boolean {
     const token = els[0].v + counts[0];
     return DIATOMIC.has(token) || (counts[0] === '2' && MO_CONTEXT.test(context));
   }
-  return !(!f.charge && els.every((p) => p.v.length === 1) && STATE_INDEX.test(context));
+  // "C2V2" next to "C1V1" is a state, not a compound: held back when every symbol is a letter the line indexes. "H2O" next to "T1" is water.
+  if (f.charge) return true;
+  const indexed = indexedLetters(context);
+  return !els.every((p) => indexed.has(p.v));
 }
 
 function render(f: Formula, plain: boolean): string {
@@ -145,7 +150,8 @@ function replaceFormulas(raw: string, masked: string, plain: boolean, context: s
     const f = readFormula(masked, i + (coef?.length ?? 0));
     if (!f || !isFormula(f, context)) continue;
     const next = masked[f.end] ?? ' ';
-    if (WORDISH.test(next) || /[\\$/^{(]/.test(next) || (next === '.' && /\d/.test(masked[f.end + 1] ?? ''))) continue;
+    // A period before a letter or digit ends no sentence: "CO2.svg" is a file name and "H2.5" a number.
+    if (WORDISH.test(next) || /[\\$/^{(]/.test(next) || (next === '.' && WORDISH.test(masked[f.end + 1] ?? ''))) continue;
     const before = raw.slice(i, f.end);
     const after = plain ? `${coef ?? ''}${render(f, true)}` : `$${coef ? `${coef}\\,` : ''}\\mathrm{${render(f, false)}}$`;
     found.push({ before, after });

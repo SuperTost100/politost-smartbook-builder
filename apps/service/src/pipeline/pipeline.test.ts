@@ -11,6 +11,7 @@ import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { resolveDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { commitAiRevision, sectionDraft } from './draft.ts';
+import { outlineNodeIds } from './util.ts';
 import { chapterEnrich, enrichGraph, enrichIde, saveEnrichment } from './enrich.ts';
 import { chapterPractice, practiceDone, practiceGenerate, questionImport, questionRevise, questionVerify, sessionImport, sessionImportKey, sessionGivesWay, problemSeverity, quoteFound, itemProblems, verifyVerdict, correctionRefused, reconcileMismatches, recheckConsistency, measuredData, placeholderProblems, unclearedMissing, typedValue, restates, differentResultBlocker, type CheckProblem, type OpenMismatch, type VerifyAnswer } from './practice.ts';
 import { labelResources, resourceIndex, resourceQuestions, topicsMap } from './prepare.ts';
@@ -22,7 +23,7 @@ import { toProviderSchema } from '../llm/schema.ts';
 import { generateSpecs, startRun } from './runs.ts';
 import { registerHandlers } from './index.ts';
 import { computePriorities } from './prepare.ts';
-import { acceptProposal, getProjectSummary, rejectProposal, insertProposal, listEnrichments, listIssues, loadBookInput, repairQuestionText, saveHuman, sweepDue, updateEnrichmentPayload, updateQuestion } from '../repo/index.ts';
+import { acceptProposal, effectiveOutline, getProjectSummary, rejectProposal, insertProposal, listEnrichments, listIssues, loadBookInput, repairQuestionText, saveHuman, sweepDue, updateEnrichmentPayload, updateQuestion } from '../repo/index.ts';
 
 let fake: FakeFunnel;
 let kit: ReturnType<typeof makeCtx>;
@@ -2659,6 +2660,18 @@ describe('AI text keeps display math apart from inline math', () => {
   });
 });
 
+describe('the outline the known formula keys come from', () => {
+  test('without an approved outline it is the one the compiler uses, the last one written', () => {
+    const outline = (sid: string) => ({ chapters: [{ id: 'c1', slug: 'cap-1', title: 'Capitolo 1', objectives: [], prerequisites: [], sections: [{ id: sid, title: 'Sezione', objectives: [], topicIds: [], depth: 'standard', subsections: [] }] }], exclusions: [], notation: '' });
+    // The later revision carries an earlier timestamp, as a clock change or a tie can make happen.
+    ctx.db.insert('outline_revisions', { id: newId(), project_id: P, outline: outline('older'), origin: 'ai', note: '', created_at: '2026-12-04T10:00:00.000Z' });
+    ctx.db.insert('outline_revisions', { id: newId(), project_id: P, outline: outline('newer'), origin: 'ai', note: '', created_at: '2026-12-04T09:00:00.000Z' });
+    const compiled = effectiveOutline(ctx, P)!.revision.outline.chapters[0].sections[0].id;
+    assert.equal(compiled, 'newer');
+    assert.deepEqual([...outlineNodeIds(ctx, P)!], ['c1', compiled]);
+  });
+});
+
 describe('AI text never defines a formula key another section owns', () => {
   test('the repeated formula block keeps its math and loses its key', () => {
     seedOutline([['c1', ['s1', 's2']]]);
@@ -3370,6 +3383,23 @@ describe('fixes are applied directly, behind guards and a cheap check', () => {
     assert.equal(r.retry, 1);
     assert.deepEqual(state('i1'), { status: 'open', resolution: 'The AI fix was not applied: the check found it harmful (errore)' });
     assert.ok(ctx.db.get('SELECT 1 FROM tasks WHERE key = ?', `fix-retry:${first.task.id}`));
+  });
+
+  test('a refused change that names its issues is not charged to another issue whose quote is in its block', async () => {
+    seedOutline([['c1', ['s1']]]);
+    seedRevision('s1', 'Uno.\n\nDue.');
+    issue('i1', { quote: 'Uno.' });
+    issue('i2', { quote: 'Due.' });
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Uno peggio.', issues: [2] }, { block: 1, text: 'Due corretto.', issues: [1] }] }), answer({
+      changes: [{ block: 0, verdict: 'harmful', reason: 'errore' }, { block: 1, verdict: 'good', reason: '' }], issues: [{ index: 1, fixed: true, reason: '' }, { index: 2, fixed: true, reason: '' }],
+    }));
+    const first = startTask('section.revise', { nodeId: 's1', issueIds: ['i1', 'i2'] });
+    const r = await sectionRevise(ctx, first);
+    assert.equal(r.status, 'current');
+    assert.equal(state('i1').status, 'fixed');
+    assert.deepEqual(state('i2'), { status: 'open', resolution: 'The AI fix was not applied: the check found it harmful (errore)' });
+    const input = json<{ issueIds: string[] }>(ctx.db.get<{ input: string }>('SELECT input FROM tasks WHERE key = ?', `fix-retry:${first.task.id}`)!.input, { issueIds: [] });
+    assert.deepEqual(input.issueIds, ['i2']);
   });
 
   test('a lint issue whose change was refused keeps its id through the relint after the applied change, so the retry finds it', async () => {

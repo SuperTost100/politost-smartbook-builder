@@ -155,6 +155,15 @@ export function ProgramCard({ pid }: { pid: string }) {
         )}
       </div>
 
+      {loading && (
+        <div className="ui-banner ui-banner--info" role="status">
+          <span className="ui-spinner pg-spin" aria-hidden="true" />
+          <div className="ui-banner__body">
+            <span className="ui-banner__title">Loading the saved program</span>
+            <span>The fields fill in when it arrives.</span>
+          </div>
+        </div>
+      )}
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="pg-text">Program text</label>
         <textarea id="pg-text" className="ui-textarea pg-text" rows={6} disabled={loading} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Programma\n1. Successioni e serie numeriche …\n\nModalità d’esame\nProva scritta di 2 ore, orale facoltativo …'} />

@@ -59,15 +59,23 @@ test.describe('course program card', () => {
 
   test('what you type before the saved program has loaded is not overwritten by it', async ({ page }) => {
     // The saved program arrives late, as on a slow CI runner: the fields wait for it instead of taking typing it then replaces.
+    // The first load is held until the test has looked at the loading state, so a slow runner cannot let it finish early.
     let first = true;
+    let release = () => {};
+    const held = new Promise<void>((r) => { release = r; });
     await page.route('**/api/projects/p1/program', async (route) => {
-      if (route.request().method() === 'GET' && first) { first = false; await new Promise((r) => setTimeout(r, 1500)); }
+      if (route.request().method() === 'GET' && first) { first = false; await held; }
       await route.fallback();
     });
     await page.goto('/books/p1/settings');
     const card = page.getByRole('region', { name: 'Course program' });
+    // While it loads, the card says so above its disabled fields.
+    await expect(card.getByRole('status').filter({ hasText: 'Loading the saved program' })).toBeVisible();
+    await expect(card.getByLabel('Course guide address')).toBeDisabled();
+    release();
     await card.getByLabel('Course guide address').fill('not an address');
     await expect(card.getByLabel('Program text')).toHaveValue(/Modalità d’esame/);
+    await expect(card.getByText('Loading the saved program')).toHaveCount(0);
     await expect(card.getByLabel('Course guide address')).toHaveValue('not an address');
     await expect(card.getByText('Use a full address that starts with https://.')).toBeVisible();
   });

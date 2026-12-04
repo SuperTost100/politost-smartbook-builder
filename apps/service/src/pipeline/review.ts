@@ -706,11 +706,12 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
     }
   }
   const surviving = working.some((b, i) => b !== blocks[i]);
-  // An issue is not answered when a change that names it was dropped, or, for a change that names none of the fix's issues,
-  // when its quote lies in the block of a dropped change.
+  // An issue is not answered when a dropped change names it. A dropped change that names no issue at all is charged to the
+  // issues whose quote lies in its block. A change that names its issues is never charged to another one.
   const refusedFor = new Map<string, string>();
   for (const r of reverted) for (const c of data.changes) if (c.block === r.block) for (const n of c.issues) { const i = issues[n - 1]; if (i && !refusedFor.has(i.id)) refusedFor.set(i.id, r.reason); }
-  const dropped = (i: { id: string; quote: string }) => refusedFor.get(i.id) ?? reverted.find((r) => quoteInBlock(i.quote, blocks[r.block]))?.reason;
+  const unnamed = reverted.filter((r) => data.changes.filter((c) => c.block === r.block).every((c) => !c.issues.length));
+  const dropped = (i: { id: string; quote: string }) => refusedFor.get(i.id) ?? unnamed.find((r) => quoteInBlock(i.quote, blocks[r.block]))?.reason;
   const fallback = reverted[0]?.reason ?? 'the model suggested no change';
   const reopen = (list: { id: string }[], resolution: (id: string) => string) => {
     for (const i of list) ctx.db.run(`UPDATE review_issues SET status = 'open', resolution = ? WHERE id = ?`, resolution(i.id), i.id);

@@ -61,8 +61,10 @@ test('two Restores of versions written in the same minute name them with the sec
   const first = restoredNote('a', revs);
   const second = restoredNote('b', revs);
   assert.notEqual(first, second);
-  assert.match(first, /^Restored the version of .*:15:07/);
-  assert.match(second, /:15:41/);
-  assert.doesNotMatch(restoredNote('c', revs), /:20:00/, 'a version alone in its minute keeps the short time');
+  // The expected times are written in the machine's time zone, as the note writes them.
+  const local = (iso: string, second: boolean) => new Date(iso).toLocaleString('en', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...(second ? { second: '2-digit' } : {}) });
+  assert.equal(first, `Restored the version of ${local(a.createdAt, true)}`);
+  assert.equal(second, `Restored the version of ${local(b.createdAt, true)}`);
+  assert.equal(restoredNote('c', revs), `Restored the version of ${local(c.createdAt, false)}`, 'a version alone in its minute keeps the short time');
   assert.equal(restoredNote('gone', revs), 'Restored an earlier version');
 });
