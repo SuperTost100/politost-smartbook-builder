@@ -60,6 +60,11 @@ test('a sentence copied from the page with its formula, its formula reference an
   assert.deepEqual(placeQuote(SECTION, 'guadagno vale 𝐴𝑣'), { ok: true, quote: source });
 });
 
+test('a formula symbol that the page draws as a letter outside its TeX name still matches', () => {
+  // CodeRabbit's review of #173: KaTeX draws \\hbar as ℏ, which is no letter of "hbar".
+  assert.deepEqual(placeQuote(['Il valore è $\\hbar$. Altro.'], 'Il valore è ℏℏ.'), { ok: true, quote: 'Il valore è $\\hbar$.' });
+});
+
 test('a quote that is not in the section, or that matches two places, is refused', () => {
   assert.deepEqual(placeQuote(SECTION, 'Il guadagno è nullo.'), { ok: false, reason: 'not-found' });
   assert.deepEqual(placeQuote(SECTION, '   '), { ok: false, reason: 'not-found' });

@@ -131,7 +131,8 @@ const looseKey = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{
 type Token = { s: number; c: string } | { s: number; gap: number; fits: (c: string) => boolean };
 
 const DIGIT = /\p{N}/u;
-const GREEK = /\p{Script=Greek}/u;
+/** A letter outside ASCII: a Greek letter (\\alpha copies as α) or a symbol drawn as a letter (\\hbar copies as ℏ). */
+const NOT_ASCII = /[^\0-\x7f]/;
 
 const NOT_TEXT = /\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\\\n])+\$|\{\{[^}\n]*\}\}|!\[[^\]\n]*\]\([^)\n]*\)|\]\([^)\n]*\)/g;
 
@@ -145,11 +146,11 @@ function sentenceTokens(sentences: SourceSentence[]): Token[] {
       letters(text.slice(at, m.index));
       at = m.index + m[0].length;
       if (m[0].startsWith('](')) continue; // a link target: the page shows the link's text, which is a letter run already
-      // A formula copies as up to twice its letters (MathML, then HTML), each one a letter or digit of its TeX or a Greek
-      // letter (\alpha copies as α); a reference copies as its number, and an image as nothing.
+      // A formula copies as up to twice its letters (MathML, then HTML), each one a letter or digit of its TeX or a letter
+      // outside ASCII; a reference copies as its number, and an image as nothing.
       if (m[0].startsWith('$')) {
         const tex = new Set(looseKey(m[0]));
-        out.push({ s, gap: 2 * looseKey(m[0]).length + 8, fits: (c) => tex.has(c) || GREEK.test(c) });
+        out.push({ s, gap: 2 * looseKey(m[0]).length + 8, fits: (c) => tex.has(c) || NOT_ASCII.test(c) });
       } else out.push({ s, gap: 16, fits: (c) => DIGIT.test(c) });
     }
     letters(text.slice(at));

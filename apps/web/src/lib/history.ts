@@ -3,6 +3,7 @@ import type { HistoryRevision } from '@smartbuilder/domain';
 import { diffBlocks } from './diff.ts';
 import { dateTime } from './format.ts';
 import { BOX_WORDS } from '../reader/render.ts';
+import { outside } from './readable.ts';
 
 const SNIPPET = 180;
 /** Characters kept before the first changed word, so the snippet starts on a phrase. */
@@ -20,11 +21,11 @@ const cut = (s: string) => {
 };
 
 /** Maths and code, where `_` and `*` are part of the text. */
-const LITERAL = /(```[\s\S]*?```|`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]*\$)/;
-/** Bold and italic markers taken off, outside maths and code. */
-const unemphasise = (s: string) => s.split(LITERAL).map((part, i) => (i % 2 ? part : part
+const LITERAL = /```[\s\S]*?```|`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]*\$/g;
+/** Bold and italic markers taken off, also around maths and code but never inside them. */
+const unemphasise = (s: string) => outside(s, LITERAL, (part) => part
   .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1').replace(/__(?=\S)([\s\S]*?\S)__/g, '$1')
-  .replace(/(?<![\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1').replace(/(?<![\w\\])_(?=\S)([^_\n]*?\S)_(?!\w)/g, '$1'))).join('');
+  .replace(/(?<![\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1').replace(/(?<![\w\\])_(?=\S)([^_\n]*?\S)_(?!\w)/g, '$1'));
 
 /** A snippet is plain text: a box opening reads as its label and title, as the reader shows them, and a closing fence goes. */
 function plain(markdown: string): string {

@@ -47,6 +47,8 @@ test('a snippet is plain text: a box reads as its label and title, and emphasis 
   assert.equal(changeSnippet(rev('t', ':::theorem{kind="proposition" id="2.1"}\nVale *sempre*.\n:::'), []), 'Proposizione. Vale sempre.');
   const parent = rev('p', 'Prima.\n\n:::remark\nUna nota.\n:::');
   assert.equal(changeSnippet(rev('q', 'Prima.', { parentRevId: 'p' }), [parent]), 'Removed: Osservazione. Una nota.');
+  // Emphasis around a formula goes too, and the formula stays (CodeRabbit's review of #173).
+  assert.equal(changeSnippet(rev('e', '**Per $x_1$ vale** e _con $y$_.'), []), 'Per $x_1$ vale e con $y$.');
   // Code keeps its underscores and asterisks (GPT Sol's review of #173).
   assert.equal(changeSnippet(rev('c', 'Il metodo `__init__` e il **costruttore** `a*b*c`.\n\n```\nx = __name__ * 2\n```'), []), 'Il metodo `__init__` e il costruttore `a*b*c`. ``` x = __name__ * 2 ```');
 });

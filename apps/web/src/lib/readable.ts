@@ -26,16 +26,26 @@ export function formulaNumbers(chapters: ChapterView[] | undefined): Map<string,
 }
 
 /** Maths and code, which keep their text as written. */
-const LITERAL = /(\$\$[\s\S]*?\$\$|\$[^$\n]*\$|`[^`\n]*`)/;
+const LITERAL = /\$\$[\s\S]*?\$\$|\$[^$\n]*\$|`[^`\n]*`/g;
+
+/**
+ * Runs `change` over `text` with each span that `literal` (a global pattern) finds swapped for a placeholder, then puts the
+ * spans back, so a rule sees markup around maths or code (`**Per $x$ vale**`, `[Il guadagno $G$](ref:…)`) but never inside.
+ */
+export function outside(text: string, literal: RegExp, change: (masked: string) => string): string {
+  const kept: string[] = [];
+  const masked = text.replace(literal, (m) => `\u0000${kept.push(m) - 1}\u0000`);
+  return change(masked).replace(/\u0000(\d+)\u0000/g, (_, n: string) => kept[Number(n)]);
+}
 
 /**
  * Source text (a quote, a History line) as the author reads it: a formula reference as the number the reader shows, or
  * "(formula)" when the number is not known here, a link as its text, and an image left out. Maths stays for MathText.
  */
 export function readable(text: string, numbers?: Map<string, string>): string {
-  return text.split(LITERAL).map((part, i) => (i % 2 ? part : part
+  return outside(text, LITERAL, (part) => part
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, '')
     .replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, '$1')
     .replace(/\{\{formula:@([^}\n]+)\}\}/g, (_, key: string) => `(${numbers?.get(key) ?? 'formula'})`)
-    .replace(/\{\{formula:(\d+(?:\.\d+)*)\}\}/g, '($1)'))).join('');
+    .replace(/\{\{formula:(\d+(?:\.\d+)*)\}\}/g, '($1)'));
 }
