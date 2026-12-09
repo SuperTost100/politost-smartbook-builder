@@ -25,11 +25,11 @@ export function makeCtx(): { ctx: AppContext; cleanup: () => void } {
 }
 
 /**
- * A book with the defaults, except that its writer does not check its own drafts and a whole-chapter review makes one reviewer
- * call (plus the cross review): a test that wants the self-check turn or more samples scripts them and changes the option.
+ * A book with the defaults, except that its writer does not run the self-check or student pass and a whole-chapter review
+ * makes one reviewer call (plus the cross review): a test that wants those turns or more samples scripts them and changes the option.
  */
 export function seedProject(ctx: AppContext, id = 'p1', title = 'Analisi 1') {
-  ctx.db.run(`INSERT INTO projects (id, slug, title, subject, language, options, created_at, updated_at) VALUES (?, ?, ?, 'Analisi', 'it', '{"selfCheck":false,"reviewSamples":1}', 'now', 'now')`, id, id, title);
+  ctx.db.run(`INSERT INTO projects (id, slug, title, subject, language, options, created_at, updated_at) VALUES (?, ?, ?, 'Analisi', 'it', '{"selfCheck":false,"studentCheck":false,"reviewSamples":1}', 'now', 'now')`, id, id, title);
 }
 
 export function seedResource(ctx: AppContext, o: { id: string; projectId?: string; kind?: string; filename?: string; sha256?: string; path?: string; role?: string; status?: string; included?: number }) {

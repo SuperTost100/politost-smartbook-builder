@@ -5,18 +5,18 @@ import { json, newId } from '../db/db.ts';
 import { examGuideText } from './prompts.ts';
 import { COUNTED_QUESTION_SQL } from './util.ts';
 
-export interface ExamQuestionRef { id: string; examGroup: string; examDate: string | null; number: string | null; topicIds: string[]; statement: string; difficulty: string }
+export interface ExamQuestionRef { id: string; examGroup: string; examDate: string | null; number: string | null; topicIds: string[]; statement: string; solution: string; difficulty: string }
 
 /** Topics of the chapter's content sections; the exam guide itself has none. */
 export const chapterTopicIds = (chapter: OutlineChapter) => new Set(chapter.sections.filter((s) => s.role !== 'exam-guide').flatMap((s) => s.topicIds));
 
 /** Authentic exam questions that still count for the book, newest session first. */
 function examQuestions(ctx: AppContext, projectId: string): ExamQuestionRef[] {
-  return ctx.db.all<{ id: string; exam_group: string; exam_date: string | null; number: string | null; topic_ids: string; statement: string; difficulty: string }>(
-    `SELECT id, exam_group, exam_date, number, topic_ids, statement, difficulty FROM questions
+  return ctx.db.all<{ id: string; exam_group: string; exam_date: string | null; number: string | null; topic_ids: string; statement: string; solution: string; difficulty: string }>(
+    `SELECT id, exam_group, exam_date, number, topic_ids, statement, solution, difficulty FROM questions
      WHERE project_id = ? AND kind = 'exam' AND exam_group IS NOT NULL AND ${COUNTED_QUESTION_SQL}
      ORDER BY COALESCE(exam_date, '') DESC, exam_group DESC, rowid`, projectId)
-    .map((r) => ({ id: r.id, examGroup: r.exam_group, examDate: r.exam_date, number: r.number, topicIds: json<string[]>(r.topic_ids, []), statement: r.statement, difficulty: r.difficulty }));
+    .map((r) => ({ id: r.id, examGroup: r.exam_group, examDate: r.exam_date, number: r.number, topicIds: json<string[]>(r.topic_ids, []), statement: r.statement, solution: r.solution ?? '', difficulty: r.difficulty }));
 }
 
 /** A symbol with a subscript: a Latin letter or a LaTeX command, then "_c" or "_{in}", not part of a longer word. */

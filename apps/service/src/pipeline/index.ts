@@ -5,7 +5,7 @@ import type { TaskContext } from '../queue/queue.ts';
 import { alignApply, alignCheck } from './align.ts';
 import { chapterIntro, sectionDraft, sectionEvidence } from './draft.ts';
 import { chapterEnrich, enrichGraph, enrichIde } from './enrich.ts';
-import { gate, outlinePlan } from './plan.ts';
+import { gate, outlinePlan, chapterPlan } from './plan.ts';
 import { chapterPractice, practiceDone, practiceGenerate, questionImport, questionRevise, questionVerify, sessionImport } from './practice.ts';
 import { resourceSplit } from './examSplit.ts';
 import { resourceExtract, resourceIndex, resourceQuestions, topicsMap } from './prepare.ts';
@@ -35,6 +35,7 @@ export function registerHandlers(ctx: AppContext) {
     return { revId, generateRun: run.id };
   }));
   q.register('gate', h(gate));
+  q.register('chapter.plan', h(chapterPlan));
   q.register('section.evidence', h(sectionEvidence));
   q.register('section.draft', h(sectionDraft));
   q.register('chapter.intro', h(chapterIntro));

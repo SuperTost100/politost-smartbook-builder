@@ -13,7 +13,8 @@ import { carryCitations, currentHead, insertProposal } from '../repo/content.ts'
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { readyProgram } from '../repo/program.ts';
 import { chapterExamStats, examFrequency, examLabel, examSessionTotal, examSymbols, frequencyWord, MIN_GUIDE_QUESTIONS } from './exam.ts';
-import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, selfCheckPrompt } from './prompts.ts';
+import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, selfCheckPrompt, studentCheckPrompt, studentCheckSchema, studentPatchPrompt, type StudentStuckPoint } from './prompts.ts';
+import { loadChapterPlan } from './plan.ts';
 import { dropDecorative, figurePlaces } from './figureCheck.ts';
 import { chapterPlanText, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, outlineNodeIds, revisionForTask, truncate } from './util.ts';
 
@@ -200,6 +201,25 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   const program = readyProgram(ctx, projectId);
   // The closing exam guide of a chapter is written from the chapter's exam questions, with no evidence and no figures.
   const guide = section.role === 'exam-guide';
+  const storedPlan = !guide ? loadChapterPlan(ctx, projectId, chapter.id) : null;
+  const sectionTeaching = storedPlan?.plan.sections.find((sp) => sp.sectionId === nodeId);
+  const titleById = new Map(chapter.sections.map((s) => [s.id, s.title]));
+  const chapterTeaching = storedPlan ? {
+    thread: storedPlan.plan.thread,
+    notation: storedPlan.plan.notation,
+    ownership: storedPlan.plan.sections.map((sp) => ({ sectionId: sp.sectionId, title: titleById.get(sp.sectionId) ?? sp.sectionId, owns: sp.owns })),
+  } : undefined;
+  let examExample: { id: string; label: string; statement: string; solution: string } | undefined;
+  if (sectionTeaching?.examExample) {
+    const q = ctx.db.get<{ id: string; exam_group: string | null; number: string | null; statement: string; solution: string }>(
+      'SELECT id, exam_group, number, statement, solution FROM questions WHERE project_id = ? AND id = ?',
+      projectId, sectionTeaching.examExample);
+    if (q) {
+      const base = q.exam_group ? examLabel(q.exam_group) : (project.language === 'it' ? 'Esame' : 'Exam');
+      const num = q.number ? (project.language === 'it' ? `, esercizio ${q.number}` : `, exercise ${q.number}`) : '';
+      examExample = { id: q.id, label: `${base}${num}`, statement: q.statement, solution: q.solution ?? '' };
+    }
+  }
   const photos = project.options.figures && !guide && photosAvailable(ctx);
   const figures = project.options.figures && !guide ? figureSetupOf(project, photos) : null;
   let prompt: { system: string; prompt: string };
@@ -228,16 +248,47 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
       bookFigures: project.options.figures ? bookFigureList(bookFigures(ctx, projectId, nodeId)) : '',
       teaches: project.options.labLanguage === 'matlab' ? 'matlab' : undefined,
       program: program ? { items: section.programItems.map((k) => program.items.find((i) => i.key === k)).filter((i) => !!i), exam: program.examFormat } : undefined,
+      chapterTeaching,
+      sectionTeaching,
+      examExample,
     });
   }
   t.progress(`Writing "${section.title}"`);
-  // The writer checks its own draft in the conversation that wrote it. The exam guide is built from the exam questions and gets no such turn.
+  // The writer checks its own draft and then handles any stuck points from the student reader in the same conversation.
+  // Exam guides are built from exam questions and skip both turns.
   const parse = draftParser(figures);
-  const { data, route, selfCheck, note: selfCheckNote } = await withRole(ctx, { role: 'writer', ...prompt, parse, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal }, async (talk) => {
-    const { data: first, route } = talk.result;
-    if (guide || !project.options.selfCheck) return { data: first, route, selfCheck: 'skipped' as const, note: undefined };
-    t.progress(`Checking "${section.title}"`);
-    return { route, ...(await checkOwnDraft(talk, parse, (md) => lintSection(md, { sectionId: nodeId, language: project.language }))) };
+  const lint = (md: string) => lintSection(md, { sectionId: nodeId, language: project.language });
+  const { data, route, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints } = await withRole(ctx, { role: 'writer', ...prompt, parse, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal }, async (talk) => {
+    const { route } = talk.result;
+    let current = talk.result.data;
+    let selfCheck: SelfCheck = 'skipped';
+    let selfCheckNote: string | undefined;
+    if (!guide && project.options.selfCheck) {
+      t.progress(`Checking "${section.title}"`);
+      const checked = await checkOwnDraft(talk, parse, lint);
+      current = checked.data;
+      selfCheck = checked.selfCheck;
+      selfCheckNote = checked.note;
+    }
+    let studentCheck: StudentCheck = 'skipped';
+    let studentCheckNote: string | undefined;
+    let studentStuckPoints: StudentStuckPoint[] | undefined;
+    if (!guide && project.options.studentCheck) {
+      t.progress(`Student reading "${section.title}"`);
+      const student = await runStudentPass(ctx, t, talk, current, parse, lint, {
+        projectId,
+        language: project.language,
+        sectionTitle: section.title,
+        uses: sectionTeaching?.uses ?? [],
+        earlier: earlier.join('\n'),
+        selfCheckDiscarded: selfCheck === 'kept',
+      });
+      current = student.data;
+      studentCheck = student.studentCheck;
+      studentCheckNote = student.note;
+      studentStuckPoints = student.stuckPoints;
+    }
+    return { data: current, route, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints };
   });
   t.setProvider(route.provider);
 
@@ -310,10 +361,13 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   discardUnstored(built, stored);
   for (const old of replaced) rmSync(resolveDataPath(ctx.config, old), { force: true });
   if (stored.length || replaced.length) ctx.events.emit('asset.updated', { nodeId, assetIds: stored }, { projectId });
-  return { revId: committed.revId, nodeId, status: committed.status, summary: data.summary, selfCheck, selfCheckNote, figures: stored.length, figureProblems: figureNotes, noFigureReason: data.noFigureReason ?? undefined, findings: findings.length, model: route.model };
+  return { revId: committed.revId, nodeId, status: committed.status, summary: data.summary, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, figures: stored.length, figureProblems: figureNotes, noFigureReason: data.noFigureReason ?? undefined, findings: findings.length, model: route.model };
 }
 
 export type SelfCheck = 'ok' | 'corrected' | 'kept' | 'skipped';
+export type StudentCheck = 'ok' | 'patched' | 'kept' | 'skipped';
+
+const MAX_STUCK_POINTS = 8;
 
 /**
  * Why a correction must not replace the draft because it loses a citation marker, or null. A marker ties a paragraph to its
@@ -330,7 +384,17 @@ function lostCitation(before: string, after: string, lint: (markdown: string) =>
     const i = Number(at);
     const same = nextBlocks.indexOf(oldBlocks[i]);
     const j = same >= 0 ? same : nextBlocks.length === oldBlocks.length ? i : -1;
-    const lost = ids.filter((id) => !(j >= 0 && next.citations[String(j)]?.includes(id)));
+    let lost = ids.filter((id) => !(j >= 0 && next.citations[String(j)]?.includes(id)));
+    if (lost.length && j < 0 && nextBlocks.length > oldBlocks.length) {
+      // A paragraph may have been split or a clarification block inserted; accept if the citation stayed on an overlapping block.
+      const oldWords = new Set(paragraphWords(oldBlocks[i]));
+      const matches = nextBlocks.flatMap((nb, k) => {
+        const nw = paragraphWords(nb);
+        const hit = nw.filter((w) => oldWords.has(w)).length;
+        return (oldWords.size > 0 && hit / oldWords.size >= 0.25) || (nw.length > 0 && hit / nw.length >= 0.5) ? [k] : [];
+      });
+      lost = lost.filter((id) => !matches.some((k) => next.citations[String(k)]?.includes(id)));
+    }
     if (!lost.length) continue;
     const words = paragraphWords(oldBlocks[i]);
     const left = new Set(paragraphWords(nextBlocks[j]));
@@ -344,14 +408,17 @@ function lostCitation(before: string, after: string, lint: (markdown: string) =>
 /**
  * Why a correction must not replace the draft because it deletes a paragraph, or null. Checking the mathematics may rewrite
  * a paragraph in place, but a paragraph whose words are found in no paragraph of the correction (less than half of them) is
- * gone, and only a correction with as many paragraphs as the draft can be a rewrite of it. A paragraph of fewer than four
+ * gone, and only a correction with as many paragraphs as the draft can be a rewrite of it. A correction that adds paragraphs
+ * must still hold every paragraph of the draft. A paragraph of fewer than four
  * words is a formula or a label and may change.
  * shortcut: a correction that deletes one paragraph and adds another keeps the count, so it passes as a rewrite; upgrade when a run shows it.
  */
 function lostParagraph(before: string, after: string): string | null {
   const old = splitBlocks(before).map((b) => b.text);
-  const next = splitBlocks(after).map((b) => new Set(paragraphWords(b.text)));
-  if (next.length >= old.length) return null;
+  const texts = splitBlocks(after).map((b) => b.text);
+  if (texts.length === old.length) return null;
+  // A correction with more paragraphs may split one in two (the student pass does), so two neighbouring paragraphs together may hold its words.
+  const next = texts.map((text, k) => new Set(paragraphWords(texts.length > old.length ? `${text} ${texts[k + 1] ?? ''}` : text)));
   for (const [i, text] of old.entries()) {
     const words = paragraphWords(text);
     if (words.length < 4) continue;
@@ -359,6 +426,16 @@ function lostParagraph(before: string, after: string): string | null {
     return `it removes paragraph ${i + 1} ("${text.replace(/\s+/g, ' ').slice(0, 40)}")`;
   }
   return null;
+}
+
+/** Shared guard for whole-section follow-up revisions (self-check and student pass). */
+function draftGuardReason(before: DraftAnswer, after: DraftAnswer, lint: (markdown: string) => LintFinding[]): string | null {
+  const keys = new Set(after.figures.map((f) => f.key));
+  return lostStructure(before.markdown, after.markdown)
+    ?? (addsCommentary(before.markdown, after.markdown) ? 'it opens or closes with a note about the correction' : null)
+    ?? (before.figures.some((f) => !keys.has(f.key)) ? 'it drops a figure' : null)
+    ?? lostParagraph(before.markdown, after.markdown)
+    ?? lostCitation(before.markdown, after.markdown, lint);
 }
 
 /**
@@ -379,14 +456,59 @@ async function checkOwnDraft(talk: RoleConversation<DraftAnswer>, parse: ReturnT
   if (/^\W*ok\W*$/i.test(reply.trim())) return { data: first, selfCheck: 'ok' };
   const corrected = parse(sanitizeModelCode(reply));
   if (!corrected.ok) return { data: first, selfCheck: 'kept', note: `the correction could not be read: ${corrected.problem}` };
-  const keys = new Set(corrected.data.figures.map((f) => f.key));
-  const reason = lostStructure(first.markdown, corrected.data.markdown)
-    ?? (addsCommentary(first.markdown, corrected.data.markdown) ? 'it opens or closes with a note about the correction' : null)
-    ?? (first.figures.some((f) => !keys.has(f.key)) ? 'it drops a figure' : null)
-    ?? lostParagraph(first.markdown, corrected.data.markdown)
-    ?? lostCitation(first.markdown, corrected.data.markdown, lint);
+  const reason = draftGuardReason(first, corrected.data, lint);
   if (reason) return { data: first, selfCheck: 'kept', note: reason };
   return { data: corrected.data, selfCheck: 'corrected' };
+}
+
+/**
+ * Student reader pass after the self-check. A first-year student model reads the clean numbered blocks with only the
+ * prerequisites and returns up to 8 stuck points. If any exist, the writer gets one follow-up turn in the same conversation
+ * to patch only those places; the patch is accepted only through the same guards as the self-check.
+ */
+async function runStudentPass(
+  ctx: AppContext,
+  t: TaskContext,
+  talk: RoleConversation<DraftAnswer>,
+  base: DraftAnswer,
+  parse: ReturnType<typeof draftParser>,
+  lint: (markdown: string) => LintFinding[],
+  opts: { projectId: string; language: string; sectionTitle: string; uses: string[]; earlier: string; selfCheckDiscarded: boolean },
+): Promise<{ data: DraftAnswer; studentCheck: StudentCheck; stuckPoints: StudentStuckPoint[]; note?: string }> {
+  const clean = extractCitations(base.markdown, splitBlocks).markdown;
+  const blocks = splitBlocks(clean);
+  const numbered = blocks.map((b, i) => `[${i + 1}]\n${b.text}`).join('\n\n');
+  let stuckPoints: StudentStuckPoint[];
+  try {
+    const read = await runRole(ctx, {
+      role: 'student',
+      ...studentCheckPrompt({ language: opts.language, sectionTitle: opts.sectionTitle, uses: opts.uses, earlier: opts.earlier, blocks: numbered }),
+      schema: studentCheckSchema,
+      projectId: opts.projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
+    });
+    stuckPoints = read.data.stuckPoints
+      .map((s) => ({ ...s, quote: s.quote.trim(), question: s.question.trim() }))
+      .filter((s) => s.block >= 1 && s.block <= Math.max(1, blocks.length) && s.quote && s.question)
+      .slice(0, MAX_STUCK_POINTS);
+  } catch (err) {
+    if (!(err instanceof TaskError) || t.signal.aborted) throw err;
+    return { data: base, studentCheck: 'kept', stuckPoints: [], note: `the student reader failed: ${err.message}` };
+  }
+  if (!stuckPoints.length) return { data: base, studentCheck: 'ok', stuckPoints: [] };
+
+  t.progress(`Patching ${stuckPoints.length} student stuck point${stuckPoints.length > 1 ? 's' : ''} in "${opts.sectionTitle}"`);
+  let reply: string;
+  try {
+    reply = (await talk.send(studentPatchPrompt({ language: opts.language, stuckPoints, selfCheckDiscarded: opts.selfCheckDiscarded }))).text;
+  } catch (err) {
+    if (err instanceof FollowUpError) return { data: base, studentCheck: 'kept', stuckPoints, note: 'the student patch follow-up failed' };
+    throw err;
+  }
+  const patched = parse(sanitizeModelCode(reply));
+  if (!patched.ok) return { data: base, studentCheck: 'kept', stuckPoints, note: `the patch could not be read: ${patched.problem}` };
+  const reason = draftGuardReason(base, patched.data, lint);
+  if (reason) return { data: base, studentCheck: 'kept', stuckPoints, note: reason };
+  return { data: patched.data, studentCheck: 'patched', stuckPoints };
 }
 
 /** Puts [[nX]] citation markers back after their blocks (inverse of extractCitations). */
@@ -411,8 +533,9 @@ export async function chapterIntro(ctx: AppContext, t: TaskContext) {
     const done = r ?? json<{ summary?: string }>(ctx.db.get<{ result: string }>(`SELECT result FROM tasks WHERE project_id = ? AND kind = 'section.draft' AND state = 'succeeded' AND json_extract(input, '$.nodeId') = ? ORDER BY finished_at DESC LIMIT 1`, projectId, s.id)?.result, {});
     return `- ${s.title}: ${done.summary ?? s.objectives.join('; ')}`;
   }).join('\n');
+  const storedPlan = loadChapterPlan(ctx, projectId, chapterId);
   const { data, route } = await runRole(ctx, {
-    role: 'editor', ...introPrompt({ language: project.language, chapterTitle: chapter.title, objectives: chapter.objectives, prerequisites: chapter.prerequisites, summaries }),
+    role: 'editor', ...introPrompt({ language: project.language, chapterTitle: chapter.title, objectives: chapter.objectives, prerequisites: chapter.prerequisites, summaries, thread: storedPlan?.plan.thread ?? null }),
     schema: repairSchema, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
   });
   const { markdown } = extractCitations(data.markdown, splitBlocks);

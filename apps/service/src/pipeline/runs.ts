@@ -187,19 +187,24 @@ function runDraftingNodes(ctx: AppContext, projectId: string, nodeIds: string[])
 }
 
 /**
- * Evidence and draft tasks of sections. The draft of a section waits for the draft of the section before it in the same
- * chapter, so its writer reads that section's summary and formula keys instead of writing at the same moment. Evidence is
- * gathered for all sections at once, and chapters stay parallel. In a scoped run the previous section is not in the list
- * when it is already written, and then there is nothing to wait for. A chapter's exam guide has no evidence task: it is
- * written from the exam questions and waits for the drafts of the chapter's other sections, so the examples it names can
- * link to finished sections.
+ * Teaching plan, evidence and draft tasks of sections. The chapter's teaching plan runs once before the first content
+ * section is drafted (in parallel with evidence gathering). The draft of a section waits for the draft of the section before
+ * it in the same chapter, so its writer reads that section's summary and formula keys instead of writing at the same moment.
+ * Evidence is gathered for all sections at once, and chapters stay parallel. In a scoped run the previous section is not in
+ * the list when it is already written, and then there is nothing to wait for. A chapter's exam guide has no evidence or
+ * teaching-plan task: it is written from the exam questions and waits for the drafts of the chapter's other sections, so the
+ * examples it names can link to finished sections.
  */
-function sectionSpecs(sections: OutlineSection[], after: string[], evidencePool: string): TaskSpec[] {
+function sectionSpecs(chapterId: string, chapterTitle: string, sections: OutlineSection[], after: string[], evidencePool: string): TaskSpec[] {
   const specs: TaskSpec[] = [];
   const content = sections.filter((s) => s.role !== 'exam-guide');
+  const planKey = `plan:${chapterId}`;
+  if (content.length) {
+    specs.push({ kind: 'chapter.plan', key: planKey, label: `Plan teaching for "${chapterTitle}"`, input: { chapterId }, deps: after, pool: 'planner', maxAttempts: 2 });
+  }
   for (const [i, s] of content.entries()) {
     specs.push({ kind: 'section.evidence', key: `evidence:${s.id}`, label: `Gather evidence for "${s.title}"`, input: { nodeId: s.id }, deps: after, pool: evidencePool });
-    specs.push({ kind: 'section.draft', key: `draft:${s.id}`, label: `Write "${s.title}"`, input: { nodeId: s.id }, deps: [`evidence:${s.id}`, ...(i > 0 ? [`draft:${content[i - 1].id}`] : [])], pool: 'writer' });
+    specs.push({ kind: 'section.draft', key: `draft:${s.id}`, label: `Write "${s.title}"`, input: { nodeId: s.id }, deps: [`evidence:${s.id}`, ...(i === 0 ? [planKey] : [`draft:${content[i - 1].id}`])], pool: 'writer' });
   }
   for (const s of sections.filter((x) => x.role === 'exam-guide')) {
     specs.push({ kind: 'section.draft', key: `draft:${s.id}`, label: `Write "${s.title}"`, input: { nodeId: s.id }, deps: [...after, ...content.map((x) => `draft:${x.id}`)], pool: 'writer' });
@@ -229,7 +234,7 @@ export function generateSpecs(ctx: AppContext, projectId: string, chapterIds?: s
       const picked = c.sections.filter((s) => asked.has(s.id));
       const introAsked = asked.has(c.id);
       if (!picked.length && !introAsked) continue;
-      specs.push(...sectionSpecs(picked, [], evidencePool));
+      specs.push(...sectionSpecs(c.id, c.title, picked, [], evidencePool));
       const drafts = picked.map((s) => `draft:${s.id}`);
       if (introAsked) specs.push({ kind: 'chapter.intro', key: `intro:${c.id}`, label: `Introduce "${c.title}"`, input: { chapterId: c.id }, deps: drafts, pool: 'editor' });
       const complete = picked.length > 0 && c.sections.every((s) => asked.has(s.id) || headRevision(ctx, projectId, s.id));
@@ -247,7 +252,7 @@ export function generateSpecs(ctx: AppContext, projectId: string, chapterIds?: s
   const gated = project.options.firstChapterGate && chapters.length > 1;
   chapters.forEach((c, i) => {
     const after = gated && i > 0 ? ['gate:first-chapter'] : [];
-    specs.push(...sectionSpecs(c.sections, after, evidencePool));
+    specs.push(...sectionSpecs(c.id, c.title, c.sections, after, evidencePool));
     const drafts = c.sections.map((s) => `draft:${s.id}`);
     specs.push({ kind: 'chapter.intro', key: `intro:${c.id}`, label: `Introduce "${c.title}"`, input: { chapterId: c.id }, deps: drafts, pool: 'editor' });
     specs.push({ kind: 'chapter.practice', key: `practice:${c.id}`, label: `Plan practice for "${c.title}"`, input: { chapterId: c.id }, deps: drafts });

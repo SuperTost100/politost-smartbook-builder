@@ -441,7 +441,7 @@ export async function alignApply(ctx: AppContext, t: TaskContext) {
  * the existing chapter already has (the picks would add a second graph to sections that have one).
  */
 export function writeSpecs(ctx: AppContext, projectId: string, nodeIds: string[]): TaskSpec[] {
-  const specs = generateSpecs(ctx, projectId, undefined, nodeIds).filter((s) => ['section.evidence', 'section.draft', 'chapter.review'].includes(s.kind));
+  const specs = generateSpecs(ctx, projectId, undefined, nodeIds).filter((s) => ['chapter.plan', 'section.evidence', 'section.draft', 'chapter.review'].includes(s.kind));
   const drafts = specs.filter((s) => s.kind === 'section.draft');
   return specs.map((s) => s.kind !== 'chapter.review' ? s
     : { ...s, deps: drafts.filter((d) => findSection(loadOutline(ctx, projectId)!.outline, d.input!.nodeId as string)?.chapter.id === s.input!.chapterId).map((d) => d.key) });

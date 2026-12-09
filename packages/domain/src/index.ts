@@ -8,7 +8,7 @@ export * from './subjects.ts';
 
 // ---------- Model routing ----------
 
-export const ROLES = ['bulk', 'vision', 'evidence', 'planner', 'writer', 'editor', 'exercises', 'checker', 'reviewer', 'crossReviewer', 'verifier', 'research', 'illustrator'] as const;
+export const ROLES = ['bulk', 'vision', 'evidence', 'planner', 'writer', 'student', 'editor', 'exercises', 'checker', 'reviewer', 'crossReviewer', 'verifier', 'research', 'illustrator'] as const;
 export type Role = (typeof ROLES)[number];
 
 export const ROLE_LABELS: Record<Role, { label: string; help: string }> = {
@@ -17,6 +17,7 @@ export const ROLE_LABELS: Record<Role, { label: string; help: string }> = {
   evidence: { label: 'Evidence reader', help: 'Reads source pages and returns verbatim quotes when NotebookLM is unavailable.' },
   planner: { label: 'Plan the book', help: 'Builds the common index. Runs once per outline.' },
   writer: { label: 'Write sections', help: 'The explanations of each section, and fixes of blocker issues in them. The text students read most; use your best writer here.' },
+  student: { label: 'Student reader', help: 'Reads a freshly drafted section as a first-year student and flags skipped steps, undefined terms, unmotivated jumps and dense sentences.' },
   editor: { label: 'Edit and fix', help: 'Chapter introductions, formatting repairs, fixes of non-blocker issues, exercise corrections, topic map, graphs and Python examples.' },
   exercises: { label: 'Write exercises', help: 'Generated exercises, missing official solutions, and a new attempt at an exercise fix that the check undid. Every one is checked afterwards.' },
   checker: { label: 'Check solutions', help: 'First, cheap check of every exercise solution. Disagreements go to the reviewer for a second opinion.' },
@@ -44,6 +45,7 @@ export const DEFAULT_ROUTES: Record<Role, RoleRoute> = {
   evidence: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' }, fallback: { provider: 'antigravity', model: 'gemini-3.8-flash' } },
   planner: { primary: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' }, fallback: { provider: 'codex', model: 'gpt-6-sol', effort: 'high' } },
   writer: { primary: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }, fallback: { provider: 'codex', model: 'gpt-6-sol', effort: 'medium' } },
+  student: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' }, fallback: { provider: 'antigravity', model: 'gemini-3.8-flash' } },
   editor: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'medium' }, fallback: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' } },
   exercises: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'high' }, fallback: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } },
   checker: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'high' }, fallback: { provider: 'codex', model: 'gpt-6-sol', effort: 'medium' } },
@@ -98,6 +100,8 @@ export const bookOptionsSchema = z.object({
   reviewSamples: z.number().int().min(1).max(5).default(2),
   /** After a section is drafted, its writer checks it once more in the same conversation (hypotheses, steps, computations, formula keys) and may correct it. No screen yet: set it through the project options API. */
   selfCheck: z.boolean().default(true),
+  /** After the self-check, a student reader flags places where a first-year student gets stuck and the writer patches only those places. No screen yet: set it through the project options API. */
+  studentCheck: z.boolean().default(true),
 });
 export type BookOptions = z.infer<typeof bookOptionsSchema>;
 /** A patch of the options: a key left out keeps its value, and `subjectArea: null` clears the area so it is inferred again. */

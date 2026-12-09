@@ -57,7 +57,7 @@ export const llmTuning = { callTimeoutMs: 10 * 60_000 };
  * Roles whose calls are short: p99 of 29 to 110 s on Codex (checker, bulk, vision, editor), and the longest healthy call in
  * the usage table is 254 s. A hung one used to hold a Codex slot for 10 minutes, 23 times in 30 days.
  */
-const SHORT_CALL_ROLES: readonly Role[] = ['checker', 'bulk', 'vision', 'evidence', 'editor'];
+const SHORT_CALL_ROLES: readonly Role[] = ['checker', 'bulk', 'vision', 'evidence', 'editor', 'student'];
 const SHORT_CALL_MS = 3 * 60_000;
 
 /**

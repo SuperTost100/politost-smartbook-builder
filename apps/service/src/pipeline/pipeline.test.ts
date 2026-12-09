@@ -3844,10 +3844,10 @@ describe('r7. section-scoped generation', () => {
     seedOutline([['c1', ['s1', 's2']], ['c2', ['s3']]]);
     ctx.db.run(`UPDATE projects SET options = ? WHERE id = ?`, JSON.stringify({ firstChapterGate: true }), P);
     // s2 is not written, so asking for s1 does not trigger the chapter's extras.
-    assert.deepEqual(keys(generateSpecs(ctx, P, undefined, ['s1'])), ['evidence:s1', 'draft:s1']);
+    assert.deepEqual(keys(generateSpecs(ctx, P, undefined, ['s1'])), ['plan:c1', 'evidence:s1', 'draft:s1']);
     // s3 is the whole of its chapter: its extras follow, without waiting for chapter 1 or a gate.
     const specs = generateSpecs(ctx, P, undefined, ['s3']);
-    assert.deepEqual(keys(specs), ['evidence:s3', 'draft:s3', 'intro:c2', 'practice:c2', 'enrich:c2', 'review:c2']);
+    assert.deepEqual(keys(specs), ['plan:c2', 'evidence:s3', 'draft:s3', 'intro:c2', 'practice:c2', 'enrich:c2', 'review:c2']);
     assert.ok(specs.every((s) => !(s.deps ?? []).includes('gate:first-chapter')));
     assert.ok(!specs.some((s) => s.kind === 'gate' || s.kind === 'practice.done'));
     assert.deepEqual(specs.find((s) => s.key === 'practice:c2')!.deps, ['draft:s3']);
@@ -3857,10 +3857,10 @@ describe('r7. section-scoped generation', () => {
     seedOutline([['c1', ['s1', 's2']]]);
     seedRevision('s2', 'Già scritta.');
     const specs = generateSpecs(ctx, P, undefined, ['s1']);
-    assert.deepEqual(keys(specs), ['evidence:s1', 'draft:s1', 'intro:c1', 'practice:c1', 'enrich:c1', 'review:c1']);
+    assert.deepEqual(keys(specs), ['plan:c1', 'evidence:s1', 'draft:s1', 'intro:c1', 'practice:c1', 'enrich:c1', 'review:c1']);
     assert.deepEqual(specs.find((s) => s.key === 'intro:c1')!.deps, ['draft:s1']);
     // Both sections asked: both drafts, one set of extras.
-    assert.deepEqual(keys(generateSpecs(ctx, P, undefined, ['s1', 's2'])), ['evidence:s1', 'draft:s1', 'evidence:s2', 'draft:s2', 'intro:c1', 'practice:c1', 'enrich:c1', 'review:c1']);
+    assert.deepEqual(keys(generateSpecs(ctx, P, undefined, ['s1', 's2'])), ['plan:c1', 'evidence:s1', 'draft:s1', 'evidence:s2', 'draft:s2', 'intro:c1', 'practice:c1', 'enrich:c1', 'review:c1']);
     // The chapter id asks for its introduction.
     assert.ok(keys(generateSpecs(ctx, P, undefined, ['c1'])).includes('intro:c1'));
   });
@@ -3868,7 +3868,7 @@ describe('r7. section-scoped generation', () => {
   test('startRun forwards nodeIds, shares an in-flight draft instead of duplicating it, and rejects unknown sections', () => {
     seedOutline([['c1', ['s1']], ['c2', ['s2']]]);
     const run = startRun(ctx, P, 'generate', { nodeIds: ['s2'] });
-    assert.deepEqual(taskKeys(run.id), ['evidence:s2', 'draft:s2', 'intro:c2', 'practice:c2', 'enrich:c2', 'review:c2']);
+    assert.deepEqual(taskKeys(run.id), ['plan:c2', 'evidence:s2', 'draft:s2', 'intro:c2', 'practice:c2', 'enrich:c2', 'review:c2']);
     assert.equal(startRun(ctx, P, 'generate', { nodeIds: ['s2'] }).id, run.id);
     assert.throws(() => startRun(ctx, P, 'generate', { nodeIds: ['nope'] }), (e: any) => e.status === 409 && e.code === 'empty_scope');
     // The whole-book run is a different run.
@@ -4322,7 +4322,7 @@ describe('a ready exercises source that gave no questions is split again by Prep
 });
 
 describe('chemistry figures: structures and photos', () => {
-  beforeEach(() => ctx.db.run('UPDATE projects SET options = ? WHERE id = ?', JSON.stringify({ subjectArea: 'chemistry', selfCheck: false }), P));
+  beforeEach(() => ctx.db.run('UPDATE projects SET options = ? WHERE id = ?', JSON.stringify({ subjectArea: 'chemistry', selfCheck: false, studentCheck: false }), P));
   const fig = (o: Record<string, unknown>) => ({ key: 'acqua', kind: 'structure', caption: "Struttura di Lewis dell'acqua", alt: "Molecola d'acqua", plot: null, structure: null, photo: null, levels: null, orbitals: null, cell: null, periodic: null, ...o });
   const draft = (figures: unknown[], body = ':::image{src="assets/acqua.svg" alt="x" caption="y"}\n:::') => ({
     markdown: `L'acqua ha due coppie solitarie sull'ossigeno.\n\n${body}`, figures, noFigureReason: null, summary: 'riassunto',
@@ -4429,7 +4429,7 @@ describe('chemistry figures: structures and photos', () => {
 });
 
 describe('figures pass: figures for written sections, text untouched', () => {
-  beforeEach(() => ctx.db.run('UPDATE projects SET options = ? WHERE id = ?', JSON.stringify({ subjectArea: 'chemistry', selfCheck: false }), P));
+  beforeEach(() => ctx.db.run('UPDATE projects SET options = ? WHERE id = ?', JSON.stringify({ subjectArea: 'chemistry', selfCheck: false, studentCheck: false }), P));
   const levels = {
     yLabel: 'Energia', columns: [{ label: 'Reagenti' }, { label: 'Prodotti' }],
     levels: [{ key: 'r', column: 0, energy: 0, label: 'H2 + 1/2 O2', boxes: null, electrons: null }, { key: 'p', column: 1, energy: -286, label: 'H2O', boxes: null, electrons: null }],
@@ -4678,7 +4678,7 @@ describe('figures are checked where they are born', () => {
   test('the check also runs in generous mode, where it drops decorative figures', async () => {
     const s1 = newId();
     seedOutline([['c1', [s1]]]);
-    ctx.db.run('UPDATE projects SET options = ? WHERE id = ?', JSON.stringify({ figurePolicy: 'generous', selfCheck: false }), P);
+    ctx.db.run('UPDATE projects SET options = ? WHERE id = ?', JSON.stringify({ figurePolicy: 'generous', selfCheck: false, studentCheck: false }), P);
     fake.next(written(twoFigures()), answer(verdict(false, false)));
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: s1 }));
     assert.match(fake.calls[0].system ?? '', /Most sections have at least one place where a figure shows something faster than words/);

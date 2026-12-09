@@ -65,6 +65,9 @@ describe('projects', () => {
     assert.equal(unchecked.body.options.selfCheck, false);
     assert.equal(unchecked.body.options.noClaudeFallback, true);
     assert.equal((await t.req('PATCH', `/api/projects/${id}`, { options: { selfCheck: true } })).body.options.selfCheck, true);
+    assert.equal(patched.body.options.studentCheck, true, 'the student reader pass is on by default');
+    assert.equal((await t.req('PATCH', `/api/projects/${id}`, { options: { studentCheck: false } })).body.options.studentCheck, false);
+    assert.equal((await t.req('PATCH', `/api/projects/${id}`, { options: { studentCheck: true } })).body.options.studentCheck, true);
     // Reviewer calls per whole-chapter read: 2 by default, 1 to 5 whole numbers.
     assert.equal(created.body.options.reviewSamples, 2);
     assert.equal((await t.req('PATCH', `/api/projects/${id}`, { options: { reviewSamples: 3 } })).body.options.reviewSamples, 3);

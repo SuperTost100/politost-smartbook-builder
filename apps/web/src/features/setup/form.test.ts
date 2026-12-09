@@ -10,7 +10,7 @@ test('a number field takes whole numbers in its range and refuses the rest', () 
   for (const text of ['', ' ', '2.5', '2,5', '0', '6', '-1', 'tre', '1e1']) assert.equal(wholeNumberIn(text, 1, 5), null, JSON.stringify(text));
 });
 
-const options = { outsideMaterial: false, ide: true, labLanguage: 'python', graphs: true, figures: true, firstChapterGate: true, outlineGate: true, exercisesPerTopic: 3, exercisesPerHotTopic: 6, chapterScope: [], offProgram: 'delete', noClaudeFallback: false, selfCheck: true, reviewSamples: 2, figurePolicy: 'helpful', circuitSymbols: 'american' } satisfies BookOptions;
+const options = { outsideMaterial: false, ide: true, labLanguage: 'python', graphs: true, figures: true, firstChapterGate: true, outlineGate: true, exercisesPerTopic: 3, exercisesPerHotTopic: 6, chapterScope: [], offProgram: 'delete', noClaudeFallback: false, selfCheck: true, studentCheck: true, reviewSamples: 2, figurePolicy: 'helpful', circuitSymbols: 'american' } satisfies BookOptions;
 const book: SetupValues = { title: 'Analisi 1', subject: 'Analisi', slug: 'analisi-1', authors: ['A'], language: 'it', audience: 'Primo anno', goals: 'Esame', options };
 
 test('a form sends only what the author changed in it', () => {
