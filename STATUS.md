@@ -176,6 +176,16 @@ Fixes to the lint, the compiler and the text tools (#171):
   The bond-length graph of Chimica shows values its section does not state, so the check cannot verify them: 8 derivations in 9 answer "nothing to compare", and the ninth is overturned by its second derivation.
 - **`normalize-text` leaves alone a section taken out of the outline**, in every pass including `--chemistry`. It used to rewrite such a section, and the lint then opened an issue on it that nobody could fix, because the editor refuses to save a section that is not in the outline.
 
+## Next version: teaching, not just stating (in progress)
+
+An outside council of three models read three published chapters and found them correct but hard to learn from: formalism before the problem, examples that skip the steps students fail on, caveats inside the main sentence, mistake boxes that preach, and chapters that repeat examples and drift in notation. These changes answer it. [How a book is made](docs/WORKFLOW.md) describes each one.
+
+- **A teaching plan per chapter**, made by the planning model before the sections are written: each section's opening question, what it owns and uses, an anchor example, one real exam question to solve in full, concrete misconceptions, and the chapter's notation. It is stored in `chapter_plans` (migration 12).
+- **Teaching rules for the writer** (prompt version 27): the question first, plain words before each definition, stepped examples, mistake boxes that show the wrong lines, short sentences with edge cases in a "Casi particolari" remark, and "In breve" at the end of a method section. The fix and review prompts put edge cases in that remark too, and the chapter introduction opens with the question the chapter answers.
+- **A student pass after the self-check**: a cheap model reads the section knowing only its prerequisites and lists where it gets stuck, and the writer fixes only those places, through the self-check's guards. New role `student` and book option `studentCheck`, on by default.
+- **Two minor lint rules**, `sentence-long` and `example-handwave`.
+- **`npm run redraft`** writes chosen sections again on a copy of a data folder and saves the text and the task results, for comparing a prompt change with the published book.
+
 ## Decisions that still explain the design
 
 - **Antigravity is a fallback.** Gemini through Antigravity took 4 to 5 minutes and about 90k input tokens per call, because the CLI runs a whole agent each time. Batch roles default to GPT-6-Luna.
