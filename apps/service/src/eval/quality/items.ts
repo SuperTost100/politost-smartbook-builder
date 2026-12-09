@@ -7,8 +7,8 @@ import { z } from 'zod';
 export const DEFAULT_Q = join(homedir(), '.local/share/politost-smart-builder-backups/quality-round');
 export const DEFAULT_BOOKS = join(homedir(), 'code/politost-books');
 
-/** The openstax arm was dropped (PROTOCOL.md, amendment of 9 Dec 2026): its files are never read. */
-export const ARMS = ['new', 'current', 'human-it'] as const;
+/** The openstax arm was dropped (PROTOCOL.md, amendment of 9 Dec 2026): its files are never read. `textbook` came with amendment 2. */
+export const ARMS = ['new', 'current', 'human-it', 'textbook'] as const;
 export type Arm = (typeof ARMS)[number];
 
 const ItemSchema = z.object({
@@ -56,8 +56,13 @@ export function armSources(q: string, arm: Arm, item: Item): string[] {
       return [join(q, 'arms/current', `${item.id}.md`)];
     case 'human-it':
       return [join(q, 'baseline', item.id, 'human-it.md')];
+    case 'textbook':
+      return [join(q, 'baseline', item.id, 'textbook.md')];
   }
 }
+
+/** Items whose textbook passage covers the objectives only in part (their source.json notes; named by the coordinator). */
+export const TEXTBOOK_PARTIAL = new Set(['fisica-1-13-trasformazioni-dei-gas', 'analisi-1-8-polinomio-e-formula', 'analisi-1-11-equazioni-lineari-del', 'analisi-1-7-derivata-e-retta']);
 
 export function armSource(q: string, arm: Arm, item: Item): string | null {
   return armSources(q, arm, item).find((p) => existsSync(p)) ?? null;

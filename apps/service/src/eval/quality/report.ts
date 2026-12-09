@@ -117,7 +117,7 @@ export function studentLead(scores: unknown, cand: Arm, other: Arm): number | nu
   return cand === a ? row.pooled : -row.pooled;
 }
 
-export type Status = 'PASS' | 'MISS' | 'n/a';
+export type Status = 'PASS' | 'MISS' | 'n/a' | 'info';
 export interface PassLine { bar: string; status: Status; detail: string }
 
 const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
@@ -125,7 +125,11 @@ const num = (x: number) => x.toFixed(1);
 
 export interface PassInputs {
   candidate: Arm;
+  /** The non-Claude judge families that ran. */
+  families: Family[];
   comparisons: ComparisonResult[];
+  /** The textbook comparison on the items whose textbook passage is not a partial match (sensitivity line). */
+  textbookFull: ComparisonResult | null;
   /** Novice and metric numbers on the items both arms have, keyed by the other arm. */
   novice: Map<Arm, { cand: number; other: number } | null>;
   gulpease: Map<Arm, { cand: number; other: number } | null>;
@@ -138,19 +142,24 @@ export function passBar(p: PassInputs): PassLine[] {
   const lines: PassLine[] = [];
   const pooled = (other: Arm) => p.comparisons.find((c) => c.other === other)?.rows.find((r) => r.family === POOLED) ?? null;
   const vs = <T extends Arm>(arms: T[]) => arms.filter((a) => a !== p.candidate);
-  for (const [other, bar] of ([['current', 0.7], ['human-it', 0.75]] as [Arm, number][]).filter(([a]) => a !== p.candidate)) {
-    const r = pooled(other);
-    lines.push(r
-      ? { bar: `1. Jury pooled: ${p.candidate} beats ${other} ≥ ${pct(bar)}, lower bound > 50%`, status: r.winRate >= bar && r.lo > 0.5 ? 'PASS' : 'MISS', detail: `${pct(r.winRate)} [${pct(r.lo)}, ${pct(r.hi)}], ${r.items} items` }
-      : { bar: `1. Jury pooled: ${p.candidate} beats ${other} ≥ ${pct(bar)}, lower bound > 50%`, status: 'n/a', detail: 'no verdicts' });
+  const winLine = (bar: string, threshold: number, r: ReturnType<typeof pooled>): PassLine => (r
+    ? { bar, status: r.winRate >= threshold && r.lo > 0.5 ? 'PASS' : 'MISS', detail: `${pct(r.winRate)} [${pct(r.lo)}, ${pct(r.hi)}], ${r.items} items` }
+    : { bar, status: 'n/a', detail: 'no verdicts' });
+  for (const [other, threshold] of ([['current', 0.7], ['human-it', 0.75], ['textbook', 0.6]] as [Arm, number][]).filter(([a]) => a !== p.candidate)) {
+    lines.push(winLine(`1. Jury pooled: ${p.candidate} beats ${other} ≥ ${pct(threshold)}, lower bound > 50%${other === 'textbook' ? ' (items that have it)' : ''}`, threshold, pooled(other)));
+  }
+  if (p.candidate !== 'textbook') {
+    const r = p.textbookFull?.rows.find((x) => x.family === POOLED) ?? null;
+    const line = winLine(`1. Sensitivity: ${p.candidate} beats textbook ≥ 60.0%, lower bound > 50%, on items whose textbook match is not partial`, 0.6, r);
+    lines.push({ ...line, status: line.status === 'n/a' ? 'n/a' : 'info', detail: `${line.status === 'n/a' ? '' : `${line.status === 'PASS' ? 'meets' : 'misses'} it: `}${line.detail}` });
   }
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     const c = p.comparisons.find((x) => x.other === other);
-    const fams = (['gpt', 'gemini', 'grok'] as Family[]).map((f) => ({ f, r: c?.rows.find((r) => r.family === f) }));
+    const fams = p.families.map((f) => ({ f, r: c?.rows.find((r) => r.family === f) }));
     const have = fams.filter((x) => x.r);
     lines.push({
       bar: `1. Each judge family prefers ${p.candidate} over ${other}`,
-      status: have.length < 3 ? (have.some((x) => x.r!.winRate <= 0.5) ? 'MISS' : 'n/a') : have.every((x) => x.r!.winRate > 0.5) ? 'PASS' : 'MISS',
+      status: have.some((x) => x.r!.winRate <= 0.5) ? 'MISS' : have.length < 3 || have.length < fams.length ? 'n/a' : 'PASS',
       detail: fams.map((x) => `${x.f} ${x.r ? pct(x.r.winRate) : 'none'}`).join(', '),
     });
   }
@@ -166,10 +175,18 @@ export function passBar(p: PassInputs): PassLine[] {
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     relative(`2. Novice: at least 30% fewer stuck points per 1,000 words than ${other}`, p.novice.get(other), (v) => v.cand <= 0.7 * v.other, (v) => `${against(v)} (${pct(1 - v.cand / v.other)} fewer)`);
   }
+  if (p.candidate !== 'textbook') {
+    const v = p.novice.get('textbook');
+    lines.push({ bar: '2. Novice against textbook (no threshold)', status: v ? 'info' : 'n/a', detail: v ? `${against(v)} (${pct(1 - v.cand / v.other)} fewer)` : 'not measured' });
+  }
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     const lead = p.students.get(other) ?? null;
     const bar = `3. Small students: at least 5 points above ${other}`;
     lines.push(lead === null ? { bar, status: 'n/a', detail: 'not measured' } : { bar, status: lead >= 5 ? 'PASS' : 'MISS', detail: `${lead >= 0 ? '+' : ''}${num(lead)} points` });
+  }
+  if (p.candidate !== 'textbook') {
+    const lead = p.students.get('textbook') ?? null;
+    lines.push({ bar: '3. Small students against textbook (no threshold)', status: lead === null ? 'n/a' : 'info', detail: lead === null ? 'not measured' : `${lead >= 0 ? '+' : ''}${num(lead)} points` });
   }
   if (p.candidate !== 'current') relative('4. Gulpease at least 5 points above current', p.gulpease.get('current'), (v) => v.cand >= v.other + 5, against);
   if (p.candidate !== 'human-it') relative('4. Gulpease not below human-it', p.gulpease.get('human-it'), (v) => v.cand >= v.other, against);

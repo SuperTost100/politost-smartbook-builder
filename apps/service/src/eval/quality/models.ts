@@ -2,25 +2,31 @@
 // a fresh session per call. Every answer is cached on disk by a hash of what decides it, so a rerun costs nothing.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createFunnel } from 'cli-funnel';
 import type { z } from 'zod';
 import { privateHome } from '../../llm/homes.ts';
 
-export type Family = 'gpt' | 'gemini' | 'grok' | 'claude';
+export type Family = 'gpt' | 'gemini' | 'qwen' | 'grok' | 'claude';
 
 export interface ModelSpec {
   family: Family;
-  provider: 'codex' | 'antigravity' | 'agent' | 'claude';
+  provider: 'codex' | 'antigravity' | 'agent' | 'claude' | 'ollama';
   model: string;
   effort: string;
 }
 
-/** Layer 1. Claude is reported apart and never counts toward the pass. */
+/** The local open-weight model (PROTOCOL.md, amendment 2): our own Ollama on 11435, never the other project's on 11434. */
+export const OLLAMA_URL = process.env.QUALITY_OLLAMA_URL ?? 'http://127.0.0.1:11435';
+const QWEN: ModelSpec = { family: 'qwen', provider: 'ollama', model: 'qwen2.5:14b-instruct', effort: 'temperature 0' };
+
+/** Layer 1. Claude is reported apart and never counts toward the pass. Grok is off by default (the Cursor login expired). */
 export const JUDGES: Record<Family, ModelSpec> = {
   gpt: { family: 'gpt', provider: 'codex', model: 'gpt-6.2-sol', effort: 'medium' },
   gemini: { family: 'gemini', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+  qwen: QWEN,
   grok: { family: 'grok', provider: 'agent', model: 'grok-4.7', effort: 'medium' },
   claude: { family: 'claude', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' },
 };
@@ -29,11 +35,12 @@ export const JUDGES: Record<Family, ModelSpec> = {
 export const NOVICES: Partial<Record<Family, ModelSpec>> = {
   // gemini-3.8-flash is listed but Antigravity does not offer it to this account (9 Dec 2026): Carbon is the non-Neon Gemini it offers.
   gemini: { family: 'gemini', provider: 'antigravity', model: 'gemini-4-carbon', effort: 'medium' },
+  qwen: QWEN,
   grok: { family: 'grok', provider: 'agent', model: 'grok-4.7', effort: 'medium' },
 };
 
-/** Calls at once per CLI. An Antigravity call is a full agent run, so it gets the most room. */
-export const PARALLEL: Record<ModelSpec['provider'], number> = { antigravity: 4, codex: 3, agent: 3, claude: 3 };
+/** Calls at once per CLI. An Antigravity call is a full agent run, so it gets the most room; the local model runs one at a time. */
+export const PARALLEL: Record<ModelSpec['provider'], number> = { antigravity: 4, codex: 3, agent: 3, claude: 3, ollama: 1 };
 
 export type Caller = (spec: ModelSpec, prompt: string) => Promise<string>;
 
@@ -48,6 +55,7 @@ export function funnelCaller(): Caller {
   const work = join(cache, 'work');
   mkdirSync(work, { recursive: true });
   const once: Caller = async (spec, prompt) => {
+    if (spec.provider === 'ollama') return ollamaCall(spec, prompt);
     const env = spec.provider === 'codex'
       ? privateHome('CODEX_HOME', process.env.CODEX_HOME || join(homedir(), '.codex'), 'auth.json', join(cache, 'codex-home'), 'Codex', console.warn)
       : undefined;
@@ -81,6 +89,49 @@ export function funnelCaller(): Caller {
       return once(spec, prompt);
     }
   };
+}
+
+/**
+ * The context the local model needs for a prompt: the prompt (2.5 characters per token for these Italian texts with
+ * LaTeX, measured on the dev split; 2.3 here for margin), plus room for the answer, in steps of 8,192 so the model is
+ * reloaded rarely.
+ * Null when it does not fit the model's 32,768-token window.
+ */
+export function ollamaContext(promptChars: number): number | null {
+  const need = Math.ceil(promptChars / 2.3) + 3_000;
+  const ctx = Math.ceil(need / 8_192) * 8_192;
+  return ctx > 32_768 ? null : ctx;
+}
+
+/** A slow local answer (the model shares the GPU) can take far longer than a CLI call. */
+const OLLAMA_TIMEOUT_MS = 90 * 60_000;
+
+/** POST with node:http, because fetch gives up on a response whose headers take more than 5 minutes (Ollama sends them only at the end). */
+function postJson(url: string, body: unknown, timeoutMs: number): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', reject);
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(new Error(`no answer after ${timeoutMs / 60_000} min`)));
+    req.on('error', reject);
+    req.end(JSON.stringify(body));
+  });
+}
+
+/** One call to the local Ollama: temperature 0, JSON output, no tools. A cut prompt or answer is an error, never an answer. */
+async function ollamaCall(spec: ModelSpec, prompt: string): Promise<string> {
+  const numCtx = ollamaContext(prompt.length);
+  if (numCtx === null) throw new Error(`${spec.model}: the prompt (${prompt.length} characters) does not fit a 32,768-token context.`);
+  const res = await postJson(`${OLLAMA_URL}/api/chat`, { model: spec.model, messages: [{ role: 'user', content: prompt }], stream: false, format: 'json', options: { temperature: 0, num_ctx: numCtx } }, OLLAMA_TIMEOUT_MS);
+  if (res.status !== 200) throw new Error(`${spec.model}: Ollama answered ${res.status} ${res.text.slice(0, 200)}`);
+  const body = JSON.parse(res.text) as { message?: { content?: string }; done_reason?: string; prompt_eval_count?: number; eval_count?: number; total_duration?: number };
+  if ((body.prompt_eval_count ?? 0) >= numCtx - 1) throw new Error(`${spec.model}: the prompt filled the ${numCtx}-token context and was cut.`);
+  if (body.done_reason === 'length') throw new Error(`${spec.model}: the answer hit the context limit and was cut.`);
+  console.log(`  ${spec.model}: ${body.prompt_eval_count} prompt tokens, ${body.eval_count} answer tokens, num_ctx ${numCtx}, ${Math.round((body.total_duration ?? 0) / 1e9)} s`);
+  return body.message?.content ?? '';
 }
 
 /** Antigravity reports a spent quota as the answer text ("⚠ Individual quota reached. … Resets in 4h17m."), not as a limit. */

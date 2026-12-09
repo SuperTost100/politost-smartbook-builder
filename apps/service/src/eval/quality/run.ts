@@ -1,13 +1,14 @@
 // The quality round's evaluation: runs what is missing from the cache, then writes Q/report-<split>.md and .json.
-//   npm run eval:quality -- --split test|dev [--arms new,current,human-it] [--judges gpt,gemini,grok,claude]
+//   npm run eval:quality -- --split test|dev [--arms new,current,human-it,textbook] [--judges gpt,gemini,qwen,claude]
 //     [--layers jury,novice,metrics] [--items id,id] [--dry-run] [--report-only] [--q <dir>]
 // --report-only writes the report from the cached answers without calling any model.
 // The first arm is the candidate; the jury compares it with each of the others. The novice layer uses the families of
-// --judges that have a novice model (gemini, grok). Only items whose arm files exist are run.
+// --judges that have a novice model (gemini, qwen, grok). Grok is off by default. Only items whose arm files exist are run.
+// The local model (qwen) needs our Ollama on 127.0.0.1:11435: ~/.local/ollama/start.sh, then stop.sh.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ARMS, DEFAULT_Q, armSource, loadContexts, loadManifest, normalisedPath, type Arm, type Item } from './items.ts';
+import { ARMS, DEFAULT_Q, TEXTBOOK_PARTIAL, armSource, loadContexts, loadManifest, normalisedPath, type Arm, type Item } from './items.ts';
 import { CRITERION_KEYS, JURY_PROMPT_VERSION, VerdictSchema, juryPrompt, type Verdict } from './jury.ts';
 import { textMetrics, type TextMetrics } from './metrics.ts';
 import { JUDGES, NOVICES, PARALLEL, QuotaError, askCached, funnelCaller, hashKey, readCache, runLimited, type Caller, type Family, type ModelSpec } from './models.ts';
@@ -17,7 +18,8 @@ import { POOLED, compare, metricsByArm, noviceByArm, passBar, studentComparisons
 
 const LAYERS = ['jury', 'novice', 'metrics'] as const;
 type Layer = (typeof LAYERS)[number];
-const FAMILIES: Family[] = ['gpt', 'gemini', 'grok', 'claude'];
+const FAMILIES: Family[] = ['gpt', 'gemini', 'qwen', 'grok', 'claude'];
+const DEFAULT_JUDGES: Family[] = ['gpt', 'gemini', 'qwen', 'claude'];
 
 export interface Options { q: string; split: 'dev' | 'test'; arms: Arm[]; judges: Family[]; layers: Layer[]; items: string[] | null; dryRun: boolean; reportOnly: boolean }
 
@@ -38,7 +40,7 @@ export function parseOptions(argv: string[]): Options {
   if (split !== 'dev' && split !== 'test') throw new Error('--split dev|test is required.');
   const arms = list('arms', ARMS, ARMS);
   if (arms.length < 1) throw new Error('--arms needs at least one arm.');
-  return { q: value('q') ?? DEFAULT_Q, split, arms, judges: list('judges', FAMILIES, FAMILIES), layers: list('layers', LAYERS, LAYERS), items: value('items')?.split(',') ?? null, dryRun: argv.includes('--dry-run'), reportOnly: argv.includes('--report-only') };
+  return { q: value('q') ?? DEFAULT_Q, split, arms, judges: list('judges', FAMILIES, DEFAULT_JUDGES), layers: list('layers', LAYERS, LAYERS), items: value('items')?.split(',') ?? null, dryRun: argv.includes('--dry-run'), reportOnly: argv.includes('--report-only') };
 }
 
 interface Job<T> { layer: 'jury' | 'novice'; spec: ModelSpec; dir: string; key: string; prompt: string; label: string; meta: Record<string, unknown>; schema: import('zod').ZodType<T> }
@@ -166,6 +168,9 @@ function buildReport(o: Options, items: Item[], texts: Map<string, Map<Arm, stri
   const unanswered = jobs.filter((j) => !readCache(j.dir, j.key)).length;
 
   const comparisons: ComparisonResult[] = o.layers.includes('jury') ? others.map((other) => compare(candidate, other, juryRecords, words, o.judges)) : [];
+  const textbookFull = o.layers.includes('jury') && others.includes('textbook')
+    ? compare(candidate, 'textbook', juryRecords.filter((r) => !TEXTBOOK_PARTIAL.has(r.item)), words, o.judges)
+    : null;
   const novice = o.layers.includes('novice') ? noviceByArm(noviceRecords, words) : [];
   const metricRows = o.layers.includes('metrics') ? metricsByArm(metrics, o.arms) : [];
 
@@ -194,7 +199,7 @@ function buildReport(o: Options, items: Item[], texts: Map<string, Map<Arm, stri
     }
     studentsCommon.set(other, studentLead(students, candidate, other));
   }
-  const bar = passBar({ candidate, comparisons, novice: noviceCommon, gulpease: gulpCommon, students: studentsCommon });
+  const bar = passBar({ candidate, families: o.judges.filter((f) => f !== 'claude'), comparisons, textbookFull, novice: noviceCommon, gulpease: gulpCommon, students: studentsCommon });
 
   return {
     split: o.split,
@@ -209,6 +214,7 @@ function buildReport(o: Options, items: Item[], texts: Map<string, Map<Arm, stri
     unanswered,
     errors,
     jury: comparisons,
+    textbookFull,
     novice,
     metrics: metricRows,
     metricsPerItem: Object.fromEntries([...metrics.entries()].map(([id, m]) => [id, Object.fromEntries(m)])),
@@ -229,7 +235,7 @@ function renderMarkdown(r: Report): string {
   if (r.unanswered) out.push(`${r.unanswered} model answers are still missing (failed or not run); the numbers below use what is cached.`, '');
 
   out.push('## Layer 1: jury', '');
-  out.push(`Judges: ${r.judges.map((j) => `${j.family} = ${j.provider}/${j.model} (${j.effort})`).join(', ')}. Win rate counts a tie as half; both orders of a pair are averaged, so a verdict that flips with the order counts as a tie. Interval: 95% bootstrap over items (10,000 resamples, fixed seed). "Pooled" is gpt, gemini and grok; Claude is reported apart and never pooled. Length-controlled: logistic regression of the score on the log word-count ratio, read at ratio 1.`, '');
+  out.push(`Judges: ${r.judges.map((j) => `${j.family} = ${j.provider}/${j.model} (${j.effort})`).join(', ')}. Win rate counts a tie as half; both orders of a pair are averaged, so a verdict that flips with the order counts as a tie. Interval: 95% bootstrap over items (10,000 resamples, fixed seed). "Pooled" is every judge but Claude (${r.judges.filter((j) => j.family !== 'claude').map((j) => j.family).join(', ')}); Claude is reported apart and never pooled. Length-controlled: logistic regression of the score on the log word-count ratio, read at ratio 1.`, '');
   for (const c of r.jury) {
     out.push(`### \`${c.candidate}\` against \`${c.other}\``, '');
     if (!c.rows.length) {
@@ -240,6 +246,12 @@ function renderMarkdown(r: Report): string {
     for (const x of c.rows) out.push(`| ${x.family === POOLED ? '**pooled**' : x.family} | ${x.items} | ${pct(x.winRate)} | ${pct(x.lo)} – ${pct(x.hi)} | ${pct(x.flipRate)} | ${x.lengthRatio.toFixed(2)} | ${pct(x.lengthControlled)} |`);
     out.push('', `| Judge | ${CRITERION_KEYS.join(' | ')} |`, `|---|${CRITERION_KEYS.map(() => '---').join('|')}|`);
     for (const x of c.rows) out.push(`| ${x.family === POOLED ? '**pooled**' : x.family} | ${CRITERION_KEYS.map((k) => pct(x.criteria[k])).join(' | ')} |`);
+    out.push('');
+  }
+  if (r.textbookFull?.rows.length) {
+    out.push('### `' + r.candidate + '` against `textbook`, items whose textbook match is not partial (sensitivity)', '');
+    out.push('| Judge | Items | Win rate | 95% interval | Order flips | Length ratio | Length-controlled |', '|---|---|---|---|---|---|---|');
+    for (const x of r.textbookFull.rows) out.push(`| ${x.family === POOLED ? '**pooled**' : x.family} | ${x.items} | ${pct(x.winRate)} | ${pct(x.lo)} – ${pct(x.hi)} | ${pct(x.flipRate)} | ${x.lengthRatio.toFixed(2)} | ${pct(x.lengthControlled)} |`);
     out.push('');
   }
   if (!r.jury.length) out.push('Not run.', '');
