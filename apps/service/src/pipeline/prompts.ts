@@ -521,7 +521,7 @@ export function draftPrompt(p: DraftPromptInput) {
     ? '"conviene ricontrollare i calcoli", "fare attenzione ai segni"'
     : '"double-check your calculations", "be careful with signs"';
   const chapterTeachingBlock = p.chapterTeaching ? [
-    p.chapterTeaching.thread ? `\nChapter thread (carry this concrete setup when natural):\n${p.chapterTeaching.thread}` : '',
+    p.chapterTeaching.thread ? `\nChapter thread (a private note: carry this concrete setup when natural, present it in the text as an ordinary example, link earlier sections by title, and never call it a thread or "${it ? 'filo conduttore' : 'running example'}"):\n${p.chapterTeaching.thread}` : '',
     p.chapterTeaching.notation.length ? `\nChapter notation (use only these symbols, one meaning per symbol):\n${p.chapterTeaching.notation.map((n) => `- ${n.symbol}: ${n.meaning}`).join('\n')}` : '',
     p.chapterTeaching.ownership.length ? `\nWhat each section of this chapter owns (do not repeat definitions, results or examples owned by another section; refer back to them by link):\n${p.chapterTeaching.ownership.map((o) => `- ${o.title} [${o.sectionId}]: ${o.owns.join('; ') || '(none listed)'}`).join('\n')}` : '',
   ].filter(Boolean).join('\n') + '\n' : '';
