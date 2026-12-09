@@ -15,7 +15,7 @@ const warned = new Set<string>();
  * to the real one, so a token refresh still reaches the owner's login. Undefined, meaning the CLI keeps its default folder,
  * when there is no login file to link (a keyring login, say) or the link cannot be made (Windows without symlink rights).
  */
-function privateHome(envName: string, sourceDir: string, loginFile: string, home: string, cli: string, log: Log): Record<string, string> | undefined {
+export function privateHome(envName: string, sourceDir: string, loginFile: string, home: string, cli: string, log: Log): Record<string, string> | undefined {
   // Absolute, because a relative CODEX_HOME would otherwise be stored as a link target that points nowhere from the private home.
   const real = resolve(sourceDir, loginFile);
   const useDefault = (why: string) => {
