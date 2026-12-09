@@ -27,7 +27,8 @@ export const JUDGES: Record<Family, ModelSpec> = {
 
 /** Layer 2: families the pipeline's own student pass (gpt-6-luna) does not use. */
 export const NOVICES: Partial<Record<Family, ModelSpec>> = {
-  gemini: { family: 'gemini', provider: 'antigravity', model: 'gemini-3.8-flash', effort: 'medium' },
+  // gemini-3.8-flash is listed but Antigravity does not offer it to this account (9 Dec 2026): Carbon is the non-Neon Gemini it offers.
+  gemini: { family: 'gemini', provider: 'antigravity', model: 'gemini-4-carbon', effort: 'medium' },
   grok: { family: 'grok', provider: 'agent', model: 'grok-4.7', effort: 'medium' },
 };
 
@@ -46,7 +47,7 @@ export function funnelCaller(): Caller {
   const cache = join(homedir(), '.cache/smartbuilder-eval');
   const work = join(cache, 'work');
   mkdirSync(work, { recursive: true });
-  return async (spec, prompt) => {
+  const once: Caller = async (spec, prompt) => {
     const env = spec.provider === 'codex'
       ? privateHome('CODEX_HOME', process.env.CODEX_HOME || join(homedir(), '.codex'), 'auth.json', join(cache, 'codex-home'), 'Codex', console.warn)
       : undefined;
@@ -56,12 +57,27 @@ export function funnelCaller(): Caller {
       ...(spec.provider === 'codex' || spec.provider === 'claude' ? { persist: false } : { workspaceName: 'smartbuilder-eval' }),
       ...(env ? { env } : {}),
       timeoutMs: CALL_TIMEOUT_MS,
+    }).catch((err: unknown) => {
+      // A run that fails on the provider's usage limit throws an error carrying it.
+      const limit = (err as { limit?: { kind?: string; detail?: string } } | null)?.limit;
+      throw limit?.kind === 'quota' ? new QuotaError(`${spec.provider}: ${limit.detail ?? 'usage limit'}`) : err;
     });
     if (result.limit?.kind === 'quota') throw new QuotaError(`${spec.provider}: ${result.limit.detail}`);
     if (result.timeout) throw new Error(`${spec.provider}/${spec.model}: timed out after ${CALL_TIMEOUT_MS / 60_000} min.`);
     if (result.finishReason !== 'stop') throw new Error(`${spec.provider}/${spec.model}: stopped early (${result.finishReason}).`);
     if (result.toolCalls.length) throw new Error(`${spec.provider}/${spec.model}: the model used tools (${result.toolCalls.map((t) => t.name).join(', ')}).`);
     return result.text;
+  };
+  // A CLI that fails to start (two Codex runs creating the same fresh home, say) gets one more try after a pause.
+  return async (spec, prompt) => {
+    try {
+      return await once(spec, prompt);
+    } catch (err) {
+      if (err instanceof QuotaError) throw err;
+      console.warn(`${spec.provider}/${spec.model}: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}; trying once more.`);
+      await new Promise((r) => setTimeout(r, 5_000));
+      return once(spec, prompt);
+    }
   };
 }
 
@@ -127,6 +143,7 @@ export async function askCached<T>(opts: { call: Caller; dir: string; key: strin
       return entry;
     } catch (err) {
       lastError = err instanceof Error ? err.message.slice(0, 300) : String(err);
+      console.warn(`${opts.spec.model}: answer ${attempt} is not valid (${lastError.slice(0, 120)}); it began: ${JSON.stringify(raw.slice(0, 120))}`);
     }
   }
   throw new Error(`${opts.spec.model}: no valid JSON after two tries (${lastError}).`);

@@ -137,13 +137,14 @@ export interface PassInputs {
 export function passBar(p: PassInputs): PassLine[] {
   const lines: PassLine[] = [];
   const pooled = (other: Arm) => p.comparisons.find((c) => c.other === other)?.rows.find((r) => r.family === POOLED) ?? null;
-  for (const [other, bar] of [['current', 0.7], ['human-it', 0.75]] as [Arm, number][]) {
+  const vs = <T extends Arm>(arms: T[]) => arms.filter((a) => a !== p.candidate);
+  for (const [other, bar] of ([['current', 0.7], ['human-it', 0.75]] as [Arm, number][]).filter(([a]) => a !== p.candidate)) {
     const r = pooled(other);
     lines.push(r
       ? { bar: `1. Jury pooled: ${p.candidate} beats ${other} ≥ ${pct(bar)}, lower bound > 50%`, status: r.winRate >= bar && r.lo > 0.5 ? 'PASS' : 'MISS', detail: `${pct(r.winRate)} [${pct(r.lo)}, ${pct(r.hi)}], ${r.items} items` }
       : { bar: `1. Jury pooled: ${p.candidate} beats ${other} ≥ ${pct(bar)}, lower bound > 50%`, status: 'n/a', detail: 'no verdicts' });
   }
-  for (const other of ['current', 'human-it'] as Arm[]) {
+  for (const other of vs(['current', 'human-it'] as Arm[])) {
     const c = p.comparisons.find((x) => x.other === other);
     const fams = (['gpt', 'gemini', 'grok'] as Family[]).map((f) => ({ f, r: c?.rows.find((r) => r.family === f) }));
     const have = fams.filter((x) => x.r);
@@ -162,16 +163,16 @@ export function passBar(p: PassInputs): PassLine[] {
   const relative = (bar: string, v: Pair | null | undefined, ok: (v: Pair) => boolean, show: (v: Pair) => string) =>
     lines.push(v ? { bar, status: ok(v) ? 'PASS' : 'MISS', detail: show(v) } : { bar, status: 'n/a', detail: 'not measured' });
   const against = (v: Pair) => `${num(v.cand)} against ${num(v.other)}`;
-  for (const other of ['current', 'human-it'] as Arm[]) {
+  for (const other of vs(['current', 'human-it'] as Arm[])) {
     relative(`2. Novice: at least 30% fewer stuck points per 1,000 words than ${other}`, p.novice.get(other), (v) => v.cand <= 0.7 * v.other, (v) => `${against(v)} (${pct(1 - v.cand / v.other)} fewer)`);
   }
-  for (const other of ['current', 'human-it'] as Arm[]) {
+  for (const other of vs(['current', 'human-it'] as Arm[])) {
     const lead = p.students.get(other) ?? null;
     const bar = `3. Small students: at least 5 points above ${other}`;
     lines.push(lead === null ? { bar, status: 'n/a', detail: 'not measured' } : { bar, status: lead >= 5 ? 'PASS' : 'MISS', detail: `${lead >= 0 ? '+' : ''}${num(lead)} points` });
   }
-  relative('4. Gulpease at least 5 points above current', p.gulpease.get('current'), (v) => v.cand >= v.other + 5, against);
-  relative('4. Gulpease not below human-it', p.gulpease.get('human-it'), (v) => v.cand >= v.other, against);
+  if (p.candidate !== 'current') relative('4. Gulpease at least 5 points above current', p.gulpease.get('current'), (v) => v.cand >= v.other + 5, against);
+  if (p.candidate !== 'human-it') relative('4. Gulpease not below human-it', p.gulpease.get('human-it'), (v) => v.cand >= v.other, against);
   lines.push({ bar: '5. No more blocker or major correctness findings than current', status: 'n/a', detail: 'from the builder\'s chapter review of the new sections, not measured here' });
   return lines;
 }
