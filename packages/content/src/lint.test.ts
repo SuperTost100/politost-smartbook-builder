@@ -768,3 +768,75 @@ test('image-plain-text: LaTeX or $ in the caption or alt of an image is a major 
   assert.ok(has(img('alt="La curva $y=x^2$" caption="C"'), 'image-plain-text'));
   for (const ok of [img('alt="Curva y = x²" caption="Zeri in x = ±1"'), img('alt="Costo 5 €" caption="Prezzi"')]) assert.ok(!has(ok, 'image-plain-text'), ok);
 });
+
+// ---- sentence-long and example-handwave ---------------------------------------------------------
+
+test('sentence-long: flags explanatory prose over 45 words outside math as minor, using real sample sentences', () => {
+  // Real sentences from council/sample/ (Fisica 1 ch. 4, Analisi 1 ch. 7, Chimica ch. 5).
+  const fisicaEquilibrio = 'Se in un intorno di $x_0$ risulta $dE_p/dx<0$ per $x<x_0$ e $dE_p/dx>0$ per $x>x_0$, la forza è sempre diretta verso $x_0$ non appena il punto materiale se ne allontana di poco, e l\'equilibrio è stabile: per piccoli spostamenti il moto è oscillatorio attorno a $x_0$, come già visto per la forza elastica, il cui potenziale $\\tfrac{1}{2}kx^2$ ha minimo isolato in $x=0$ e verifica ovunque questa condizione sul segno della derivata.';
+  const fisicaAttrito = 'La forza d\'attrito radente, invece, non è conservativa: in generale il suo lavoro si calcola solo tramite l\'integrale $W = \\int_{A,\\gamma}^{B} \\vec{F}_{ad}\\cdot d\\vec{s}$, che dipende dal cammino effettivamente seguito e non solo dai punti $A$ e $B$, come già visto nella sezione sulle [forze di attrito](ref:chapter/3#p6) nei casi in cui $\\mu_d$ o la reazione normale $N$ variano lungo il percorso, oppure la superficie di contatto è essa stessa in moto.';
+  const analisiLaterali = 'Poiché il limite che definisce $f\'(x_0)$ deve esistere e coincidere da destra e da sinistra, se $f$ è derivabile in $x_0$ devono necessariamente esistere e coincidere le **derivate laterali** $f\'_+(x_0)$ e $f\'_-(x_0)$, cioè i limiti unilateri del rapporto incrementale; una funzione definita in un intorno di $x_0$ è derivabile in $x_0$ se e solo se è derivabile sia da destra sia da sinistra in $x_0$ e le due derivate laterali coincidono.';
+  const chimicaRedox = 'Una volta bilanciata l\'equazione, i coefficienti si interpretano come rapporti molari esattamente come per qualunque altra reazione, secondo {{formula:@stechio}}, e si applicano i quattro passi (bilanciare, convertire in moli, usare i coefficienti, riconvertire in massa) e il criterio del reagente limitante {{formula:@limitante}} già illustrati in [Calcoli stechiometrici e reagente limitante](ref:section/s4): nelle redox l\'unica differenza è che il rapporto tra i coefficienti dei reagenti che si ossidano e si riducono deve rispettare, a monte, l\'uguaglianza degli elettroni scambiati appena descritta, e non va ricalcolato ogni volta a parte durante il calcolo stechiometrico.';
+
+  for (const s of [fisicaEquilibrio, fisicaAttrito, analisiLaterali, chimicaRedox]) {
+    const f = lint(s, { keys: ['stechio', 'limitante'] }).filter((x) => x.rule === 'sentence-long');
+    assert.equal(f.length, 1, s.slice(0, 60));
+    assert.equal(f[0].severity, 'minor');
+  }
+
+  // Exclusions: proofs, lists, code, display math, and sentences whose extra length lives inside $...$.
+  assert.ok(!has(`:::proof\n${fisicaEquilibrio}\n:::`, 'sentence-long'), 'proof boxes are excluded');
+  assert.ok(!has(`- ${fisicaEquilibrio}`, 'sentence-long'), 'list items are excluded');
+  assert.ok(!has(`\`\`\`\n${fisicaEquilibrio}\n\`\`\``, 'sentence-long'), 'code blocks are excluded');
+  const heavyMath = 'La formula $a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_{10} + b_1 + b_2 + b_3 + b_4 + b_5 + b_6 + b_7 + b_8 + b_9 + b_{10} + c_1 + c_2 + c_3 + c_4 + c_5 + c_6 + c_7 + c_8 + c_9 + c_{10} + d_1 + d_2 + d_3 + d_4 + d_5 + d_6 + d_7 + d_8 + d_9 + d_{10} = 0$ esprime una combinazione lineare di quaranta termini.';
+  assert.ok(!has(heavyMath, 'sentence-long'), 'tokens inside $...$ are not counted as prose words');
+  // Clean short sentences split cleanly.
+  const clean = 'Un punto $x_0$ è di equilibrio stabile se la forza riporta il corpo verso $x_0$ da entrambi i lati. Questo accade quando $E_p\'(x) < 0$ a sinistra e $E_p\'(x) > 0$ a destra.';
+  assert.ok(!has(clean, 'sentence-long'));
+  // Exercises and questions are not checked.
+  assert.ok(!lintQuestionText(fisicaEquilibrio, { file: 'q1', language: 'it' }).some((f) => f.rule === 'sentence-long'));
+});
+
+test('example-handwave: flags skipped-step phrases inside :::example boxes in Italian and English as minor, and leaves prose and clean examples alone', () => {
+  const positives = [
+    // Real Chimica ch. 5 example 5.6
+    ':::example{title="in ambiente acido"}\nLe due semireazioni, già bilanciate in massa e carica, sono\n\n$$2\\,\\mathrm{I^-} \\to \\mathrm{I_2} + 2e^-$$\n:::',
+    ':::example\nProcedendo analogamente per il lato $BC$, si ottiene $W_{BC} = -a x_B^3$.\n:::',
+    ':::example\nSi verifica facilmente che $E_p(x, y) = -\\frac{a}{2} x^2 y$ riproduce entrambe le componenti.\n:::',
+    ':::example\nCon calcoli analoghi troviamo anche la derivata sinistra.\n:::',
+    ':::example\nPer il secondo valore basta sostituire $x = 2$ nella formula.\n:::',
+    ':::example\nOmettiamo i calcoli intermedi e scriviamo il risultato finale.\n:::',
+    ':::example\nThe two half-reactions, already balanced in mass and charge, are shown below.\n:::',
+    ':::example\nProceeding similarly for the second segment, we get $W = -2\\,\\mathrm{J}$.\n:::',
+    ':::example\nIt is easy to verify that the curl vanishes everywhere.\n:::',
+    ':::example\nWith similar calculations we obtain the remaining coefficients.\n:::',
+    ':::example\nWe omit the calculations and leave the check to the reader.\n:::',
+  ];
+  for (const md of positives) {
+    const f = lint(md).filter((x) => x.rule === 'example-handwave');
+    assert.ok(f.length >= 1, md);
+    assert.equal(f[0].severity, 'minor');
+  }
+
+  // Outside :::example boxes the same phrases are not flagged by example-handwave.
+  for (const outside of [
+    'Procedendo analogamente si dimostra il caso di minimo.',
+    ':::proof\nSi verifica facilmente che $g(a) = g(b)$.\n:::',
+    ':::remark\nLe equazioni sono già bilanciate solo in forma ionica netta.\n:::',
+  ]) {
+    assert.ok(!has(outside, 'example-handwave'), outside);
+  }
+
+  // Clean worked examples with explicit steps pass.
+  const cleanExample = [
+    ':::example{title="bilanciamento dello ioduro con dicromato"}',
+    '**Passo 1 (Semireazioni).** Separiamo ossidazione $\\mathrm{I^-} \\to \\mathrm{I_2}$ e riduzione $\\mathrm{Cr_2O_7^{2-}} \\to \\mathrm{Cr^{3+}}$.',
+    '',
+    '**Passo 2 (Massa).** Bilanciamo il cromo con $2\\,\\mathrm{Cr^{3+}}$, poi i $7$ ossigeni con $7\\,\\mathrm{H_2O}$ a destra e i $14$ idrogeni con $14\\,\\mathrm{H^+}$ a sinistra.',
+    '',
+    '**Passo 3 (Carica).** A sinistra la carica vale $14(+1) + (-2) = +12$, a destra $2(+3) = +6$, quindi aggiungiamo $6e^-$ a sinistra.',
+    ':::',
+  ].join('\n');
+  assert.ok(!has(cleanExample, 'example-handwave'));
+  assert.ok(!has(cleanExample, 'sentence-long'));
+});
