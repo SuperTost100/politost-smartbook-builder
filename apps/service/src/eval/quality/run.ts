@@ -45,10 +45,11 @@ export function parseOptions(argv: string[]): Options {
 
 interface Job<T> { layer: 'jury' | 'novice'; spec: ModelSpec; dir: string; key: string; prompt: string; label: string; meta: Record<string, unknown>; schema: import('zod').ZodType<T> }
 
-function buildJobs(o: Options, items: Item[], texts: Map<string, Map<Arm, string>>, contexts: ReturnType<typeof loadContexts>, assumeAll: boolean) {
+function buildJobs(o: Options, items: Item[], texts: Map<string, Map<Arm, string>>, contexts: ReturnType<typeof loadContexts>, assumeNew: boolean) {
   const jobs: Job<unknown>[] = [];
   const [candidate, ...others] = o.arms;
-  const text = (item: Item, arm: Arm) => texts.get(item.id)?.get(arm) ?? (assumeAll ? `(missing ${arm})` : undefined);
+  // The plan for a split counts the `new` arm as present; the baselines count only where their files exist.
+  const text = (item: Item, arm: Arm) => texts.get(item.id)?.get(arm) ?? (assumeNew && arm === 'new' ? '(new arm to come)' : undefined);
   for (const item of items) {
     const ctx = contexts.items[item.id];
     if (!ctx) continue;
@@ -107,8 +108,8 @@ export async function run(o: Options, call: Caller | null = null) {
   if (o.dryRun) {
     console.log('Calls to make now (arm files present, not cached):');
     console.log(countByModel(missing).join('\n') || '  none');
-    console.log(`Calls for the whole ${o.split} split once every arm file exists (cache ignored):`);
-    console.log(countByModel(buildJobs(o, items, new Map(), contexts, true)).join('\n') || '  none');
+    console.log(`Calls for the whole ${o.split} split once the new arm exists (baselines as they are, cache ignored):`);
+    console.log(countByModel(buildJobs(o, items, texts, contexts, true)).join('\n') || '  none');
     return null;
   }
   const errors: string[] = [];
