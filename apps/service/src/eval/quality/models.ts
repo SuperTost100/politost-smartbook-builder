@@ -63,6 +63,8 @@ export function funnelCaller(): Caller {
       throw limit?.kind === 'quota' ? new QuotaError(`${spec.provider}: ${limit.detail ?? 'usage limit'}`) : err;
     });
     if (result.limit?.kind === 'quota') throw new QuotaError(`${spec.provider}: ${result.limit.detail}`);
+    const notice = quotaNotice(result.text);
+    if (notice) throw new QuotaError(`${spec.provider}: ${notice}`);
     if (result.timeout) throw new Error(`${spec.provider}/${spec.model}: timed out after ${CALL_TIMEOUT_MS / 60_000} min.`);
     if (result.finishReason !== 'stop') throw new Error(`${spec.provider}/${spec.model}: stopped early (${result.finishReason}).`);
     if (result.toolCalls.length) throw new Error(`${spec.provider}/${spec.model}: the model used tools (${result.toolCalls.map((t) => t.name).join(', ')}).`);
@@ -79,6 +81,11 @@ export function funnelCaller(): Caller {
       return once(spec, prompt);
     }
   };
+}
+
+/** Antigravity reports a spent quota as the answer text ("⚠ Individual quota reached. … Resets in 4h17m."), not as a limit. */
+export function quotaNotice(text: string): string | null {
+  return !text.includes('{') && /quota reached|upgrade your subscription/i.test(text) ? text.trim().replace(/^⚠\s*/, '') : null;
 }
 
 /** The JSON object in a model's answer: the whole text, a fenced block, or the span from the first { to the last }. */
