@@ -29,7 +29,9 @@
     "publish-book": "node --import tsx apps/service/src/bin/publish-book.ts",
     "redraft": "node --import tsx apps/service/src/bin/redraft.ts",
     "validate-all": "node --import tsx apps/service/src/bin/validate-all.ts",
-    "figure-packages": "node scripts/fetch-figure-packages.mjs"
+    "figure-packages": "node scripts/fetch-figure-packages.mjs",
+    "eval:quality": "node --import tsx apps/service/src/eval/quality/run.ts",
+    "eval:quality:current": "node --import tsx apps/service/src/eval/quality/current-arm.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.1",
