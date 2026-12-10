@@ -1,6 +1,6 @@
 // Draft: evidence per section, the section text with figures, then the chapter introduction.
 import { addsCommentary, applyGuardedChanges, dropUnpairedBold, formatModelText, formatterHandles, lintSection, lostStructure, paragraphWords, repairSectionRefs, sanitizeModelCode, splitBlocks, unwrapFormulaKeys, type LintFinding } from '@smartbuilder/content';
-import { GRAPH_NOTE_CATEGORIES, type EvidencePacket } from '@smartbuilder/domain';
+import { GRAPH_NOTE_CATEGORIES, type EvidencePacket, type Route } from '@smartbuilder/domain';
 import { rmSync } from 'node:fs';
 import { resolveDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
@@ -13,7 +13,7 @@ import { carryCitations, currentHead, insertProposal } from '../repo/content.ts'
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { readyProgram } from '../repo/program.ts';
 import { chapterExamStats, examFrequency, examLabel, examSessionTotal, examSymbols, frequencyWord, MIN_GUIDE_QUESTIONS } from './exam.ts';
-import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, selfCheckPrompt, studentCheckPrompt, studentCheckSchema, studentPatchPrompt, type StudentStuckPoint } from './prompts.ts';
+import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, MAX_STUCK_POINTS, selfCheckPrompt, studentCheckPrompt, studentCheckSchema, studentPatchPrompt, type StudentStuckPoint } from './prompts.ts';
 import { loadChapterPlan } from './plan.ts';
 import { dropDecorative, figurePlaces } from './figureCheck.ts';
 import { chapterPlanText, COUNTED_QUESTION_SQL, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, outlineNodeIds, revisionForTask, truncate } from './util.ts';
@@ -261,7 +261,7 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   // Exam guides are built from exam questions and skip both turns.
   const parse = draftParser(figures);
   const lint = (md: string) => lintSection(md, { sectionId: nodeId, language: project.language });
-  const { data, route, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints } = await withRole(ctx, { role: 'writer', ...prompt, parse, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal }, async (talk) => {
+  const { data, route, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, studentSecondStuckPoints } = await withRole(ctx, { role: 'writer', ...prompt, parse, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal }, async (talk) => {
     const { route } = talk.result;
     let current = talk.result.data;
     let selfCheck: SelfCheck = 'skipped';
@@ -276,7 +276,9 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
     let studentCheck: StudentCheck = 'skipped';
     let studentCheckNote: string | undefined;
     let studentStuckPoints: StudentStuckPoint[] | undefined;
-    if (!guide && project.options.studentCheck) {
+    let studentSecondStuckPoints: StudentStuckPoint[] | undefined;
+    // A redraft may switch the student pass off or put it on another model for one task (bin/redraft.ts --student).
+    if (!guide && project.options.studentCheck && t.task.input.studentCheck !== false) {
       t.progress(`Student reading "${section.title}"`);
       const student = await runStudentPass(ctx, t, talk, current, parse, lint, {
         projectId,
@@ -285,13 +287,15 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
         uses: sectionTeaching?.uses ?? [],
         earlier: earlier.join('\n'),
         selfCheckDiscarded: selfCheck === 'kept',
+        route: t.task.input.studentRoute as Route | undefined,
       });
       current = student.data;
       studentCheck = student.studentCheck;
       studentCheckNote = student.note;
       studentStuckPoints = student.stuckPoints;
+      studentSecondStuckPoints = student.secondStuckPoints;
     }
-    return { data: current, route, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints };
+    return { data: current, route, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, studentSecondStuckPoints };
   });
   t.setProvider(route.provider);
 
@@ -364,13 +368,17 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   discardUnstored(built, stored);
   for (const old of replaced) rmSync(resolveDataPath(ctx.config, old), { force: true });
   if (stored.length || replaced.length) ctx.events.emit('asset.updated', { nodeId, assetIds: stored }, { projectId });
-  return { revId: committed.revId, nodeId, status: committed.status, summary: data.summary, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, figures: stored.length, figureProblems: figureNotes, noFigureReason: data.noFigureReason ?? undefined, findings: findings.length, model: route.model };
+  return { revId: committed.revId, nodeId, status: committed.status, summary: data.summary, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, studentSecondStuckPoints, figures: stored.length, figureProblems: figureNotes, noFigureReason: data.noFigureReason ?? undefined, findings: findings.length, model: route.model };
 }
 
 export type SelfCheck = 'ok' | 'corrected' | 'kept' | 'skipped';
 export type StudentCheck = 'ok' | 'patched' | 'kept' | 'skipped';
 
-const MAX_STUCK_POINTS = 8;
+/**
+ * A first read with at least this many stuck points gets a second read of the patched text and a second patch: a text that
+ * hard to follow usually still has places the first patch did not reach. Bounded to one more read, so at most two more calls.
+ */
+const SECOND_READ_FROM = 8;
 
 /**
  * Why a correction must not replace the draft because it loses a citation marker, or null. A marker ties a paragraph to its
@@ -466,8 +474,9 @@ async function checkOwnDraft(talk: RoleConversation<DraftAnswer>, parse: ReturnT
 
 /**
  * Student reader pass after the self-check. A first-year student model reads the clean numbered blocks with only the
- * prerequisites and returns up to 8 stuck points. If any exist, the writer gets one follow-up turn in the same conversation
- * to patch only those places; the patch is accepted only through the same guards as the self-check.
+ * prerequisites and returns up to MAX_STUCK_POINTS stuck points. If any exist, the writer gets one follow-up turn in the same
+ * conversation to patch only those places; the patch is accepted only through the same guards as the self-check. A first read
+ * with SECOND_READ_FROM stuck points or more, once patched, is read and patched once more the same way.
  */
 async function runStudentPass(
   ctx: AppContext,
@@ -476,8 +485,30 @@ async function runStudentPass(
   base: DraftAnswer,
   parse: ReturnType<typeof draftParser>,
   lint: (markdown: string) => LintFinding[],
-  opts: { projectId: string; language: string; sectionTitle: string; uses: string[]; earlier: string; selfCheckDiscarded: boolean },
-): Promise<{ data: DraftAnswer; studentCheck: StudentCheck; stuckPoints: StudentStuckPoint[]; note?: string }> {
+  opts: { projectId: string; language: string; sectionTitle: string; uses: string[]; earlier: string; selfCheckDiscarded: boolean; route?: Route },
+): Promise<{ data: DraftAnswer; studentCheck: StudentCheck; stuckPoints: StudentStuckPoint[]; secondStuckPoints?: StudentStuckPoint[]; note?: string }> {
+  const first = await studentRound(ctx, t, talk, base, parse, lint, opts, false);
+  if (first.outcome !== 'patched' || first.stuckPoints.length < SECOND_READ_FROM) return { data: first.data, studentCheck: first.outcome, stuckPoints: first.stuckPoints, note: first.note };
+  t.progress(`Second student reading of "${opts.sectionTitle}"`);
+  const second = await studentRound(ctx, t, talk, first.data, parse, lint, { ...opts, selfCheckDiscarded: false }, true);
+  // The first patch stands whatever the second round does: a failed or rejected second patch keeps the text after the first.
+  return {
+    data: second.data, studentCheck: 'patched', stuckPoints: first.stuckPoints, secondStuckPoints: second.stuckPoints,
+    note: second.note ? `second read: ${second.note}` : undefined,
+  };
+}
+
+/** One student read of `base` and, when it finds stuck points, one patch turn to the writer. */
+async function studentRound(
+  ctx: AppContext,
+  t: TaskContext,
+  talk: RoleConversation<DraftAnswer>,
+  base: DraftAnswer,
+  parse: ReturnType<typeof draftParser>,
+  lint: (markdown: string) => LintFinding[],
+  opts: { projectId: string; language: string; sectionTitle: string; uses: string[]; earlier: string; selfCheckDiscarded: boolean; route?: Route },
+  secondRead: boolean,
+): Promise<{ data: DraftAnswer; outcome: StudentCheck; stuckPoints: StudentStuckPoint[]; note?: string }> {
   const clean = extractCitations(base.markdown, splitBlocks).markdown;
   const blocks = splitBlocks(clean);
   const numbered = blocks.map((b, i) => `[${i + 1}]\n${b.text}`).join('\n\n');
@@ -487,6 +518,7 @@ async function runStudentPass(
       role: 'student',
       ...studentCheckPrompt({ language: opts.language, sectionTitle: opts.sectionTitle, uses: opts.uses, earlier: opts.earlier, blocks: numbered }),
       schema: studentCheckSchema,
+      ...(opts.route ? { route: opts.route } : {}),
       projectId: opts.projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
     });
     stuckPoints = read.data.stuckPoints
@@ -495,26 +527,26 @@ async function runStudentPass(
       .slice(0, MAX_STUCK_POINTS);
   } catch (err) {
     if (!(err instanceof TaskError) || t.signal.aborted) throw err;
-    return { data: base, studentCheck: 'kept', stuckPoints: [], note: `the student reader failed: ${err.message}` };
+    return { data: base, outcome: 'kept', stuckPoints: [], note: `the student reader failed: ${err.message}` };
   }
-  if (!stuckPoints.length) return { data: base, studentCheck: 'ok', stuckPoints: [] };
+  if (!stuckPoints.length) return { data: base, outcome: 'ok', stuckPoints: [] };
 
   // A new conversation would carry only the first prompt and the writer's last answer (an "OK", or a correction cut at 12,000
   // characters), not the draft to patch.
-  if (!talk.live()) return { data: base, studentCheck: 'kept', stuckPoints, note: 'the writer session ended before the patch, so it no longer has the draft' };
+  if (!talk.live()) return { data: base, outcome: 'kept', stuckPoints, note: 'the writer session ended before the patch, so it no longer has the draft' };
   t.progress(`Patching ${stuckPoints.length} student stuck point${stuckPoints.length > 1 ? 's' : ''} in "${opts.sectionTitle}"`);
   let reply: string;
   try {
-    reply = (await talk.send(studentPatchPrompt({ language: opts.language, stuckPoints, selfCheckDiscarded: opts.selfCheckDiscarded }))).text;
+    reply = (await talk.send(studentPatchPrompt({ language: opts.language, stuckPoints, selfCheckDiscarded: opts.selfCheckDiscarded, secondRead }))).text;
   } catch (err) {
-    if (err instanceof FollowUpError) return { data: base, studentCheck: 'kept', stuckPoints, note: 'the student patch follow-up failed' };
+    if (err instanceof FollowUpError) return { data: base, outcome: 'kept', stuckPoints, note: 'the student patch follow-up failed' };
     throw err;
   }
   const patched = parse(sanitizeModelCode(reply));
-  if (!patched.ok) return { data: base, studentCheck: 'kept', stuckPoints, note: `the patch could not be read: ${patched.problem}` };
+  if (!patched.ok) return { data: base, outcome: 'kept', stuckPoints, note: `the patch could not be read: ${patched.problem}` };
   const reason = draftGuardReason(base, patched.data, lint);
-  if (reason) return { data: base, studentCheck: 'kept', stuckPoints, note: reason };
-  return { data: patched.data, studentCheck: 'patched', stuckPoints };
+  if (reason) return { data: base, outcome: 'kept', stuckPoints, note: reason };
+  return { data: patched.data, outcome: 'patched', stuckPoints };
 }
 
 /** Puts [[nX]] citation markers back after their blocks (inverse of extractCitations). */

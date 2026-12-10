@@ -1,5 +1,6 @@
 // Redraft selected sections on a scratch copy of a data folder:
-//   npm run redraft -- --data-dir <dir> --project <id> --sections <nodeId,…> [--out <folder>] [--reuse-plan]
+//   npm run redraft -- --data-dir <dir> --project <id> --sections <nodeId,…> [--out <folder>] [--reuse-plan] [--student <provider/model[/effort]>|off]
+// --student puts the student reader on that route with no fallback for this run, or switches the student pass off.
 // Runs the chapter teaching plan once per affected chapter, then drafts each listed section (with self-check and student
 // pass), committing new revisions in the given data folder. Refuses the live data folder and never gathers evidence again:
 // a section with no stored evidence packet is skipped with a message.
@@ -7,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { lintSection, type LintFinding } from '@smartbuilder/content';
+import type { Route } from '@smartbuilder/domain';
 import { type Config, defaultDataDir, lockDataDir, parseArgs, paths, platformDataDir } from '../config.ts';
 import { createContext, type AppContext } from '../context.ts';
 import { newId, now } from '../db/db.ts';
@@ -45,6 +47,7 @@ export interface RedraftSectionReport {
   studentCheck?: StudentCheck;
   studentCheckNote?: string;
   studentStuckPoints?: StudentStuckPoint[];
+  studentSecondStuckPoints?: StudentStuckPoint[];
   lintFindings?: LintFinding[];
   figures?: number;
   figureProblems?: string[];
@@ -143,13 +146,27 @@ function failTask(ctx: AppContext, taskId: string, err: unknown) {
   ctx.db.run(`UPDATE tasks SET state = 'failed', error = ?, finished_at = ? WHERE id = ?`, JSON.stringify({ message }), now(), taskId);
 }
 
+/** The draft task's input for a --student choice: no override, the pass switched off, or a route with no fallback. */
+export function studentInput(student: Route | 'off' | undefined): Record<string, unknown> {
+  if (student === 'off') return { studentCheck: false };
+  return student ? { studentRoute: student } : {};
+}
+
+/** Reads --student: "off", or provider/model with an optional /effort. */
+export function parseStudentArg(arg: string): Route | 'off' | string {
+  if (arg === 'off') return 'off';
+  const [provider, model, effort, extra] = arg.split('/');
+  if (!provider || !model || extra !== undefined) return `--student takes "off" or provider/model[/effort], not "${arg}".`;
+  return effort ? { provider, model, effort } : { provider, model };
+}
+
 /**
  * Runs the teaching plan for each affected chapter and drafts each listed section on the given AppContext.
  * Sections without a stored evidence packet are skipped (evidence is never gathered).
  */
 export async function redraftSections(
   ctx: AppContext,
-  opts: { projectId: string; nodeIds: string[]; outDir?: string; reusePlan?: boolean; onProgress?: (msg: string) => void },
+  opts: { projectId: string; nodeIds: string[]; outDir?: string; reusePlan?: boolean; student?: Route | 'off'; onProgress?: (msg: string) => void },
 ): Promise<RedraftSummary> {
   const { projectId, outDir, reusePlan, onProgress } = opts;
   const project = loadProject(ctx, projectId);
@@ -211,7 +228,7 @@ export async function redraftSections(
     // 2. Draft each ready section in outline order, committing to the scratch DB.
     if (outDir) mkdirSync(outDir, { recursive: true });
     for (const { chapter, section } of ready) {
-      const t = createTask(ctx, runId, projectId, 'section.draft', `draft:${section.id}`, `Write "${section.title}"`, { nodeId: section.id, force: true }, onProgress);
+      const t = createTask(ctx, runId, projectId, 'section.draft', `draft:${section.id}`, `Write "${section.title}"`, { nodeId: section.id, force: true, ...studentInput(opts.student) }, onProgress);
       let draftResult: Awaited<ReturnType<typeof sectionDraft>>;
       try {
         draftResult = await sectionDraft(ctx, t);
@@ -239,7 +256,7 @@ export async function redraftSections(
         ...('model' in draftResult && draftResult.model ? { model: draftResult.model } : {}),
         ...('summary' in draftResult && draftResult.summary !== undefined ? { summary: draftResult.summary } : {}),
         ...('selfCheck' in draftResult ? { selfCheck: draftResult.selfCheck, selfCheckNote: draftResult.selfCheckNote } : {}),
-        ...('studentCheck' in draftResult ? { studentCheck: draftResult.studentCheck, studentCheckNote: draftResult.studentCheckNote, studentStuckPoints: draftResult.studentStuckPoints } : {}),
+        ...('studentCheck' in draftResult ? { studentCheck: draftResult.studentCheck, studentCheckNote: draftResult.studentCheckNote, studentStuckPoints: draftResult.studentStuckPoints, studentSecondStuckPoints: draftResult.studentSecondStuckPoints } : {}),
         ...('figures' in draftResult ? { figures: draftResult.figures, figureProblems: draftResult.figureProblems } : {}),
         lintFindings,
         calls,
@@ -301,9 +318,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const sectionsArg = value('sections');
   const outDir = value('out') ? resolve(value('out')!) : undefined;
   const reusePlan = args.includes('--reuse-plan');
+  const studentArg = value('student');
+  const student = studentArg === undefined ? undefined : parseStudentArg(studentArg);
+  if (typeof student === 'string' && student !== 'off') {
+    console.error(student);
+    process.exit(1);
+  }
 
   if (!dataDirArg || !projectId || !sectionsArg) {
-    console.error('Usage: npm run redraft -- --data-dir <dir> --project <id> --sections <nodeId,…> [--out <folder>] [--reuse-plan]');
+    console.error('Usage: npm run redraft -- --data-dir <dir> --project <id> --sections <nodeId,…> [--out <folder>] [--reuse-plan] [--student <provider/model[/effort]>|off]');
     process.exit(1);
   }
   let dataDir: string;
@@ -327,7 +350,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   process.on('exit', target.release);
   const ctx = createContext(config);
   try {
-    const result = await redraftSections(ctx, { projectId, nodeIds, outDir, reusePlan, onProgress: (m) => console.error(m) });
+    const result = await redraftSections(ctx, { projectId, nodeIds, outDir, reusePlan, student, onProgress: (m) => console.error(m) });
     for (const ch of result.chapters) {
       const calls = ch.calls.map((c) => `${c.role}:${c.calls}`).join(', ') || '0';
       console.log(`Chapter plan "${ch.title}": ${JSON.stringify(ch.result)} (calls: ${calls})`);
@@ -337,7 +360,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         console.log(`Skipped ${s.nodeId} ("${s.title}"): ${s.skipped}`);
       } else {
         const calls = (s.calls ?? []).map((c) => `${c.role}:${c.calls}`).join(', ') || '0';
-        console.log(`Drafted ${s.nodeId} ("${s.title}"): model=${s.model ?? '?'} selfCheck=${s.selfCheck ?? '?'} studentCheck=${s.studentCheck ?? '?'} (stuck=${s.studentStuckPoints?.length ?? 0}) lint=${s.lintFindings?.length ?? 0} calls=[${calls}]`);
+        console.log(`Drafted ${s.nodeId} ("${s.title}"): model=${s.model ?? '?'} selfCheck=${s.selfCheck ?? '?'} studentCheck=${s.studentCheck ?? '?'} (stuck=${s.studentStuckPoints?.length ?? 0}${s.studentSecondStuckPoints ? `+${s.studentSecondStuckPoints.length}` : ''}) lint=${s.lintFindings?.length ?? 0} calls=[${calls}]`);
       }
     }
     if (outDir) console.log(`Output written to ${outDir}`);

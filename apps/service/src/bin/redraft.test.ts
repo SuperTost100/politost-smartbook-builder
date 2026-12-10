@@ -10,7 +10,7 @@ import { resetConnectionsCache, resetLlmState, setFunnel } from '../llm/index.ts
 import { FakeFunnel, makeCtx, seedProject, usageOf, written } from '../llm/testkit.ts';
 import { headRevision } from '../pipeline/util.ts';
 import { platformDataDir } from '../config.ts';
-import { assertNotLiveDataDir, claimRedraftTarget, redraftSections } from './redraft.ts';
+import { assertNotLiveDataDir, claimRedraftTarget, parseStudentArg, redraftSections, studentInput } from './redraft.ts';
 
 let fake: FakeFunnel;
 let kit: ReturnType<typeof makeCtx>;
@@ -119,7 +119,7 @@ test('redraftSections runs one chapter teaching plan per chapter, skips sections
     // 3. s3: draft, self-check OK, student finds 0 stuck points
     live('w3', written({ markdown: s3Body, summary: 'Teoremi di Rolle e Lagrange.' })),
     () => ({ text: 'OK', usage: usageOf(10, 2) }),
-    () => ({ structured: { stuckPoints: [] } as never, text: '{}', usage: usageOf(20, 5) }),
+    () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto il passaggio da Rolle a $f\'(c) = 0$.' } as never, text: '{}', usage: usageOf(20, 5) }),
   );
 
   const summary = await redraftSections(ctx, { projectId: P, nodeIds: ['s3', 's2', 's1'], outDir });
@@ -147,4 +147,15 @@ test('redraftSections runs one chapter teaching plan per chapter, skips sections
   assert.equal(results.sections.s2.skipped, 'no stored evidence packet');
   assert.ok(results.sections.s1.calls.some((c: { role: string }) => c.role === 'writer'));
   assert.ok(results.sections.s1.calls.some((c: { role: string }) => c.role === 'student'));
+});
+
+test('--student takes off or provider/model[/effort], and becomes the draft task input', () => {
+  assert.equal(parseStudentArg('off'), 'off');
+  assert.deepEqual(parseStudentArg('codex/gpt-6-luna/medium'), { provider: 'codex', model: 'gpt-6-luna', effort: 'medium' });
+  assert.deepEqual(parseStudentArg('codex/gpt-6.1-terra'), { provider: 'codex', model: 'gpt-6.1-terra' });
+  assert.match(String(parseStudentArg('gpt-6-luna')), /provider\/model/);
+  assert.match(String(parseStudentArg('a/b/c/d')), /provider\/model/);
+  assert.deepEqual(studentInput('off'), { studentCheck: false });
+  assert.deepEqual(studentInput({ provider: 'codex', model: 'gpt-6.1-terra' }), { studentRoute: { provider: 'codex', model: 'gpt-6.1-terra' } });
+  assert.deepEqual(studentInput(undefined), {});
 });

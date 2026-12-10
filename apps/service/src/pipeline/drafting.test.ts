@@ -291,7 +291,7 @@ describe('the writer checks its own draft', () => {
     fake.next(
       live('w1', written({ markdown: first, summary: 'Ohm.' })),
       plain('OK'),
-      () => ({ structured: { stuckPoints: [] } as never, text: '{"stuckPoints":[]}', usage: usageOf(10, 5) }),
+      () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto il calcolo.' } as never, text: '{}', usage: usageOf(10, 5) }),
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
     assert.equal(r.selfCheck, 'ok');
@@ -651,12 +651,122 @@ describe('the student reader pass runs after the self-check', () => {
     options({ selfCheck: false, studentCheck: true });
     fake.next(
       live('w1', written({ markdown: draftMd })),
-      () => ({ structured: { stuckPoints: [] } as never, text: '{"stuckPoints":[]}', usage: usageOf(20, 5) }),
+      () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto la sostituzione 2000 · 0,003 = 6.' } as never, text: '{}', usage: usageOf(20, 5) }),
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
     assert.equal(r.studentCheck, 'ok');
     assert.deepEqual(r.studentStuckPoints, []);
     assert.equal(fake.calls.length, 2);
+  });
+
+  test('an empty list without a reason is sent back once, and the reader then has to look again', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    const stuckPoints = [{ block: 4, quote: 'Sostituendo i valori troviamo', kind: 'skipped-step', question: 'Come si passa da kΩ e mA a volt?' }];
+    fake.next(
+      live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
+      () => ({ structured: { stuckPoints: [], clearBecause: null } as never, text: '{"stuckPoints":[],"clearBecause":null}', usage: usageOf(20, 5) }),
+      () => ({ structured: { stuckPoints } as never, text: JSON.stringify({ stuckPoints }), usage: usageOf(20, 15) }),
+      written({ markdown: patchedMd, summary: 'Legge di Ohm.' }),
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.match(fake.calls[2].prompt, /clearBecause is missing/);
+    assert.equal(r.studentCheck, 'patched', String(r.studentCheckNote));
+    assert.deepEqual(r.studentStuckPoints, stuckPoints);
+  });
+
+  test('the reader may flag up to 20 places, and the patch gets all of them', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    const many = Array.from({ length: 24 }, (_, i) => ({ block: 4, quote: 'Sostituendo i valori troviamo', kind: 'skipped-step', question: `Domanda ${i + 1}?` }));
+    fake.next(
+      live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
+      () => ({ structured: { stuckPoints: many } as never, text: '{}', usage: usageOf(20, 15) }),
+      // A first read this long gets a second read of the patched text; this one finds nothing.
+      written({ markdown: patchedMd, summary: 'Legge di Ohm.' }),
+      () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto ogni riga.' } as never, text: '{}', usage: usageOf(20, 5) }),
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.equal(r.studentStuckPoints?.length, 20);
+    assert.match(fake.calls[2].prompt, /Domanda 20\?/);
+    assert.doesNotMatch(fake.calls[2].prompt, /Domanda 21\?/);
+    assert.match(fake.calls[1].system ?? '', /line by line/);
+  });
+
+  const eight = Array.from({ length: 8 }, (_, i) => ({ block: 4, quote: 'Sostituendo i valori troviamo', kind: 'skipped-step', question: `Passaggio ${i + 1}?` }));
+  const readWith = (stuckPoints: unknown[]) => () => ({ structured: { stuckPoints } as never, text: '{}', usage: usageOf(20, 15) });
+
+  test('a first read with many stuck points gets one more read of the patched text and one more patch', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    const again = [{ block: 3, quote: 'La resistenza $R$ misura', kind: 'undefined-term', question: 'In che unità si misura R?' }];
+    const twice = patchedMd.replace('passaggio della corrente $i$.', 'passaggio della corrente $i$; si misura in ohm ($\\Omega$).');
+    assert.notEqual(twice, patchedMd);
+    fake.next(
+      live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
+      readWith(eight),
+      written({ markdown: patchedMd, summary: 'Legge di Ohm.' }),
+      readWith(again),
+      written({ markdown: twice, summary: 'Legge di Ohm.' }),
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.equal(r.studentCheck, 'patched', String(r.studentCheckNote));
+    assert.equal(r.studentStuckPoints?.length, 8);
+    assert.deepEqual(r.studentSecondStuckPoints, again);
+    assert.equal(fake.calls.length, 5);
+    assert.match(fake.calls[3].prompt, /La resistenza \$R\$ misura/, 'the second reader reads the patched text');
+    assert.equal(fake.calls[4].sessionId, 'w1');
+    assert.match(fake.calls[4].prompt, /still got stuck/);
+    assert.equal(current('s1'), twice.replace(' [[n1]]', ''), String(r.studentCheckNote));
+  });
+
+  test('a rejected second patch keeps the first patch', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    fake.next(
+      live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
+      readWith(eight),
+      written({ markdown: patchedMd, summary: 'Legge di Ohm.' }),
+      readWith([{ block: 3, quote: 'V = R', kind: 'unmotivated', question: 'Perché?' }]),
+      written({ markdown: patchedMd.replace('key="legge-ohm"', 'key="altra"'), summary: 'Rotto.' }),
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.equal(r.studentCheck, 'patched');
+    assert.match(String(r.studentCheckNote), /^second read: .*legge-ohm/);
+    assert.equal(current('s1'), patchedMd.replace(' [[n1]]', ''));
+  });
+
+  test('fewer stuck points than the second-read threshold get one read only', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    fake.next(
+      live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
+      readWith(eight.slice(0, 7)),
+      written({ markdown: patchedMd, summary: 'Legge di Ohm.' }),
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.equal(r.studentCheck, 'patched');
+    assert.equal(r.studentSecondStuckPoints, undefined);
+    assert.equal(fake.calls.length, 3);
+  });
+
+  test('a task can put the student reader on another route, with no fallback, or switch it off', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    fake.next(
+      live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
+      () => new TaskError('limit', 'quota'),
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1', studentRoute: { provider: 'codex', model: 'gpt-6.1-terra', effort: 'medium' } }));
+    assert.equal(fake.calls[1].selection.model, 'gpt-6.1-terra');
+    assert.equal(fake.calls[1].selection.effort, 'medium');
+    assert.equal(fake.calls.length, 2, 'no fallback reader after the chosen route fails');
+    assert.equal(r.studentCheck, 'kept');
+
+    fake.next(live('w2', written({ markdown: draftMd, summary: 'Legge di Ohm.' })));
+    const off = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1', force: true, studentCheck: false }));
+    assert.equal(off.studentCheck, 'skipped');
+    assert.equal(fake.calls.length, 3);
   });
 
   const stuck = [{ block: 1, quote: 'Quanto vale la tensione', kind: 'dense', question: 'Che cosa devo calcolare?' }];

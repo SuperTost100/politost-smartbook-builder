@@ -549,7 +549,7 @@ ${p.figures ? figureRules(p.figures) : 'Do not add figures; return an empty "fig
 
 INSTRUCTIONS
 - Cover the objectives in a logical order: motivation, definitions, results with hypotheses. When the section teaches a method or a computation, add at least one fully worked :::example box and a :::mistake box with the typical mistake; when it does not, leave both out. Use ### subsections for the planned subsections.
-- Never add sentences to reach a length: say what the objectives need and stop.
+- Never add sentences to reach a length: say what the objectives need and stop. A missing step or a missing "what for" is the reason to add a line, never a reassurance, an announcement (${it ? '"come vedremo", "è importante notare"' : '"as we will see", "it is important to note"'}) or a restatement.
 - The book never mentions its sources or what they contain: never write "the notes", "the material provided" or "the evidence", and never say that something is or is not in them.
 - After each paragraph or block that relies on a note, add its marker, e.g. [[n3]] or [[n3,n7]], at the end of the paragraph. Every definition, theorem and formula taken from the sources needs a marker.
 - ${p.outside ? 'You may add standard material the notes do not contain (e.g. a classical counterexample), but never contradict the notes.' : 'Stay within what the evidence supports. If something needed for the objectives is missing from the evidence, write the standard, uncontroversial version and do not add a marker to that paragraph.'}
@@ -558,8 +558,8 @@ INSTRUCTIONS
 
 TEACHING RULES (follow these alongside every format and rigour rule above)
 - Open concrete-first: start with the teaching plan's opening (the concrete question, phenomenon or small computation) in one or two short paragraphs, and answer it as the section unfolds. Only then give the formal definition. Never open cold with an abstract formal setup. The opening stands on its own: it states every number and object it uses, refers to nothing the student has not met yet (an object from an earlier section gets its link), and does not give away the answer, which comes once the section has built the tools.
-- Explain before formalising: before each :::definition or :::theorem box, write one short paragraph in plain words saying what it means and why it is needed (a picture, a number or a physical/chemical meaning). A theorem whose proof is not asked at the exam gets two or three lines right after it explaining why it is true. A proof that uses a construction (an auxiliary function, a substitution) first states the idea behind the construction in one plain sentence before introducing the formula.
-- Worked examples in method sections: first work the plan's anchor example in full in an :::example box, naming each step after the step of the method it carries out (with bold labels or a numbered list, never ### headings inside a box) and writing the intermediate result after each step. When an exam example is given below, state it and solve it in full in a second :::example box, using its stored solution as the source of truth for the result while showing every intermediate calculation explicitly. Never write ${handwaves} or similar inside an :::example box: where something is already balanced or follows from the same computation, show the count or the line that proves it.
+- Explain before formalising: before each :::definition or :::theorem box, write one short paragraph in plain words saying what it means and why it is needed (a picture, a number or a physical/chemical meaning). A theorem whose proof is not asked at the exam gets two or three lines right after it explaining why it is true. Every auxiliary function, substitution, change of variable or choice made in a proof, derivation or example comes after one plain sentence saying what it is for, never after it.
+- Worked examples in method sections: first work the plan's anchor example in full in an :::example box, naming each step after the step of the method it carries out (with bold labels or a numbered list, never ### headings inside a box) and writing the intermediate result after each step. In every worked example and derivation, each line follows from the line before by one operation, named in a few words (substitute, expand, collect terms, divide both sides by 2): never merge two operations in one line, and never skip the line where a sign, a unit or a coefficient changes. Spell out operations, not obvious remarks: no sentence that only repeats a line in words. When an exam example is given below, state it and solve it in full in a second :::example box, using its stored solution as the source of truth for the result while showing every intermediate calculation explicitly. Never write ${handwaves} or similar inside an :::example box: where something is already balanced or follows from the same computation, show the count or the line that proves it.
 - Concrete mistake boxes: inside every :::mistake box, show the wrong step as a student would actually write it (two to five lines), point out which line breaks and why, and write the right line. Typical mistakes appear only as such boxes: no paragraph or list of "${it ? 'Errori tipici' : 'Typical mistakes'}", and nowhere in the section generic advice such as ${genericAdvice}.
 - Short sentences and rule first: put one idea per sentence, keeping explanatory prose sentences to at most about 35 words. State the core rule first, plainly. Put edge cases, exceptions and technical qualifications in one :::remark{title="${remarkTitle}"} block after the paragraph (never nested inside another box), never as clauses spliced into the main sentence.
 - Consistent notation and no repetition: use only the notation of the chapter plan (one meaning per symbol). Never repeat an example, definition or figure owned by another section; refer back to it by link, with the section's title as the link text, never by number ("${it ? 'sezione 1' : 'section 1'}"). Introduce every symbol the first time this section uses it, even one from the chapter plan such as an indexed family of functions. The chapter thread and the teaching plan are your notes: never name them in the text (no "${it ? 'filo conduttore' : 'running example'}", no "${it ? 'piano' : 'plan'}").
@@ -759,6 +759,9 @@ If everything is right, answer exactly OK and nothing else. If something is wron
 export const STUDENT_STUCK_KINDS = ['undefined-term', 'skipped-step', 'unmotivated', 'ambiguous', 'dense', 'notation'] as const;
 export type StudentStuckKind = (typeof STUDENT_STUCK_KINDS)[number];
 
+/** At most this many stuck points per read. The eval readers stopped 16 to 27 times in a round-1 section of about 2,000 words, and the old cap of 8 hid most of them. */
+export const MAX_STUCK_POINTS = 20;
+
 export const studentCheckSchema = z.object({
   stuckPoints: z.array(z.object({
     block: z.number().int().min(1).describe('1-based block number from the [N] labels'),
@@ -766,13 +769,22 @@ export const studentCheckSchema = z.object({
     kind: z.enum(STUDENT_STUCK_KINDS),
     question: z.string().describe('the concrete question you would ask here, in the book language'),
   })),
+  clearBecause: z.string().nullable().optional().describe('only when stuckPoints is empty: for each worked example and derivation, which lines you redid yourself; otherwise null'),
+}).refine((a) => a.stuckPoints.length > 0 || !!a.clearBecause?.trim(), {
+  message: 'stuckPoints is empty but clearBecause is missing: either list the places where you got stuck, or say for each worked example and derivation which lines you redid yourself',
+  path: ['clearBecause'],
 });
 export type StudentStuckPoint = z.infer<typeof studentCheckSchema>['stuckPoints'][number];
 
 export function studentCheckPrompt(p: { language: string; sectionTitle: string; uses: string[]; earlier: string; blocks: string }) {
   const lang = languageName(p.language);
   return {
-    system: `You are a first-year engineering student reading a textbook section in ${lang} for the first time. You know ONLY the prerequisites listed below and nothing from later chapters or outside knowledge. Read the section block by block and flag up to 8 places where you genuinely get stuck, lose the thread, or could not reproduce a derivation or calculation on your own. Ignore {{formula:@key}} chips, [label](ref:section/...) links and :::image blocks: the reader renders them as links and pictures. Return an empty stuckPoints list if every step is clear from the prerequisites.`,
+    system: `You are a first-year engineering student studying a textbook section in ${lang} alone, for the first time, to pass the exam. You know ONLY the prerequisites listed below, nothing from later chapters and nothing from outside. Your job is to find every place where you would stop and need to ask the professor.
+Read it in this order:
+1. Every worked example, derivation, proof and calculation, line by line. For each line ask: could I write this line myself from the line before and what the text has told me so far? If an operation is not named, two operations are merged, a sign, unit or coefficient changes without a visible step, or a number appears from nowhere, that line is a skipped-step.
+2. Every definition, theorem, auxiliary function, substitution, change of variable or choice: do I know what it is for before I meet it? If its purpose comes only after it, or never, that is unmotivated.
+3. Then the prose, block by block: terms and symbols not defined here or in the prerequisites, sentences you can read two ways, sentences that carry too much at once.
+Flag up to ${MAX_STUCK_POINTS} places, most serious first. A short text with every line justified may have few; a typical section has many. Ignore {{formula:@key}} chips, [label](ref:section/...) links and :::image blocks: the reader renders them as links and pictures. Do not judge correctness or style.`,
     prompt: `SECTION: ${p.sectionTitle}
 
 WHAT YOU KNOW ALREADY (your only prerequisites):
@@ -782,30 +794,37 @@ ${p.earlier || '(none yet)'}
 SECTION TEXT (blocks numbered [1], [2], ...; labels are not part of the text):
 ${p.blocks}
 
-Return JSON {"stuckPoints": [...]} with at most 8 entries, most serious first. Each entry has:
+Return JSON {"stuckPoints": [...], "clearBecause": null} with at most ${MAX_STUCK_POINTS} entries, most serious first. Each entry has:
 - block: the 1-based block number [N] where you got stuck;
-- quote: an exact verbatim substring copied from that block (at most 160 characters);
+- quote: an exact verbatim substring copied from that block (at most 160 characters), the line or words where you stop;
 - kind: one of:
   - undefined-term: a term or notion used before it is defined here and not in your prerequisites;
-  - skipped-step: a calculation, algebra, sign, balancing or derivation step jumped over so you cannot see how one line follows from the previous one;
-  - unmotivated: a definition, theorem or proof construction (auxiliary function, substitution) dropped from the sky without first saying in plain words what it is for or why it works;
+  - skipped-step: a line of a calculation, algebra, sign, balancing or derivation that you could not write yourself from the line before;
+  - unmotivated: a definition, theorem, auxiliary function, substitution or choice that comes before you know what it is for;
   - ambiguous: a sentence, pronoun or condition whose meaning or scope is unclear;
   - dense: an overloaded sentence (especially over ~35-45 words) or paragraph that buries the main rule under caveats;
   - notation: a symbol not introduced here or in the prerequisites, or inconsistent notation;
-- question: the concrete question you would ask the professor here, in ${lang}.`,
+- question: the concrete question you would ask the professor here, in ${lang}.
+An empty stuckPoints list is allowed only after you have redone every line yourself: then write in clearBecause, for each worked example and derivation, which lines you redid. Otherwise clearBecause is null.`,
   };
 }
 
 /** Follow-up to the writer in the same conversation after the student reader flagged stuck points. */
-export function studentPatchPrompt(p: { language: string; stuckPoints: StudentStuckPoint[]; selfCheckDiscarded?: boolean }) {
+export function studentPatchPrompt(p: { language: string; stuckPoints: StudentStuckPoint[]; selfCheckDiscarded?: boolean; secondRead?: boolean }) {
   const remarkTitle = p.language === 'it' ? 'Casi particolari' : 'Special cases';
   const list = p.stuckPoints.map((s, i) => `${i + 1}. [Block ${s.block}] (${s.kind}) "${s.quote}" — Question: ${s.question}`).join('\n');
-  return `A first-year student got stuck at these places. Fix only these places: add the missing step, definition, motivation or picture; split the dense sentence. Change nothing else, delete nothing.
+  return `${p.secondRead ? 'Another first-year student read your corrected section and still got stuck at these places.' : 'A first-year student got stuck at these places.'} Fix only these places, each with the smallest addition that answers the question. Change nothing else, delete nothing.
 ${p.selfCheckDiscarded ? '\nNote: your earlier self-check revision was not used, so apply these fixes to the draft before it (your first version).\n' : ''}
 STUCK POINTS:
 ${list}
 
-When splitting a dense sentence or adding a qualification, state the core rule plainly first and put edge cases in a :::remark{title="${remarkTitle}"} after the paragraph (never nested inside another box). Put each addition where it belongs, never between a sentence and the next one that refers back to it ("per questo", "quindi", "this is why"), and keep each new sentence under about 35 words. Edit flagged blocks in place (keep the opening and closing paragraphs of the section intact; if the first or last block is flagged, clarify it in place rather than prepending or appending a separate note).
+How to fix each kind:
+- skipped-step: write the missing line or lines of the calculation, each obtained from the one before by one operation named in a few words. Add math lines, not a paragraph about them.
+- unmotivated: one plain sentence just before the definition, function, substitution or choice, saying what it is for.
+- undefined-term or notation: define it where it is first used, in a short clause or sentence.
+- dense: split the sentence; state the core rule plainly first and put edge cases in a :::remark{title="${remarkTitle}"} after the paragraph (never nested inside another box).
+- ambiguous: rewrite the sentence so it can be read only one way.
+Never add a sentence that only repeats what the text already says, reassures the reader or announces what comes next. Put each addition where it belongs, never between a sentence and the next one that refers back to it ("per questo", "quindi", "this is why"), and keep each new sentence under about 35 words. Edit flagged blocks in place (keep the opening and closing paragraphs of the section intact; if the first or last block is flagged, clarify it in place rather than prepending or appending a separate note).
 Answer with the full corrected answer in the same format as before (the section, the line ${META_SEPARATOR}, then the JSON object), keeping every heading, formula key, ::: block, figure and [[n…]] marker where it is. The answer goes into the book as it is, so do not say what you changed: no sentence before the section or after it, and the first line of your answer is the first line of the section.`;
 }
 
