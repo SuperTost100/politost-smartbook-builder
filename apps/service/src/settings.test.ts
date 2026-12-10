@@ -19,7 +19,7 @@ test('settings saved before new roles existed still load, with defaults for the 
   assert.deepEqual(s.routes.student, DEFAULT_ROUTES.student, 'a stored row without the student reader gets its default');
   assert.equal(s.routes.student.primary.provider, 'codex');
   assert.equal(s.routes.student.primary.model, 'gpt-6-luna');
-  assert.equal(s.routes.student.primary.effort, 'low');
+  assert.equal(s.routes.student.primary.effort, 'medium');
   assert.equal(s.routes.student.fallback?.provider, 'antigravity');
   assert.equal(s.routes.student.fallback?.model, 'gemini-3.8-flash');
   const saved = ctx.saveSettings({ routes: { writer: DEFAULT_ROUTES.editor } as never });

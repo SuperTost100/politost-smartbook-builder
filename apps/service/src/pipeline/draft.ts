@@ -473,8 +473,8 @@ async function checkOwnDraft(talk: RoleConversation<DraftAnswer>, parse: ReturnT
 }
 
 /**
- * Student reader pass after the self-check. A first-year student model reads the clean numbered blocks with only the
- * prerequisites and returns up to MAX_STUCK_POINTS stuck points. If any exist, the writer gets one follow-up turn in the same
+ * Student reader pass after the self-check. A first-year student model reads the clean numbered blocks twice with only the
+ * prerequisites, and the two reads give up to MAX_STUCK_POINTS stuck points together. If any exist, the writer gets one follow-up turn in the same
  * conversation to patch only those places; the patch is accepted only through the same guards as the self-check. A first read
  * with SECOND_READ_FROM stuck points or more, once patched, is read and patched once more the same way.
  */
@@ -498,7 +498,37 @@ async function runStudentPass(
   };
 }
 
-/** One student read of `base` and, when it finds stuck points, one patch turn to the writer. */
+/** Student reads in the first round; the second round reads once. */
+const FIRST_ROUND_READS = 2;
+
+const squashQuote = (q: string) => q.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Joins the stuck points of several reads of one text, at most MAX_STUCK_POINTS. Two points are the same place when they are in
+ * the same block and one quote holds the other. Places that more than one read found come first, then the others taking turns
+ * from each read in its own order (most serious first).
+ */
+export function mergeStuckPoints(reads: StudentStuckPoint[][]): StudentStuckPoint[] {
+  const same = (a: StudentStuckPoint, b: StudentStuckPoint) => {
+    const x = squashQuote(a.quote);
+    const y = squashQuote(b.quote);
+    return a.block === b.block && (x.includes(y) || y.includes(x));
+  };
+  const places: { point: StudentStuckPoint; seen: number; rank: number }[] = [];
+  const longest = Math.max(0, ...reads.map((r) => r.length));
+  for (let i = 0; i < longest; i++) {
+    for (const r of reads) {
+      const point = r[i];
+      if (!point) continue;
+      const known = places.find((p) => same(p.point, point));
+      if (known) known.seen++;
+      else places.push({ point, seen: 1, rank: places.length });
+    }
+  }
+  return places.sort((a, b) => (b.seen > 1 ? 1 : 0) - (a.seen > 1 ? 1 : 0) || a.rank - b.rank).slice(0, MAX_STUCK_POINTS).map((p) => p.point);
+}
+
+/** Student reads of `base` (two in the first round, one in the second) and, when they find stuck points, one patch turn to the writer. */
 async function studentRound(
   ctx: AppContext,
   t: TaskContext,
@@ -512,23 +542,25 @@ async function studentRound(
   const clean = extractCitations(base.markdown, splitBlocks).markdown;
   const blocks = splitBlocks(clean);
   const numbered = blocks.map((b, i) => `[${i + 1}]\n${b.text}`).join('\n\n');
-  let stuckPoints: StudentStuckPoint[];
-  try {
-    const read = await runRole(ctx, {
-      role: 'student',
-      ...studentCheckPrompt({ language: opts.language, sectionTitle: opts.sectionTitle, uses: opts.uses, earlier: opts.earlier, blocks: numbered }),
-      schema: studentCheckSchema,
-      ...(opts.route ? { route: opts.route } : {}),
-      projectId: opts.projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
-    });
-    stuckPoints = read.data.stuckPoints
-      .map((s) => ({ ...s, quote: s.quote.trim(), question: s.question.trim() }))
-      .filter((s) => s.block >= 1 && s.block <= Math.max(1, blocks.length) && s.quote && s.question)
-      .slice(0, MAX_STUCK_POINTS);
-  } catch (err) {
-    if (!(err instanceof TaskError) || t.signal.aborted) throw err;
+  const read = () => runRole(ctx, {
+    role: 'student',
+    ...studentCheckPrompt({ language: opts.language, sectionTitle: opts.sectionTitle, uses: opts.uses, earlier: opts.earlier, blocks: numbered }),
+    schema: studentCheckSchema,
+    ...(opts.route ? { route: opts.route } : {}),
+    projectId: opts.projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
+  });
+  // The first round reads twice at once: one read of the same text found 18 stuck points and the next none (measured).
+  const reads = await Promise.allSettled(Array.from({ length: secondRead ? 1 : FIRST_ROUND_READS }, read));
+  const fatal = reads.find((r) => r.status === 'rejected' && (!(r.reason instanceof TaskError) || t.signal.aborted));
+  if (fatal) throw (fatal as PromiseRejectedResult).reason;
+  const answers = reads.flatMap((r) => r.status === 'fulfilled' ? [r.value.data.stuckPoints] : []);
+  if (!answers.length) {
+    const err = (reads[0] as PromiseRejectedResult).reason as Error;
     return { data: base, outcome: 'kept', stuckPoints: [], note: `the student reader failed: ${err.message}` };
   }
+  const stuckPoints = mergeStuckPoints(answers.map((list) => list
+    .map((s) => ({ ...s, quote: s.quote.trim(), question: s.question.trim() }))
+    .filter((s) => s.block >= 1 && s.block <= Math.max(1, blocks.length) && s.quote && s.question)));
   if (!stuckPoints.length) return { data: base, outcome: 'ok', stuckPoints: [] };
 
   // A new conversation would carry only the first prompt and the writer's last answer (an "OK", or a correction cut at 12,000

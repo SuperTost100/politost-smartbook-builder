@@ -8,7 +8,7 @@ import { META_SEPARATOR } from '../llm/body.ts';
 import { FakeFunnel, makeCtx, seedPage, seedProject, seedResource, usageOf, written } from '../llm/testkit.ts';
 import { Queue, TaskError, type TaskContext } from '../queue/queue.ts';
 import type { AppContext } from '../context.ts';
-import { bookFormulaKeys, evidenceText, sectionDraft } from './draft.ts';
+import { bookFormulaKeys, evidenceText, mergeStuckPoints, sectionDraft } from './draft.ts';
 import { chapterPlan, loadChapterPlan, normalizeChapterPlan } from './plan.ts';
 import { knownFormulaKeys } from '../routes/views.ts';
 import { symbolsIn } from './exam.ts';
@@ -292,13 +292,14 @@ describe('the writer checks its own draft', () => {
       live('w1', written({ markdown: first, summary: 'Ohm.' })),
       plain('OK'),
       () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto il calcolo.' } as never, text: '{}', usage: usageOf(10, 5) }),
+      () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto il calcolo.' } as never, text: '{}', usage: usageOf(10, 5) }),
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
     assert.equal(r.selfCheck, 'ok');
     assert.equal(r.studentCheck, 'ok');
     assert.equal(r.status, 'current');
     assert.equal(current('s1'), first);
-    assert.equal(fake.calls.length, 3);
+    assert.equal(fake.calls.length, 4);
     assert.equal(fake.calls[1].sessionId, 'w1', 'the question goes to the conversation that wrote the draft');
     assert.match(fake.calls[1].prompt, /^Check the section you just wrote once more[\s\S]*every computation and numeric result with its unit and sign[\s\S]*every reference to a formula key[\s\S]*answer exactly OK/);
     assert.doesNotMatch(fake.calls[1].prompt, /OUTPUT FORMAT/, 'the live session already has the rules');
@@ -585,6 +586,8 @@ describe('teaching plan per chapter and its use in drafting', () => {
 });
 
 describe('the student reader pass runs after the self-check', () => {
+  // The first round reads twice; this second read finds nothing, so the first read's points are the round's points.
+  const quiet = () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto ogni riga.' } as never, text: '{}', usage: usageOf(20, 5) });
   const ohm = ':::formula{key="legge-ohm" label="Legge di Ohm"}\n$$V = R\\,i$$\n:::';
   const draftMd = `Quanto vale la tensione ai capi di una resistenza di $2\\,\\mathrm{k\\Omega}$ percorsa da $3\\,\\mathrm{mA}$? [[n1]]\n\n### La legge\n\n${ohm}\n\nSostituendo i valori troviamo $V = 6\\,\\mathrm{V}$.`;
   const patchedMd = `Quanto vale la tensione ai capi di una resistenza di $2\\,\\mathrm{k\\Omega}$ percorsa da $3\\,\\mathrm{mA}$? [[n1]]\n\n### La legge\n\nLa resistenza $R$ misura quanto il componente si oppone al passaggio della corrente $i$.\n\n${ohm}\n\nSostituendo $R = 2000\\,\\Omega$ e $i = 0{,}003\\,\\mathrm{A}$ troviamo $V = 2000 \\cdot 0{,}003 = 6\\,\\mathrm{V}$.`;
@@ -597,6 +600,7 @@ describe('the student reader pass runs after the self-check', () => {
     fake.next(
       live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
       () => ({ structured: { stuckPoints } as never, text: JSON.stringify({ stuckPoints }), usage: usageOf(20, 15) }),
+      quiet,
       written({ markdown: patchedMd, summary: 'Legge di Ohm con conversione.' }),
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
@@ -604,11 +608,12 @@ describe('the student reader pass runs after the self-check', () => {
     assert.equal(r.studentCheck, 'patched');
     assert.deepEqual(r.studentStuckPoints, stuckPoints);
     assert.equal(current('s1'), patchedMd.replace(' [[n1]]', ''));
-    assert.equal(fake.calls.length, 3);
+    assert.equal(fake.calls.length, 4, 'the draft, two student reads and the patch');
     assert.equal(fake.calls[1].selection.model, 'gpt-6-luna', 'student role uses its default codex route');
+    assert.equal(fake.calls[2].selection.model, 'gpt-6-luna');
     assert.doesNotMatch(fake.calls[1].prompt, /\[\[n1\]\]/, 'citation markers are stripped before the student reads');
-    assert.equal(fake.calls[2].sessionId, 'w1', 'the student patch goes to the same writer conversation');
-    assert.match(fake.calls[2].prompt, /A first-year student got stuck at these places/);
+    assert.equal(fake.calls[3].sessionId, 'w1', 'the student patch goes to the same writer conversation');
+    assert.match(fake.calls[3].prompt, /A first-year student got stuck at these places/);
     assert.deepEqual(fake.closed, ['w1']);
   });
 
@@ -620,12 +625,13 @@ describe('the student reader pass runs after the self-check', () => {
       live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
       // The student reads for longer than the writer session stays open.
       () => { fake.live.delete('w1'); return { structured: { stuckPoints } as never, text: JSON.stringify({ stuckPoints }), usage: usageOf(20, 15) }; },
+      quiet,
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
     assert.equal(r.studentCheck, 'kept');
     assert.match(String(r.studentCheckNote), /writer session ended/);
     assert.deepEqual(r.studentStuckPoints, stuckPoints);
-    assert.equal(fake.calls.length, 2);
+    assert.equal(fake.calls.length, 3);
     assert.equal(current('s1'), draftMd.replace(' [[n1]]', ''));
   });
 
@@ -637,6 +643,7 @@ describe('the student reader pass runs after the self-check', () => {
     fake.next(
       live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
       () => ({ structured: { stuckPoints } as never, text: JSON.stringify({ stuckPoints }), usage: usageOf(20, 15) }),
+      quiet,
       written({ markdown: badPatch, summary: 'Rotto.' }),
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
@@ -652,11 +659,12 @@ describe('the student reader pass runs after the self-check', () => {
     fake.next(
       live('w1', written({ markdown: draftMd })),
       () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto la sostituzione 2000 · 0,003 = 6.' } as never, text: '{}', usage: usageOf(20, 5) }),
+      () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto la sostituzione.' } as never, text: '{}', usage: usageOf(20, 5) }),
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
     assert.equal(r.studentCheck, 'ok');
     assert.deepEqual(r.studentStuckPoints, []);
-    assert.equal(fake.calls.length, 2);
+    assert.equal(fake.calls.length, 3);
   });
 
   test('an empty list without a reason is sent back once, and the reader then has to look again', async () => {
@@ -666,11 +674,12 @@ describe('the student reader pass runs after the self-check', () => {
     fake.next(
       live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
       () => ({ structured: { stuckPoints: [], clearBecause: null } as never, text: '{"stuckPoints":[],"clearBecause":null}', usage: usageOf(20, 5) }),
+      quiet,
       () => ({ structured: { stuckPoints } as never, text: JSON.stringify({ stuckPoints }), usage: usageOf(20, 15) }),
       written({ markdown: patchedMd, summary: 'Legge di Ohm.' }),
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
-    assert.match(fake.calls[2].prompt, /clearBecause is missing/);
+    assert.match(fake.calls[3].prompt, /clearBecause is missing/, 'the repair turn goes to the read that left the reason out');
     assert.equal(r.studentCheck, 'patched', String(r.studentCheckNote));
     assert.deepEqual(r.studentStuckPoints, stuckPoints);
   });
@@ -678,22 +687,24 @@ describe('the student reader pass runs after the self-check', () => {
   test('the reader may flag up to 20 places, and the patch gets all of them', async () => {
     seedOutline([['c1', ['s1']]]);
     options({ selfCheck: false, studentCheck: true });
-    const many = Array.from({ length: 24 }, (_, i) => ({ block: 4, quote: 'Sostituendo i valori troviamo', kind: 'skipped-step', question: `Domanda ${i + 1}?` }));
+    // Distinct places: the two reads of a round join points with the same block and quote.
+    const many = Array.from({ length: 24 }, (_, i) => ({ block: 4, quote: `passo (${i + 1})`, kind: 'skipped-step', question: `Domanda ${i + 1}?` }));
     fake.next(
       live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
       () => ({ structured: { stuckPoints: many } as never, text: '{}', usage: usageOf(20, 15) }),
+      quiet,
       // A first read this long gets a second read of the patched text; this one finds nothing.
       written({ markdown: patchedMd, summary: 'Legge di Ohm.' }),
       () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto ogni riga.' } as never, text: '{}', usage: usageOf(20, 5) }),
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
     assert.equal(r.studentStuckPoints?.length, 20);
-    assert.match(fake.calls[2].prompt, /Domanda 20\?/);
-    assert.doesNotMatch(fake.calls[2].prompt, /Domanda 21\?/);
+    assert.match(fake.calls[3].prompt, /Domanda 20\?/);
+    assert.doesNotMatch(fake.calls[3].prompt, /Domanda 21\?/);
     assert.match(fake.calls[1].system ?? '', /line by line/);
   });
 
-  const eight = Array.from({ length: 8 }, (_, i) => ({ block: 4, quote: 'Sostituendo i valori troviamo', kind: 'skipped-step', question: `Passaggio ${i + 1}?` }));
+  const eight = Array.from({ length: 8 }, (_, i) => ({ block: 4, quote: `passo (${i + 1})`, kind: 'skipped-step', question: `Passaggio ${i + 1}?` }));
   const readWith = (stuckPoints: unknown[]) => () => ({ structured: { stuckPoints } as never, text: '{}', usage: usageOf(20, 15) });
 
   test('a first read with many stuck points gets one more read of the patched text and one more patch', async () => {
@@ -705,6 +716,7 @@ describe('the student reader pass runs after the self-check', () => {
     fake.next(
       live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
       readWith(eight),
+      quiet,
       written({ markdown: patchedMd, summary: 'Legge di Ohm.' }),
       readWith(again),
       written({ markdown: twice, summary: 'Legge di Ohm.' }),
@@ -713,10 +725,10 @@ describe('the student reader pass runs after the self-check', () => {
     assert.equal(r.studentCheck, 'patched', String(r.studentCheckNote));
     assert.equal(r.studentStuckPoints?.length, 8);
     assert.deepEqual(r.studentSecondStuckPoints, again);
-    assert.equal(fake.calls.length, 5);
-    assert.match(fake.calls[3].prompt, /La resistenza \$R\$ misura/, 'the second reader reads the patched text');
-    assert.equal(fake.calls[4].sessionId, 'w1');
-    assert.match(fake.calls[4].prompt, /still got stuck/);
+    assert.equal(fake.calls.length, 6, 'the draft, two reads, a patch, one more read and one more patch');
+    assert.match(fake.calls[4].prompt, /La resistenza \$R\$ misura/, 'the second reader reads the patched text');
+    assert.equal(fake.calls[5].sessionId, 'w1');
+    assert.match(fake.calls[5].prompt, /still got stuck/);
     assert.equal(current('s1'), twice.replace(' [[n1]]', ''), String(r.studentCheckNote));
   });
 
@@ -726,6 +738,7 @@ describe('the student reader pass runs after the self-check', () => {
     fake.next(
       live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
       readWith(eight),
+      quiet,
       written({ markdown: patchedMd, summary: 'Legge di Ohm.' }),
       readWith([{ block: 3, quote: 'V = R', kind: 'unmotivated', question: 'Perché?' }]),
       written({ markdown: patchedMd.replace('key="legge-ohm"', 'key="altra"'), summary: 'Rotto.' }),
@@ -742,12 +755,13 @@ describe('the student reader pass runs after the self-check', () => {
     fake.next(
       live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
       readWith(eight.slice(0, 7)),
+      quiet,
       written({ markdown: patchedMd, summary: 'Legge di Ohm.' }),
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
     assert.equal(r.studentCheck, 'patched');
     assert.equal(r.studentSecondStuckPoints, undefined);
-    assert.equal(fake.calls.length, 3);
+    assert.equal(fake.calls.length, 4);
   });
 
   test('a task can put the student reader on another route, with no fallback, or switch it off', async () => {
@@ -756,17 +770,18 @@ describe('the student reader pass runs after the self-check', () => {
     fake.next(
       live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
       () => new TaskError('limit', 'quota'),
+      () => new TaskError('limit', 'quota'),
     );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1', studentRoute: { provider: 'codex', model: 'gpt-6.1-terra', effort: 'medium' } }));
     assert.equal(fake.calls[1].selection.model, 'gpt-6.1-terra');
     assert.equal(fake.calls[1].selection.effort, 'medium');
-    assert.equal(fake.calls.length, 2, 'no fallback reader after the chosen route fails');
+    assert.equal(fake.calls.length, 3, 'no fallback reader after the chosen route fails');
     assert.equal(r.studentCheck, 'kept');
 
     fake.next(live('w2', written({ markdown: draftMd, summary: 'Legge di Ohm.' })));
     const off = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1', force: true, studentCheck: false }));
     assert.equal(off.studentCheck, 'skipped');
-    assert.equal(fake.calls.length, 3);
+    assert.equal(fake.calls.length, 4);
   });
 
   const stuck = [{ block: 1, quote: 'Quanto vale la tensione', kind: 'dense', question: 'Che cosa devo calcolare?' }];
@@ -776,6 +791,7 @@ describe('the student reader pass runs after the self-check', () => {
     fake.next(
       live('w1', written({ markdown: first, summary: 'Legge di Ohm.' })),
       () => ({ structured: { stuckPoints: stuck } as never, text: JSON.stringify({ stuckPoints: stuck }), usage: usageOf(20, 15) }),
+      quiet,
       written({ markdown, summary: 'Legge di Ohm.' }),
     );
     return sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
@@ -799,6 +815,17 @@ describe('the student reader pass runs after the self-check', () => {
     assert.match(String(r.studentCheckNote), /removes paragraph 4/);
     assert.equal(current('s1'), first.replace(' [[n1]]', ''));
   });
+});
+
+test('two reads of one text join into one list: shared places first, then turns, at most 20', () => {
+  const p = (block: number, quote: string) => ({ block, quote, kind: 'skipped-step' as const, question: `${quote}?` });
+  const a = [p(1, 'primo passo'), p(2, 'il secondo passo che manca'), p(3, 'terzo')];
+  const b = [p(5, 'quinto'), p(2, 'secondo passo'), p(1, 'primo')];
+  assert.deepEqual(mergeStuckPoints([a, b]).map((s) => s.quote), ['primo passo', 'il secondo passo che manca', 'quinto', 'terzo']);
+  assert.deepEqual(mergeStuckPoints([[p(4, 'uguale')], [p(5, 'uguale')]]).length, 2, 'the same words in another block are another place');
+  const many = (from: number) => Array.from({ length: 15 }, (_, i) => p(from + i, `q${from + i}`));
+  assert.equal(mergeStuckPoints([many(1), many(100)]).length, 20);
+  assert.deepEqual(mergeStuckPoints([[], a]), a);
 });
 
 describe('fix loop and chapter intro prompts follow the teaching rules', () => {

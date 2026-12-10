@@ -115,11 +115,13 @@ test('redraftSections runs one chapter teaching plan per chapter, skips sections
     live('w1', written({ markdown: s1First, summary: 'Definita la derivata.' })),
     () => ({ text: 'OK', usage: usageOf(10, 2) }),
     () => ({ structured: { stuckPoints: [{ block: 2, quote: 'f\'(x_0)', kind: 'unmotivated', question: 'Che cosa rappresenta il rapporto prima del limite?' }] } as never, text: '{}', usage: usageOf(20, 15) }),
+    () => ({ structured: { stuckPoints: [], clearBecause: 'Ho letto tutto.' } as never, text: '{}', usage: usageOf(20, 5) }),
     written({ markdown: s1Patched, summary: 'Definita la derivata.' }),
     // 3. s3: draft, self-check OK, student finds 0 stuck points
     live('w3', written({ markdown: s3Body, summary: 'Teoremi di Rolle e Lagrange.' })),
     () => ({ text: 'OK', usage: usageOf(10, 2) }),
     () => ({ structured: { stuckPoints: [], clearBecause: 'Ho rifatto il passaggio da Rolle a $f\'(c) = 0$.' } as never, text: '{}', usage: usageOf(20, 5) }),
+    () => ({ structured: { stuckPoints: [], clearBecause: 'Ho letto tutto.' } as never, text: '{}', usage: usageOf(20, 5) }),
   );
 
   const summary = await redraftSections(ctx, { projectId: P, nodeIds: ['s3', 's2', 's1'], outDir });
