@@ -80,8 +80,25 @@ interface Job<T> { layer: 'jury' | 'novice'; spec: ModelSpec; dir: string; key: 
 /** One set of model answers: the jury on some (candidate, other) pairs with one prompt, and the novice readings. */
 interface Plan { pairs: [Arm, Arm][]; prompt: PromptVariant; juryFamilies: Family[]; noviceFamilies: Reader[]; noviceArms: Arm[] }
 
+/** What makes an answer a job's own. Two jobs share a prompt when two arms have the same text, or the two orders of the same text. */
+const IDENTITY: Record<Job<unknown>['layer'], string[]> = { jury: ['item', 'candidate', 'other', 'candidateIsA'], novice: ['item', 'arm', 'run'] };
+
 function buildJobs(q: string, items: Item[], texts: Map<string, Map<Arm, string>>, contexts: ReturnType<typeof loadContexts>, assumeNew: boolean, plan: Plan) {
   const jobs: Job<unknown>[] = [];
+  // The key stays the hash of the prompt, so every cached answer still counts. A job whose key another job owns (in this
+  // plan, or by the meta of the cached answer) gets a key of its own, so one answer is never counted for two jobs.
+  const owners = new Map<string, string>();
+  const push = (job: Job<unknown>) => {
+    const identity = (meta: Record<string, unknown> | undefined) => JSON.stringify(IDENTITY[job.layer].map((k) => meta?.[k]));
+    const mine = identity(job.meta);
+    const owner = owners.get(job.key) ?? (() => {
+      const hit = readCache(job.dir, job.key);
+      return hit ? identity(hit.meta) : undefined;
+    })();
+    if (owner !== undefined && owner !== mine) job.key = hashKey([job.key, mine]);
+    owners.set(job.key, mine);
+    jobs.push(job);
+  };
   // The plan for a split counts the pipeline's arms as present; the baselines count only where their files exist.
   const text = (item: Item, arm: Arm) => texts.get(item.id)?.get(arm) ?? (assumeNew && CANDIDATE_ARMS.includes(arm) ? '(new arm to come)' : undefined);
   const open = plan.prompt === 'open';
@@ -99,7 +116,7 @@ function buildJobs(q: string, items: Item[], texts: Map<string, Map<Arm, string>
           const prompt = open ? openJuryPrompt(item, ctx, x, y) : juryPrompt(item, ctx, x, y);
           // The standard key is unchanged from the first runs, so their cached verdicts still count.
           const key = hashKey([family, spec.model, spec.effort, open ? OPEN_PROMPT_VERSION : JURY_PROMPT_VERSION, prompt]);
-          jobs.push({ layer: 'jury', spec, dir: join(q, 'jury'), key, prompt, label: `jury${open ? '-open' : ''} ${family} ${item.id} ${candidate}${candidateIsA ? '>' : '<'}${other}`, meta: { item: item.id, candidate, other, candidateIsA, prompt: plan.prompt }, schema: open ? OpenVerdictSchema : VerdictSchema });
+          push({ layer: 'jury', spec, dir: join(q, 'jury'), key, prompt, label: `jury${open ? '-open' : ''} ${family} ${item.id} ${candidate}${candidateIsA ? '>' : '<'}${other}`, meta: { item: item.id, candidate, other, candidateIsA, prompt: plan.prompt }, schema: open ? OpenVerdictSchema : VerdictSchema });
         }
       }
     }
@@ -111,7 +128,7 @@ function buildJobs(q: string, items: Item[], texts: Map<string, Map<Arm, string>
         if (!spec) continue;
         const prompt = novicePrompt(item, ctx, t);
         for (let run = 1; run <= NOVICE_RUNS; run++) {
-          jobs.push({ layer: 'novice', spec, dir: join(q, 'novice'), key: hashKey([family, spec.model, spec.effort, NOVICE_PROMPT_VERSION, prompt, run]), prompt, label: `novice ${family} ${item.id} ${arm} #${run}`, meta: { item: item.id, arm, run }, schema: StuckSchema });
+          push({ layer: 'novice', spec, dir: join(q, 'novice'), key: hashKey([family, spec.model, spec.effort, NOVICE_PROMPT_VERSION, prompt, run]), prompt, label: `novice ${family} ${item.id} ${arm} #${run}`, meta: { item: item.id, arm, run }, schema: StuckSchema });
         }
       }
     }
@@ -260,7 +277,8 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
   const students: unknown = existsSync(studentsPath) ? JSON.parse(readFileSync(studentsPath, 'utf8')) : null;
   const splitOf = new Map(manifest.map((i) => [i.id, i.split]));
   const studentsFrom = students ? studentsSplit(students, (id) => splitOf.get(id)) : null;
-  const studentsUsable = studentsFrom === o.split;
+  // The leads in scores.json are pooled over its whole split, so a report narrowed with --items cannot use them.
+  const studentsUsable = studentsFrom === o.split && !o.items;
   const json = (p: string): unknown => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null);
 
   /** Bar 5: round 1 from Q/correctness/<id>.json; a later round from the reviews in its own pipeline record. */
@@ -327,7 +345,9 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
         if (!noviceByReader.has(reader)) noviceByReader.set(reader, new Map());
         noviceByReader.get(reader)!.set(other, { pair: novicePair(noviceRecords.filter((r) => r.family === reader), other), readings: n });
       }
-      const gc = new Set(items.map((i) => i.id).filter((id) => has(id, candidate) && has(id, other)));
+      // Only the items with a Gulpease score on both sides: a text with no prose has none.
+      const gulp = (id: string, arm: Arm) => metrics.get(id)?.get(arm)?.gulpease ?? null;
+      const gc = new Set(items.map((i) => i.id).filter((id) => gulp(id, candidate) !== null && gulp(id, other) !== null));
       gulpCommon.set(other, gc.size ? pairOf(metricsByArm(metrics, [candidate, other], gc), (r) => r.gulpease)(other) : null);
       studentsCommon.set(other, studentsUsable ? studentLead(students, candidate, other) : null);
     }
@@ -342,7 +362,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       noviceByReader,
       gulpease: gulpCommon,
       students: studentsCommon,
-      studentsNote: students && !studentsUsable ? `scores.json holds the ${studentsFrom ?? 'no'} split, not ${o.split}` : null,
+      studentsNote: !students || studentsUsable ? null : studentsFrom !== o.split ? `scores.json holds the ${studentsFrom ?? 'no'} split, not ${o.split}` : 'scores.json is pooled over the whole split, not the items chosen with --items',
       correctness: correctness.length ? correctness : null,
     });
     return { candidate, jury: comparisons, textbookFull, open, correctness, passBar: bar };
@@ -408,6 +428,10 @@ function lengthTable(out: string[], cs: ComparisonResult[]) {
 function notWonList(out: string[], cs: ComparisonResult[]) {
   const all = cs.flatMap((c) => c.notWon.map((n) => ({ ...n, other: c.other })));
   const cand = cs[0]?.candidate ?? 'new';
+  if (!cs.some((c) => c.rows.length)) {
+    out.push('No pairs judged.', '');
+    return;
+  }
   if (!all.length) {
     out.push(`No pair where \`${cand}\` lost or tied.`, '');
     return;

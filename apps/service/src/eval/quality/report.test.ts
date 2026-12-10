@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ollamaContext } from './models.ts';
-import { matchedNovice, noviceByArm, passBar, type ComparisonResult, type NoviceRecord } from './report.ts';
+import { compare, matchedNovice, noviceByArm, passBar, type ComparisonResult, type JuryRecord, type NoviceRecord } from './report.ts';
 import { parseOptions } from './run.ts';
 
 const comparison = (other: ComparisonResult['other'], winRate: number, families: string[] = ['gpt', 'gemini', 'qwen']): ComparisonResult => ({
@@ -9,7 +9,7 @@ const comparison = (other: ComparisonResult['other'], winRate: number, families:
   other,
   prompt: 'standard',
   notWon: [],
-  rows: [...families, 'pooled'].map((family) => ({ family: family as never, items: 10, pairs: 30, winRate, lo: winRate - 0.1, hi: winRate + 0.1, flipRate: 0, criteria: {} as never, lengthRatio: 1, lengthControlled: winRate, slope: 0, shorter: { pairs: 0, items: 0, winRate: null }, similar: { pairs: 0, items: 0, winRate: null } })),
+  rows: [...families, 'pooled'].map((family) => ({ family: family as never, items: 10, pairs: 30, winRate, lo: winRate - 0.1, hi: winRate + 0.1, flipRate: 0, criteria: {} as never, lengthRatio: 1, lengthControlled: winRate, slope: 0, noFit: null, shorter: { pairs: 0, items: 0, winRate: null }, similar: { pairs: 0, items: 0, winRate: null } })),
 });
 
 test('pass bar: textbook line at 60%, a sensitivity line that never decides, and textbook rows without a threshold', () => {
@@ -82,4 +82,32 @@ test('an option given without its value is an error, not the whole split', () =>
   assert.throws(() => parseOptions(['--split', 'test', '--items']), /--items needs a value/);
   assert.throws(() => parseOptions(['--split', 'test', '--items', '--report-only']), /--items needs a value/);
   assert.deepEqual(parseOptions(['--split', 'test', '--items', 'a,b']).items, ['a', 'b']);
+});
+
+test('one length ratio for every pair: no length-controlled rate unless that ratio is 1', () => {
+  // Two items, the candidate twice as long on both; it wins one and ties the other.
+  const records: JuryRecord[] = [];
+  for (const [item, second] of [['x', 'B'], ['y', 'A']] as const) {
+    records.push({ item, candidate: 'new', other: 'current', family: 'gpt', candidateIsA: true, prompt: 'standard', overall: 'A', criteria: {}, reason: null });
+    records.push({ item, candidate: 'new', other: 'current', family: 'gpt', candidateIsA: false, prompt: 'standard', overall: second, criteria: {}, reason: null });
+  }
+  const rowAt = (ratio: number) => compare('new', 'current', records, (_item, arm) => (arm === 'new' ? 100 * ratio : 100), ['gpt']).rows.find((r) => r.family === 'pooled')!;
+  const doubled = rowAt(2);
+  assert.equal(doubled.lengthControlled, null);
+  const line = passBar({ candidate: 'new', families: [], comparisons: [compare('new', 'current', records, (_item, arm) => (arm === 'new' ? 200 : 100), ['gpt'])], textbookFull: null, novice: new Map(), gulpease: new Map(), students: new Map(), correctness: null }).find((l) => l.bar.startsWith('1. Not only longer'))!;
+  assert.equal(line.status, 'n/a');
+  assert.match(line.detail, /^no fit: every pair has length ratio 2\.00;/);
+  // At equal length the fit is the plain win rate.
+  assert.ok(Math.abs(rowAt(1).lengthControlled! - 0.75) < 0.01);
+});
+
+test('thresholds hold exactly at the boundary: 15% length difference and 30% fewer stuck points', () => {
+  const records: JuryRecord[] = [true, false].map((candidateIsA) => ({ item: 'x', candidate: 'new', other: 'current', family: 'gpt', candidateIsA, prompt: 'standard', overall: candidateIsA ? 'A' : 'B', criteria: {}, reason: null }));
+  const row = compare('new', 'current', records, (_item, arm) => (arm === 'new' ? 85 : 100), ['gpt']).rows.find((r) => r.family === 'gpt')!;
+  assert.equal(row.similar.pairs, 1);
+  // One verified stuck point in 180 words against one in 126, as noviceByArm computes the rates.
+  const v = { cand: (1 / 180) * 1000, other: (1 / 126) * 1000 };
+  const line = passBar({ candidate: 'new', families: [], comparisons: [], textbookFull: null, novice: new Map([['current', { verified: v, raw: v }]]), gulpease: new Map(), students: new Map(), correctness: null }).find((l) => l.bar.endsWith('than current'))!;
+  assert.equal(line.status, 'PASS');
+  assert.match(line.detail, /30\.0% fewer/);
 });
