@@ -181,6 +181,9 @@ test('an answer with LaTeX copied into a quote still parses, and a valid answer 
   const latex = String.raw`{"stuck": [{"quote": "la velocità \vec{v} e \mathrm{CO}", "kind": "dense", "question": "?"}]}`;
   assert.equal((extractJson(latex) as { stuck: { quote: string }[] }).stuck[0].quote, String.raw`la velocità \vec{v} e \mathrm{CO}`);
   assert.equal((extractJson('{"q": "a\\nb \\\\x"}') as { q: string }).q, 'a\nb \\x');
+  // A LaTeX command that starts like a JSON escape keeps its backslash once the repair runs.
+  const mixed = String.raw`{"quote": "\vec{v} e \frac{1}{2} e \theta, fine riga\n"}`;
+  assert.equal((extractJson(mixed) as { quote: string }).quote, String.raw`\vec{v} e \frac{1}{2} e \theta, fine riga` + '\n');
   assert.throws(() => extractJson('not json'), /no JSON object/);
 });
 

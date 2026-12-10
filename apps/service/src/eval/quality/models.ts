@@ -161,10 +161,11 @@ export function extractJson(text: string): unknown {
     const parsed = c ? parseOrUndefined(c) : undefined;
     if (parsed !== undefined) return parsed;
   }
-  // A quote copied with its LaTeX ("\vec{v}", "\mathrm{CO}") is not valid JSON: double the backslashes JSON rejects.
-  // Only after the plain parse failed, so an answer that parses is never changed.
+  // A quote copied with its LaTeX ("\vec{v}", "\mathrm{CO}") is not valid JSON: double the backslashes JSON rejects,
+  // and those of a LaTeX command that starts like a JSON escape ("\frac", "\nabla", "\theta"), which would otherwise
+  // turn into a control character. Only after the plain parse failed, so an answer that parses is never changed.
   for (const c of candidates) {
-    const parsed = c ? parseOrUndefined(c.replace(/\\\\|\\(?!["\\/bfnrt]|u[0-9a-fA-F]{4})/g, (m) => (m === '\\\\' ? m : '\\\\'))) : undefined;
+    const parsed = c ? parseOrUndefined(c.replace(/\\\\|\\(?!["\\/]|u[0-9a-fA-F]{4}|[bfnrt](?![A-Za-z]))/g, (m) => (m === '\\\\' ? m : '\\\\'))) : undefined;
     if (parsed !== undefined) return parsed;
   }
   throw new Error('no JSON object in the answer');
