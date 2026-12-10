@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { CRITERION_KEYS, candidateScore, combineOrders } from './jury.ts';
 import { quotaNotice, type Caller } from './models.ts';
-import { compare, studentLead, type JuryRecord } from './report.ts';
+import { compare, correctnessRow, passBar, studentLead, studentsSplit, type CorrectnessRow, type JuryRecord } from './report.ts';
 import { parseOptions, run } from './run.ts';
 
 let q: string;
@@ -35,13 +35,13 @@ test('scores: a tie is half, and a verdict that flips with the order is a tie', 
 });
 
 test('compare pools gpt, gemini and grok and keeps Claude apart', () => {
-  const v = (overall: 'A' | 'B') => JSON.parse(verdict(overall));
   const records: JuryRecord[] = [];
   for (const item of ['a', 'b']) {
     for (const family of ['gpt', 'gemini', 'grok', 'claude'] as const) {
       // Everyone prefers the candidate in both orders, except Claude, which always picks text A.
-      records.push({ item, other: 'current', family, candidateIsA: true, verdict: v('A') });
-      records.push({ item, other: 'current', family, candidateIsA: false, verdict: v(family === 'claude' ? 'A' : 'B') });
+      const rec = (candidateIsA: boolean, overall: 'A' | 'B'): JuryRecord => ({ item, candidate: 'new', other: 'current', family, candidateIsA, prompt: 'standard', overall, criteria: Object.fromEntries(CRITERION_KEYS.map((k) => [k, overall])), reason: null });
+      records.push(rec(true, 'A'));
+      records.push(rec(false, family === 'claude' ? 'A' : 'B'));
     }
   }
   const c = compare('new', 'current', records, () => 100, ['gpt', 'gemini', 'grok', 'claude']);
@@ -75,9 +75,10 @@ test('end to end on the dev split with a fake model: cache, retry on bad JSON, r
   // 2 items × 1 comparison × 2 judges × 2 orders = 8 jury calls; 2 items × 2 arms × 1 novice family (grok) × 2 runs = 8, plus 1 retry.
   assert.equal(calls.filter((c) => c.endsWith('jury')).length, 8);
   assert.equal(calls.filter((c) => c.endsWith('novice')).length, 9);
-  assert.equal(report.unanswered, 0);
+  assert.equal(report.missing.main.missing, 0);
   const pooled = report.jury[0].rows.find((r) => r.family === 'pooled')!;
   assert.equal(pooled.winRate, 1);
+  assert.equal(pooled.lengthControlled, null);
   assert.ok(pooled.lengthRatio < 1);
   const current = report.novice.find((n) => n.arm === 'current')!;
   const human = report.novice.find((n) => n.arm === 'human-it')!;
@@ -92,6 +93,59 @@ test('end to end on the dev split with a fake model: cache, retry on bad JSON, r
   calls.length = 0;
   await run(opts, fake);
   assert.equal(calls.length, 0);
+
+  // The open prompt has its own cache entries and its own table; the standard verdicts stay as they were.
+  const openFake: Caller = async (spec, prompt) => {
+    calls.push(`${spec.family}:open`);
+    assert.ok(prompt.startsWith('Two texts teach the same topic'));
+    assert.ok(!/longer|criteria|intuition/i.test(prompt.split('=== TEXT A ===')[0]));
+    const a = prompt.split('=== TEXT A ===')[1].split('=== END OF TEXT A ===')[0];
+    // Text A always wins, so every pair flips: a tie for the candidate, listed as not won with both reasons.
+    return JSON.stringify({ winner: 'A', reason: `A ${a.includes('Testo corrente') ? 'current' : 'human'}`, quoteA: 'x', quoteB: 'y' });
+  };
+  calls.length = 0;
+  const open = (await run(parseOptions(['--split', 'dev', '--arms', 'current,human-it', '--prompt', 'open', '--judges', 'gpt', '--q', q]), openFake))!;
+  assert.equal(calls.length, 4);
+  assert.equal(open.jury[0].rows.find((r) => r.family === 'pooled')!.winRate, 1);
+  const openPooled = open.open[0].rows.find((r) => r.family === 'pooled')!;
+  assert.equal(openPooled.winRate, 0.5);
+  assert.equal(openPooled.flipRate, 1);
+  assert.equal(open.open[0].notWon.length, 2);
+  assert.deepEqual(open.open[0].notWon[0].reasons, ['A current', 'A human']);
+  assert.match(readFileSync(join(q, 'report-dev.md'), 'utf8'), /- a, gpt, against human-it: score 0\.5 \(flip\)/);
+});
+
+test('length subsets: win rate where the candidate is shorter and where it is within 15%', () => {
+  const records: JuryRecord[] = [];
+  const both = (item: string, overall: 'A' | 'B') => {
+    for (const candidateIsA of [true, false]) records.push({ item, candidate: 'new', other: 'current', family: 'gpt', candidateIsA, prompt: 'standard', overall: candidateIsA === (overall === 'A') ? 'A' : 'B', criteria: {}, reason: 'r' });
+  };
+  both('short', 'A'); // the candidate wins, half as long
+  both('even', 'B'); // the candidate loses, 10% longer
+  both('long', 'A'); // the candidate wins, twice as long
+  const len: Record<string, number> = { short: 50, even: 110, long: 200 };
+  const c = compare('new', 'current', records, (item, arm) => (arm === 'new' ? len[item] : 100), ['gpt']);
+  const gpt = c.rows.find((r) => r.family === 'gpt')!;
+  assert.deepEqual(gpt.shorter, { pairs: 1, items: 1, winRate: 1 });
+  assert.deepEqual(gpt.similar, { pairs: 1, items: 1, winRate: 0 });
+  assert.deepEqual(gpt.criteria, {});
+  assert.notEqual(gpt.lengthControlled, null);
+  assert.equal(c.notWon.length, 1);
+  assert.equal(c.notWon[0].item, 'even');
+});
+
+test('bar 5 sums blocker and major findings; scores.json is labelled by the split of the items it scored', () => {
+  const side = (blocker: number, major: number, revId = 'r') => ({ revId, counts: { blocker, major, minor: 7 } });
+  const row = correctnessRow({ id: 'x', current: side(1, 2), new: side(0, 1, 'n'), newBeforeFix: side(0, 2, 'n') })!;
+  assert.deepEqual(row, { item: 'x', current: 3, new: 1, newBeforeFix: 2, sameRevision: true });
+  assert.equal(correctnessRow({ id: 'x', current: side(1, 2) }), null);
+  const bar = (rows: CorrectnessRow[]) => passBar({ candidate: 'new', families: [], comparisons: [], textbookFull: null, novice: new Map(), gulpease: new Map(), students: new Map(), correctness: rows }).find((l) => l.bar.startsWith('5.'))!;
+  assert.equal(bar([row]).status, 'PASS');
+  assert.equal(bar([{ ...row, new: 4 }]).status, 'MISS');
+  const splitOf = (id: string) => ({ a: 'dev', c: 'test' })[id];
+  assert.equal(studentsSplit({ arms: { new: { qwen: { items: { a: {} } } } } }, splitOf), 'dev');
+  assert.equal(studentsSplit({ arms: { new: { qwen: { items: { a: {}, c: {} } } } } }, splitOf), 'dev+test');
+  assert.equal(studentsSplit({ arms: {} }, splitOf), null);
 });
 
 test('a dry run calls nothing', async () => {

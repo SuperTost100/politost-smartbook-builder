@@ -6,7 +6,9 @@ import { passBar, type ComparisonResult } from './report.ts';
 const comparison = (other: ComparisonResult['other'], winRate: number, families: string[] = ['gpt', 'gemini', 'qwen']): ComparisonResult => ({
   candidate: 'new',
   other,
-  rows: [...families, 'pooled'].map((family) => ({ family: family as never, items: 10, pairs: 30, winRate, lo: winRate - 0.1, hi: winRate + 0.1, flipRate: 0, criteria: {} as never, lengthRatio: 1, lengthControlled: winRate, slope: 0 })),
+  prompt: 'standard',
+  notWon: [],
+  rows: [...families, 'pooled'].map((family) => ({ family: family as never, items: 10, pairs: 30, winRate, lo: winRate - 0.1, hi: winRate + 0.1, flipRate: 0, criteria: {} as never, lengthRatio: 1, lengthControlled: winRate, slope: 0, shorter: { pairs: 0, items: 0, winRate: null }, similar: { pairs: 0, items: 0, winRate: null } })),
 });
 
 test('pass bar: textbook line at 60%, a sensitivity line that never decides, and textbook rows without a threshold', () => {
@@ -18,6 +20,7 @@ test('pass bar: textbook line at 60%, a sensitivity line that never decides, and
     novice: new Map([['textbook', { cand: 5, other: 6 }]]),
     gulpease: new Map(),
     students: new Map([['textbook', -2]]),
+    correctness: null,
   });
   const find = (start: string) => lines.find((l) => l.bar.startsWith(start))!;
   assert.equal(find('1. Jury pooled: new beats textbook').status, 'PASS');
@@ -29,7 +32,7 @@ test('pass bar: textbook line at 60%, a sensitivity line that never decides, and
 });
 
 test('pass bar: a judge family that ran but has no verdicts leaves the family line open', () => {
-  const lines = passBar({ candidate: 'new', families: ['gpt', 'gemini', 'qwen'], comparisons: [comparison('current', 0.8, ['gpt', 'qwen'])], textbookFull: null, novice: new Map(), gulpease: new Map(), students: new Map() });
+  const lines = passBar({ candidate: 'new', families: ['gpt', 'gemini', 'qwen'], comparisons: [comparison('current', 0.8, ['gpt', 'qwen'])], textbookFull: null, novice: new Map(), gulpease: new Map(), students: new Map(), correctness: null });
   assert.equal(lines.find((l) => l.bar === '1. Each judge family prefers new over current')!.status, 'n/a');
 });
 

@@ -1,40 +1,66 @@
 // Turns the cached answers into the numbers of the report and the pass bar of PROTOCOL.md.
 import type { Arm } from './items.ts';
-import { CRITERION_KEYS, candidateScore, combineOrders, type Criterion, type Verdict } from './jury.ts';
+import { CRITERION_KEYS, candidateScore, combineOrders, type Criterion, type Winner } from './jury.ts';
 import type { TextMetrics } from './metrics.ts';
 import type { Family } from './models.ts';
 import { bootstrapMean, logistic, mean } from './stats.ts';
 
-/** One judged order: the candidate arm is text A when `candidateIsA`. */
-export interface JuryRecord { item: string; other: Arm; family: Family; candidateIsA: boolean; verdict: Verdict }
+/** `standard` is the six-criterion prompt of PROTOCOL.md; `open` asks only which text to study from. */
+export type PromptVariant = 'standard' | 'open';
+
+/** One judged order: the candidate arm is text A when `candidateIsA`. The open prompt has no criteria. */
+export interface JuryRecord { item: string; candidate: Arm; other: Arm; family: Family; candidateIsA: boolean; prompt: PromptVariant; overall: Winner; criteria: Partial<Record<Criterion, Winner>>; reason: string | null }
 export interface NoviceRecord { item: string; arm: Arm; family: Family; run: number; stuck: number; quoteMatch: number | null; kinds: Record<string, number> }
 
 export const POOLED = 'pooled';
-type Row = { family: Family | typeof POOLED; items: number; pairs: number; winRate: number; lo: number; hi: number; flipRate: number; criteria: Record<Criterion, number>; lengthRatio: number; lengthControlled: number; slope: number };
 
-export interface ComparisonResult { candidate: Arm; other: Arm; rows: Row[] }
+/** A plain win rate (mean pair score) on a subset of pairs, with no interval. */
+export interface Subset { pairs: number; items: number; winRate: number | null }
+type Row = { family: Family | typeof POOLED; items: number; pairs: number; winRate: number; lo: number; hi: number; flipRate: number; criteria: Partial<Record<Criterion, number>>; lengthRatio: number; lengthControlled: number | null; slope: number | null; shorter: Subset; similar: Subset };
+
+/** A pair (item, judge, both orders) that the candidate did not win outright, with what the judge said. */
+export interface NotWon { item: string; family: Family; score: number; flip: boolean; winners: [Winner, Winner]; reasons: [string | null, string | null]; lengthRatio: number }
+
+export interface ComparisonResult { candidate: Arm; other: Arm; prompt: PromptVariant; rows: Row[]; notWon: NotWon[] }
+
+/** Within this share of the other text's length, two texts count as of similar length. */
+export const SIMILAR_LENGTH = 0.15;
 
 /** Win rates of the candidate against one arm, per judge family and pooled over the non-Claude families. */
-export function compare(candidate: Arm, other: Arm, records: JuryRecord[], words: (item: string, arm: Arm) => number, families: Family[]): ComparisonResult {
-  type Pair = { item: string; family: Family; score: number; flip: boolean; criteria: Record<Criterion, number>; logRatio: number };
+export function compare(candidate: Arm, other: Arm, records: JuryRecord[], words: (item: string, arm: Arm) => number, families: Family[], prompt: PromptVariant = 'standard'): ComparisonResult {
+  type Pair = { item: string; family: Family; score: number; flip: boolean; criteria: Partial<Record<Criterion, number>>; logRatio: number };
   const pairs: Pair[] = [];
-  const mine = records.filter((r) => r.other === other);
+  const notWon: NotWon[] = [];
+  const mine = records.filter((r) => r.candidate === candidate && r.other === other && r.prompt === prompt);
   for (const item of new Set(mine.map((r) => r.item))) {
     for (const family of families) {
       const ab = mine.find((r) => r.item === item && r.family === family && r.candidateIsA);
       const ba = mine.find((r) => r.item === item && r.family === family && !r.candidateIsA);
       if (!ab || !ba) continue;
-      const { score, flip } = combineOrders(candidateScore(ab.verdict.overall, true), candidateScore(ba.verdict.overall, false));
-      const criteria = Object.fromEntries(CRITERION_KEYS.map((k) => [k, combineOrders(candidateScore(ab.verdict.criteria[k].winner, true), candidateScore(ba.verdict.criteria[k].winner, false)).score])) as Record<Criterion, number>;
-      pairs.push({ item, family, score, flip, criteria, logRatio: Math.log(words(item, candidate) / words(item, other)) });
+      const { score, flip } = combineOrders(candidateScore(ab.overall, true), candidateScore(ba.overall, false));
+      const criteria: Partial<Record<Criterion, number>> = {};
+      for (const k of CRITERION_KEYS) {
+        const [x, y] = [ab.criteria[k], ba.criteria[k]];
+        if (x && y) criteria[k] = combineOrders(candidateScore(x, true), candidateScore(y, false)).score;
+      }
+      const logRatio = Math.log(words(item, candidate) / words(item, other));
+      pairs.push({ item, family, score, flip, criteria, logRatio });
+      if (score < 1) notWon.push({ item, family, score, flip, winners: [ab.overall, ba.overall], reasons: [ab.reason, ba.reason], lengthRatio: Math.exp(logRatio) });
     }
   }
+  const subset = (ps: Pair[]): Subset => ({ pairs: ps.length, items: new Set(ps.map((p) => p.item)).size, winRate: ps.length ? mean(ps.map((p) => p.score)) : null });
   const row = (family: Row['family'], ps: Pair[]): Row | null => {
     if (!ps.length) return null;
     const items = [...new Set(ps.map((p) => p.item))];
     const perItem = (f: (p: Pair) => number) => items.map((it) => mean(ps.filter((p) => p.item === it).map(f)));
     const ci = bootstrapMean(perItem((p) => p.score));
     const fit = logistic(ps.map((p) => p.logRatio), ps.map((p) => p.score));
+    const degenerate = ps.every((p) => p.score === ps[0].score);
+    const criteria: Partial<Record<Criterion, number>> = {};
+    for (const k of CRITERION_KEYS) {
+      const with_ = ps.filter((p) => p.criteria[k] !== undefined);
+      if (with_.length) criteria[k] = mean([...new Set(with_.map((p) => p.item))].map((it) => mean(with_.filter((p) => p.item === it).map((p) => p.criteria[k]!))));
+    }
     return {
       family,
       items: items.length,
@@ -43,17 +69,32 @@ export function compare(candidate: Arm, other: Arm, records: JuryRecord[], words
       lo: ci.lo,
       hi: ci.hi,
       flipRate: ps.filter((p) => p.flip).length / ps.length,
-      criteria: Object.fromEntries(CRITERION_KEYS.map((k) => [k, mean(perItem((p) => p.criteria[k]))])) as Record<Criterion, number>,
+      criteria,
       lengthRatio: Math.exp(mean(items.map((it) => ps.find((p) => p.item === it)!.logRatio))),
-      lengthControlled: fit.atZero,
-      slope: fit.slope,
+      // When every pair has the same score there is nothing to regress on: no number rather than a fitted 99.9%.
+      lengthControlled: degenerate ? null : fit.atZero,
+      slope: degenerate ? null : fit.slope,
+      shorter: subset(ps.filter((p) => p.logRatio < 0)),
+      similar: subset(ps.filter((p) => Math.abs(Math.exp(p.logRatio) - 1) <= SIMILAR_LENGTH)),
     };
   };
   const rows = [
     ...families.map((f) => row(f, pairs.filter((p) => p.family === f))),
     row(POOLED, pairs.filter((p) => p.family !== 'claude')),
   ].filter((r): r is Row => r !== null);
-  return { candidate, other, rows };
+  return { candidate, other, prompt, rows, notWon };
+}
+
+/** One section's correctness review (Q/correctness/<id>.json): blocker + major findings of the same reviewer call. */
+export interface CorrectnessRow { item: string; current: number; new: number; newBeforeFix: number | null; sameRevision: boolean }
+
+export function correctnessRow(file: unknown): CorrectnessRow | null {
+  type Side = { revId?: string; counts?: { blocker?: number; major?: number } };
+  const f = file as { id?: string; current?: Side; new?: Side; newBeforeFix?: Side } | null;
+  const n = (s: Side | undefined) => (s?.counts && typeof s.counts.blocker === 'number' && typeof s.counts.major === 'number' ? s.counts.blocker + s.counts.major : null);
+  const [cur, nw] = [n(f?.current), n(f?.new)];
+  if (!f?.id || cur === null || nw === null) return null;
+  return { item: f.id, current: cur, new: nw, newBeforeFix: n(f.newBeforeFix), sameRevision: !!f.newBeforeFix?.revId && f.newBeforeFix.revId === f.new?.revId };
 }
 
 export interface NoviceArm { arm: Arm; items: number; per1000: number; perSection: number; quoteMatch: number | null; byFamily: Partial<Record<Family, number>>; kinds: Record<string, number> }
@@ -109,6 +150,19 @@ export function studentComparisons(scores: unknown): StudentComparison[] {
   }));
 }
 
+/**
+ * The split scores.json was computed on, read from the items it scored (its own `split` field says only what run.py
+ * was asked for). Several splits are joined with "+"; null when it scored nothing.
+ */
+export function studentsSplit(scores: unknown, splitOf: (item: string) => string | undefined): string | null {
+  const s = scores as { arms?: Record<string, Record<string, { items?: Record<string, unknown> }>>; counted?: Record<string, { items?: Record<string, unknown> }> } | null;
+  const ids = new Set<string>();
+  for (const byModel of Object.values(s?.arms ?? {})) for (const m of Object.values(byModel ?? {})) for (const id of Object.keys(m?.items ?? {})) ids.add(id);
+  for (const m of Object.values(s?.counted ?? {})) for (const id of Object.keys(m?.items ?? {})) ids.add(id);
+  if (!ids.size) return null;
+  return [...new Set([...ids].map((id) => splitOf(id) ?? 'unknown'))].sort().join('+');
+}
+
 /** Points of `cand` above `other`, pooled over the students, or null when not measured. */
 export function studentLead(scores: unknown, cand: Arm, other: Arm): number | null {
   const [a, b] = [cand, other].sort();
@@ -135,6 +189,10 @@ export interface PassInputs {
   gulpease: Map<Arm, { cand: number; other: number } | null>;
   /** Points of the candidate above each arm on the small students' counted questions. */
   students: Map<Arm, number | null>;
+  /** Why the student numbers are left out (scores.json of another split), shown in place of "not measured". */
+  studentsNote?: string | null;
+  /** Q/correctness rows of the split (candidate `new` against `current`), or null when there are none. */
+  correctness: CorrectnessRow[] | null;
 }
 
 /** The pass bar of PROTOCOL.md, line by line. Claude is never in the pooled numbers. */
@@ -166,7 +224,13 @@ export function passBar(p: PassInputs): PassLine[] {
   for (const c of p.comparisons) {
     const r = c.rows.find((x) => x.family === POOLED);
     if (!r) continue;
-    lines.push({ bar: `1. Not only longer: length-controlled pooled win rate over ${c.other} > 50%`, status: r.lengthControlled > 0.5 ? 'PASS' : 'MISS', detail: `${pct(r.lengthControlled)} at equal length (raw ${pct(r.winRate)}, length ratio ${r.lengthRatio.toFixed(2)})` });
+    const bar = `1. Not only longer: length-controlled pooled win rate over ${c.other} > 50%`;
+    const sub = (name: string, x: Subset) => `${name} ${x.winRate === null ? '–' : pct(x.winRate)} of ${x.pairs} pairs`;
+    if (r.lengthControlled === null) {
+      lines.push({ bar, status: 'n/a', detail: `no fit: every pair scored ${r.winRate}; ${sub(`${p.candidate} shorter`, r.shorter)}, ${sub('within ±15%', r.similar)} (length ratio ${r.lengthRatio.toFixed(2)})` });
+    } else {
+      lines.push({ bar, status: r.lengthControlled > 0.5 ? 'PASS' : 'MISS', detail: `${pct(r.lengthControlled)} at equal length (raw ${pct(r.winRate)}, length ratio ${r.lengthRatio.toFixed(2)})` });
+    }
   }
   type Pair = { cand: number; other: number };
   const relative = (bar: string, v: Pair | null | undefined, ok: (v: Pair) => boolean, show: (v: Pair) => string) =>
@@ -182,14 +246,19 @@ export function passBar(p: PassInputs): PassLine[] {
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     const lead = p.students.get(other) ?? null;
     const bar = `3. Small students: at least 5 points above ${other}`;
-    lines.push(lead === null ? { bar, status: 'n/a', detail: 'not measured' } : { bar, status: lead >= 5 ? 'PASS' : 'MISS', detail: `${lead >= 0 ? '+' : ''}${num(lead)} points` });
+    lines.push(lead === null ? { bar, status: 'n/a', detail: p.studentsNote ?? 'not measured' } : { bar, status: lead >= 5 ? 'PASS' : 'MISS', detail: `${lead >= 0 ? '+' : ''}${num(lead)} points` });
   }
   if (p.candidate !== 'textbook') {
     const lead = p.students.get('textbook') ?? null;
-    lines.push({ bar: '3. Small students against textbook (no threshold)', status: lead === null ? 'n/a' : 'info', detail: lead === null ? 'not measured' : `${lead >= 0 ? '+' : ''}${num(lead)} points` });
+    lines.push({ bar: '3. Small students against textbook (no threshold)', status: lead === null ? 'n/a' : 'info', detail: lead === null ? p.studentsNote ?? 'not measured' : `${lead >= 0 ? '+' : ''}${num(lead)} points` });
   }
   if (p.candidate !== 'current') relative('4. Gulpease at least 5 points above current', p.gulpease.get('current'), (v) => v.cand >= v.other + 5, against);
   if (p.candidate !== 'human-it') relative('4. Gulpease not below human-it', p.gulpease.get('human-it'), (v) => v.cand >= v.other, against);
-  lines.push({ bar: '5. No more blocker or major correctness findings than current', status: 'n/a', detail: 'from the builder\'s chapter review of the new sections, not measured here' });
+  const bar5 = '5. No more blocker or major correctness findings than current';
+  if (p.candidate !== 'new' || !p.correctness?.length) lines.push({ bar: bar5, status: 'n/a', detail: p.candidate !== 'new' ? 'measured for new only' : 'no Q/correctness files for this split' });
+  else {
+    const [cur, nw] = [p.correctness.reduce((a, r) => a + r.current, 0), p.correctness.reduce((a, r) => a + r.new, 0)];
+    lines.push({ bar: bar5, status: nw <= cur ? 'PASS' : 'MISS', detail: `${nw} against ${cur} on ${p.correctness.length} items` });
+  }
   return lines;
 }

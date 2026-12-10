@@ -76,3 +76,32 @@ export function candidateScore(winner: Winner, candidateIsA: boolean): number {
 export function combineOrders(first: number, second: number): { score: number; flip: boolean } {
   return { score: (first + second) / 2, flip: (first === 1 && second === 0) || (first === 0 && second === 1) };
 }
+
+/**
+ * The open variant: no criteria, no rubric, no word about length or objectives. It checks that the standard verdicts do
+ * not come from a rubric that mirrors how the pipeline writes. Its own version keeps its answers apart in the cache.
+ */
+export const OPEN_PROMPT_VERSION = 'jury-open-1';
+
+export const OpenVerdictSchema = z.object({ winner: Winner, reason: z.string(), quoteA: z.string(), quoteB: z.string() });
+export type OpenVerdict = z.infer<typeof OpenVerdictSchema>;
+
+export function openJuryPrompt(item: Item, ctx: ItemContext, textA: string, textB: string): string {
+  return `Two texts teach the same topic to a first-year engineering student who knows only these prerequisites. Which one should the student study from to understand the topic and pass the exam? Answer A, B or tie, with a short reason and one quote from each.
+
+Course: ${ctx.bookTitle}. Topic: ${item.title}.
+
+Prerequisites:
+${ctx.prerequisites.length ? ctx.prerequisites.map((p) => `- ${p}`).join('\n') : '- only secondary-school mathematics, physics and chemistry'}
+
+Everything you need is in this message. Do not use tools, files or the web. Answer with one JSON object and nothing else, in this shape:
+{"winner": "A" | "B" | "tie", "reason": "…", "quoteA": "…", "quoteB": "…"}
+
+=== TEXT A ===
+${textA.trim()}
+=== END OF TEXT A ===
+
+=== TEXT B ===
+${textB.trim()}
+=== END OF TEXT B ===`;
+}
