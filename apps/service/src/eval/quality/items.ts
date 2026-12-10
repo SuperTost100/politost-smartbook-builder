@@ -7,9 +7,14 @@ import { z } from 'zod';
 export const DEFAULT_Q = join(homedir(), '.local/share/politost-smart-builder-backups/quality-round');
 export const DEFAULT_BOOKS = join(homedir(), 'code/politost-books');
 
-/** The openstax arm was dropped (PROTOCOL.md, amendment of 9 Dec 2026): its files are never read. `textbook` came with amendment 2. */
-export const ARMS = ['new', 'current', 'human-it', 'textbook'] as const;
+/**
+ * The openstax arm was dropped (PROTOCOL.md, amendment of 9 Dec 2026): its files are never read. `textbook` came with
+ * amendment 2, `new-r2` (the second pipeline round) with amendment 3.
+ */
+export const ARMS = ['new', 'new-r2', 'current', 'human-it', 'textbook'] as const;
 export type Arm = (typeof ARMS)[number];
+/** The pipeline's arms, one per round. Each is judged against the baselines; the other arms are the baselines. */
+export const CANDIDATE_ARMS: readonly Arm[] = ['new', 'new-r2'];
 
 const ItemSchema = z.object({
   id: z.string(),
@@ -47,11 +52,15 @@ export function loadContexts(q: string): Contexts {
   return JSON.parse(readFileSync(path, 'utf8')) as Contexts;
 }
 
-/** The files an arm may come from, first match wins. The pipeline's dev runs write `arms/new-dev/<nodeId>.md`. */
+/**
+ * The files an arm may come from, first match wins. The pipeline's dev runs write `arms/new-dev/<nodeId>.md`, and
+ * `arms/new-dev-r2/<nodeId>.md` for round 2.
+ */
 export function armSources(q: string, arm: Arm, item: Item): string[] {
   switch (arm) {
     case 'new':
-      return [join(q, 'arms/new', `${item.id}.md`), join(q, 'arms/new', `${item.nodeId}.md`), ...(item.split === 'dev' ? [join(q, 'arms/new-dev', `${item.nodeId}.md`)] : [])];
+    case 'new-r2':
+      return [join(q, 'arms', arm, `${item.id}.md`), join(q, 'arms', arm, `${item.nodeId}.md`), ...(item.split === 'dev' ? [join(q, 'arms', arm === 'new' ? 'new-dev' : 'new-dev-r2', `${item.nodeId}.md`)] : [])];
     case 'current':
       return [join(q, 'arms/current', `${item.id}.md`)];
     case 'human-it':

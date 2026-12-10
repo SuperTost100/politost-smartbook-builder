@@ -12,7 +12,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ARMS, DEFAULT_Q, TEXTBOOK_PARTIAL, armSource, loadContexts, loadManifest, normalisedPath, type Arm, type Item } from './items.ts';
+import { ARMS, CANDIDATE_ARMS, DEFAULT_Q, TEXTBOOK_PARTIAL, armSource, loadContexts, loadManifest, normalisedPath, type Arm, type Item } from './items.ts';
 import { CRITERION_KEYS, JURY_PROMPT_VERSION, OPEN_PROMPT_VERSION, OpenVerdictSchema, VerdictSchema, juryPrompt, openJuryPrompt, type Criterion, type OpenVerdict, type Verdict, type Winner } from './jury.ts';
 import { textMetrics, type TextMetrics } from './metrics.ts';
 import { JUDGES, NOVICES, PARALLEL, QuotaError, WRITER_FAMILY_READERS, askCached, funnelCaller, hashKey, readCache, runLimited, type Caller, type Family, type ModelSpec, type Reader } from './models.ts';
@@ -51,7 +51,7 @@ export function parseOptions(argv: string[]): Options {
   };
   const split = value('split');
   if (split !== 'dev' && split !== 'test') throw new Error('--split dev|test is required.');
-  const arms = list('arms', ARMS, ARMS);
+  const arms = list('arms', ARMS, ['new', 'current', 'human-it', 'textbook']);
   if (arms.length < 1) throw new Error('--arms needs at least one arm.');
   const prompt = (value('prompt') ?? 'standard') as PromptVariant;
   if (!PROMPTS.includes(prompt)) throw new Error('--prompt standard|open.');
@@ -67,8 +67,8 @@ interface Plan { candidate: Arm; others: Arm[]; prompt: PromptVariant; juryFamil
 
 function buildJobs(q: string, items: Item[], texts: Map<string, Map<Arm, string>>, contexts: ReturnType<typeof loadContexts>, assumeNew: boolean, plan: Plan) {
   const jobs: Job<unknown>[] = [];
-  // The plan for a split counts the `new` arm as present; the baselines count only where their files exist.
-  const text = (item: Item, arm: Arm) => texts.get(item.id)?.get(arm) ?? (assumeNew && arm === 'new' ? '(new arm to come)' : undefined);
+  // The plan for a split counts the pipeline's arms as present; the baselines count only where their files exist.
+  const text = (item: Item, arm: Arm) => texts.get(item.id)?.get(arm) ?? (assumeNew && CANDIDATE_ARMS.includes(arm) ? '(new arm to come)' : undefined);
   const open = plan.prompt === 'open';
   for (const item of items) {
     const ctx = contexts.items[item.id];
