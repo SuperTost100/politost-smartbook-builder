@@ -2,7 +2,7 @@
 import type { Arm } from './items.ts';
 import { CRITERION_KEYS, candidateScore, combineOrders, type Criterion, type Winner } from './jury.ts';
 import type { TextMetrics } from './metrics.ts';
-import type { Family, Reader } from './models.ts';
+import { WRITER_FAMILY_READERS, type Family, type Reader } from './models.ts';
 import { bootstrapMean, logistic, mean } from './stats.ts';
 
 /** `standard` is the six-criterion prompt of PROTOCOL.md; `open` asks only which text to study from. */
@@ -89,6 +89,26 @@ export function compare(candidate: Arm, other: Arm, records: JuryRecord[], words
 /** One section's correctness review (Q/correctness/<id>.json): blocker + major findings of the same reviewer call. */
 export interface CorrectnessRow { item: string; current: number; new: number; newBeforeFix: number | null; sameRevision: boolean }
 
+/** Blocker + major findings of one review in a pipeline record (Q/arms/<arm>/<id>.json), or null when it has none. */
+function reviewFindings(review: unknown): number | null {
+  const issues = (review as { issues?: { severity?: string }[] } | null)?.issues;
+  return Array.isArray(issues) ? issues.filter((i) => i?.severity === 'blocker' || i?.severity === 'major').length : null;
+}
+
+/**
+ * The bar-5 row of an arm whose pipeline record carries its own reviews (`new-r2`): the final review (`reviewAfterFix`)
+ * against the published section's count from Q/correctness/<id>.json. On round 1 the two sources agree item by item.
+ */
+export function correctnessFromRecord(item: string, record: unknown, correctness: unknown): CorrectnessRow | null {
+  const r = record as { reviewBeforeFix?: { revId?: string }; reviewAfterFix?: { revId?: string } } | null;
+  const c = correctness as { current?: { counts?: { blocker?: number; major?: number } } } | null;
+  const counts = c?.current?.counts;
+  const cur = counts && typeof counts.blocker === 'number' && typeof counts.major === 'number' ? counts.blocker + counts.major : null;
+  const nw = reviewFindings(r?.reviewAfterFix);
+  if (cur === null || nw === null) return null;
+  return { item, current: cur, new: nw, newBeforeFix: reviewFindings(r?.reviewBeforeFix), sameRevision: !!r?.reviewBeforeFix?.revId && r.reviewBeforeFix.revId === r.reviewAfterFix?.revId };
+}
+
 export function correctnessRow(file: unknown): CorrectnessRow | null {
   type Side = { revId?: string; counts?: { blocker?: number; major?: number } };
   const f = file as { id?: string; current?: Side; new?: Side; newBeforeFix?: Side } | null;
@@ -140,6 +160,16 @@ export function matchedNovice(records: NoviceRecord[], cand: Arm, other: Arm): N
   const keys = (arm: Arm) => new Set(records.filter((r) => r.arm === arm).map(key));
   const [a, b] = [keys(cand), keys(other)];
   return records.filter((r) => (r.arm === cand || r.arm === other) && a.has(key(r)) && b.has(key(r)));
+}
+
+/**
+ * How many readings `reader` has of the two arms on `items` (each item, arm and run once) and how many it should have.
+ * Bar 2 pools only the readers that have all of them (PROTOCOL.md, amendment 3).
+ */
+export function readerReadings(records: NoviceRecord[], reader: Reader, cand: Arm, other: Arm, items: string[], runs: number): { have: number; of: number } {
+  const want = new Set(items);
+  const have = new Set(records.filter((r) => r.family === reader && (r.arm === cand || r.arm === other) && want.has(r.item) && r.run <= runs).map((r) => `${r.item}\u0000${r.arm}\u0000${r.run}`)).size;
+  return { have, of: want.size * runs * 2 };
 }
 
 export interface MetricsArm { arm: Arm; items: number; words: number; gulpease: number; longSentences: number; examples: number }
@@ -195,8 +225,11 @@ export interface PassLine { bar: string; status: Status; detail: string }
 const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
 const num = (x: number) => x.toFixed(1);
 
-/** Bar 2 is decided on the verified stuck points (quote found in the text); the raw count is shown beside it. */
-export interface NovicePair { verified: { cand: number; other: number }; raw: { cand: number; other: number } }
+/**
+ * Bar 2 is decided on the verified stuck points (quote found in the text) per 1,000 words; the verified count per
+ * section and the raw count are shown beside it. `readers` are the readers pooled; `readings` what one reader has.
+ */
+export interface NovicePair { verified: { cand: number; other: number }; raw: { cand: number; other: number }; perSection?: { cand: number; other: number }; readers?: Reader[]; readings?: { have: number; of: number } }
 
 /** Notes on readers whose family is close to the texts or to the pipeline. */
 export const READER_NOTES: Partial<Record<Reader, string>> = {
@@ -211,9 +244,14 @@ export interface PassInputs {
   comparisons: ComparisonResult[];
   /** The textbook comparison on the items whose textbook passage is not a partial match (sensitivity line). */
   textbookFull: ComparisonResult | null;
-  /** Novice stuck points per 1,000 words of the counted readers pooled, on the items both arms have, keyed by the other arm. */
+  /**
+   * Novice stuck points per 1,000 words, pooled over the readers outside Claude that have every reading of both arms,
+   * keyed by the other arm.
+   */
   novice: Map<Arm, NovicePair | null>;
-  /** The same per reader, the writer's family (haiku) included: shown as info, never a verdict. */
+  /** Shown in place of "not measured" when no reader has every reading. */
+  noviceNote?: string | null;
+  /** The same per reader, incomplete readers and the writer's family (haiku) included: shown as info, never a verdict. */
   noviceByReader?: Map<Reader, Map<Arm, NovicePair | null>>;
   /** Gulpease on the items both arms have, keyed by the other arm. */
   gulpease: Map<Arm, { cand: number; other: number } | null>;
@@ -221,7 +259,7 @@ export interface PassInputs {
   students: Map<Arm, number | null>;
   /** Why the student numbers are left out (scores.json of another split), shown in place of "not measured". */
   studentsNote?: string | null;
-  /** Q/correctness rows of the split (candidate `new` against `current`), or null when there are none. */
+  /** Blocker + major findings of the candidate and of `current` per item, or null when there are none. */
   correctness: CorrectnessRow[] | null;
 }
 
@@ -234,11 +272,11 @@ export function passBar(p: PassInputs): PassLine[] {
     ? { bar, status: r.winRate >= threshold && r.lo > 0.5 ? 'PASS' : 'MISS', detail: `${pct(r.winRate)} [${pct(r.lo)}, ${pct(r.hi)}], ${r.items} items` }
     : { bar, status: 'n/a', detail: 'no verdicts' });
   for (const [other, threshold] of ([['current', 0.7], ['human-it', 0.75], ['textbook', 0.6]] as [Arm, number][]).filter(([a]) => a !== p.candidate)) {
-    lines.push(winLine(`1. Jury pooled: ${p.candidate} beats ${other} ≥ ${pct(threshold)}, lower bound > 50%${other === 'textbook' ? ' (items that have it)' : ''}`, threshold, pooled(other)));
+    lines.push(winLine(`1. Jury pooled: beats ${other} ≥ ${pct(threshold)}, lower bound > 50%${other === 'textbook' ? ' (items that have it)' : ''}`, threshold, pooled(other)));
   }
   if (p.candidate !== 'textbook') {
     const r = p.textbookFull?.rows.find((x) => x.family === POOLED) ?? null;
-    const line = winLine(`1. Sensitivity: ${p.candidate} beats textbook ≥ 60.0%, lower bound > 50%, on items whose textbook match is not partial`, 0.6, r);
+    const line = winLine(`1. Sensitivity: beats textbook ≥ 60.0%, lower bound > 50%, on items whose textbook match is not partial`, 0.6, r);
     lines.push({ ...line, status: line.status === 'n/a' ? 'n/a' : 'info', detail: `${line.status === 'n/a' ? '' : `${line.status === 'PASS' ? 'meets' : 'misses'} it: `}${line.detail}` });
   }
   for (const other of vs(['current', 'human-it'] as Arm[])) {
@@ -246,7 +284,7 @@ export function passBar(p: PassInputs): PassLine[] {
     const fams = p.families.map((f) => ({ f, r: c?.rows.find((r) => r.family === f) }));
     const have = fams.filter((x) => x.r);
     lines.push({
-      bar: `1. Each judge family prefers ${p.candidate} over ${other}`,
+      bar: `1. Each judge family prefers it over ${other}`,
       status: have.some((x) => x.r!.winRate <= 0.5) ? 'MISS' : have.length < 3 || have.length < fams.length ? 'n/a' : 'PASS',
       detail: fams.map((x) => `${x.f} ${x.r ? pct(x.r.winRate) : 'none'}`).join(', '),
     });
@@ -270,20 +308,28 @@ export function passBar(p: PassInputs): PassLine[] {
     if (v.other === 0) return v.cand === 0 ? 'no change, both 0' : `the other has 0`;
     return v.cand <= v.other ? `${pct(1 - v.cand / v.other)} fewer` : `${pct(v.cand / v.other - 1)} more`;
   };
-  const noviceDetail = (v: NovicePair) => `verified ${against(v.verified)} (${fewer(v.verified)}); raw ${against(v.raw)} (${fewer(v.raw)})`;
+  const noviceDetail = (v: NovicePair) => [
+    `verified ${against(v.verified)} (${fewer(v.verified)})`,
+    ...(v.perSection ? [`per section ${against(v.perSection)} (${fewer(v.perSection)})`] : []),
+    `raw ${against(v.raw)} (${fewer(v.raw)})`,
+    ...(v.readers ? [`readers ${v.readers.join(', ')}`] : []),
+  ].join('; ');
+  const notMeasured = p.noviceNote ?? 'not measured';
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     const v = p.novice.get(other);
     const bar = `2. Novice: at least 30% fewer verified stuck points per 1,000 words than ${other}`;
-    lines.push(v ? { bar, status: v.verified.cand <= 0.7 * v.verified.other ? 'PASS' : 'MISS', detail: noviceDetail(v) } : { bar, status: 'n/a', detail: 'not measured' });
+    lines.push(v ? { bar, status: v.verified.cand <= 0.7 * v.verified.other ? 'PASS' : 'MISS', detail: noviceDetail(v) } : { bar, status: 'n/a', detail: notMeasured });
   }
   if (p.candidate !== 'textbook') {
     const v = p.novice.get('textbook');
-    lines.push({ bar: '2. Novice against textbook (no threshold)', status: v ? 'info' : 'n/a', detail: v ? noviceDetail(v) : 'not measured' });
+    lines.push({ bar: '2. Novice against textbook (no threshold)', status: v ? 'info' : 'n/a', detail: v ? noviceDetail(v) : notMeasured });
   }
   for (const [reader, byArm] of p.noviceByReader ?? []) {
     for (const [other, v] of byArm) {
       if (other === p.candidate || !v) continue;
-      lines.push({ bar: `2. Novice, ${reader}${READER_NOTES[reader] ? ` (${READER_NOTES[reader]})` : ''}: against ${other}`, status: 'info', detail: noviceDetail(v) });
+      const counted = !WRITER_FAMILY_READERS.includes(reader) && !!v.readings && v.readings.have === v.readings.of;
+      const readings = v.readings ? `${v.readings.have} of ${v.readings.of} readings, ${counted ? 'pooled' : WRITER_FAMILY_READERS.includes(reader) ? 'never pooled' : 'not pooled'}; ` : '';
+      lines.push({ bar: `2. Novice, ${reader}${READER_NOTES[reader] ? ` (${READER_NOTES[reader]})` : ''}: against ${other}`, status: 'info', detail: `${readings}${noviceDetail(v)}` });
     }
   }
   for (const other of vs(['current', 'human-it'] as Arm[])) {
@@ -298,7 +344,7 @@ export function passBar(p: PassInputs): PassLine[] {
   if (p.candidate !== 'current') relative('4. Gulpease at least 5 points above current', p.gulpease.get('current'), (v) => v.cand >= v.other + 5, against);
   if (p.candidate !== 'human-it') relative('4. Gulpease not below human-it', p.gulpease.get('human-it'), (v) => v.cand >= v.other, against);
   const bar5 = '5. No more blocker or major correctness findings than current';
-  if (p.candidate !== 'new' || !p.correctness?.length) lines.push({ bar: bar5, status: 'n/a', detail: p.candidate !== 'new' ? 'measured for new only' : 'no Q/correctness files for this split' });
+  if (!p.correctness?.length) lines.push({ bar: bar5, status: 'n/a', detail: 'no review findings for this arm on this split' });
   else {
     const [cur, nw] = [p.correctness.reduce((a, r) => a + r.current, 0), p.correctness.reduce((a, r) => a + r.new, 0)];
     lines.push({ bar: bar5, status: nw <= cur ? 'PASS' : 'MISS', detail: `${nw} against ${cur} on ${p.correctness.length} items` });

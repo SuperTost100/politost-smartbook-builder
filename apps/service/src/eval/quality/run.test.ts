@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { CRITERION_KEYS, candidateScore, combineOrders } from './jury.ts';
 import { extractJson, quotaNotice, type Caller } from './models.ts';
 import { compare, correctnessRow, passBar, studentLead, studentsSplit, type CorrectnessRow, type JuryRecord } from './report.ts';
-import { parseOptions, run } from './run.ts';
+import { parseOptions, roundsOf, run } from './run.ts';
 
 let q: string;
 beforeEach(() => {
@@ -76,7 +76,7 @@ test('end to end on the dev split with a fake model: cache, retry on bad JSON, r
   assert.equal(calls.filter((c) => c.endsWith('jury')).length, 8);
   assert.equal(calls.filter((c) => c.endsWith('novice')).length, 9);
   assert.equal(report.missing.main.missing, 0);
-  const pooled = report.jury[0].rows.find((r) => r.family === 'pooled')!;
+  const pooled = report.rounds[0].jury[0].rows.find((r) => r.family === 'pooled')!;
   assert.equal(pooled.winRate, 1);
   assert.equal(pooled.lengthControlled, null);
   assert.ok(pooled.lengthRatio < 1);
@@ -87,7 +87,7 @@ test('end to end on the dev split with a fake model: cache, retry on bad JSON, r
   assert.equal(human.quoteMatch, 0.5);
   assert.equal(human.verifiedPerSection, 1);
   assert.equal(human.byFamily.grok!.verifiedPer1000 * 2, human.byFamily.grok!.per1000);
-  assert.ok(report.passBar.some((l) => l.bar.startsWith('2. Novice') && l.bar.endsWith('human-it') && l.status === 'PASS'));
+  assert.ok(report.rounds[0].passBar.some((l) => l.bar.startsWith('2. Novice') && l.bar.endsWith('human-it') && l.status === 'PASS'));
   assert.equal(readFileSync(join(q, 'arms-normalised/current/a.md'), 'utf8'), '**Esempio.** Testo corrente a, con una frase.\n');
   assert.match(readFileSync(join(q, 'report-dev.md'), 'utf8'), /# Quality round: dev split/);
 
@@ -108,12 +108,12 @@ test('end to end on the dev split with a fake model: cache, retry on bad JSON, r
   calls.length = 0;
   const open = (await run(parseOptions(['--split', 'dev', '--arms', 'current,human-it', '--prompt', 'open', '--judges', 'gpt', '--q', q]), openFake))!;
   assert.equal(calls.length, 4);
-  assert.equal(open.jury[0].rows.find((r) => r.family === 'pooled')!.winRate, 1);
-  const openPooled = open.open[0].rows.find((r) => r.family === 'pooled')!;
+  assert.equal(open.rounds[0].jury[0].rows.find((r) => r.family === 'pooled')!.winRate, 1);
+  const openPooled = open.rounds[0].open[0].rows.find((r) => r.family === 'pooled')!;
   assert.equal(openPooled.winRate, 0.5);
   assert.equal(openPooled.flipRate, 1);
-  assert.equal(open.open[0].notWon.length, 2);
-  assert.deepEqual(open.open[0].notWon[0].reasons, ['A current', 'A human']);
+  assert.equal(open.rounds[0].open[0].notWon.length, 2);
+  assert.deepEqual(open.rounds[0].open[0].notWon[0].reasons, ['A current', 'A human']);
   assert.match(readFileSync(join(q, 'report-dev.md'), 'utf8'), /- a, gpt, against human-it: score 0\.5 \(flip\)/);
 
   // Haiku reads apart: its stuck points never enter the counted novice numbers or the bar-2 verdicts.
@@ -124,9 +124,9 @@ test('end to end on the dev split with a fake model: cache, retry on bad JSON, r
   const withHaiku = (await run(parseOptions(['--split', 'dev', '--arms', 'current,human-it', '--readers', 'haiku', '--layers', 'novice', '--q', q]), haikuFake))!;
   assert.deepEqual(withHaiku.novice, report.novice);
   assert.equal(withHaiku.noviceWriter.find((n) => n.arm === 'current')!.perSection, 1);
-  const line = withHaiku.passBar.find((l) => l.bar.startsWith('2. Novice, haiku') && l.bar.endsWith('human-it'))!;
+  const line = withHaiku.rounds[0].passBar.find((l) => l.bar.startsWith('2. Novice, haiku') && l.bar.endsWith('human-it'))!;
   assert.equal(line.status, 'info');
-  assert.ok(withHaiku.passBar.some((l) => l.bar === '2. Novice: at least 30% fewer verified stuck points per 1,000 words than human-it' && l.status === 'PASS'));
+  assert.ok(withHaiku.rounds[0].passBar.some((l) => l.bar === '2. Novice: at least 30% fewer verified stuck points per 1,000 words than human-it' && l.status === 'PASS'));
 });
 
 test('length subsets: win rate where the candidate is shorter and where it is within 15%', () => {
@@ -190,4 +190,60 @@ test('an answer with LaTeX copied into a quote still parses, and a valid answer 
 test('a quota notice in the answer text is a quota stop, a JSON answer never is', () => {
   assert.equal(quotaNotice('\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h17m6s.\n'), 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h17m6s.');
   assert.equal(quotaNotice('{"stuck": [{"quote": "quota reached", "kind": "dense", "question": "?"}]}'), null);
+});
+
+test('rounds: each pipeline arm meets every baseline, and round 2 meets round 1 as information', () => {
+  assert.deepEqual(roundsOf(parseOptions(['--split', 'test']).arms), {
+    candidates: ['new', 'new-r2'],
+    baselines: ['current', 'human-it', 'textbook'],
+    between: ['new-r2', 'new'],
+    pairs: [['new', 'current'], ['new', 'human-it'], ['new', 'textbook'], ['new-r2', 'current'], ['new-r2', 'human-it'], ['new-r2', 'textbook'], ['new-r2', 'new']],
+  });
+  assert.deepEqual(roundsOf(['new-r2', 'current', 'human-it']).pairs, [['new-r2', 'current'], ['new-r2', 'human-it']]);
+  // With no pipeline arm the first arm is the candidate, as before.
+  assert.deepEqual(roundsOf(['current', 'human-it']).pairs, [['current', 'human-it']]);
+});
+
+test('two rounds on dev: side-by-side pass bar, bar 2 pools only complete readers, bar 5 of round 2 from its record', async () => {
+  for (const [dir, words] of [['new-dev', 'Testo nuovo'], ['new-dev-r2', 'Testo secondo giro']]) {
+    mkdirSync(join(q, 'arms', dir), { recursive: true });
+    for (const id of ['a', 'b']) writeFileSync(join(q, 'arms', dir, `node-${id}.md`), `${words} ${id}, con una frase.\n`);
+  }
+  const issue = (severity: string) => ({ severity, quote: 'x', category: 'c', message: 'm' });
+  writeFileSync(join(q, 'arms/new-dev-r2/node-a.json'), JSON.stringify({ reviewBeforeFix: { revId: 'r', issues: [issue('major'), issue('major')] }, reviewAfterFix: { revId: 'r', issues: [issue('major'), issue('minor')] } }));
+  mkdirSync(join(q, 'correctness'));
+  const side = (major: number) => ({ revId: 'n', counts: { blocker: 0, major, minor: 0 } });
+  writeFileSync(join(q, 'correctness/a.json'), JSON.stringify({ id: 'a', current: side(3), new: side(2), newBeforeFix: side(2) }));
+
+  const rank = (t: string) => (t.includes('secondo giro') ? 2 : t.includes('nuovo') ? 1 : 0);
+  const fake: Caller = async (spec, prompt) => {
+    if (prompt.startsWith('You are an experienced')) {
+      const [a, b] = [prompt.split('=== TEXT A ===')[1].split('=== END OF TEXT A ===')[0], prompt.split('=== TEXT B ===')[1].split('=== END OF TEXT B ===')[0]];
+      return verdict(rank(a) > rank(b) ? 'A' : 'B');
+    }
+    // Qwen never answers on the current text of b: it misses 2 of its 8 readings and leaves the pool.
+    if (spec.family === 'qwen' && prompt.includes('Testo corrente b')) return 'not json';
+    return JSON.stringify({ stuck: prompt.includes('Testo corrente') ? [{ quote: 'Testo corrente', kind: 'dense', question: '?' }] : [] });
+  };
+  const report = (await run(parseOptions(['--split', 'dev', '--arms', 'new,new-r2,current', '--judges', 'gpt', '--readers', 'gpt,qwen', '--q', q]), fake))!;
+  assert.deepEqual(report.candidates, ['new', 'new-r2']);
+  assert.equal(report.between!.standard.rows.find((r) => r.family === 'pooled')!.winRate, 1);
+  const [r1, r2] = report.rounds;
+  assert.equal(r2.jury[0].other, 'current');
+  assert.equal(r2.jury[0].rows.find((r) => r.family === 'pooled')!.winRate, 1);
+  for (const round of report.rounds) {
+    const bar2 = round.passBar.find((l) => l.bar === '2. Novice: at least 30% fewer verified stuck points per 1,000 words than current')!;
+    assert.equal(bar2.status, 'PASS');
+    assert.match(bar2.detail, /readers gpt$/);
+    assert.match(round.passBar.find((l) => l.bar === '2. Novice, qwen: against current')!.detail, /^6 of 8 readings, not pooled/);
+  }
+  assert.deepEqual(r1.correctness, [{ item: 'a', current: 3, new: 2, newBeforeFix: 2, sameRevision: true }]);
+  assert.deepEqual(r2.correctness, [{ item: 'a', current: 3, new: 1, newBeforeFix: 2, sameRevision: true }]);
+  assert.equal(r2.passBar.find((l) => l.bar.startsWith('5.'))!.detail, '1 against 3 on 1 items');
+  const md = readFileSync(join(q, 'report-dev.md'), 'utf8');
+  assert.match(md, /\| Bar \| `new` \(round 1\) \| `new-r2` \(round 2\) \|/);
+  assert.match(md, /### `new-r2` against `new` \(information, no bar\)/);
+  assert.match(md, /### round 2: `new-r2` against `current`/);
+  // The note of amendment 3 is about the test split only.
+  assert.doesNotMatch(md, /no longer untouched/);
 });

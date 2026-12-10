@@ -24,17 +24,17 @@ test('pass bar: textbook line at 60%, a sensitivity line that never decides, and
     correctness: null,
   });
   const find = (start: string) => lines.find((l) => l.bar.startsWith(start))!;
-  assert.equal(find('1. Jury pooled: new beats textbook').status, 'PASS');
+  assert.equal(find('1. Jury pooled: beats textbook').status, 'PASS');
   assert.equal(find('1. Sensitivity').status, 'info');
   assert.match(find('1. Sensitivity').detail, /^misses it/);
-  assert.equal(find('1. Each judge family prefers new over current').status, 'PASS');
+  assert.equal(find('1. Each judge family prefers it over current').status, 'PASS');
   assert.equal(find('2. Novice against textbook').status, 'info');
   assert.equal(find('3. Small students against textbook').detail, '-2.0 points');
 });
 
 test('pass bar: a judge family that ran but has no verdicts leaves the family line open', () => {
   const lines = passBar({ candidate: 'new', families: ['gpt', 'gemini', 'qwen'], comparisons: [comparison('current', 0.8, ['gpt', 'qwen'])], textbookFull: null, novice: new Map(), gulpease: new Map(), students: new Map(), correctness: null });
-  assert.equal(lines.find((l) => l.bar === '1. Each judge family prefers new over current')!.status, 'n/a');
+  assert.equal(lines.find((l) => l.bar === '1. Each judge family prefers it over current')!.status, 'n/a');
 });
 
 test('the local model gets a context in steps of 8,192 and refuses a prompt that does not fit', () => {
