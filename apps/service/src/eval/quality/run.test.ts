@@ -169,6 +169,17 @@ test('a dry run calls nothing', async () => {
   assert.equal(await run(parseOptions(['--split', 'test', '--dry-run', '--q', q]), fake), null);
 });
 
+test('a round with no text on the split is left out, and the test report says round 2 was stopped', async () => {
+  mkdirSync(join(q, 'arms/new'), { recursive: true });
+  writeFileSync(join(q, 'arms/new/c.md'), 'Testo nuovo c, con una frase.\n');
+  const report = (await run(parseOptions(['--split', 'test', '--report-only', '--q', q])))!;
+  assert.deepEqual(report.candidates, ['new']);
+  assert.equal(report.between, null);
+  const md = readFileSync(join(q, 'report-test.md'), 'utf8');
+  assert.doesNotMatch(md, /new-r2` \(round 2\)|round 2:/);
+  assert.match(md, /tuned on the dev split only, missed its dev target and was stopped/);
+});
+
 test('Layer 3: the lead of an arm reads the alphabetical pair of students/run.py either way round', () => {
   const scores = { compare: { 'current-vs-new': { 'qwen': { diffPoints: -10 }, pooled: { diffPoints: -8 } } } };
   assert.equal(studentLead(scores, 'new', 'current'), 8);
@@ -234,7 +245,8 @@ test('two rounds on dev: side-by-side pass bar, bar 2 pools only complete reader
   for (const round of report.rounds) {
     const bar2 = round.passBar.find((l) => l.bar === '2. Novice: at least 30% fewer verified stuck points per 1,000 words than current')!;
     assert.equal(bar2.status, 'PASS');
-    assert.match(bar2.detail, /readers gpt$/);
+    assert.match(round.passBar.find((l) => l.bar.startsWith('2. Amended rule') && l.bar.endsWith('current'))!.detail, /readers gpt$/);
+    assert.match(round.passBar.find((l) => l.bar.startsWith('2. Original rule') && l.bar.endsWith('current'))!.detail, /readers gpt, qwen$/);
     assert.match(round.passBar.find((l) => l.bar === '2. Novice, qwen: against current')!.detail, /^6 of 8 readings, not pooled/);
   }
   assert.deepEqual(r1.correctness, [{ item: 'a', current: 3, new: 2, newBeforeFix: 2, sameRevision: true }]);

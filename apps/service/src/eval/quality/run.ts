@@ -302,6 +302,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       return verified && raw && perSection ? { verified, raw, perSection } : null;
     };
     const noviceCommon = new Map<Arm, NovicePair | null>();
+    const noviceOriginal = new Map<Arm, NovicePair | null>();
     const noviceByReader = new Map<Reader, Map<Arm, ReaderPair>>();
     const gulpCommon = new Map<Arm, { cand: number; other: number } | null>();
     const studentsCommon = new Map<Arm, number | null>();
@@ -313,6 +314,10 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       const complete = READERS.filter((reader) => !WRITER_FAMILY_READERS.includes(reader) && readings.get(reader)!.of > 0 && readings.get(reader)!.have === readings.get(reader)!.of);
       const pooled = novicePair(noviceRecords.filter((r) => complete.includes(r.family)), other);
       noviceCommon.set(other, pooled && { ...pooled, readers: complete });
+      const counted = noviceRecords.filter((r) => !apart(r));
+      const original = novicePair(counted, other);
+      const originalReaders = READERS.filter((reader) => counted.some((r) => r.family === reader && readings.get(reader)!.have > 0));
+      noviceOriginal.set(other, original && { ...original, readers: originalReaders });
       for (const reader of READERS) {
         // A reader with readings keeps its line even when none of them pairs up, so its count still shows.
         const n = readings.get(reader)!;
@@ -330,6 +335,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       comparisons,
       textbookFull,
       novice: noviceCommon,
+      noviceOriginal,
       noviceNote: 'no reader outside Claude has every reading of both arms',
       noviceByReader,
       gulpease: gulpCommon,
@@ -414,8 +420,8 @@ function notWonList(out: string[], cs: ComparisonResult[]) {
 const roundName = (arm: Arm) => (CANDIDATE_ARMS.includes(arm) ? `round ${CANDIDATE_ARMS.indexOf(arm) + 1}` : '');
 const roundLabel = (arm: Arm) => `\`${arm}\`${roundName(arm) ? ` (${roundName(arm)})` : ''}`;
 
-/** Amendment 3, said where the round-2 numbers are given. */
-const ROUND_2_NOTE = 'Round 2 (`new-r2`, PROTOCOL.md amendment 3): the choice to run it came from the test result of round 1, so the test split is no longer untouched: one aggregate finding from it (the student pass finds too few stuck points) shaped round 2. No test text or test stuck point was shown to the agent that tuned the prompts. The round-1 numbers stay beside the round-2 numbers.';
+/** Amendments 3 and 4: what happened to round 2, said on the test split, whose numbers are all round 1. */
+const ROUND_2_STOPPED = 'A second pipeline round (`new-r2`, PROTOCOL.md amendments 3 and 4) was tried after this test result. It was tuned on the dev split only, missed its dev target and was stopped. No test section was rewritten, so every number in this report is round 1, measured once on prompts frozen at 1d496b1.';
 
 function passBarTable(out: string[], rounds: Report['rounds']) {
   if (rounds.length === 1) {
@@ -442,7 +448,7 @@ function renderMarkdown(r: Report): string {
   out.push(`# Quality round: ${r.split} split`, '');
   if (r.split === 'dev') out.push('The dev split is a smoke test of the harness, never evidence (PROTOCOL.md).', '');
   out.push(`Generated ${r.at}. Current arm from politost-books ${r.booksCommit}. Candidate ${two ? 'arms' : 'arm'}: ${r.candidates.map(roundLabel).join(', ')}, against ${r.baselines.map((a) => `\`${a}\``).join(', ') || 'nothing'}. Prompts: ${r.promptVersions.jury}, ${r.promptVersions.open}, ${r.promptVersions.novice}.`, '');
-  if (r.split === 'test' && r.candidates.includes('new-r2')) out.push(ROUND_2_NOTE, '');
+  if (r.split === 'test' && !r.candidates.includes('new-r2')) out.push(ROUND_2_STOPPED, '');
   out.push(`Items: ${r.items.length}. ${r.items.map((i) => `${i.id} (${i.arms.join(', ') || 'no arms'})`).join('; ')}.`, '');
   if (r.noContext.length) out.push(`No context in \`context.json\` for ${r.noContext.join(', ')}: no model answers for them; their metrics still count.`, '');
   const m = r.missing;

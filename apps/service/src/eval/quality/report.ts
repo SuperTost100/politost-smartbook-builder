@@ -219,7 +219,8 @@ export function studentLead(scores: unknown, cand: Arm, other: Arm): number | nu
   return cand === a ? row.pooled : -row.pooled;
 }
 
-export type Status = 'PASS' | 'MISS' | 'n/a' | 'info';
+/** A bar measured under two rules that disagree reads "MISS under the original rule, PASS under the amended one". */
+export type Status = 'PASS' | 'MISS' | 'n/a' | 'info' | `${'PASS' | 'MISS'} under the original rule, ${'PASS' | 'MISS'} under the amended one`;
 export interface PassLine { bar: string; status: Status; detail: string }
 
 const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
@@ -252,6 +253,11 @@ export interface PassInputs {
    * keyed by the other arm.
    */
   novice: Map<Arm, NovicePair | null>;
+  /**
+   * The same pooled over every reader outside Claude, partial readings included: the rule in force when round 1 was
+   * measured, shown beside the amended rule. Without it bar 2 has one line per arm.
+   */
+  noviceOriginal?: Map<Arm, NovicePair | null>;
   /** Shown in place of "not measured" when no reader has every reading. */
   noviceNote?: string | null;
   /** The same per reader, incomplete readers and the writer's family (haiku) included: shown as info, never a verdict. */
@@ -318,10 +324,26 @@ export function passBar(p: PassInputs): PassLine[] {
     ...(v.readers ? [`readers ${v.readers.join(', ')}`] : []),
   ].join('; ');
   const notMeasured = p.noviceNote ?? 'not measured';
+  const bar2 = (v: NovicePair) => (v.verified.cand <= 0.7 * v.verified.other ? 'PASS' : 'MISS');
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     const v = p.novice.get(other);
     const bar = `2. Novice: at least 30% fewer verified stuck points per 1,000 words than ${other}`;
-    lines.push(v ? { bar, status: v.verified.cand <= 0.7 * v.verified.other ? 'PASS' : 'MISS', detail: noviceDetail(v) } : { bar, status: 'n/a', detail: notMeasured });
+    const amended: PassLine = v ? { bar, status: bar2(v), detail: noviceDetail(v) } : { bar, status: 'n/a', detail: notMeasured };
+    if (!p.noviceOriginal) {
+      lines.push(amended);
+      continue;
+    }
+    // Amendment 3 changed the pooling after round 1 was measured: the bar shows both rules and says where they differ.
+    const o = p.noviceOriginal.get(other) ?? null;
+    const original: PassLine = o ? { bar, status: bar2(o), detail: noviceDetail(o) } : { bar, status: 'n/a', detail: 'not measured' };
+    const both = [original.status, amended.status];
+    const status: Status = both.every((s) => s === 'PASS' || s === 'MISS') && original.status !== amended.status
+      ? `${original.status as 'PASS' | 'MISS'} under the original rule, ${amended.status as 'PASS' | 'MISS'} under the amended one`
+      : amended.status;
+    const short = (l: PassLine, x: NovicePair | null) => (x ? fewer(x.verified) : l.detail);
+    lines.push({ bar, status, detail: `original rule ${short(original, o)}, amended rule ${short(amended, v ?? null)}; both rows below` });
+    lines.push({ ...original, bar: `2. Original rule (every reader outside Claude, partial readings included): than ${other}` });
+    lines.push({ ...amended, bar: `2. Amended rule (amendment 3: readers outside Claude with every reading): than ${other}` });
   }
   if (p.candidate !== 'textbook') {
     const v = p.novice.get('textbook');

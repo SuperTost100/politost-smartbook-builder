@@ -55,6 +55,16 @@ test('bar 2 compares only readings both arms have: a failed call on one side dro
   assert.deepEqual(matchedNovice([r('new', 'gpt', 'x'), r('current', 'qwen', 'x')], 'new', 'current'), []);
 });
 
+test('bar 2 under two rules that disagree says so in its verdict and keeps a row for each rule', () => {
+  const pair = (cand: number, readers: ('gpt' | 'qwen')[]) => ({ verified: { cand, other: 100 }, raw: { cand, other: 100 }, perSection: { cand: 29, other: 28 }, readers });
+  const lines = passBar({ candidate: 'new', families: [], comparisons: [], textbookFull: null, novice: new Map([['current', pair(69.4, ['gpt'])]]), noviceOriginal: new Map([['current', pair(70.4, ['gpt', 'qwen'])]]), gulpease: new Map(), students: new Map(), correctness: null });
+  const bar = lines.filter((l) => l.bar.startsWith('2.') && l.bar.endsWith('current'));
+  assert.deepEqual(bar.map((l) => l.status), ['MISS under the original rule, PASS under the amended one', 'MISS', 'PASS']);
+  assert.equal(bar[0].detail, 'original rule 29.6% fewer, amended rule 30.6% fewer; both rows below');
+  assert.match(bar[1].detail, /per section 29\.0 against 28\.0.*readers gpt, qwen$/);
+  assert.match(bar[2].detail, /readers gpt$/);
+});
+
 test('a zero novice baseline prints no NaN or Infinity', () => {
   const line = (cand: number, other: number) => passBar({ candidate: 'new', families: [], comparisons: [], textbookFull: null, novice: new Map([['current', { verified: { cand, other }, raw: { cand, other } }]]), gulpease: new Map(), students: new Map(), correctness: null }).find((l) => l.bar.includes('than current'))!.detail;
   assert.match(line(0, 0), /no change, both 0/);
