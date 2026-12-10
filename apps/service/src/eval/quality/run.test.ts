@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { CRITERION_KEYS, candidateScore, combineOrders } from './jury.ts';
-import { quotaNotice, type Caller } from './models.ts';
+import { extractJson, quotaNotice, type Caller } from './models.ts';
 import { compare, correctnessRow, passBar, studentLead, studentsSplit, type CorrectnessRow, type JuryRecord } from './report.ts';
 import { parseOptions, run } from './run.ts';
 
@@ -175,6 +175,13 @@ test('Layer 3: the lead of an arm reads the alphabetical pair of students/run.py
   assert.equal(studentLead(scores, 'current', 'new'), -8);
   assert.equal(studentLead(scores, 'new', 'human-it'), null);
   assert.equal(studentLead(null, 'new', 'current'), null);
+});
+
+test('an answer with LaTeX copied into a quote still parses, and a valid answer is left as it is', () => {
+  const latex = String.raw`{"stuck": [{"quote": "la velocità \vec{v} e \mathrm{CO}", "kind": "dense", "question": "?"}]}`;
+  assert.equal((extractJson(latex) as { stuck: { quote: string }[] }).stuck[0].quote, String.raw`la velocità \vec{v} e \mathrm{CO}`);
+  assert.equal((extractJson('{"q": "a\\nb \\\\x"}') as { q: string }).q, 'a\nb \\x');
+  assert.throws(() => extractJson('not json'), /no JSON object/);
 });
 
 test('a quota notice in the answer text is a quota stop, a JSON answer never is', () => {

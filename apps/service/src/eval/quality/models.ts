@@ -161,6 +161,12 @@ export function extractJson(text: string): unknown {
     const parsed = c ? parseOrUndefined(c) : undefined;
     if (parsed !== undefined) return parsed;
   }
+  // A quote copied with its LaTeX ("\vec{v}", "\mathrm{CO}") is not valid JSON: double the backslashes JSON rejects.
+  // Only after the plain parse failed, so an answer that parses is never changed.
+  for (const c of candidates) {
+    const parsed = c ? parseOrUndefined(c.replace(/\\\\|\\(?!["\\/bfnrt]|u[0-9a-fA-F]{4})/g, (m) => (m === '\\\\' ? m : '\\\\'))) : undefined;
+    if (parsed !== undefined) return parsed;
+  }
   throw new Error('no JSON object in the answer');
 }
 
@@ -216,6 +222,9 @@ export async function askCached<T>(opts: { call: Caller; dir: string; key: strin
       return entry;
     } catch (err) {
       lastError = err instanceof Error ? err.message.slice(0, 300) : String(err);
+      // Kept for a look at what went wrong; never read as an answer.
+      mkdirSync(join(opts.dir, 'invalid'), { recursive: true });
+      writeFileSync(join(opts.dir, 'invalid', `${opts.key}-${attempt}.txt`), raw);
       console.warn(`${opts.spec.model}: answer ${attempt} is not valid (${lastError.slice(0, 120)}); it began: ${JSON.stringify(raw.slice(0, 120))}`);
     }
   }
