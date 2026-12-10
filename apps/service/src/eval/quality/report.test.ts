@@ -74,7 +74,7 @@ test('a zero novice baseline prints no NaN or Infinity', () => {
 
 test('a reader whose readings never pair up keeps its line with its count, outside the pool', () => {
   const lines = passBar({ candidate: 'new', families: [], comparisons: [], textbookFull: null, novice: new Map(), noviceByReader: new Map([['qwen', new Map([['current', { pair: null, readings: { have: 4, of: 8 } }]])]]), gulpease: new Map(), students: new Map(), correctness: null });
-  assert.deepEqual(lines.find((l) => l.bar === '2. Novice, qwen: against current'), { bar: '2. Novice, qwen: against current', status: 'info', detail: '4 of 8 readings, not pooled; no reading of one arm has its partner in the other' });
+  assert.deepEqual(lines.find((l) => l.bar === '2. Novice, qwen: against current'), { bar: '2. Novice, qwen: against current', status: 'info', detail: '4 of 8 readings, not pooled under the amended rule; no reading of one arm has its partner in the other' });
   assert.equal(lines.find((l) => l.bar.endsWith('than current'))!.status, 'n/a');
 });
 

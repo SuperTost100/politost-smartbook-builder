@@ -316,7 +316,9 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       noviceCommon.set(other, pooled && { ...pooled, readers: complete });
       const counted = noviceRecords.filter((r) => !apart(r));
       const original = novicePair(counted, other);
-      const originalReaders = READERS.filter((reader) => counted.some((r) => r.family === reader && readings.get(reader)!.have > 0));
+      // The readers whose readings the original rates use: those with at least one reading paired across the two arms.
+      const paired = matchedNovice(counted, candidate, other);
+      const originalReaders = READERS.filter((reader) => paired.some((r) => r.family === reader));
       noviceOriginal.set(other, original && { ...original, readers: originalReaders });
       for (const reader of READERS) {
         // A reader with readings keeps its line even when none of them pairs up, so its count still shows.
@@ -373,6 +375,8 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
     noviceWriter,
     metrics: metricRows,
     metricsPerItem: Object.fromEntries([...metrics.entries()].map(([id, m]) => [id, Object.fromEntries(m)])),
+    /** Q/report-note-<split>.md, printed under the header: what the protocol's amendments say about this split. */
+    note: existsSync(join(o.q, `report-note-${o.split}.md`)) ? readFileSync(join(o.q, `report-note-${o.split}.md`), 'utf8').trim() : null,
     studentsSplit: studentsFrom,
     students: students ? studentComparisons(students) : null,
   };
@@ -421,8 +425,6 @@ const roundName = (arm: Arm) => (CANDIDATE_ARMS.includes(arm) ? `round ${CANDIDA
 const roundLabel = (arm: Arm) => `\`${arm}\`${roundName(arm) ? ` (${roundName(arm)})` : ''}`;
 
 /** Amendments 3 and 4: what happened to round 2, said on the test split, whose numbers are all round 1. */
-const ROUND_2_STOPPED = 'A second pipeline round (`new-r2`, PROTOCOL.md amendments 3 and 4) was tried after this test result. It was tuned on the dev split only, missed its dev target and was stopped. No test section was rewritten, so every number in this report is round 1, measured once on prompts frozen at 1d496b1.';
-
 function passBarTable(out: string[], rounds: Report['rounds']) {
   if (rounds.length === 1) {
     out.push('| Bar | Result | Numbers |', '|---|---|---|');
@@ -448,7 +450,7 @@ function renderMarkdown(r: Report): string {
   out.push(`# Quality round: ${r.split} split`, '');
   if (r.split === 'dev') out.push('The dev split is a smoke test of the harness, never evidence (PROTOCOL.md).', '');
   out.push(`Generated ${r.at}. Current arm from politost-books ${r.booksCommit}. Candidate ${two ? 'arms' : 'arm'}: ${r.candidates.map(roundLabel).join(', ')}, against ${r.baselines.map((a) => `\`${a}\``).join(', ') || 'nothing'}. Prompts: ${r.promptVersions.jury}, ${r.promptVersions.open}, ${r.promptVersions.novice}.`, '');
-  if (r.split === 'test' && !r.candidates.includes('new-r2')) out.push(ROUND_2_STOPPED, '');
+  if (r.note) out.push(r.note, '');
   out.push(`Items: ${r.items.length}. ${r.items.map((i) => `${i.id} (${i.arms.join(', ') || 'no arms'})`).join('; ')}.`, '');
   if (r.noContext.length) out.push(`No context in \`context.json\` for ${r.noContext.join(', ')}: no model answers for them; their metrics still count.`, '');
   const m = r.missing;
@@ -510,7 +512,7 @@ function renderMarkdown(r: Report): string {
   } else out.push('Not run.', '');
 
   out.push('## Layer 2: novice reader', '');
-  out.push(`Readers with answers: ${famList(r.novices)}, two runs each. Words: prose words plus one per formula. "Quotes found" is the share of stuck points whose quote is in the text; "verified" counts only those. Bar 2 is decided on verified stuck points per 1,000 words, pooled over the readers outside Claude that have every reading of both arms compared (amendment 3); a reader with a reading missing has its own line in the pass bar and is not pooled. These tables use every reading. The kind table gives the mean stuck points of each kind per reading, unverified.`, '');
+  out.push(`Readers with answers: ${famList(r.novices)}, two runs each. Words: prose words plus one per formula. "Quotes found" is the share of stuck points whose quote is in the text; "verified" counts only those. Bar 2 is decided on verified stuck points per 1,000 words. The amended rule (amendment 3) pools the readers outside Claude that have every reading of both arms compared; a reader with a reading missing has its own line in the pass bar and is left out of that pool. The original rule, in force when round 1 was measured, pools every reader outside Claude on the readings that have a partner in the other arm. These tables use every reading. The kind table gives the mean stuck points of each kind per reading, unverified.`, '');
   const kinds = ['undefined-term', 'skipped-step', 'unmotivated', 'ambiguous', 'dense', 'notation'];
   const noviceTables = (rows: typeof r.novice) => {
     out.push('| Arm | Items | Verified per 1,000 words | Verified per section | Raw per 1,000 words | Raw per section | By reader per 1,000 words (verified / raw) | Quotes found |', '|---|---|---|---|---|---|---|---|');

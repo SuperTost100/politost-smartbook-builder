@@ -353,7 +353,7 @@ export function passBar(p: PassInputs): PassLine[] {
     for (const [other, { pair, readings: n }] of byArm) {
       if (other === p.candidate || !n.have) continue;
       const writer = WRITER_FAMILY_READERS.includes(reader);
-      const readings = `${n.have} of ${n.of} readings, ${writer ? 'never pooled' : n.have === n.of ? 'pooled' : 'not pooled'}`;
+      const readings = `${n.have} of ${n.of} readings, ${writer ? 'never pooled' : n.have === n.of ? 'pooled' : 'not pooled under the amended rule'}`;
       lines.push({ bar: `2. Novice, ${reader}${READER_NOTES[reader] ? ` (${READER_NOTES[reader]})` : ''}: against ${other}`, status: 'info', detail: pair ? `${readings}; ${noviceDetail(pair)}` : `${readings}; no reading of one arm has its partner in the other` });
     }
   }

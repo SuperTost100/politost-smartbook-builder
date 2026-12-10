@@ -169,15 +169,20 @@ test('a dry run calls nothing', async () => {
   assert.equal(await run(parseOptions(['--split', 'test', '--dry-run', '--q', q]), fake), null);
 });
 
-test('a round with no text on the split is left out, and the test report says round 2 was stopped', async () => {
+test('a round with no text on the split is left out, and the report prints the note of its split only when there is one', async () => {
   mkdirSync(join(q, 'arms/new'), { recursive: true });
   writeFileSync(join(q, 'arms/new/c.md'), 'Testo nuovo c, con una frase.\n');
   const report = (await run(parseOptions(['--split', 'test', '--report-only', '--q', q])))!;
   assert.deepEqual(report.candidates, ['new']);
   assert.equal(report.between, null);
-  const md = readFileSync(join(q, 'report-test.md'), 'utf8');
-  assert.doesNotMatch(md, /new-r2` \(round 2\)|round 2:/);
-  assert.match(md, /tuned on the dev split only, missed its dev target and was stopped/);
+  assert.equal(report.note, null);
+  const md = () => readFileSync(join(q, 'report-test.md'), 'utf8');
+  assert.doesNotMatch(md(), /new-r2` \(round 2\)|round 2:/);
+  writeFileSync(join(q, 'report-note-test.md'), 'Round 2 was stopped.\n');
+  await run(parseOptions(['--split', 'test', '--report-only', '--q', q]));
+  assert.match(md(), /\. Prompts: [^\n]*\n\nRound 2 was stopped\.\n\nItems:/);
+  await run(parseOptions(['--split', 'dev', '--report-only', '--q', q]));
+  assert.doesNotMatch(readFileSync(join(q, 'report-dev.md'), 'utf8'), /Round 2 was stopped/);
 });
 
 test('Layer 3: the lead of an arm reads the alphabetical pair of students/run.py either way round', () => {
@@ -234,9 +239,11 @@ test('two rounds on dev: side-by-side pass bar, bar 2 pools only complete reader
     }
     // Qwen never answers on the current text of b: it misses 2 of its 8 readings and leaves the pool.
     if (spec.family === 'qwen' && prompt.includes('Testo corrente b')) return 'not json';
+    // Gemini never answers on any current text: none of its readings has a partner, so no rule pools it.
+    if (spec.family === 'gemini' && prompt.includes('Testo corrente')) return 'not json';
     return JSON.stringify({ stuck: prompt.includes('Testo corrente') ? [{ quote: 'Testo corrente', kind: 'dense', question: '?' }] : [] });
   };
-  const report = (await run(parseOptions(['--split', 'dev', '--arms', 'new,new-r2,current', '--judges', 'gpt', '--readers', 'gpt,qwen', '--q', q]), fake))!;
+  const report = (await run(parseOptions(['--split', 'dev', '--arms', 'new,new-r2,current', '--judges', 'gpt', '--readers', 'gpt,qwen,gemini', '--q', q]), fake))!;
   assert.deepEqual(report.candidates, ['new', 'new-r2']);
   assert.equal(report.between!.standard.rows.find((r) => r.family === 'pooled')!.winRate, 1);
   const [r1, r2] = report.rounds;
@@ -247,7 +254,7 @@ test('two rounds on dev: side-by-side pass bar, bar 2 pools only complete reader
     assert.equal(bar2.status, 'PASS');
     assert.match(round.passBar.find((l) => l.bar.startsWith('2. Amended rule') && l.bar.endsWith('current'))!.detail, /readers gpt$/);
     assert.match(round.passBar.find((l) => l.bar.startsWith('2. Original rule') && l.bar.endsWith('current'))!.detail, /readers gpt, qwen$/);
-    assert.match(round.passBar.find((l) => l.bar === '2. Novice, qwen: against current')!.detail, /^6 of 8 readings, not pooled/);
+    assert.match(round.passBar.find((l) => l.bar === '2. Novice, qwen: against current')!.detail, /^6 of 8 readings, not pooled under the amended rule;/);
   }
   assert.deepEqual(r1.correctness, [{ item: 'a', current: 3, new: 2, newBeforeFix: 2, sameRevision: true }]);
   assert.deepEqual(r2.correctness, [{ item: 'a', current: 3, new: 1, newBeforeFix: 2, sameRevision: true }]);
