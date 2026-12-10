@@ -238,16 +238,17 @@ export function passBar(p: PassInputs): PassLine[] {
   const relative = (bar: string, v: Pair | null | undefined, ok: (v: Pair) => boolean, show: (v: Pair) => string) =>
     lines.push(v ? { bar, status: ok(v) ? 'PASS' : 'MISS', detail: show(v) } : { bar, status: 'n/a', detail: 'not measured' });
   const against = (v: Pair) => `${num(v.cand)} against ${num(v.other)}`;
+  const fewer = (v: Pair) => (v.cand <= v.other ? `${pct(1 - v.cand / v.other)} fewer` : `${pct(v.cand / v.other - 1)} more`);
   for (const other of vs(['current', 'human-it'] as Arm[])) {
-    relative(`2. Novice: at least 30% fewer stuck points per 1,000 words than ${other}`, p.novice.get(other), (v) => v.cand <= 0.7 * v.other, (v) => `${against(v)} (${pct(1 - v.cand / v.other)} fewer)`);
+    relative(`2. Novice: at least 30% fewer stuck points per 1,000 words than ${other}`, p.novice.get(other), (v) => v.cand <= 0.7 * v.other, (v) => `${against(v)} (${fewer(v)})`);
   }
   for (const [other, v] of p.noviceWriter ?? []) {
     if (other === p.candidate) continue;
-    lines.push({ bar: `2. Novice, haiku (the writer's family, not counted): fewer stuck points per 1,000 words than ${other}`, status: v ? 'info' : 'n/a', detail: v ? `${against(v)} (${pct(1 - v.cand / v.other)} fewer)` : 'not measured' });
+    lines.push({ bar: `2. Novice, haiku (the writer's family, not counted): fewer stuck points per 1,000 words than ${other}`, status: v ? 'info' : 'n/a', detail: v ? `${against(v)} (${fewer(v)})` : 'not measured' });
   }
   if (p.candidate !== 'textbook') {
     const v = p.novice.get('textbook');
-    lines.push({ bar: '2. Novice against textbook (no threshold)', status: v ? 'info' : 'n/a', detail: v ? `${against(v)} (${pct(1 - v.cand / v.other)} fewer)` : 'not measured' });
+    lines.push({ bar: '2. Novice against textbook (no threshold)', status: v ? 'info' : 'n/a', detail: v ? `${against(v)} (${fewer(v)})` : 'not measured' });
   }
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     const lead = p.students.get(other) ?? null;
