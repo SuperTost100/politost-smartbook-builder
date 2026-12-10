@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { CRITERION_KEYS, candidateScore, combineOrders } from './jury.ts';
+import { CRITERION_KEYS, REGISTER_KEYS, candidateScore, combineOrders } from './jury.ts';
 import { gulpease } from './metrics.ts';
 import { extractJson, quotaNotice, type Caller } from './models.ts';
-import { compare, correctnessRow, passBar, studentLead, studentsSplit, type CorrectnessRow, type JuryRecord } from './report.ts';
+import { compare, correctnessRow, passBar, passBarRegister, studentLead, studentsSplit, type CorrectnessRow, type JuryRecord } from './report.ts';
 import { parseOptions, roundsOf, run } from './run.ts';
 
 let q: string;
@@ -324,4 +324,53 @@ test('two rounds on dev: side-by-side pass bar, bar 2 pools only complete reader
   assert.match(md, /### round 2: `new-r2` against `current`/);
   // The note of amendment 3 is about the test split only.
   assert.doesNotMatch(md, /no longer untouched/);
+});
+
+test('round 3: --candidate new-r3 meets round 1 as a baseline, the register prompt is cached apart, and its pass bar is amendment 5', async () => {
+  assert.deepEqual(roundsOf(['new-r3', 'new', 'current'], 'new-r3').pairs, [['new-r3', 'new'], ['new-r3', 'current']]);
+  assert.throws(() => parseOptions(['--split', 'dev', '--arms', 'new,current', '--candidate', 'new-r3']), /not one of --arms/);
+  // Without --arms a run takes the arms of rounds 1 and 2, as before round 3.
+  assert.ok(!parseOptions(['--split', 'dev']).arms.includes('new-r3'));
+  for (const [dir, words] of [['new-dev', 'Testo nuovo'], ['new-dev-r3', 'Testo accademico']]) {
+    mkdirSync(join(q, 'arms', dir), { recursive: true });
+    for (const id of ['a', 'b']) writeFileSync(join(q, 'arms', dir, `node-${id}.md`), `${words} ${id}, con una frase abbastanza lunga da contare come periodo.\n`);
+  }
+  const prompts: string[] = [];
+  const fake: Caller = async (_spec, prompt) => {
+    prompts.push(prompt);
+    const a = prompt.split('=== TEXT A ===')[1].split('=== END OF TEXT A ===')[0];
+    const winner = a.includes('accademico') ? 'A' : 'B';
+    return JSON.stringify({ criteria: Object.fromEntries(REGISTER_KEYS.map((k) => [k, { quoteA: 'x', quoteB: 'y', winner }])), overall: winner, confidence: 0.9 });
+  };
+  const opts = parseOptions(['--split', 'dev', '--arms', 'new-r3,new,current', '--candidate', 'new-r3', '--prompt', 'register', '--judges', 'gpt', '--q', q]);
+  const report = (await run(opts, fake))!;
+  // 2 items × 2 baselines × 2 orders, all with the register prompt.
+  assert.equal(prompts.length, 8);
+  assert.ok(prompts.every((p) => p.startsWith('You are a university professor choosing the textbook')));
+  assert.equal(readdirSync(join(q, 'jury-register')).length, 8);
+  assert.ok(!existsSync(join(q, 'jury')));
+  assert.deepEqual(report.candidates, ['new-r3']);
+  const [round] = report.rounds;
+  assert.equal(round.register.find((c) => c.other === 'new')!.rows.find((r) => r.family === 'pooled')!.criteria.register, 1);
+  const bar = (start: string) => round.passBar.find((l) => l.bar.startsWith(start))!;
+  assert.equal(bar('1. Register jury pooled: beats round 1 (new)').status, 'PASS');
+  assert.equal(bar('1. Register jury pooled: reaches against current').status, 'PASS');
+  assert.equal(bar('2. Jury pooled: beats current').status, 'n/a');
+  assert.ok(!round.passBar.some((l) => l.bar.startsWith('4. Gulpease')));
+  assert.equal(bar('Gulpease against current').status, 'info');
+  // The report of a chosen candidate has its own file, so the round-1 report stays as it was.
+  assert.ok(existsSync(join(q, 'report-dev-new-r3.md')));
+  assert.ok(!existsSync(join(q, 'report-dev.md')));
+  assert.match(readFileSync(join(q, 'report-dev-new-r3.md'), 'utf8'), /## Layer 1, register prompt[\s\S]*### `new-r3` against `new`, register prompt/);
+});
+
+test('amendment 5, bar 3: the sentence shape passes only inside its range', () => {
+  const m = (arm: 'new-r3' | 'current', sentenceWords: number, shortSentences: number) => ({ arm, items: 2, words: 1000, gulpease: 50, longSentences: 0.1, examples: 1, sentenceWords, shortSentences });
+  const shape = (words: number, short: number) => passBarRegister({ candidate: 'new-r3', families: [], comparisons: [], register: [], textbookFull: null, novice: new Map(), gulpease: new Map(), students: new Map([['current', -1]]), correctness: null, metrics: [m('new-r3', words, short), m('current', 29, 0.14)] });
+  const line = (words: number, short: number) => shape(words, short).find((l) => l.bar.startsWith('3.'))!.status;
+  assert.equal(line(25, 0.2), 'PASS');
+  assert.equal(line(12, 0.4), 'MISS');
+  assert.equal(line(40, 0.05), 'MISS');
+  assert.equal(line(25, 0.3), 'MISS');
+  assert.equal(shape(25, 0.2).find((l) => l.bar.startsWith('5.'))!.status, 'MISS');
 });

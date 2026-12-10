@@ -105,3 +105,58 @@ ${textA.trim()}
 ${textB.trim()}
 === END OF TEXT B ===`;
 }
+
+/**
+ * The register prompt of amendment 5: a professor choosing the textbook of a first-year engineering course, judging whether
+ * the text reads as a university book. Its own version and its own cache folder (jury-register) keep its answers apart.
+ */
+export const REGISTER_PROMPT_VERSION = 'jury-register-1';
+
+export const REGISTER_CRITERIA = {
+  register: 'Register of a university text: complete, connected sentences that carry the reasoning; not conversational, not chopped into short sentences, not a school handout.',
+  terms: 'Precision of terms: the technical vocabulary is exact and used consistently.',
+  hypotheses: 'Statements with their full hypotheses: definitions and theorems say exactly when they hold.',
+  rigour: 'Rigour of proofs and derivations: each step follows from the previous ones and nothing is asserted without reason.',
+  learnable: 'A serious student can still learn from it: the text remains a usable study text for a motivated first-year student.',
+} as const;
+export type RegisterCriterion = keyof typeof REGISTER_CRITERIA;
+export const REGISTER_KEYS = Object.keys(REGISTER_CRITERIA) as RegisterCriterion[];
+
+export const RegisterVerdictSchema = z.object({
+  criteria: z.object(Object.fromEntries(REGISTER_KEYS.map((k) => [k, CriterionVerdict])) as Record<RegisterCriterion, typeof CriterionVerdict>),
+  overall: Winner,
+  confidence: z.number().min(0).max(1),
+  reason: z.string().optional(),
+});
+export type RegisterVerdict = z.infer<typeof RegisterVerdictSchema>;
+
+export function registerJuryPrompt(item: Item, ctx: ItemContext, textA: string, textB: string): string {
+  const shape = `{"criteria": {${REGISTER_KEYS.map((k) => `"${k}": {"quoteA": "…", "quoteB": "…", "winner": "A" | "B" | "tie"}`).join(', ')}}, "overall": "A" | "B" | "tie", "confidence": 0.0-1.0, "reason": "one or two sentences"}`;
+  return `You are a university professor choosing the textbook for a first-year engineering course at Politecnico di Torino. Two texts cover the same topic; decide which one you would adopt as the course textbook for it.
+
+Course: ${ctx.bookTitle}. Chapter: ${item.chapterTitle}. Topic: ${item.title}.
+
+The text must cover:
+${item.objectives.map((o) => `- ${o}`).join('\n')}
+
+Compare Text A and Text B on these five criteria:
+${REGISTER_KEYS.map((k, i) => `${i + 1}. ${k}: ${REGISTER_CRITERIA[k]}`).join('\n')}
+
+Rules:
+- Both texts are in Italian and were brought to the same plain format: judge how they are written and what they state, not their formatting.
+- Do not prefer a text because it is longer or because it is shorter.
+- For each criterion, quote a short exact passage (at most 25 words) from each text that supports your judgement, then name the winner: "A", "B" or "tie". Use "tie" only when the texts are really equal on that criterion.
+- Then give the overall verdict, the text you would adopt ("tie" only if you truly cannot choose), and your confidence from 0 to 1.
+- Everything you need is in this message. Do not use tools, files or the web.
+
+Answer with one JSON object and nothing else, in this shape:
+${shape}
+
+=== TEXT A ===
+${textA.trim()}
+=== END OF TEXT A ===
+
+=== TEXT B ===
+${textB.trim()}
+=== END OF TEXT B ===`;
+}
