@@ -64,7 +64,9 @@ export function ProgramCard({ pid }: { pid: string }) {
 
   const parsing = program?.status === 'parsing';
   // The fields wait for the saved program: it is copied into them when it arrives, which would replace what was typed before.
-  const loading = programQ.isPending;
+  // They stay disabled until the copy has run too: the effect below runs after the render that ends the loading, and text
+  // typed in between was joined to the saved address.
+  const loading = programQ.isPending || (!!program && program.status !== 'parsing' && synced === null);
   const showItems = !!program && !parsing && (program.status === 'ready' || program.items.length > 0);
   const items = withKeys(rows, program?.items ?? []);
   const dirty = !!program && (JSON.stringify(rows.map(norm)) !== JSON.stringify(program.items.map(norm)) || JSON.stringify(normExam(exam)) !== JSON.stringify(normExam(program.examFormat)));
