@@ -321,6 +321,7 @@ describe('exam guide', () => {
     assert.equal(r.status, 'current');
     assert.equal(fake.calls.length, 1, 'no evidence call, no repair and no self-check turn');
     assert.equal(r.selfCheck, 'skipped');
+    assert.equal(r.studentCheck, 'skipped');
     const { prompt, system } = fake.calls[0];
     // Two of three sessions asked: the writer gets the word, never the numbers.
     assert.match(prompt, /HOW OFTEN THE EXAM ASKS THIS CHAPTER, decided by the builder: "spesso"\. Use this word once, in the opening sentence, for example "Questo capitolo è chiesto spesso all'esame\."/);
@@ -532,7 +533,7 @@ describe('exam guide', () => {
     // Scoped: only the drafts asked for in the same call are awaited; written sections are not.
     seedRevision('s1', 'Scritta.');
     const scoped = generateSpecs(ctx, P, undefined, ['s2', 'g1']);
-    assert.deepEqual(scoped.map((s) => s.key).slice(0, 3), ['evidence:s2', 'draft:s2', 'draft:g1']);
+    assert.deepEqual(scoped.map((s) => s.key).slice(0, 4), ['plan:c1', 'evidence:s2', 'draft:s2', 'draft:g1']);
     assert.deepEqual(scoped.find((s) => s.key === 'draft:g1')!.deps, ['draft:s2']);
     assert.deepEqual(generateSpecs(ctx, P, undefined, ['g1']).find((s) => s.key === 'draft:g1')!.deps, []);
   });

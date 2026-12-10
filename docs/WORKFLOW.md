@@ -80,12 +80,27 @@ With the first-chapter gate on (the default), the run stops after chapter 1. Rea
 
 NotebookLM (or the local reader) answers a question about the section by quoting the sources. Each quote is located on its page, and unlocated quotes are dropped. The most cited garbled pages are transcribed by a vision model so the writer sees clean formulas. The writer gets the verified quotes, the evidence reader's answer and the full clean text of at most two of those transcribed pages, the most cited first. A page with a good text layer is not sent whole, because the quotes come from it. When you exclude a source after its evidence was gathered, its quotes and pages are no longer sent. The reader's answer is left out too while such a source is excluded, because nothing records which sources the answer drew on. The section is then written from the quotes of the other sources.
 
+### Teaching plan
+
+Before the first section of a chapter is written, the planning model plans how the chapter teaches (task `chapter.plan`, one call per chapter, run beside the evidence). It reads the chapter's sections with their objectives, depth and program items, the topics with how often the exams ask them, the chapter's classified exam questions with their stored solutions (the questions the exam guide gets), the summaries of earlier chapters (a section not drafted yet is given by its objectives) and the book's notation. For each section it returns:
+
+- `opening`: the concrete question, phenomenon or computation the section opens with and then answers;
+- `owns`: the definitions, results and examples the section introduces, which no other section repeats;
+- `uses`: what it takes from earlier sections, by name;
+- `anchorExample`: a small example that makes the method visible;
+- `examExample`: the id of one real exam question on the section's topics that the section solves in full, or none when it teaches no method. An id that is not a question of the chapter, is on other topics or is already taken by another section is dropped. When the section is written, a question that no longer counts or is no longer on the section's topics is not given to the writer;
+- `misconceptions`: two or three wrong steps students write there, each as the step itself;
+- `figureIdea`, or none.
+
+For the chapter it returns an optional `thread` (a problem or object carried through several sections) and a notation table with one meaning per symbol. The plan is stored in the table `chapter_plans` and has no screen. A section written again later reuses it, unless the chapter's sections have changed since (one added, removed or moved away), and then the chapter is planned again. When a stored plan is used after its replanning failed, the sections that have left the chapter are left out of what the writer gets. When the call fails, a plan stored before stays in use, and a chapter with no stored plan is written without one.
+
 ### Writing
 
 The writer gets:
 
 - the section's objectives, its program items and the exam format;
 - the chapter plan, the summaries of earlier sections, the known formula keys and the notation;
+- the section's part of the teaching plan, the chapter's thread and notation, and what each other section owns, plus the statement of the exam question it must solve, with its stored solution only when that solution is checked (status `verified`). The question must still count as an exam question when the section is written: one whose source the author has removed since the plan is left out;
 - the subscripted symbols the exam papers use on the section's topics (`f_c`, `v_{out}`, taken from the statements of the questions that count), with the instruction to use them for the same quantities unless they conflict with the book's notation, so the book and its practice agree;
 - the evidence.
 
@@ -93,7 +108,12 @@ It returns the section with citation markers and the specs of any figures it add
 
 The writer's rules:
 
-- A worked example and a typical-mistake box are asked only when the section teaches a method or a computation. The writer is told never to add sentences to reach a length. The word range of each depth (400-800, 800-1,500, 1,200-2,200) only describes the usual size.
+- A worked example and a typical-mistake box are asked only when the section teaches a method or a computation. The writer is told never to add sentences to reach a length. The word range of each depth (400-800, 800-1,500, 1,200-2,200) only describes the usual size. A section with an exam question to solve gets about 30% more (500-1,050, 1,050-1,950, 1,550-2,900), because it has two examples.
+- It teaches before it states. The section opens with the plan's question or phenomenon in one or two short paragraphs, and only then defines. Before each definition or theorem a paragraph says in plain words what it means and why it is needed. A theorem whose proof the exam does not ask gets two or three lines on why it is true, and a proof built on a construction (an auxiliary function, a substitution) first says the idea in one sentence.
+- In a method section the anchor example works every step, each named after the step of the method it carries out, with the intermediate result after it. Then the exam question is stated and solved in full in an `:::example` box, with its stored solution as the source of truth for the result. Phrases that skip steps ("procedendo analogamente", "si verifica facilmente", "già bilanciate") are forbidden inside an example.
+- A typical-mistake box shows the wrong lines as a student would write them, says which line breaks and why, and gives the right line. Generic advice such as "ricontrollare i calcoli" is forbidden anywhere in the section.
+- Explanatory sentences stay under about 35 words, with the rule stated first. Edge cases, exceptions and technical qualifications go in one `:::remark{title="Casi particolari"}` after the paragraph ("Special cases" in English), never as clauses inside the main sentence.
+- It uses only the chapter plan's notation, does not repeat an example or figure another section owns, and links back to it instead. A section that teaches a method ends with "**In breve.**" and three to five lines: what to remember and the steps of the method.
 - It never mentions its sources to the reader ("the notes", "the material provided", what they do or do not contain). The model-commentary lint flags such a sentence as a blocker in Italian and English. It needs words that name the author's material (notes, appunti, dispense, the provided material, the evidence) in a sentence about what they contain, so "la potenza fornita dalle fonti di tensione" passes. A gap in what the sources cover is the alignment check's job, never a sentence in the book.
 - Proofs follow the exam format. A recap section that teaches no program item gives proofs only as far as the explanation needs and never marks them. In the other sections, when the exam asks for proofs, every theorem with a standard proof gets it in full after the line "**Dimostrazione richiesta all'esame.**" ("**Proof asked at the exam.**" in an English book), and when the program lists only some proofs, only those results get it. A written exam without proofs keeps them brief and unmarked.
 - Figures are described in [Figures](#5-figures).
@@ -103,6 +123,8 @@ The writer's rules:
 A correction replaces the draft only when it parses, keeps every heading, formula key, `:::` block, image, figure and citation marker of the first draft (a paragraph rewritten whole may lose its marker), deletes no paragraph (a correction with fewer paragraphs than the draft is refused when a paragraph of four words or more has no counterpart in it), and does not open or close with a note about what it changed. The follow-up forbids such a note, and a real run produced one anyway. If the follow-up fails (a usage limit, a timeout) or the correction does not hold up, the first draft stays and nothing else changes.
 
 The draft task records which happened as `selfCheck`: `ok`, `corrected`, `kept` or `skipped`, and `selfCheckNote` says why a correction was not used. Exam guides do not get this turn. It costs one more call per section, mostly output tokens, because the writer's context is already loaded. It is the book option `selfCheck`, on by default and without a screen yet: switch it off with `PATCH /api/projects/<id>` and `{"options": {"selfCheck": false}}`.
+
+**The student pass.** After the self-check, a cheap model in the `student` role (default route Codex `gpt-6-luna` at low effort, fallback Antigravity `gemini-3.8-flash`) reads the section as a first-year engineering student who knows only its prerequisites: the plan's `uses` and the titles and summaries of earlier sections. It sees the section without citation markers, in numbered blocks, and returns at most 8 places where it gets stuck, each with the block, an exact quote, a kind (`undefined-term`, `skipped-step`, `unmotivated`, `ambiguous`, `dense`, `notation`) and the question it would ask. When there is at least one, the writer gets one more message in its conversation: fix only these places (add the missing step, definition, motivation or picture, split the dense sentence), change nothing else and delete nothing. The patched section goes through the self-check's guards. A patch with as many paragraphs as the draft must also keep at least half of the words of each paragraph the student did not flag. A patch with more paragraphs than the draft must still hold every paragraph of the draft, counting two neighbouring paragraphs together, because a split sentence becomes two. The task records `studentCheck` (`ok`, `patched`, `kept` or `skipped`) with the stuck points in `studentStuckPoints` and the reason a patch was not used in `studentCheckNote`. A failed student call keeps the draft, and so does a writer session that ended before the patch was sent (checked once the patch has its provider slot), because a new conversation would carry only the writer's last answer and not the draft. Exam guides skip the pass. It costs one cheap call and, when there are stuck points, one more writer call. It is the book option `studentCheck`, on by default and without a screen yet.
 
 ### Clean-up, lint and repair
 
@@ -134,7 +156,22 @@ A statement reaches at most the block before the next label, heading, box or oth
 
 The same command repairs a book converted before these rules: a box followed by a figure and then text of the same section (a figure cut it) is decided again with the text after the figure, and a box that ends in the middle of a sentence grows to the end of the sentence. A box decided again only grows, and keeps its opening line. A section is written only if undoing its boxes gives the original text back, apart from the label line and the figures moved after their box, its lint has no box finding and no finding it did not have before, and its chapter compiles without a new content-core error or warning. A box that ends in the middle of a sentence is such a new finding: the lint rule `box-cut` (major) flags a box whose closing `:::` is followed by a paragraph that starts with a lowercase letter, in any section, so a box closed by hand in the wrong place is caught too. The old number of a statement becomes the box's `id` only when a reference in the chapter uses it, so the reference follows its statement after the compiler renumbers it. In a chapter with boxes, theorems, propositions, corollaries and lemmas share one numbering, so their numbers change. The decisions are cached in `<data dir>/convert-boxes/<project>.json` by what the model reads, so `--write` after a dry run makes no new call for the sections that did not change since and writes for them what the dry run showed, and a box converted by this version and planned again is asked nothing and stays as it is. The command is safe while the service runs: each section is written in its own transaction, as a revision History shows as a repair without a model, and only if it and the other texts of its chapter are still the revisions this run read when it planned them.
 
+Two minor lint rules report teaching problems and never block: `sentence-long` flags a sentence of explanatory prose with more than 45 words outside `$…$` (proofs, lists, code and display maths are not counted), and `example-handwave` flags a phrase that skips steps inside an `:::example` box, in Italian and English.
+
 A pull request on politost-books that edits a book the builder published is carried into the builder as [section 8](#8-export) describes.
+
+### Redrafting sections on a copy
+
+`npm run redraft` writes chosen sections again on a copy of a data folder, for example to compare a prompt change with the published text:
+
+Copy the folder while the service is stopped: SQLite keeps recent writes in a separate WAL file, and a copy taken while the service writes can miss some of them.
+
+```bash
+cp -a ~/.local/share/politost-smart-builder /tmp/sb-copy
+npm run redraft -- --data-dir /tmp/sb-copy --project <id> --sections <nodeId,…> --out /tmp/redraft-out
+```
+
+It plans each affected chapter again (`--reuse-plan` keeps a stored plan), then writes each section with the self-check and the student pass, when the book's options `selfCheck` and `studentCheck` have them on, and commits the result in that folder as a draft task would. For each section it writes `<out>/<nodeId>.md` with the stored text and `<out>/<nodeId>.json` with the task results (self-check, student pass with the stuck points, lint findings, model, calls by role), and `<out>/results.json` gathers them with the chapter plans. It refuses the live data folder (also through a symlink or a folder inside it) and any folder a running service holds, and takes that folder's lock while it runs. A copy made while the service ran also holds its lock file, so delete `service.pid` in such a copy first. It never gathers evidence: a section without a stored evidence packet is skipped with a message.
 
 ### Exam guide
 
@@ -147,6 +184,8 @@ To write the guides of a written book again with the current prompt, and to add 
 ### Introduction, practice, extras and review
 
 Each chapter then gets an introduction, its practice, its extras and an independent review.
+
+The **introduction** (120-250 words) opens with the question the chapter answers or a concrete situation where it is needed, then names what the student must know already, then says what they will be able to do. It gets the chapter's thread from the teaching plan when there is one.
 
 **Practice** has authentic exam questions re-read from page images, generated exercises up to the topic targets, and labeled exam-style practice when a chapter has no real exam questions. Question text that would not render gets one formatting repair, answered as plain text. The repair may change line breaks, spacing, math delimiters and markup but never a word or a number (a number includes its sign, decimal separator and exponent, and a Unicode symbol such as τ and its LaTeX command `\tau` count as the same). A repair that does is not applied, and its reason is written only on issues the author has not closed meanwhile. Exam questions have no hints, as on the day.
 
@@ -228,7 +267,7 @@ The Review tab lists lint findings, failed checks and reviewer issues, each poin
 
 - a change that would delete a heading, a formula or another special block, drop a formula key, leave a `:::` fence open, or break a formula is left out, and its issue stays open with the reason;
 - a change that raises the count of blocker or major lint findings for any one rule is reverted, even if it lowers others (a change that swaps one finding for another of the same rule and severity passes this guard);
-- a cheap second model reads each change against the issue and drops any that adds an error or removes more than asked. It also rejects a change that adds more than one new sentence of claims or caveats, because those sentences were what the next review found fault with. When that check can't run, the other guards decide alone and the limit isn't enforced;
+- a cheap second model reads each change against the issue and drops any that adds an error or removes more than asked. A missing hypothesis goes into the theorem's statement, and another edge case into a `:::remark{title="Casi particolari"}` after the paragraph, never as a clause added to the main sentence: the fix, revise and review prompts all say so, and the check counts such a remark as good when it answers the issue. It also rejects a change that adds more than one new sentence of claims or caveats, because those sentences were what the next review found fault with. When that check can't run, the other guards decide alone and the limit isn't enforced;
 - a fix that would remove more than a fifth of the text is not applied. It waits as a proposal in the Manuscript, and so does a fix for a section you edited while it ran.
 
 A fix written by the editor whose change one of the first three checks refuses is tried once more, as a task of the same run labelled "Fix 1 issue again with the writer's model". The retry is written on the `writer` route, as a retry of an undone exercise fix is written on the `exercises` route, and its prompt says once why the first change was not applied. It runs only after a refusal: a model error or a usage limit fails or pauses the task as before. It does not run after a fix that became a proposal, which a new fix would replace, nor for a fix that was already on the writer's route (a blocker). A change counts as refused for the issues the patch names for it, or, when it names none of them, for the issue whose quote is in its block. Work queued after the fix on the same section, such as an off-program cut, waits for the retry too. The retry leaves alone an issue you accepted, dismissed or fixed while it waited, and applies nothing when you settle one while it runs. When the retry is refused too, the issue stays open with the reason and the run lists a warning. On a copy of the live data the editor's first attempt was refused on 2 of 20 exam-guide findings, and both retries were applied.

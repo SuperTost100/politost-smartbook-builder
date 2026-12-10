@@ -16,8 +16,15 @@ test('settings saved before new roles existed still load, with defaults for the 
   assert.deepEqual(s.routes.illustrator, DEFAULT_ROUTES.illustrator, 'a stored row without the illustrator gets its default');
   assert.equal(s.routes.illustrator.primary.model, 'gpt-6-sol');
   assert.equal(s.routes.illustrator.fallback?.model, 'claude-sonnet-5-5');
+  assert.deepEqual(s.routes.student, DEFAULT_ROUTES.student, 'a stored row without the student reader gets its default');
+  assert.equal(s.routes.student.primary.provider, 'codex');
+  assert.equal(s.routes.student.primary.model, 'gpt-6-luna');
+  assert.equal(s.routes.student.primary.effort, 'low');
+  assert.equal(s.routes.student.fallback?.provider, 'antigravity');
+  assert.equal(s.routes.student.fallback?.model, 'gemini-3.8-flash');
   const saved = ctx.saveSettings({ routes: { writer: DEFAULT_ROUTES.editor } as never });
   assert.deepEqual(saved.routes.writer, DEFAULT_ROUTES.editor);
   assert.deepEqual(saved.routes.reviewer, DEFAULT_ROUTES.reviewer);
   assert.deepEqual(saved.routes.illustrator, DEFAULT_ROUTES.illustrator);
+  assert.deepEqual(saved.routes.student, DEFAULT_ROUTES.student);
 });

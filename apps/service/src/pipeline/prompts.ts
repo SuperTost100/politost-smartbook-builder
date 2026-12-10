@@ -7,7 +7,7 @@ import { META_SEPARATOR, bodyFormatRule, bodyParser } from '../llm/body.ts';
 import { codeString, describeIssues, dropOptionalNulls, fillAbsentNulls, rawJsonSchema, toProviderSchema } from '../llm/schema.ts';
 import { figureSchemaFor } from '../figures/materialize.ts';
 
-export const PROMPT_VERSION = 26;
+export const PROMPT_VERSION = 27;
 
 const LANGUAGE_NAMES: Record<string, string> = { it: 'Italian', en: 'English', fr: 'French', de: 'German', es: 'Spanish', pt: 'Portuguese' };
 export const languageName = (code: string) => LANGUAGE_NAMES[code] ?? code;
@@ -274,6 +274,90 @@ Design the book:
   };
 }
 
+// ---------- chapter teaching plan ----------
+
+export const chapterPlanNotationSchema = z.object({
+  symbol: z.string().describe('LaTeX symbol, one entry per symbol'),
+  meaning: z.string().describe('one precise meaning in the book language'),
+});
+export type ChapterPlanNotation = z.infer<typeof chapterPlanNotationSchema>;
+
+export const chapterPlanSectionSchema = z.object({
+  sectionId: z.string().describe('exact section id from the chapter plan'),
+  opening: z.string().describe('the concrete question, phenomenon or small computation the section opens with and then answers'),
+  owns: z.array(z.string()).describe('definitions, results and named examples this section introduces; no other section repeats them'),
+  uses: z.array(z.string()).describe('what this section takes from earlier sections, by name'),
+  anchorExample: z.string().nullable().describe('a small example that makes the method or idea visible, or null when none fits'),
+  examExample: z.string().nullable().describe('exact id of one real exam question from the list on this section\'s topics to work in full, or null when the section teaches no method or no matching exam question is listed'),
+  misconceptions: z.array(z.string()).describe('2 to 3 specific wrong steps students actually write here, stated as the wrong step itself, never as advice'),
+  figureIdea: z.string().nullable().describe('one concrete figure idea that helps see an idea, or null when none is needed'),
+});
+export type ChapterPlanSection = z.infer<typeof chapterPlanSectionSchema>;
+
+export const chapterPlanSchema = z.object({
+  thread: z.string().nullable().describe('an optional concrete problem or object carried through the chapter sections, or null'),
+  notation: z.array(chapterPlanNotationSchema).describe('symbol to meaning map for the chapter, one meaning per symbol'),
+  sections: z.array(chapterPlanSectionSchema),
+});
+export type ChapterPlan = z.infer<typeof chapterPlanSchema>;
+
+export interface ChapterPlanPromptInput {
+  language: string;
+  bookTitle: string;
+  subject: string;
+  audience: string;
+  notation: string;
+  examSymbols?: string[];
+  chapterTitle: string;
+  chapterObjectives: string[];
+  chapterPrerequisites: string[];
+  sections: string;
+  topics: string;
+  examQuestions: string;
+  earlierChapters: string;
+  exam?: ExamFormat;
+  figures: boolean;
+}
+
+export function chapterPlanPrompt(p: ChapterPlanPromptInput) {
+  const lang = languageName(p.language);
+  return {
+    system: `You are the chief editor of a university textbook written in ${lang}: "${p.bookTitle}" (${p.subject}). Before the chapter's sections are drafted, you design a teaching plan so the chapter reads as one coherent lesson that teaches rather than merely states. Write every reader-facing field in ${lang}.`,
+    prompt: `Audience: ${p.audience || 'university students preparing the exam'}
+
+BOOK NOTATION:
+${p.notation || '(standard notation of the field)'}${p.examSymbols?.length ? `\nSymbols used in the exam papers on this chapter's topics: ${p.examSymbols.join(', ')}. Prefer them unless they conflict with the book notation above.` : ''}
+
+EARLIER CHAPTERS (what the student already knows):
+${p.earlierChapters || '(this is the first chapter)'}
+
+CHAPTER: ${p.chapterTitle}
+Chapter objectives: ${p.chapterObjectives.join('; ') || '(none)'}
+Chapter prerequisites: ${p.chapterPrerequisites.join('; ') || '(none)'}
+${p.exam ? `Exam format: ${examFormatText(p.exam)}\n` : ''}
+CONTENT SECTIONS IN ORDER (plan every one of these section ids):
+${p.sections}
+
+TOPICS AND EXAM FREQUENCY:
+${p.topics || '(none)'}
+
+CLASSIFIED EXAM QUESTIONS ON THIS CHAPTER (id | exam | date | number | difficulty | topics | statement and stored solution):
+${p.examQuestions || '(none)'}
+
+Return JSON {"thread", "notation", "sections"}:
+- thread: an optional concrete problem, physical setup, chemical system or mathematical object that runs across two or more sections of the chapter so each new tool answers a question about it, or null if no single thread fits naturally.
+- notation: symbol -> meaning table for this chapter. Give one meaning per symbol (never assign two meanings to the same symbol, and never list two different symbols for the same quantity). Stay consistent with the book notation and exam symbols.
+- sections: one entry for every content section listed above, in order, using its exact sectionId:
+  - opening: the concrete question, physical/chemical phenomenon or small numerical computation that the section opens with and then answers. Never an abstract formal announcement.
+  - owns: the definitions, theorems, methods and concrete named examples this section introduces. Assign each canonical example (such as |x| at 0) to ONE section only so no two sections repeat the same example or figure.
+  - uses: what this section takes from earlier chapters or earlier sections of this chapter, by name. Never list something introduced in a later section.
+  - anchorExample: a small, transparent concrete example that makes the section's method or key idea visible step by step (or null if none fits).
+  - examExample: for a section that teaches a method or computation, the exact id (from [id] above) of ONE real exam question on that section's topics that the section will work out in full. Prefer a question that has a stored solution and is representative of real exams. Never assign the same exam question to two sections. Set null when the section teaches no method or no listed exam question matches its topics.
+  - misconceptions: 2 to 3 specific wrong steps students actually write on this topic, stated as the concrete wrong step itself (what they write and why it fails), never as generic advice ("check your calculations", "watch the signs").
+  - figureIdea: ${p.figures ? 'one specific figure that helps students see a relation, geometry or setup in this section (never repeating another section\'s figure), or null when no figure is needed.' : 'null (figures are off for this book).'}`,
+  };
+}
+
 // ---------- section drafting ----------
 
 /**
@@ -342,6 +426,12 @@ export interface DraftPromptInput {
   teaches?: 'matlab';
   /** The course program items this section teaches and the exam format; absent when the book has no program. */
   program?: { items: ProgramItem[]; exam: ExamFormat };
+  /** Chapter-wide teaching plan fields shared by every section of the chapter (cached prefix). */
+  chapterTeaching?: { thread: string | null; notation: ChapterPlanNotation[]; ownership: { sectionId: string; title: string; owns: string[] }[] };
+  /** Section-specific part of the chapter teaching plan. */
+  sectionTeaching?: ChapterPlanSection;
+  /** The real exam question chosen by the teaching plan for this section to solve in full. */
+  examExample?: { id: string; label: string; statement: string; solution: string };
 }
 
 /** How the exam format steers the writing of a section. */
@@ -417,7 +507,39 @@ ${f.kinds.map((k) => KIND_BLOCKS[k](f)).join('\n')}${markup}
  */
 export function draftPrompt(p: DraftPromptInput) {
   const lang = languageName(p.language);
-  const length = p.section.depth === 'deep' ? '1200-2200' : p.section.depth === 'brief' ? '400-800' : '800-1500';
+  const it = p.language === 'it';
+  const twoExamples = !!p.examExample;
+  const length = twoExamples
+    ? (p.section.depth === 'deep' ? '1550-2900' : p.section.depth === 'brief' ? '500-1050' : '1050-1950')
+    : (p.section.depth === 'deep' ? '1200-2200' : p.section.depth === 'brief' ? '400-800' : '800-1500');
+  const remarkTitle = it ? 'Casi particolari' : 'Special cases';
+  const summaryLabel = it ? '**In breve.**' : '**In short.**';
+  const handwaves = it
+    ? '"procedendo analogamente", "si verifica facilmente", "con calcoli analoghi", "già bilanciate", "basta sostituire", "si trova subito", "omettiamo i calcoli"'
+    : '"proceeding similarly", "it is easy to verify", "with similar calculations", "already balanced", "simply substitute", "we omit the calculations"';
+  const genericAdvice = it
+    ? '"conviene ricontrollare i calcoli", "fare attenzione ai segni"'
+    : '"double-check your calculations", "be careful with signs"';
+  const chapterTeachingBlock = p.chapterTeaching ? [
+    p.chapterTeaching.thread ? `\nChapter thread (a private note: carry this concrete setup when natural, present it in the text as an ordinary example, link earlier sections by title, and never call it a thread or "${it ? 'filo conduttore' : 'running example'}"):\n${p.chapterTeaching.thread}` : '',
+    p.chapterTeaching.notation.length ? `\nChapter notation (use only these symbols, one meaning per symbol):\n${p.chapterTeaching.notation.map((n) => `- ${n.symbol}: ${n.meaning}`).join('\n')}` : '',
+    p.chapterTeaching.ownership.length ? `\nWhat each section of this chapter owns (do not repeat definitions, results or examples owned by another section; refer back to them by link):\n${p.chapterTeaching.ownership.map((o) => `- ${o.title} [${o.sectionId}]: ${o.owns.join('; ') || '(none listed)'}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n') + '\n' : '';
+  const sectionTeachingBlock = p.sectionTeaching ? `
+TEACHING PLAN FOR THIS SECTION (follow it):
+- Opening (start with this concrete question, phenomenon or computation): ${p.sectionTeaching.opening}
+- Owns (introduce these here): ${p.sectionTeaching.owns.join('; ') || '(none listed)'}
+- Uses from earlier sections (refer back by link, do not re-derive): ${p.sectionTeaching.uses.join('; ') || '(none)'}
+- Anchor example: ${p.sectionTeaching.anchorExample || '(none)'}
+- Specific misconceptions to turn into concrete :::mistake boxes (show the wrong step itself):
+${p.sectionTeaching.misconceptions.map((m) => `  - ${m}`).join('\n') || '  - (none)'}${p.sectionTeaching.figureIdea && p.figures ? `\n- Figure idea (use if it genuinely helps see the idea): ${p.sectionTeaching.figureIdea}` : ''}
+` : '';
+  const examExampleBlock = p.examExample ? `
+EXAM EXAMPLE TO SOLVE IN FULL (real past exam question assigned to this section: ${p.examExample.label}):
+Statement:
+${p.examExample.statement}
+${p.examExample.solution ? `\nStored solution (source of truth for the final result; still write out every step in full in the :::example box):\n${p.examExample.solution}` : '\n(No stored solution; solve every step carefully and check the final result.)'}
+` : '';
   return {
     system: `You write one section of a university textbook in ${lang}: "${p.bookTitle}". Audience: ${p.audience || 'university students preparing the exam'}. You explain clearly and rigorously and state definitions and theorems with all hypotheses. Where the section teaches a method or a computation, you work an example with every step and point out the mistake students usually make there. You rely on the evidence provided; you never invent results the evidence does not support.
 
@@ -433,6 +555,15 @@ INSTRUCTIONS
 - ${p.outside ? 'You may add standard material the notes do not contain (e.g. a classical counterexample), but never contradict the notes.' : 'Stay within what the evidence supports. If something needed for the objectives is missing from the evidence, write the standard, uncontroversial version and do not add a marker to that paragraph.'}
 - Where the sources disagree, follow the course notes and mention the other convention in one sentence.${p.teaches === 'matlab' ? `
 - This book teaches MATLAB. Write every command, expression, function name and short statement as inline code with backticks (\`x = linspace(0, 1, 5);\`, \`A(2, :)\`, \`format long\`). Show a short sequence of commands as a list, one command per item, each followed by what it does or prints. There are no code blocks: describe longer programs in words, step by step, because the builder adds runnable MATLAB scripts to the lab separately. Math still goes in $...$.` : ''}
+
+TEACHING RULES (follow these alongside every format and rigour rule above)
+- Open concrete-first: start with the teaching plan's opening (the concrete question, phenomenon or small computation) in one or two short paragraphs, and answer it as the section unfolds. Only then give the formal definition. Never open cold with an abstract formal setup. The opening stands on its own: it states every number and object it uses, refers to nothing the student has not met yet (an object from an earlier section gets its link), and does not give away the answer, which comes once the section has built the tools.
+- Explain before formalising: before each :::definition or :::theorem box, write one short paragraph in plain words saying what it means and why it is needed (a picture, a number or a physical/chemical meaning). A theorem whose proof is not asked at the exam gets two or three lines right after it explaining why it is true. A proof that uses a construction (an auxiliary function, a substitution) first states the idea behind the construction in one plain sentence before introducing the formula.
+- Worked examples in method sections: first work the plan's anchor example in full in an :::example box, naming each step after the step of the method it carries out (with bold labels or a numbered list, never ### headings inside a box) and writing the intermediate result after each step. When an exam example is given below, state it and solve it in full in a second :::example box, using its stored solution as the source of truth for the result while showing every intermediate calculation explicitly. Never write ${handwaves} or similar inside an :::example box: where something is already balanced or follows from the same computation, show the count or the line that proves it.
+- Concrete mistake boxes: inside every :::mistake box, show the wrong step as a student would actually write it (two to five lines), point out which line breaks and why, and write the right line. Typical mistakes appear only as such boxes: no paragraph or list of "${it ? 'Errori tipici' : 'Typical mistakes'}", and nowhere in the section generic advice such as ${genericAdvice}.
+- Short sentences and rule first: put one idea per sentence, keeping explanatory prose sentences to at most about 35 words. State the core rule first, plainly. Put edge cases, exceptions and technical qualifications in one :::remark{title="${remarkTitle}"} block after the paragraph (never nested inside another box), never as clauses spliced into the main sentence.
+- Consistent notation and no repetition: use only the notation of the chapter plan (one meaning per symbol). Never repeat an example, definition or figure owned by another section; refer back to it by link, with the section's title as the link text, never by number ("${it ? 'sezione 1' : 'section 1'}"). Introduce every symbol the first time this section uses it, even one from the chapter plan such as an indexed family of functions. The chapter thread and the teaching plan are your notes: never name them in the text (no "${it ? 'filo conduttore' : 'running example'}", no "${it ? 'piano' : 'plan'}").
+- Closing summary for method sections: end a section that teaches a method with ${summaryLabel} followed by a list of 3 to 5 lines stating what to remember and the steps of the method.
 - ${draftAnswerFormat(p.figures)}`,
     prompt: `BOOK
 Notation to follow:
@@ -444,7 +575,7 @@ ${p.sectionIds}
 CHAPTER: ${p.chapterTitle}
 Chapter plan (sections in order):
 ${p.chapterPlan}
-
+${chapterTeachingBlock}
 Known formula keys from other sections (reference them with {{formula:@key}}; never define a formula block with one of these keys again):
 ${p.knownFormulas || '(none)'}
 
@@ -454,7 +585,7 @@ ${p.figures && p.bookFigures ? `\nFigures other sections already show. The book 
 Topics and how often the exams test them:
 ${p.topics}${p.examSymbols?.length ? `
 Symbols used in the exam papers on these topics: ${p.examSymbols.join(', ')}. Use them for the same quantities, unless they conflict with the book's notation above.` : ''}
-
+${sectionTeachingBlock}${examExampleBlock}
 EVIDENCE NOTES (verbatim passages from the course sources; cite them):
 ${p.evidence || '(no notes)'}
 
@@ -623,6 +754,61 @@ export function selfCheckPrompt() {
 If everything is right, answer exactly OK and nothing else. If something is wrong, answer with the full corrected answer in the same format as before (the section, the line ${META_SEPARATOR}, then the JSON object), changing only what is wrong and keeping every heading, formula key and ::: block. Keep every [[n…]] marker where it is. The answer goes into the book as it is, so do not say what you checked or changed: no sentence before the section or after it, and the first line of your answer is the first line of the section.`;
 }
 
+// ---------- student reader pass ----------
+
+export const STUDENT_STUCK_KINDS = ['undefined-term', 'skipped-step', 'unmotivated', 'ambiguous', 'dense', 'notation'] as const;
+export type StudentStuckKind = (typeof STUDENT_STUCK_KINDS)[number];
+
+export const studentCheckSchema = z.object({
+  stuckPoints: z.array(z.object({
+    block: z.number().int().min(1).describe('1-based block number from the [N] labels'),
+    quote: z.string().describe('exact verbatim substring from that block where you got stuck'),
+    kind: z.enum(STUDENT_STUCK_KINDS),
+    question: z.string().describe('the concrete question you would ask here, in the book language'),
+  })),
+});
+export type StudentStuckPoint = z.infer<typeof studentCheckSchema>['stuckPoints'][number];
+
+export function studentCheckPrompt(p: { language: string; sectionTitle: string; uses: string[]; earlier: string; blocks: string }) {
+  const lang = languageName(p.language);
+  return {
+    system: `You are a first-year engineering student reading a textbook section in ${lang} for the first time. You know ONLY the prerequisites listed below and nothing from later chapters or outside knowledge. Read the section block by block and flag up to 8 places where you genuinely get stuck, lose the thread, or could not reproduce a derivation or calculation on your own. Ignore {{formula:@key}} chips, [label](ref:section/...) links and :::image blocks: the reader renders them as links and pictures. Return an empty stuckPoints list if every step is clear from the prerequisites.`,
+    prompt: `SECTION: ${p.sectionTitle}
+
+WHAT YOU KNOW ALREADY (your only prerequisites):
+${p.uses.length ? `Concepts and tools this section builds on:\n${p.uses.map((u) => `- ${u}`).join('\n')}\n\n` : ''}Earlier sections you have read:
+${p.earlier || '(none yet)'}
+
+SECTION TEXT (blocks numbered [1], [2], ...; labels are not part of the text):
+${p.blocks}
+
+Return JSON {"stuckPoints": [...]} with at most 8 entries, most serious first. Each entry has:
+- block: the 1-based block number [N] where you got stuck;
+- quote: an exact verbatim substring copied from that block (at most 160 characters);
+- kind: one of:
+  - undefined-term: a term or notion used before it is defined here and not in your prerequisites;
+  - skipped-step: a calculation, algebra, sign, balancing or derivation step jumped over so you cannot see how one line follows from the previous one;
+  - unmotivated: a definition, theorem or proof construction (auxiliary function, substitution) dropped from the sky without first saying in plain words what it is for or why it works;
+  - ambiguous: a sentence, pronoun or condition whose meaning or scope is unclear;
+  - dense: an overloaded sentence (especially over ~35-45 words) or paragraph that buries the main rule under caveats;
+  - notation: a symbol not introduced here or in the prerequisites, or inconsistent notation;
+- question: the concrete question you would ask the professor here, in ${lang}.`,
+  };
+}
+
+/** Follow-up to the writer in the same conversation after the student reader flagged stuck points. */
+export function studentPatchPrompt(p: { language: string; stuckPoints: StudentStuckPoint[]; selfCheckDiscarded?: boolean }) {
+  const remarkTitle = p.language === 'it' ? 'Casi particolari' : 'Special cases';
+  const list = p.stuckPoints.map((s, i) => `${i + 1}. [Block ${s.block}] (${s.kind}) "${s.quote}" — Question: ${s.question}`).join('\n');
+  return `A first-year student got stuck at these places. Fix only these places: add the missing step, definition, motivation or picture; split the dense sentence. Change nothing else, delete nothing.
+${p.selfCheckDiscarded ? '\nNote: your earlier self-check revision was not used, so apply these fixes to the draft before it (your first version).\n' : ''}
+STUCK POINTS:
+${list}
+
+When splitting a dense sentence or adding a qualification, state the core rule plainly first and put edge cases in a :::remark{title="${remarkTitle}"} after the paragraph (never nested inside another box). Put each addition where it belongs, never between a sentence and the next one that refers back to it ("per questo", "quindi", "this is why"), and keep each new sentence under about 35 words. Edit flagged blocks in place (keep the opening and closing paragraphs of the section intact; if the first or last block is flagged, clarify it in place rather than prepending or appending a separate note).
+Answer with the full corrected answer in the same format as before (the section, the line ${META_SEPARATOR}, then the JSON object), keeping every heading, formula key, ::: block, figure and [[n…]] marker where it is. The answer goes into the book as it is, so do not say what you changed: no sentence before the section or after it, and the first line of your answer is the first line of the section.`;
+}
+
 /** The corrected section as plain text. */
 export const repairParser = bodyParser('markdown', 'markdown');
 /** The chapter introduction is a short JSON answer. */
@@ -630,16 +816,16 @@ export const repairSchema = z.object({ markdown: z.string() });
 
 // ---------- chapter introduction ----------
 
-export function introPrompt(p: { language: string; chapterTitle: string; objectives: string[]; prerequisites: string[]; summaries: string }) {
+export function introPrompt(p: { language: string; chapterTitle: string; objectives: string[]; prerequisites: string[]; summaries: string; thread?: string | null }) {
   return {
     system: `You write the short introduction of a textbook chapter in ${languageName(p.language)}.\n\n${formatRules(p.language)}`,
     prompt: `Chapter: ${p.chapterTitle}
 Objectives: ${p.objectives.join('; ') || '(none)'}
-Prerequisites: ${p.prerequisites.join('; ') || '(none)'}
+Prerequisites: ${p.prerequisites.join('; ') || '(none)'}${p.thread ? `\nChapter thread: ${p.thread}` : ''}
 What each section actually contains:
 ${p.summaries}
 
-Write 120-250 words: why the chapter matters, what the student needs to know already, and what they will be able to do at the end. No headings, no formulas blocks, no list of section titles. Return JSON {"markdown": "..."}.`,
+Write 120-250 words: open with the concrete question the chapter answers or a concrete situation where it is needed, then name what the student must know already (by name), then state what they will be able to do at the end. Keep sentences direct and clear. No headings, no formula blocks, no list of section titles. Return JSON {"markdown": "..."}.`,
   };
 }
 
@@ -1272,7 +1458,7 @@ ${p.chapter}
 EVIDENCE the writer had (verbatim source passages):
 ${p.evidence}
 
-Return JSON issues (message and suggestion in ${lang}). Blocker: wrong mathematics or a false statement in the setting the text describes, so a student who follows it gets a wrong result. Major: missing hypothesis, unsupported claim, uncovered objective, misleading explanation. A statement, formula, example, equivalence or caption that is false as written is category "correctness" and at least major, even when the final result is right. Minor: only a wrong word, symbol, unit or reference that could mislead a student (a symbol that differs from the one in the statement, a wrong unit, a link to the wrong formula); anything that is only style or could be said better is not an issue. Return an empty list if the chapter is correct.`,
+Return JSON issues (message and suggestion in ${lang}). Blocker: wrong mathematics or a false statement in the setting the text describes, so a student who follows it gets a wrong result. Major: missing hypothesis, unsupported claim, uncovered objective, misleading explanation. A statement, formula, example, equivalence or caption that is false as written is category "correctness" and at least major, even when the final result is right. Minor: only a wrong word, symbol, unit or reference that could mislead a student (a symbol that differs from the one in the statement, a wrong unit, a link to the wrong formula); anything that is only style or could be said better is not an issue. When writing a suggestion for a missing hypothesis or an edge case, place a missing hypothesis inside the theorem's statement, and place any other edge case or technical qualification in a :::remark{title="${p.language === 'it' ? 'Casi particolari' : 'Special cases'}"} after the paragraph, never as a clause appended to the main sentence of an explanation. Return an empty list if the chapter is correct.`,
   };
 }
 
@@ -1345,7 +1531,7 @@ ${p.changes}
 
 The marker "${CUT}" is where the builder shortened a block for this check; it is not in the book, so never judge a block unfinished because of it.
 
-For each changed block give a verdict. "harmful" means the new text introduces a mathematical error or a false statement, removes content the issues did not ask to remove, changes the meaning beyond what the issues asked, or adds more than one new sentence of claims, caveats or explanations the issues did not ask for. Otherwise "good".${p.additive ? ' Issues marked [add material] ask for new material (more depth, a missing proof): adding it is what they ask, so it is good when it is correct, complete and consistent with the rest of the section.' : ''}
+For each changed block give a verdict. "harmful" means the new text introduces a mathematical error or a false statement, removes content the issues did not ask to remove, changes the meaning beyond what the issues asked, or adds more than one new sentence of claims, caveats or explanations the issues did not ask for. Putting a requested edge case or qualification in a :::remark block after the paragraph (instead of appending a clause to the main sentence) is good when it answers the issue. Otherwise "good".${p.additive ? ' Issues marked [add material] ask for new material (more depth, a missing proof): adding it is what they ask, so it is good when it is correct, complete and consistent with the rest of the section.' : ''}
 For each issue say whether the edits fixed it ("fixed": true) or not; if not, give the reason in one short sentence.
 
 Return JSON {"changes": [{"block": <number>, "verdict": "good"|"harmful", "reason": "..."}], "issues": [{"index": <number>, "fixed": <boolean>, "reason": "..."}]}.`,
@@ -1379,8 +1565,9 @@ Return JSON {"issues": [{"index": <number>, "resolved": <boolean>, "reason": "..
 // ---------- revision ----------
 
 export function revisePrompt(p: { language: string; markdown: string; requests: string; evidence: string; knownFormulas: string; sectionIds: string }) {
+  const remarkTitle = p.language === 'it' ? 'Casi particolari' : 'Special cases';
   return {
-    system: `You revise one section of a textbook in ${languageName(p.language)}. Apply the requested changes and nothing else; keep everything that is not affected word for word, including [[nX]] markers and formula keys.\n\n${formatRules(p.language)}`,
+    system: `You revise one section of a textbook in ${languageName(p.language)}. Apply the requested changes and nothing else; keep everything that is not affected word for word, including [[nX]] markers and formula keys. A missing hypothesis or edge case found by a review goes into the theorem's statement when it is a hypothesis, and otherwise into a :::remark{title="${remarkTitle}"} after the paragraph (never nested inside another box), never as a clause appended to the main sentence of an explanation.\n\n${formatRules(p.language)}`,
     prompt: `REQUESTED CHANGES:
 ${p.requests}
 
@@ -1421,12 +1608,14 @@ export function patchParser(figures: FigureSetup | null, limits: { blocks: numbe
 /** Asks only for the blocks that must change, so a fix costs a few paragraphs of output instead of the whole section. */
 /** `refused` holds the reasons the builder refused an earlier fix for these problems (a retry on the writer's route). */
 export function patchPrompt(p: { language: string; blocks: string; requests: string; evidence: string; knownFormulas: string; sectionIds: string; minimal?: boolean; additive?: boolean; issues?: boolean; figures?: FigureSetup | null; guards?: { figures?: boolean; removals?: boolean } | null; refused?: string[] }) {
+  const remarkTitle = p.language === 'it' ? 'Casi particolari' : 'Special cases';
   // Fixes for review issues stay small: new explanatory sentences were what the next review found fault with.
   const minimal = p.minimal ? ' Make the smallest edit that fixes each problem: correct or narrow the sentence at fault. Do not add caveats, explanations or new claims the problem does not ask for; at most one new sentence per problem. When a formula is wrong, rewrite its body in the same block and keep its key: a fix that deletes the formula is not applied.' : '';
   // Program problems (thin coverage, a missing proof) ask for material the section lacks. They are the one case where a fix grows the text.
   const additive = p.additive ? ' Problems marked [add material] ask for content the section lacks: write it in full (definitions, statements with every hypothesis, worked steps, the complete proof), in the style of the section, from the evidence notes when there are any and otherwise the standard version. Put it in the text of the existing block it belongs after; there is no way to add a new block. The limit of one new sentence applies to the other problems only.' : '';
+  const caveatRule = ` A missing hypothesis or edge case found by a review goes into the theorem's statement when it is a hypothesis, and otherwise into a :::remark{title="${remarkTitle}"} after the paragraph (included in the block text after a blank line, never nested inside another box), never as a clause appended to the main sentence of an explanation.`;
   return {
-    system: `You fix specific problems in one section of a textbook in ${languageName(p.language)}. The section is split into numbered blocks. Change as few blocks as possible and return only those, each rewritten in full.${minimal}${additive} Keep [[nX]] citation markers and formula keys of text you keep. Keep existing :::image blocks unchanged unless a problem is about that figure. A box (:::definition, :::theorem and the other kinds) stays a box with its opening and closing lines; correct the text inside it.${p.guards ? `\n\n${guardRules(p.guards)}` : ''}\n\n${formatRules(p.language)}${p.figures ? `\n\nAdd a figure only when a problem or the author's instruction asks for one: put its spec in the "${PATCH_MARK} figures" part and an :::image block in the block it belongs to. Otherwise write no figures part.\n${figureRules(p.figures)}` : ''}`,
+    system: `You fix specific problems in one section of a textbook in ${languageName(p.language)}. The section is split into numbered blocks. Change as few blocks as possible and return only those, each rewritten in full.${minimal}${additive}${caveatRule} Keep [[nX]] citation markers and formula keys of text you keep. Keep existing :::image blocks unchanged unless a problem is about that figure. A box (:::definition, :::theorem and the other kinds) stays a box with its opening and closing lines; correct the text inside it.${p.guards ? `\n\n${guardRules(p.guards)}` : ''}\n\n${formatRules(p.language)}${p.figures ? `\n\nAdd a figure only when a problem or the author's instruction asks for one: put its spec in the "${PATCH_MARK} figures" part and an :::image block in the block it belongs to. Otherwise write no figures part.\n${figureRules(p.figures)}` : ''}`,
     prompt: `PROBLEMS TO FIX:
 ${p.requests}
 ${p.refused?.length ? `\nEARLIER ATTEMPT:\nAn earlier fix for these problems was not applied because ${p.refused.join('; ')}. The section below does not contain that fix. Fix the listed problems without that fault: change only the sentences at fault and keep every other line, list item and block as it is.\n` : ''}

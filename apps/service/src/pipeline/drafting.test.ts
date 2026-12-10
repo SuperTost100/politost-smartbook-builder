@@ -9,9 +9,10 @@ import { FakeFunnel, makeCtx, seedPage, seedProject, seedResource, usageOf, writ
 import { Queue, TaskError, type TaskContext } from '../queue/queue.ts';
 import type { AppContext } from '../context.ts';
 import { bookFormulaKeys, evidenceText, sectionDraft } from './draft.ts';
+import { chapterPlan, loadChapterPlan, normalizeChapterPlan } from './plan.ts';
 import { knownFormulaKeys } from '../routes/views.ts';
 import { symbolsIn } from './exam.ts';
-import { draftPrompt, formatRules, selfCheckPrompt } from './prompts.ts';
+import { draftPrompt, formatRules, introPrompt, patchPrompt, reviewPrompt, revisePrompt, selfCheckPrompt } from './prompts.ts';
 import { generateSpecs } from './runs.ts';
 import { extractCitations, markBlock } from './util.ts';
 import { splitBlocks } from '@smartbuilder/content/blocks';
@@ -59,14 +60,14 @@ const options = (o: Record<string, unknown>) => ctx.db.run('UPDATE projects SET 
 describe('sections of a chapter are written in order', () => {
   const draftDeps = (specs: { key: string; deps?: string[] }[]) => Object.fromEntries(specs.filter((s) => s.key.startsWith('draft:')).map((s) => [s.key, s.deps]));
 
-  test('a draft waits for the draft before it in its chapter, and chapters stay independent', () => {
+  test('a draft waits for the chapter teaching plan and the draft before it in its chapter, and chapters stay independent', () => {
     seedOutline([['c1', ['s1', 's2', 's3']], ['c2', ['s4', 's5']]]);
     options({ firstChapterGate: true });
     const deps = draftDeps(generateSpecs(ctx, P));
-    assert.deepEqual(deps['draft:s1'], ['evidence:s1']);
+    assert.deepEqual(deps['draft:s1'], ['evidence:s1', 'plan:c1']);
     assert.deepEqual(deps['draft:s2'], ['evidence:s2', 'draft:s1']);
     assert.deepEqual(deps['draft:s3'], ['evidence:s3', 'draft:s2']);
-    assert.deepEqual(deps['draft:s4'], ['evidence:s4'], 'the next chapter does not wait for the previous one');
+    assert.deepEqual(deps['draft:s4'], ['evidence:s4', 'plan:c2'], 'the next chapter does not wait for the previous one');
     assert.deepEqual(deps['draft:s5'], ['evidence:s5', 'draft:s4']);
   });
 
@@ -75,6 +76,8 @@ describe('sections of a chapter are written in order', () => {
     options({ firstChapterGate: true });
     const specs = generateSpecs(ctx, P);
     const by = Object.fromEntries(specs.map((s) => [s.key, s.deps]));
+    assert.deepEqual(by['plan:c1'], []);
+    assert.deepEqual(by['plan:c2'], ['gate:first-chapter']);
     assert.deepEqual(by['evidence:s3'], ['gate:first-chapter']);
     assert.deepEqual(by['evidence:s1'], []);
     assert.deepEqual(by['draft:c2-guide'], ['gate:first-chapter', 'draft:s3', 'draft:s4'], 'the guide waits for every section of its chapter, and the last section is not repeated');
@@ -85,16 +88,17 @@ describe('sections of a chapter are written in order', () => {
   test('a scoped run waits only for the earlier sections it contains', () => {
     seedOutline([['c1', ['s1', 's2', 's3']]]);
     const specs = generateSpecs(ctx, P, undefined, ['s2', 's3']);
-    assert.deepEqual(draftDeps(specs), { 'draft:s2': ['evidence:s2'], 'draft:s3': ['evidence:s3', 'draft:s2'] });
+    assert.deepEqual(draftDeps(specs), { 'draft:s2': ['evidence:s2', 'plan:c1'], 'draft:s3': ['evidence:s3', 'draft:s2'] });
   });
 
   test('a failed section blocks only its successors, and retrying it lets the chapter go on', async () => {
     seedOutline([['c1', ['s1', 's2', 's3']], ['c2', ['s4']]]);
     options({ firstChapterGate: false });
-    const specs = generateSpecs(ctx, P).filter((s) => s.kind === 'section.evidence' || s.kind === 'section.draft');
+    const specs = generateSpecs(ctx, P).filter((s) => s.kind === 'chapter.plan' || s.kind === 'section.evidence' || s.kind === 'section.draft');
     const queue = new Queue(ctx.db, ctx.events, () => 2);
     const written: string[] = [];
     let healthy = false;
+    queue.register('chapter.plan', async () => ({ ok: true }));
     queue.register('section.evidence', async () => ({ ok: true }));
     queue.register('section.draft', async (t) => {
       const id = t.task.input.nodeId as string;
@@ -279,17 +283,22 @@ describe('the writer checks its own draft', () => {
   const first = `Una resistenza vale $R = 2\\,\\mathrm{k\\Omega}$.\n\n### La legge\n\n${ohm}\n\nCon $i = 3\\,\\mathrm{mA}$ si ha $V = 5\\,\\mathrm{V}$.`;
   const fixed = first.replace('$V = 5\\,\\mathrm{V}$', '$V = 6\\,\\mathrm{V}$');
   const live = (id: string, answer: () => { text: string; usage: ReturnType<typeof usageOf> }) => () => { fake.live.add(id); return { ...answer(), sessionId: id }; };
-  const seed = () => { seedOutline([['c1', ['s1']]]); options({ selfCheck: true }); };
+  const seed = () => { seedOutline([['c1', ['s1']]]); options({ selfCheck: true, studentCheck: false }); };
 
   test('on by default, and OK keeps the draft', async () => {
     seedOutline([['c1', ['s1']]]);
     ctx.db.run(`UPDATE projects SET options = '{}' WHERE id = ?`, P);
-    fake.next(live('w1', written({ markdown: first, summary: 'Ohm.' })), plain('OK'));
+    fake.next(
+      live('w1', written({ markdown: first, summary: 'Ohm.' })),
+      plain('OK'),
+      () => ({ structured: { stuckPoints: [] } as never, text: '{"stuckPoints":[]}', usage: usageOf(10, 5) }),
+    );
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
     assert.equal(r.selfCheck, 'ok');
+    assert.equal(r.studentCheck, 'ok');
     assert.equal(r.status, 'current');
     assert.equal(current('s1'), first);
-    assert.equal(fake.calls.length, 2);
+    assert.equal(fake.calls.length, 3);
     assert.equal(fake.calls[1].sessionId, 'w1', 'the question goes to the conversation that wrote the draft');
     assert.match(fake.calls[1].prompt, /^Check the section you just wrote once more[\s\S]*every computation and numeric result with its unit and sign[\s\S]*every reference to a formula key[\s\S]*answer exactly OK/);
     assert.doesNotMatch(fake.calls[1].prompt, /OUTPUT FORMAT/, 'the live session already has the rules');
@@ -401,11 +410,342 @@ describe('the writer checks its own draft', () => {
 
   test('the book option turns it off, and then the draft is the first answer', async () => {
     seedOutline([['c1', ['s1']]]);
-    options({ selfCheck: false });
+    options({ selfCheck: false, studentCheck: false });
     fake.next(written({ markdown: first }));
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
     assert.equal(r.selfCheck, 'skipped');
+    assert.equal(r.studentCheck, 'skipped');
     assert.equal(fake.calls.length, 1);
+  });
+});
+
+describe('teaching plan per chapter and its use in drafting', () => {
+  const Q1 = '11111111-1111-1111-1111-111111111111';
+  const Q2 = '22222222-2222-2222-2222-222222222222';
+  const Q3 = '33333333-3333-3333-3333-333333333333';
+
+  function seedChapterWithExams() {
+    seedOutline([['c1', ['s1', 's2']]]);
+    ctx.db.insert('topics', { id: 't1', project_id: P, name: 'Derivate', aliases: [], description: '', prerequisites: [], sources: [], exam_sessions: 8, priority: 'high' });
+    ctx.db.insert('topics', { id: 't2', project_id: P, name: 'Lagrange', aliases: [], description: '', prerequisites: [], sources: [], exam_sessions: 4, priority: 'normal' });
+    ctx.db.run(`UPDATE outline_revisions SET outline = json_set(outline, '$.chapters[0].sections[0].topicIds', json_array('t1'), '$.chapters[0].sections[1].topicIds', json_array('t2'))`);
+    const addQ = (id: string, topicId: string, statement: string, solution: string) => ctx.db.insert('questions', {
+      id, project_id: P, kind: 'exam', origin: 'authentic', resource_id: null, exam_group: 'Esame del 12 febbraio 2024', exam_date: '2024-02-12', number: '1',
+      statement, hint: '', solution, difficulty: 'medio', topic_ids: [topicId], status: 'verified', checks: [], rev: 1, created_at: now(), updated_at: now(),
+    });
+    addQ(Q1, 't1', 'Calcolare la derivata di $f(x) = \\log(1 + x^2)$ e la retta tangente in $x_0 = 1$.', 'Si ha $f\'(x) = \\frac{2x}{1+x^2}$, quindi $f\'(1) = 1$ e $y = \\log 2 + (x-1)$.');
+    addQ(Q2, 't2', 'Determinare massimo e minimo assoluti di $f(x) = x^3 - 3x$ su $[-2, 3]$.', 'Massimo $18$ in $x=3$, minimo $-2$ in $x=-2$ e $x=1$.');
+    addQ(Q3, 't1', 'Un altro quesito sulle derivate.', '');
+  }
+
+  test('chapterPlan parses, normalizes, stores and reuses the plan, and draftPrompt carries it', async () => {
+    seedChapterWithExams();
+    const rawPlan = {
+      thread: 'Lo studio della parabola $y = x^2$ e delle sue tangenti.',
+      notation: [
+        { symbol: "f'(x_0)", meaning: 'derivata di $f$ in $x_0$' },
+        { symbol: "f'(x_0)", meaning: 'duplicato da scartare' },
+        { symbol: 'h', meaning: 'incremento della variabile indipendente' },
+      ],
+      sections: [
+        {
+          sectionId: 's1',
+          opening: 'Qual è la pendenza istantanea di $y = x^2$ nel punto $x_0 = 1$?',
+          owns: ['definizione di derivata', 'esempio $|x|$ in $0$'],
+          uses: ['limiti notevoli'],
+          anchorExample: 'Pendenza di $x^2$ in $x_0 = 1$ con $h = 0{,}1, 0{,}01$.',
+          examExample: Q1,
+          misconceptions: ['Scrivere $f(x_0)$ invece di $f\'(x_0)$ come pendenza della tangente.'],
+          figureIdea: 'Secanti che convergono alla tangente per $y = x^2$ in $x_0 = 1$.',
+        },
+        {
+          sectionId: 's2',
+          opening: 'Se una funzione parte e torna alla stessa quota, esiste una tangente orizzontale?',
+          owns: ['teorema di Rolle', 'teorema di Lagrange'],
+          uses: ['definizione di derivata'],
+          anchorExample: 'Confronto tra $x^2$ e $|x|$ su $[-1, 1]$.',
+          examExample: Q2,
+          misconceptions: ['Applicare Rolle a $|x|$ su $[-1, 1]$ ignorando la non derivabilità in $0$.'],
+          figureIdea: null,
+        },
+      ],
+    };
+    fake.next(() => ({ structured: rawPlan as never, text: JSON.stringify(rawPlan), usage: usageOf(40, 30) }));
+    const res = await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    assert.equal(res.sections, 2);
+    assert.equal(res.examExamples, 2);
+    assert.equal(fake.calls.length, 1);
+    assert.match(fake.calls[0].prompt, /Calcolare la derivata di \$f\(x\) = \\log\(1 \+ x\^2\)\$/);
+    assert.match(fake.calls[0].prompt, /Stored solution: Si ha \$f'\(x\)/);
+
+    const stored = loadChapterPlan(ctx, P, 'c1')!;
+    assert.ok(stored);
+    assert.equal(stored.plan.notation.length, 2, 'duplicate symbol dropped');
+    assert.equal(stored.plan.sections[0].examExample, Q1);
+
+    // Calling chapterPlan again without force reuses the stored plan with no model call.
+    const reused = await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    assert.equal(reused.reused, true);
+    assert.equal(fake.calls.length, 1);
+
+    // Drafting s1 carries the teaching plan, the chapter notation and the full exam question with its stored solution.
+    fake.next(written({ markdown: 'Qual è la pendenza istantanea di $y = x^2$ in $x_0 = 1$?' }));
+    await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    const call = fake.calls[1];
+    assert.match(call.prompt, /Chapter thread[\s\S]*parabola \$y = x\^2\$/);
+    assert.match(call.prompt, /Chapter notation[\s\S]*- f'\(x_0\): derivata di \$f\$ in \$x_0\$/);
+    assert.match(call.prompt, /TEACHING PLAN FOR THIS SECTION[\s\S]*Opening[\s\S]*pendenza istantanea/);
+    assert.match(call.prompt, /EXAM EXAMPLE TO SOLVE IN FULL[\s\S]*Esame del 12 febbraio 2024, esercizio 1[\s\S]*Stored solution/);
+    assert.match(call.prompt, /Depth: standard \(about 1050-1950 words\)/, 'method section with exam example grows word range by ~30%');
+  });
+
+  test('a stored plan that misses a section of the chapter is not reused: the chapter is planned again', async () => {
+    seedChapterWithExams();
+    const part = (sectionId: string) => ({ sectionId, opening: 'Domanda?', owns: [], uses: [], anchorExample: null, examExample: null, misconceptions: [], figureIdea: null });
+    const onlyS1 = { thread: null, notation: [], sections: [part('s1')] };
+    const both = { thread: null, notation: [], sections: [part('s1'), part('s2')] };
+    fake.next(
+      () => ({ structured: onlyS1 as never, text: JSON.stringify(onlyS1), usage: usageOf(40, 30) }),
+      () => ({ structured: both as never, text: JSON.stringify(both), usage: usageOf(40, 30) }),
+    );
+    await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    const again = await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    assert.equal(again.reused, undefined);
+    assert.equal(fake.calls.length, 2);
+    assert.deepEqual(loadChapterPlan(ctx, P, 'c1')!.plan.sections.map((x) => x.sectionId), ['s1', 's2']);
+  });
+
+  test('a stored plan that names a section the chapter no longer has is not reused either', async () => {
+    seedChapterWithExams();
+    const part = (sectionId: string) => ({ sectionId, opening: 'Domanda?', owns: [], uses: [], anchorExample: null, examExample: null, misconceptions: [], figureIdea: null });
+    const both = { thread: null, notation: [], sections: [part('s1'), part('s2')] };
+    const onlyS1 = { thread: null, notation: [], sections: [part('s1')] };
+    fake.next(
+      () => ({ structured: both as never, text: JSON.stringify(both), usage: usageOf(40, 30) }),
+      () => ({ structured: onlyS1 as never, text: JSON.stringify(onlyS1), usage: usageOf(40, 30) }),
+    );
+    await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    ctx.db.run(`UPDATE outline_revisions SET outline = json_remove(outline, '$.chapters[0].sections[1]')`);
+    const again = await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    assert.equal(again.reused, undefined);
+    assert.equal(fake.calls.length, 2);
+    assert.deepEqual(loadChapterPlan(ctx, P, 'c1')!.plan.sections.map((x) => x.sectionId), ['s1']);
+  });
+
+  test('a planned exam example that no longer counts is left out, and an unchecked solution is not the source of truth', async () => {
+    seedChapterWithExams();
+    const part = (sectionId: string, examExample: string) => ({ sectionId, opening: 'Domanda?', owns: [], uses: [], anchorExample: null, examExample, misconceptions: [], figureIdea: null });
+    const plan = { thread: null, notation: [], sections: [part('s1', Q1), part('s2', Q2)] };
+    fake.next(() => ({ structured: plan as never, text: JSON.stringify(plan), usage: usageOf(40, 30) }));
+    await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    // After planning, the author leaves Q1's solution unchecked and removes the source of Q2.
+    ctx.db.run(`UPDATE questions SET status = 'draft' WHERE id = ?`, Q1);
+    ctx.db.run(`UPDATE questions SET resource_id = 'removed-source' WHERE id = ?`, Q2);
+    fake.next(written({ markdown: 'Prima sezione.' }), written({ markdown: 'Seconda sezione.' }));
+    await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    await sectionDraft(ctx, startTask('section.draft', { nodeId: 's2' }));
+    assert.match(fake.calls[1].prompt, /EXAM EXAMPLE TO SOLVE IN FULL[\s\S]*Calcolare la derivata[\s\S]*No stored solution/);
+    assert.doesNotMatch(fake.calls[1].prompt, /Si ha \$f'\(x\)/);
+    assert.doesNotMatch(fake.calls[2].prompt, /EXAM EXAMPLE TO SOLVE IN FULL|massimo e minimo assoluti/);
+  });
+
+  test('a planned exam example is left out once the section has moved to other topics', async () => {
+    seedChapterWithExams();
+    const part = (sectionId: string, examExample: string | null) => ({ sectionId, opening: 'Domanda?', owns: [], uses: [], anchorExample: null, examExample, misconceptions: [], figureIdea: null });
+    const plan = { thread: null, notation: [], sections: [part('s1', Q1), part('s2', null)] };
+    fake.next(() => ({ structured: plan as never, text: JSON.stringify(plan), usage: usageOf(40, 30) }));
+    await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    // After planning, the author moves s1 from the derivatives topic to Lagrange; the stored plan still names Q1.
+    ctx.db.run(`UPDATE outline_revisions SET outline = json_set(outline, '$.chapters[0].sections[0].topicIds', json_array('t2'))`);
+    fake.next(written({ markdown: 'Prima sezione.' }));
+    await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.doesNotMatch(fake.calls[1].prompt, /EXAM EXAMPLE TO SOLVE IN FULL|Calcolare la derivata/);
+  });
+
+  test('normalizeChapterPlan drops unknown, wrong-topic and duplicate examExample ids', () => {
+    seedChapterWithExams();
+    const outline = ctx.db.get<{ outline: string }>('SELECT outline FROM outline_revisions LIMIT 1')!;
+    const ch = JSON.parse(outline.outline).chapters[0];
+    const qs = [
+      { id: Q1, examGroup: 'G', examDate: null, number: '1', topicIds: ['t1'], statement: 's1', solution: 'sol1', difficulty: 'medio' },
+      { id: Q2, examGroup: 'G', examDate: null, number: '2', topicIds: ['t2'], statement: 's2', solution: 'sol2', difficulty: 'medio' },
+    ];
+    const norm = normalizeChapterPlan({
+      thread: null,
+      notation: [],
+      sections: [
+        { sectionId: 's1', opening: 'A', owns: [], uses: [], anchorExample: null, examExample: Q2, misconceptions: [], figureIdea: null }, // wrong topic!
+        { sectionId: 's2', opening: 'B', owns: [], uses: [], anchorExample: null, examExample: 'nonexistent', misconceptions: [], figureIdea: null },
+      ],
+    }, ch, qs);
+    assert.equal(norm.sections[0].examExample, null);
+    assert.equal(norm.sections[1].examExample, null);
+  });
+
+  test('when the planner call fails, chapterPlan skips cleanly and sectionDraft still runs without a plan', async () => {
+    seedChapterWithExams();
+    fake.next(
+      () => new TaskError('planner failed', 'temporary'),
+      written({ markdown: 'Testo scritto senza piano.' }),
+    );
+    const planned = await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    assert.ok(planned.skipped);
+    assert.equal(loadChapterPlan(ctx, P, 'c1'), null);
+    const drafted = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.equal(drafted.status, 'current');
+    assert.equal(current('s1'), 'Testo scritto senza piano.');
+  });
+});
+
+describe('the student reader pass runs after the self-check', () => {
+  const ohm = ':::formula{key="legge-ohm" label="Legge di Ohm"}\n$$V = R\\,i$$\n:::';
+  const draftMd = `Quanto vale la tensione ai capi di una resistenza di $2\\,\\mathrm{k\\Omega}$ percorsa da $3\\,\\mathrm{mA}$? [[n1]]\n\n### La legge\n\n${ohm}\n\nSostituendo i valori troviamo $V = 6\\,\\mathrm{V}$.`;
+  const patchedMd = `Quanto vale la tensione ai capi di una resistenza di $2\\,\\mathrm{k\\Omega}$ percorsa da $3\\,\\mathrm{mA}$? [[n1]]\n\n### La legge\n\nLa resistenza $R$ misura quanto il componente si oppone al passaggio della corrente $i$.\n\n${ohm}\n\nSostituendo $R = 2000\\,\\Omega$ e $i = 0{,}003\\,\\mathrm{A}$ troviamo $V = 2000 \\cdot 0{,}003 = 6\\,\\mathrm{V}$.`;
+  const live = (id: string, answer: () => { text: string; usage: ReturnType<typeof usageOf> }) => () => { fake.live.add(id); return { ...answer(), sessionId: id }; };
+
+  test('stuck points lead to a writer follow-up patch in the same conversation, accepted when guards pass', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    const stuckPoints = [{ block: 4, quote: 'Sostituendo i valori troviamo', kind: 'skipped-step', question: 'Come si convertono kΩ e mA in unità SI prima di moltiplicare?' }];
+    fake.next(
+      live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
+      () => ({ structured: { stuckPoints } as never, text: JSON.stringify({ stuckPoints }), usage: usageOf(20, 15) }),
+      written({ markdown: patchedMd, summary: 'Legge di Ohm con conversione.' }),
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.equal(r.selfCheck, 'skipped');
+    assert.equal(r.studentCheck, 'patched');
+    assert.deepEqual(r.studentStuckPoints, stuckPoints);
+    assert.equal(current('s1'), patchedMd.replace(' [[n1]]', ''));
+    assert.equal(fake.calls.length, 3);
+    assert.equal(fake.calls[1].selection.model, 'gpt-6-luna', 'student role uses its default codex route');
+    assert.doesNotMatch(fake.calls[1].prompt, /\[\[n1\]\]/, 'citation markers are stripped before the student reads');
+    assert.equal(fake.calls[2].sessionId, 'w1', 'the student patch goes to the same writer conversation');
+    assert.match(fake.calls[2].prompt, /A first-year student got stuck at these places/);
+    assert.deepEqual(fake.closed, ['w1']);
+  });
+
+  test('when the writer session has ended, the stuck points are kept and no patch is asked of a writer without the draft', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    const stuckPoints = [{ block: 4, quote: 'Sostituendo i valori troviamo', kind: 'skipped-step', question: 'Come si convertono kΩ e mA?' }];
+    fake.next(
+      live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
+      // The student reads for longer than the writer session stays open.
+      () => { fake.live.delete('w1'); return { structured: { stuckPoints } as never, text: JSON.stringify({ stuckPoints }), usage: usageOf(20, 15) }; },
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.equal(r.studentCheck, 'kept');
+    assert.match(String(r.studentCheckNote), /writer session ended/);
+    assert.deepEqual(r.studentStuckPoints, stuckPoints);
+    assert.equal(fake.calls.length, 2);
+    assert.equal(current('s1'), draftMd.replace(' [[n1]]', ''));
+  });
+
+  test('a student patch that loses a formula key is rejected and the original draft is kept', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    const stuckPoints = [{ block: 3, quote: 'V = R\\,i', kind: 'unmotivated', question: 'Perché vale questa relazione?' }];
+    const badPatch = patchedMd.replace('key="legge-ohm"', 'key="altra-chiave"');
+    fake.next(
+      live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
+      () => ({ structured: { stuckPoints } as never, text: JSON.stringify({ stuckPoints }), usage: usageOf(20, 15) }),
+      written({ markdown: badPatch, summary: 'Rotto.' }),
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.equal(r.studentCheck, 'kept');
+    assert.match(String(r.studentCheckNote), /drops the formula "legge-ohm"/);
+    assert.equal(r.studentStuckPoints?.length, 1);
+    assert.equal(current('s1'), draftMd.replace(' [[n1]]', ''));
+  });
+
+  test('empty stuck points mark studentCheck ok with no writer follow-up', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    fake.next(
+      live('w1', written({ markdown: draftMd })),
+      () => ({ structured: { stuckPoints: [] } as never, text: '{"stuckPoints":[]}', usage: usageOf(20, 5) }),
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.equal(r.studentCheck, 'ok');
+    assert.deepEqual(r.studentStuckPoints, []);
+    assert.equal(fake.calls.length, 2);
+  });
+
+  test('a patch with as many paragraphs may rewrite a flagged paragraph but not one the student did not flag', async () => {
+    const a = 'Questa relazione lega tensione, corrente e resistenza in ogni resistore lineare.';
+    const b = 'Prima di sostituire conviene portare ogni grandezza nelle unità del Sistema Internazionale.';
+    const first = draftMd.replace('Sostituendo i valori', `${a}\n\n${b}\n\nSostituendo i valori`);
+    const flagged = [{ block: 4, quote: 'Questa relazione lega', kind: 'unmotivated', question: 'Perché serve questa legge qui?' }];
+    const run = (markdown: string) => {
+      seedOutline([['c1', ['s1']]]);
+      options({ selfCheck: false, studentCheck: true });
+      fake.next(
+        live('w1', written({ markdown: first, summary: 'Legge di Ohm.' })),
+        () => ({ structured: { stuckPoints: flagged } as never, text: '{}', usage: usageOf(20, 15) }),
+        written({ markdown, summary: 'Legge di Ohm.' }),
+      );
+      return sectionDraft(ctx, startTask('section.draft', { nodeId: 's1', force: true }));
+    };
+    // Paragraph 4 is flagged: rewriting it whole is the fix.
+    const fixed = first.replace(a, 'Per trovare la tensione serve una relazione tra le tre grandezze del circuito: è la legge di Ohm.');
+    const ok = await run(fixed);
+    assert.equal(ok.studentCheck, 'patched', String(ok.studentCheckNote));
+    assert.equal(current('s1'), fixed.replace(' [[n1]]', ''));
+    // Paragraph 5 is not flagged: keeping the paragraph count does not let the patch rewrite it.
+    const rewritten = first.replace(b, 'La potenza dissipata dal resistore si ricava moltiplicando tensione e corrente tra loro.');
+    const r = await run(rewritten);
+    assert.equal(r.studentCheck, 'kept');
+    assert.match(String(r.studentCheckNote), /rewrites paragraph 5, which the student did not flag/);
+    assert.equal(current('s1'), first.replace(' [[n1]]', ''), 'the draft, not the patch, is stored');
+  });
+
+  const stuck = [{ block: 1, quote: 'Quanto vale la tensione', kind: 'dense', question: 'Che cosa devo calcolare?' }];
+  const patchWith = (markdown: string, first = draftMd) => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    fake.next(
+      live('w1', written({ markdown: first, summary: 'Legge di Ohm.' })),
+      () => ({ structured: { stuckPoints: stuck } as never, text: JSON.stringify({ stuckPoints: stuck }), usage: usageOf(20, 15) }),
+      written({ markdown, summary: 'Legge di Ohm.' }),
+    );
+    return sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+  };
+
+  test('a patch that splits a cited paragraph in two keeps the marker on one half and is accepted', async () => {
+    const split = draftMd.replace('Quanto vale la tensione ai capi di una resistenza di $2\\,\\mathrm{k\\Omega}$ percorsa da $3\\,\\mathrm{mA}$? [[n1]]',
+      'Prendiamo una resistenza di $2\\,\\mathrm{k\\Omega}$ percorsa da una corrente di $3\\,\\mathrm{mA}$. [[n1]]\n\nQuanto vale la tensione ai suoi capi?');
+    assert.notEqual(split, draftMd);
+    const r = await patchWith(split);
+    assert.equal(r.studentCheck, 'patched', String(r.studentCheckNote));
+  });
+
+  test('a patch that adds a paragraph but drops another is kept out', async () => {
+    const middle = 'Questa relazione lega tensione, corrente e resistenza in ogni resistore lineare.';
+    const first = draftMd.replace('Sostituendo i valori', `${middle}\n\nSostituendo i valori`);
+    const dropped = first.replace(middle, 'La legge vale per i conduttori ohmici a temperatura costante.\n\nUn conduttore ohmico ha resistenza indipendente dalla tensione applicata.');
+    assert.notEqual(dropped, first);
+    const r = await patchWith(dropped, first);
+    assert.equal(r.studentCheck, 'kept');
+    assert.match(String(r.studentCheckNote), /removes paragraph 4/);
+    assert.equal(current('s1'), first.replace(' [[n1]]', ''));
+  });
+});
+
+describe('fix loop and chapter intro prompts follow the teaching rules', () => {
+  test('patchPrompt, revisePrompt and reviewPrompt route edge cases to :::remark{title="Casi particolari"}', () => {
+    const patch = patchPrompt({ language: 'it', blocks: '[B0]\nx', requests: '1. y', evidence: '', knownFormulas: '', sectionIds: '', minimal: true });
+    assert.match(patch.system, /:::remark\{title="Casi particolari"\}/);
+    const rev = revisePrompt({ language: 'it', markdown: 'x', requests: '1. y', evidence: '', knownFormulas: '', sectionIds: '' });
+    assert.match(rev.system, /:::remark\{title="Casi particolari"\}/);
+    const review = reviewPrompt({ language: 'it', chapterTitle: 'C', chapter: 'x', evidence: '', objectives: '' });
+    assert.match(review.prompt, /:::remark\{title="Casi particolari"\}/);
+  });
+
+  test('introPrompt opens with a concrete question or situation, then prerequisites by name, then outcomes', () => {
+    const intro = introPrompt({ language: 'it', chapterTitle: 'Calcolo differenziale', objectives: ['Derivate'], prerequisites: ['Limiti'], summaries: '- Derivata' });
+    assert.match(intro.prompt, /open with the concrete question the chapter answers or a concrete situation/);
+    assert.match(intro.prompt, /120-250 words/);
   });
 });
 

@@ -15,6 +15,11 @@ export interface Config {
 
 export function defaultDataDir(): string {
   if (process.env.SMARTBUILDER_DATA_DIR) return resolve(process.env.SMARTBUILDER_DATA_DIR);
+  return platformDataDir();
+}
+
+/** The platform's data folder, which the app uses when SMARTBUILDER_DATA_DIR is not set. */
+export function platformDataDir(): string {
   const home = homedir();
   switch (platform()) {
     case 'darwin':

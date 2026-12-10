@@ -371,4 +371,16 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE enrichments ADD COLUMN checked_rev_id TEXT;
   `,
+  // 12: chapter teaching plan produced before drafting a chapter's sections (thread, notation, per-section opening/ownership/examples/misconceptions).
+  `
+  CREATE TABLE chapter_plans (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    chapter_id TEXT NOT NULL,
+    outline_rev_id TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    model TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, chapter_id)
+  );
+  `,
 ];

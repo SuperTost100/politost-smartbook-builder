@@ -96,3 +96,23 @@ test('migration 8 adds an empty question history to a book that has questions, a
   assert.equal(db.get(`SELECT 1 FROM question_revisions`), undefined);
   db.close();
 });
+
+test('migration 12 adds the chapter_plans table, which cascades on project delete', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'sbm-')), 'db.sqlite');
+  const raw = new DatabaseSync(file);
+  raw.exec('PRAGMA foreign_keys = ON');
+  for (const m of MIGRATIONS.slice(0, 11)) raw.exec(m);
+  raw.exec('CREATE TABLE schema_version (version INTEGER NOT NULL); INSERT INTO schema_version (version) VALUES (11)');
+  raw.exec(`INSERT INTO projects (id, slug, title, subject, created_at, updated_at) VALUES ('p', 'p', 'P', 'S', 'now', 'now')`);
+  raw.close();
+
+  const db = new Db(file);
+  assert.equal(db.get<{ version: number }>('SELECT version FROM schema_version')!.version, MIGRATIONS.length);
+  db.insert('chapter_plans', { project_id: 'p', chapter_id: 'c1', outline_rev_id: 'o1', plan: { thread: null, notation: [], sections: [] }, model: 'm', created_at: 'now' });
+  const row = db.get<Record<string, unknown>>(`SELECT * FROM chapter_plans WHERE project_id = 'p' AND chapter_id = 'c1'`)!;
+  assert.equal(row.outline_rev_id, 'o1');
+  assert.equal(row.model, 'm');
+  db.run(`DELETE FROM projects WHERE id = 'p'`);
+  assert.equal(db.get(`SELECT 1 FROM chapter_plans`), undefined);
+  db.close();
+});

@@ -14,7 +14,7 @@ import './setup.css';
 
 const DEFAULT_OPTIONS: BookOptions = {
   outsideMaterial: false, ide: true, labLanguage: 'python', graphs: true, figures: true, firstChapterGate: true, outlineGate: true,
-  exercisesPerTopic: 3, exercisesPerHotTopic: 6, chapterScope: [], offProgram: 'delete', noClaudeFallback: false, selfCheck: true, reviewSamples: 2, figurePolicy: 'helpful', circuitSymbols: 'american',
+  exercisesPerTopic: 3, exercisesPerHotTopic: 6, chapterScope: [], offProgram: 'delete', noClaudeFallback: false, selfCheck: true, studentCheck: true, reviewSamples: 2, figurePolicy: 'helpful', circuitSymbols: 'american',
 };
 
 type LangChoice = 'it' | 'en' | 'other';
@@ -41,7 +41,7 @@ const FIELD_LABEL: Record<FieldKey, string> = {
   'options.graphs': 'Graphs', 'options.figures': 'Figures', 'options.figurePolicy': 'How many figures', 'options.circuitSymbols': 'Circuit symbols',
   'options.offProgram': 'Sections outside the course program', 'options.outlineGate': 'Outline approval gate', 'options.firstChapterGate': 'First-chapter approval gate',
   'options.exercisesPerTopic': 'Exercises per topic', 'options.exercisesPerHotTopic': 'Exercises per high-priority topic', 'options.noClaudeFallback': 'When Claude usage runs out',
-  'options.reviewSamples': 'Reviewer reads per chapter', 'options.chapterScope': 'Chapters in scope', 'options.selfCheck': 'Self-check',
+  'options.reviewSamples': 'Reviewer reads per chapter', 'options.chapterScope': 'Chapters in scope', 'options.selfCheck': 'Self-check', 'options.studentCheck': 'Student check',
 };
 const CHOICE_LABEL: Partial<Record<FieldKey, Record<string, string>>> = {
   language: { it: 'Italian', en: 'English' }, 'options.labLanguage': { python: 'Python', matlab: 'MATLAB' }, 'options.figurePolicy': { helpful: 'Where they help', generous: 'Generous' },

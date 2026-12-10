@@ -27,6 +27,7 @@
     "check-graphs": "node --import tsx apps/service/src/bin/check-graphs.ts",
     "convert-boxes": "node --import tsx apps/service/src/bin/convert-boxes.ts",
     "publish-book": "node --import tsx apps/service/src/bin/publish-book.ts",
+    "redraft": "node --import tsx apps/service/src/bin/redraft.ts",
     "validate-all": "node --import tsx apps/service/src/bin/validate-all.ts",
     "figure-packages": "node scripts/fetch-figure-packages.mjs"
   },
