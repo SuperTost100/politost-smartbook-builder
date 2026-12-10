@@ -20,7 +20,7 @@ import { textMetrics, type TextMetrics } from './metrics.ts';
 import { JUDGES, NOVICES, PARALLEL, QuotaError, WRITER_FAMILY_READERS, askCached, funnelCaller, hashKey, readCache, runLimited, type Caller, type Family, type ModelSpec, type Reader } from './models.ts';
 import { writeNormalised } from './normalise.ts';
 import { NOVICE_PROMPT_VERSION, NOVICE_RUNS, StuckSchema, foundQuotes, novicePrompt, quoteMatchRate, type StuckAnswer } from './novice.ts';
-import { POOLED, SIMILAR_LENGTH, compare, correctnessFromRecord, correctnessRow, matchedNovice, metricsByArm, noviceByArm, passBar, readerReadings, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type CorrectnessRow, type JuryRecord, type NovicePair, type NoviceRecord, type PromptVariant } from './report.ts';
+import { POOLED, SIMILAR_LENGTH, compare, correctnessFromRecord, correctnessRow, matchedNovice, metricsByArm, noviceByArm, passBar, readerReadings, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type CorrectnessRow, type JuryRecord, type NovicePair, type NoviceRecord, type ReaderPair, type PromptVariant } from './report.ts';
 
 const LAYERS = ['jury', 'novice', 'metrics'] as const;
 type Layer = (typeof LAYERS)[number];
@@ -302,7 +302,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       return verified && raw && perSection ? { verified, raw, perSection } : null;
     };
     const noviceCommon = new Map<Arm, NovicePair | null>();
-    const noviceByReader = new Map<Reader, Map<Arm, NovicePair | null>>();
+    const noviceByReader = new Map<Reader, Map<Arm, ReaderPair>>();
     const gulpCommon = new Map<Arm, { cand: number; other: number } | null>();
     const studentsCommon = new Map<Arm, number | null>();
     for (const other of baselines) {
@@ -314,10 +314,11 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       const pooled = novicePair(noviceRecords.filter((r) => complete.includes(r.family)), other);
       noviceCommon.set(other, pooled && { ...pooled, readers: complete });
       for (const reader of READERS) {
-        const v = novicePair(noviceRecords.filter((r) => r.family === reader), other);
-        if (!v) continue;
+        // A reader with readings keeps its line even when none of them pairs up, so its count still shows.
+        const n = readings.get(reader)!;
+        if (!n.have) continue;
         if (!noviceByReader.has(reader)) noviceByReader.set(reader, new Map());
-        noviceByReader.get(reader)!.set(other, { ...v, readings: readings.get(reader) });
+        noviceByReader.get(reader)!.set(other, { pair: novicePair(noviceRecords.filter((r) => r.family === reader), other), readings: n });
       }
       const gc = new Set(items.map((i) => i.id).filter((id) => has(id, candidate) && has(id, other)));
       gulpCommon.set(other, gc.size ? pairOf(metricsByArm(metrics, [candidate, other], gc), (r) => r.gulpease)(other) : null);

@@ -227,9 +227,12 @@ const num = (x: number) => x.toFixed(1);
 
 /**
  * Bar 2 is decided on the verified stuck points (quote found in the text) per 1,000 words; the verified count per
- * section and the raw count are shown beside it. `readers` are the readers pooled; `readings` what one reader has.
+ * section and the raw count are shown beside it. `readers` are the readers pooled.
  */
-export interface NovicePair { verified: { cand: number; other: number }; raw: { cand: number; other: number }; perSection?: { cand: number; other: number }; readers?: Reader[]; readings?: { have: number; of: number } }
+export interface NovicePair { verified: { cand: number; other: number }; raw: { cand: number; other: number }; perSection?: { cand: number; other: number }; readers?: Reader[] }
+
+/** One reader against one arm: its rates on the paired readings (null when none pair up) and how many readings it has. */
+export interface ReaderPair { pair: NovicePair | null; readings: { have: number; of: number } }
 
 /** Notes on readers whose family is close to the texts or to the pipeline. */
 export const READER_NOTES: Partial<Record<Reader, string>> = {
@@ -252,7 +255,7 @@ export interface PassInputs {
   /** Shown in place of "not measured" when no reader has every reading. */
   noviceNote?: string | null;
   /** The same per reader, incomplete readers and the writer's family (haiku) included: shown as info, never a verdict. */
-  noviceByReader?: Map<Reader, Map<Arm, NovicePair | null>>;
+  noviceByReader?: Map<Reader, Map<Arm, ReaderPair>>;
   /** Gulpease on the items both arms have, keyed by the other arm. */
   gulpease: Map<Arm, { cand: number; other: number } | null>;
   /** Points of the candidate above each arm on the small students' counted questions. */
@@ -325,11 +328,11 @@ export function passBar(p: PassInputs): PassLine[] {
     lines.push({ bar: '2. Novice against textbook (no threshold)', status: v ? 'info' : 'n/a', detail: v ? noviceDetail(v) : notMeasured });
   }
   for (const [reader, byArm] of p.noviceByReader ?? []) {
-    for (const [other, v] of byArm) {
-      if (other === p.candidate || !v) continue;
-      const counted = !WRITER_FAMILY_READERS.includes(reader) && !!v.readings && v.readings.have === v.readings.of;
-      const readings = v.readings ? `${v.readings.have} of ${v.readings.of} readings, ${counted ? 'pooled' : WRITER_FAMILY_READERS.includes(reader) ? 'never pooled' : 'not pooled'}; ` : '';
-      lines.push({ bar: `2. Novice, ${reader}${READER_NOTES[reader] ? ` (${READER_NOTES[reader]})` : ''}: against ${other}`, status: 'info', detail: `${readings}${noviceDetail(v)}` });
+    for (const [other, { pair, readings: n }] of byArm) {
+      if (other === p.candidate || !n.have) continue;
+      const writer = WRITER_FAMILY_READERS.includes(reader);
+      const readings = `${n.have} of ${n.of} readings, ${writer ? 'never pooled' : n.have === n.of ? 'pooled' : 'not pooled'}`;
+      lines.push({ bar: `2. Novice, ${reader}${READER_NOTES[reader] ? ` (${READER_NOTES[reader]})` : ''}: against ${other}`, status: 'info', detail: pair ? `${readings}; ${noviceDetail(pair)}` : `${readings}; no reading of one arm has its partner in the other` });
     }
   }
   for (const other of vs(['current', 'human-it'] as Arm[])) {
