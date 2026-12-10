@@ -18,7 +18,7 @@ import { textMetrics, type TextMetrics } from './metrics.ts';
 import { JUDGES, NOVICES, PARALLEL, QuotaError, WRITER_FAMILY_READERS, askCached, funnelCaller, hashKey, readCache, runLimited, type Caller, type Family, type ModelSpec, type Reader } from './models.ts';
 import { writeNormalised } from './normalise.ts';
 import { NOVICE_PROMPT_VERSION, NOVICE_RUNS, StuckSchema, foundQuotes, novicePrompt, quoteMatchRate, type StuckAnswer } from './novice.ts';
-import { POOLED, SIMILAR_LENGTH, compare, correctnessRow, metricsByArm, noviceByArm, passBar, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type CorrectnessRow, type JuryRecord, type NovicePair, type NoviceRecord, type PromptVariant } from './report.ts';
+import { POOLED, SIMILAR_LENGTH, compare, correctnessRow, metricsByArm, noviceByArm, passBar, studentComparisons, studentLead, studentsSplit, matchedNovice, type ComparisonResult, type CorrectnessRow, type JuryRecord, type NovicePair, type NoviceRecord, type PromptVariant } from './report.ts';
 
 const LAYERS = ['jury', 'novice', 'metrics'] as const;
 type Layer = (typeof LAYERS)[number];
@@ -36,7 +36,10 @@ export interface Options { q: string; split: 'dev' | 'test'; arms: Arm[]; judges
 export function parseOptions(argv: string[]): Options {
   const value = (name: string) => {
     const i = argv.indexOf(`--${name}`);
-    return i >= 0 ? argv[i + 1] : undefined;
+    if (i < 0) return undefined;
+    const v = argv[i + 1];
+    if (v === undefined || v.startsWith('--')) throw new Error(`--${name} needs a value.`);
+    return v;
   };
   const list = <T extends string>(name: string, allowed: readonly T[], fallback: readonly T[]): T[] => {
     const raw = value(name);
@@ -143,6 +146,8 @@ export async function run(o: Options, call: Caller | null = null) {
     for (const arm of ARMS) if (armSource(o.q, arm, item)) m.set(arm, readFileSync(normalisedPath(o.q, arm, item), 'utf8'));
     texts.set(item.id, m);
   }
+  const noContext = items.filter((i) => !contexts.items[i.id]).map((i) => i.id);
+  if (noContext.length) console.warn(`No context in context.json for ${noContext.join(', ')}: no model calls for them (rerun eval:quality:current).`);
   const plan = runPlan(o);
   const jobs = buildJobs(o.q, items, texts, contexts, false, plan);
   const missing = jobs.filter((j) => !readCache(j.dir, j.key));
@@ -261,9 +266,9 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
   const noviceCommon = new Map<Arm, NovicePair | null>();
   const noviceByReader = new Map<Reader, Map<Arm, NovicePair | null>>();
   const novicePair = (rs: NoviceRecord[], other: Arm): NovicePair | null => {
-    const nc = commonItems(other, (id, arm) => rs.some((r) => r.item === id && r.arm === arm));
-    if (!nc.size) return null;
-    const rows = noviceByArm(rs, words, nc);
+    const matched = matchedNovice(rs, candidate, other);
+    if (!matched.length) return null;
+    const rows = noviceByArm(matched, words);
     const [verified, raw] = [pairOf(rows, (r) => r.verifiedPer1000)(other), pairOf(rows, (r) => r.per1000)(other)];
     return verified && raw ? { verified, raw } : null;
   };
@@ -306,6 +311,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
     novices: READERS.filter((f) => noviceRecords.some((r) => r.family === f)).map((f) => NOVICES[f]),
     promptVersions: { jury: JURY_PROMPT_VERSION, open: OPEN_PROMPT_VERSION, novice: NOVICE_PROMPT_VERSION },
     items: items.map((i) => ({ id: i.id, arms: [...(texts.get(i.id)?.keys() ?? [])] })),
+    noContext: items.filter((i) => !contexts.items[i.id]).map((i) => i.id),
     missing,
     errors,
     jury: comparisons,
@@ -368,6 +374,7 @@ function renderMarkdown(r: Report): string {
   if (r.split === 'dev') out.push('The dev split is a smoke test of the harness, never evidence (PROTOCOL.md).', '');
   out.push(`Generated ${r.at}. Current arm from politost-books ${r.booksCommit}. Candidate arm: \`${r.candidate}\`, against ${r.arms.slice(1).map((a) => `\`${a}\``).join(', ') || 'nothing'}. Prompts: ${r.promptVersions.jury}, ${r.promptVersions.open}, ${r.promptVersions.novice}.`, '');
   out.push(`Items: ${r.items.length}. ${r.items.map((i) => `${i.id} (${i.arms.join(', ') || 'no arms'})`).join('; ')}.`, '');
+  if (r.noContext.length) out.push(`No context in \`context.json\` for ${r.noContext.join(', ')}: no model answers for them; their metrics still count.`, '');
   const m = r.missing;
   out.push(`Answers still missing (failed or not run): standard jury and novice ${m.main.missing} of ${m.main.of} (${m.main.families.join(', ')}); open prompt ${m.open.missing} of ${m.open.of} (${m.open.families.join(', ')}); negative control ${m.control.missing} of ${m.control.of} (${m.control.families.join(', ')}). The numbers below use what is cached.`, '');
 

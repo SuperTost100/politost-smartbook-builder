@@ -2,10 +2,10 @@
 // checking anything out, plus Q/context.json (book title and prerequisite titles for the prompts) and the normalised arms.
 //   npm run eval:quality:current [-- --q <dir>] [--books <repo>] [--ref origin/main]
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEFAULT_BOOKS, DEFAULT_Q, contextPath, loadManifest, type Contexts } from './items.ts';
+import { DEFAULT_BOOKS, DEFAULT_Q, contextPath, loadManifest, normalisedPath, type Contexts } from './items.ts';
 import { writeNormalised } from './normalise.ts';
 
 const HEADING = /^## p\d+ \| (.*)$/;
@@ -55,6 +55,9 @@ function main(argv: string[]) {
     const section = extractSection(text, item.title);
     if (!section) {
       console.error(`${item.id}: no section titled "${item.title}" in ${chapter.file}.`);
+      // An older extraction would otherwise still be read by the report and the other layers.
+      rmSync(join(q, 'arms/current', `${item.id}.md`), { force: true });
+      rmSync(normalisedPath(q, 'current', item), { force: true });
       failed++;
       continue;
     }

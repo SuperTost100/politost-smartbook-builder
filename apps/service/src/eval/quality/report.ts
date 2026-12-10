@@ -131,6 +131,17 @@ export function noviceByArm(records: NoviceRecord[], words: (item: string, arm: 
   return out;
 }
 
+/**
+ * The readings of `cand` and `other` that have a partner in the other arm: same item, same reader, same run. A failed
+ * call on one side then drops the other side's reading too, so the two arms are read by the same mixture of readers.
+ */
+export function matchedNovice(records: NoviceRecord[], cand: Arm, other: Arm): NoviceRecord[] {
+  const key = (r: NoviceRecord) => `${r.item}\u0000${r.family}\u0000${r.run}`;
+  const keys = (arm: Arm) => new Set(records.filter((r) => r.arm === arm).map(key));
+  const [a, b] = [keys(cand), keys(other)];
+  return records.filter((r) => (r.arm === cand || r.arm === other) && a.has(key(r)) && b.has(key(r)));
+}
+
 export interface MetricsArm { arm: Arm; items: number; words: number; gulpease: number; longSentences: number; examples: number }
 
 export function metricsByArm(metrics: Map<string, Map<Arm, TextMetrics>>, arms: Arm[], itemFilter?: Set<string>): MetricsArm[] {
@@ -255,7 +266,10 @@ export function passBar(p: PassInputs): PassLine[] {
   const relative = (bar: string, v: Pair | null | undefined, ok: (v: Pair) => boolean, show: (v: Pair) => string) =>
     lines.push(v ? { bar, status: ok(v) ? 'PASS' : 'MISS', detail: show(v) } : { bar, status: 'n/a', detail: 'not measured' });
   const against = (v: Pair) => `${num(v.cand)} against ${num(v.other)}`;
-  const fewer = (v: Pair) => (v.cand <= v.other ? `${pct(1 - v.cand / v.other)} fewer` : `${pct(v.cand / v.other - 1)} more`);
+  const fewer = (v: Pair) => {
+    if (v.other === 0) return v.cand === 0 ? 'no change, both 0' : `the other has 0`;
+    return v.cand <= v.other ? `${pct(1 - v.cand / v.other)} fewer` : `${pct(v.cand / v.other - 1)} more`;
+  };
   const noviceDetail = (v: NovicePair) => `verified ${against(v.verified)} (${fewer(v.verified)}); raw ${against(v.raw)} (${fewer(v.raw)})`;
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     const v = p.novice.get(other);

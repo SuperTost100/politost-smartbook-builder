@@ -63,11 +63,15 @@ export function funnelCaller(): Caller {
   const cache = join(homedir(), '.cache/smartbuilder-eval');
   const work = join(cache, 'work');
   mkdirSync(work, { recursive: true });
+  // Also run after each call: when Codex refreshed its token it replaced the link with a file, and this copies it back
+  // to the owner's login before the old token there is used again.
+  const codexHome = () => privateHome('CODEX_HOME', process.env.CODEX_HOME || join(homedir(), '.codex'), 'auth.json', join(cache, 'codex-home'), 'Codex', console.warn);
   const once: Caller = async (spec, prompt) => {
     if (spec.provider === 'ollama') return ollamaCall(spec, prompt);
-    const env = spec.provider === 'codex'
-      ? privateHome('CODEX_HOME', process.env.CODEX_HOME || join(homedir(), '.codex'), 'auth.json', join(cache, 'codex-home'), 'Codex', console.warn)
-      : undefined;
+    const codex = spec.provider === 'codex';
+    const env = codex ? codexHome() : undefined;
+    // An answer made with the owner's AGENTS.md and skills would be cached like any other, so no call without the private home.
+    if (codex && !env) throw new Error('codex: the private Codex home could not be set up; not calling Codex with the owner\'s instructions and skills.');
     const result = await funnel.run({
       selection: { provider: spec.provider, model: spec.model, effort: spec.effort, cwd: work, access: 'none' },
       prompt,
@@ -78,6 +82,8 @@ export function funnelCaller(): Caller {
       // A run that fails on the provider's usage limit throws an error carrying it.
       const limit = (err as { limit?: { kind?: string; detail?: string } } | null)?.limit;
       throw limit?.kind === 'quota' ? new QuotaError(`${spec.provider}: ${limit.detail ?? 'usage limit'}`) : err;
+    }).finally(() => {
+      if (codex) codexHome();
     });
     if (result.limit?.kind === 'quota') throw new QuotaError(`${spec.provider}: ${result.limit.detail}`);
     const notice = quotaNotice(result.text);

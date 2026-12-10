@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ollamaContext } from './models.ts';
-import { passBar, type ComparisonResult } from './report.ts';
+import { matchedNovice, noviceByArm, passBar, type ComparisonResult, type NoviceRecord } from './report.ts';
+import { parseOptions } from './run.ts';
 
 const comparison = (other: ComparisonResult['other'], winRate: number, families: string[] = ['gpt', 'gemini', 'qwen']): ComparisonResult => ({
   candidate: 'new',
@@ -40,4 +41,29 @@ test('the local model gets a context in steps of 8,192 and refuses a prompt that
   assert.equal(ollamaContext(10_000), 8_192);
   assert.equal(ollamaContext(40_000), 24_576);
   assert.equal(ollamaContext(200_000), null);
+});
+
+test('bar 2 compares only readings both arms have: a failed call on one side drops its partner', () => {
+  // The case from the review: GPT finds 0 verified points in every text, Qwen 4. With the candidate's Qwen readings and
+  // the baseline's GPT readings missing, a plain average would give 0 against 4.
+  const r = (arm: 'new' | 'current', family: 'gpt' | 'qwen', item: string): NoviceRecord => ({ item, arm, family, run: 1, stuck: family === 'gpt' ? 0 : 4, verified: family === 'gpt' ? 0 : 4, quoteMatch: 1, kinds: {} });
+  const records = [r('new', 'gpt', 'x'), r('new', 'gpt', 'y'), r('current', 'qwen', 'x'), r('current', 'qwen', 'y'), r('new', 'qwen', 'y'), r('current', 'gpt', 'y')];
+  const matched = matchedNovice(records, 'new', 'current');
+  assert.deepEqual(matched.map((m) => `${m.arm} ${m.family} ${m.item}`).sort(), ['current gpt y', 'current qwen y', 'new gpt y', 'new qwen y']);
+  const rows = noviceByArm(matched, () => 1000);
+  assert.equal(rows.find((x) => x.arm === 'new')!.verifiedPer1000, rows.find((x) => x.arm === 'current')!.verifiedPer1000);
+  assert.deepEqual(matchedNovice([r('new', 'gpt', 'x'), r('current', 'qwen', 'x')], 'new', 'current'), []);
+});
+
+test('a zero novice baseline prints no NaN or Infinity', () => {
+  const line = (cand: number, other: number) => passBar({ candidate: 'new', families: [], comparisons: [], textbookFull: null, novice: new Map([['current', { verified: { cand, other }, raw: { cand, other } }]]), gulpease: new Map(), students: new Map(), correctness: null }).find((l) => l.bar.includes('than current'))!.detail;
+  assert.match(line(0, 0), /no change, both 0/);
+  assert.match(line(2, 0), /the other has 0/);
+  assert.doesNotMatch(line(2, 0) + line(0, 0), /NaN|Infinity/);
+});
+
+test('an option given without its value is an error, not the whole split', () => {
+  assert.throws(() => parseOptions(['--split', 'test', '--items']), /--items needs a value/);
+  assert.throws(() => parseOptions(['--split', 'test', '--items', '--report-only']), /--items needs a value/);
+  assert.deepEqual(parseOptions(['--split', 'test', '--items', 'a,b']).items, ['a', 'b']);
 });
