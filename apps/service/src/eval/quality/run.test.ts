@@ -70,7 +70,7 @@ test('end to end on the dev split with a fake model: cache, retry on bad JSON, r
     }
     return JSON.stringify({ stuck: prompt.includes('Testo umano') ? [{ quote: 'Testo umano', kind: 'dense', question: 'Perché?' }, { quote: 'inventata', kind: 'notation', question: '?' }] : [] });
   };
-  const opts = parseOptions(['--split', 'dev', '--arms', 'current,human-it', '--judges', 'gpt,grok', '--q', q]);
+  const opts = parseOptions(['--split', 'dev', '--arms', 'current,human-it', '--judges', 'gpt,grok', '--readers', 'grok', '--q', q]);
   const report = (await run(opts, fake))!;
   // 2 items × 1 comparison × 2 judges × 2 orders = 8 jury calls; 2 items × 2 arms × 1 novice family (grok) × 2 runs = 8, plus 1 retry.
   assert.equal(calls.filter((c) => c.endsWith('jury')).length, 8);
@@ -113,6 +113,18 @@ test('end to end on the dev split with a fake model: cache, retry on bad JSON, r
   assert.equal(open.open[0].notWon.length, 2);
   assert.deepEqual(open.open[0].notWon[0].reasons, ['A current', 'A human']);
   assert.match(readFileSync(join(q, 'report-dev.md'), 'utf8'), /- a, gpt, against human-it: score 0\.5 \(flip\)/);
+
+  // Haiku reads apart: its stuck points never enter the counted novice numbers or the bar-2 verdicts.
+  const haikuFake: Caller = async (spec, prompt) => {
+    assert.equal(spec.model, 'claude-haiku-5-5');
+    return JSON.stringify({ stuck: prompt.includes('Testo corrente') ? [{ quote: 'Testo corrente', kind: 'dense', question: '?' }] : [] });
+  };
+  const withHaiku = (await run(parseOptions(['--split', 'dev', '--arms', 'current,human-it', '--readers', 'haiku', '--layers', 'novice', '--q', q]), haikuFake))!;
+  assert.deepEqual(withHaiku.novice, report.novice);
+  assert.equal(withHaiku.noviceWriter.find((n) => n.arm === 'current')!.perSection, 1);
+  const line = withHaiku.passBar.find((l) => l.bar.startsWith('2. Novice, haiku') && l.bar.endsWith('human-it'))!;
+  assert.equal(line.status, 'info');
+  assert.ok(withHaiku.passBar.some((l) => l.bar === '2. Novice: at least 30% fewer stuck points per 1,000 words than human-it' && l.status === 'PASS'));
 });
 
 test('length subsets: win rate where the candidate is shorter and where it is within 15%', () => {

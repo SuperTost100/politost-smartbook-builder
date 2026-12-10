@@ -10,9 +10,12 @@ import type { z } from 'zod';
 import { privateHome } from '../../llm/homes.ts';
 
 export type Family = 'gpt' | 'gemini' | 'qwen' | 'grok' | 'claude';
+/** Layer 2 readers. Haiku is Claude, the family that writes the texts: it is reported apart and never counts toward the pass. */
+export type Reader = 'gemini' | 'qwen' | 'grok' | 'haiku';
+export const WRITER_FAMILY_READERS: Reader[] = ['haiku'];
 
 export interface ModelSpec {
-  family: Family;
+  family: Family | 'haiku';
   provider: 'codex' | 'antigravity' | 'agent' | 'claude' | 'ollama';
   model: string;
   effort: string;
@@ -31,12 +34,16 @@ export const JUDGES: Record<Family, ModelSpec> = {
   claude: { family: 'claude', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' },
 };
 
-/** Layer 2: families the pipeline's own student pass (gpt-6-luna) does not use. */
-export const NOVICES: Partial<Record<Family, ModelSpec>> = {
+/**
+ * Layer 2: families the pipeline's own student pass (gpt-6-luna) does not use. Haiku was added on 10 Dec 2026 because
+ * the Antigravity quota cannot carry the Carbon readings; Gemini still fills in when the quota allows.
+ */
+export const NOVICES: Record<Reader, ModelSpec> = {
   // gemini-3.8-flash is listed but Antigravity does not offer it to this account (9 Dec 2026): Carbon is the non-Neon Gemini it offers.
   gemini: { family: 'gemini', provider: 'antigravity', model: 'gemini-4-carbon', effort: 'medium' },
   qwen: QWEN,
   grok: { family: 'grok', provider: 'agent', model: 'grok-4.7', effort: 'medium' },
+  haiku: { family: 'haiku', provider: 'claude', model: 'claude-haiku-5-5', effort: 'medium' },
 };
 
 /** Calls at once per CLI. An Antigravity call is a full agent run, so it gets the most room; the local model runs one at a time. */
@@ -161,7 +168,7 @@ export const hashKey = (parts: unknown[]) => createHash('sha256').update(JSON.st
 
 export interface CachedAnswer<T> {
   key: string;
-  family: Family;
+  family: ModelSpec['family'];
   model: string;
   effort: string;
   at: string;

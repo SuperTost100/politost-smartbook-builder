@@ -2,7 +2,7 @@
 import type { Arm } from './items.ts';
 import { CRITERION_KEYS, candidateScore, combineOrders, type Criterion, type Winner } from './jury.ts';
 import type { TextMetrics } from './metrics.ts';
-import type { Family } from './models.ts';
+import type { Family, Reader } from './models.ts';
 import { bootstrapMean, logistic, mean } from './stats.ts';
 
 /** `standard` is the six-criterion prompt of PROTOCOL.md; `open` asks only which text to study from. */
@@ -10,7 +10,7 @@ export type PromptVariant = 'standard' | 'open';
 
 /** One judged order: the candidate arm is text A when `candidateIsA`. The open prompt has no criteria. */
 export interface JuryRecord { item: string; candidate: Arm; other: Arm; family: Family; candidateIsA: boolean; prompt: PromptVariant; overall: Winner; criteria: Partial<Record<Criterion, Winner>>; reason: string | null }
-export interface NoviceRecord { item: string; arm: Arm; family: Family; run: number; stuck: number; quoteMatch: number | null; kinds: Record<string, number> }
+export interface NoviceRecord { item: string; arm: Arm; family: Reader; run: number; stuck: number; quoteMatch: number | null; kinds: Record<string, number> }
 
 export const POOLED = 'pooled';
 
@@ -97,7 +97,7 @@ export function correctnessRow(file: unknown): CorrectnessRow | null {
   return { item: f.id, current: cur, new: nw, newBeforeFix: n(f.newBeforeFix), sameRevision: !!f.newBeforeFix?.revId && f.newBeforeFix.revId === f.new?.revId };
 }
 
-export interface NoviceArm { arm: Arm; items: number; per1000: number; perSection: number; quoteMatch: number | null; byFamily: Partial<Record<Family, number>>; kinds: Record<string, number> }
+export interface NoviceArm { arm: Arm; items: number; per1000: number; perSection: number; quoteMatch: number | null; byFamily: Partial<Record<Reader, number>>; kinds: Record<string, number> }
 
 /** Stuck points per 1,000 words (the word count of metrics.ts), averaged over runs and models per item, then over items. */
 export function noviceByArm(records: NoviceRecord[], words: (item: string, arm: Arm) => number, itemFilter?: Set<string>): NoviceArm[] {
@@ -187,6 +187,8 @@ export interface PassInputs {
   /** Novice and metric numbers on the items both arms have, keyed by the other arm. */
   novice: Map<Arm, { cand: number; other: number } | null>;
   gulpease: Map<Arm, { cand: number; other: number } | null>;
+  /** The same novice numbers from the writer's own family (haiku): shown, never counted. */
+  noviceWriter?: Map<Arm, { cand: number; other: number } | null>;
   /** Points of the candidate above each arm on the small students' counted questions. */
   students: Map<Arm, number | null>;
   /** Why the student numbers are left out (scores.json of another split), shown in place of "not measured". */
@@ -238,6 +240,10 @@ export function passBar(p: PassInputs): PassLine[] {
   const against = (v: Pair) => `${num(v.cand)} against ${num(v.other)}`;
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     relative(`2. Novice: at least 30% fewer stuck points per 1,000 words than ${other}`, p.novice.get(other), (v) => v.cand <= 0.7 * v.other, (v) => `${against(v)} (${pct(1 - v.cand / v.other)} fewer)`);
+  }
+  for (const [other, v] of p.noviceWriter ?? []) {
+    if (other === p.candidate) continue;
+    lines.push({ bar: `2. Novice, haiku (the writer's family, not counted): fewer stuck points per 1,000 words than ${other}`, status: v ? 'info' : 'n/a', detail: v ? `${against(v)} (${pct(1 - v.cand / v.other)} fewer)` : 'not measured' });
   }
   if (p.candidate !== 'textbook') {
     const v = p.novice.get('textbook');
