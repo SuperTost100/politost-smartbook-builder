@@ -7,7 +7,7 @@ import { DEFAULT_ROUTES, ROLES, type Role } from '@smartbuilder/domain';
 import { z } from 'zod';
 import { TaskError } from '../queue/queue.ts';
 import { setNlmRunner } from '../evidence/nlm.ts';
-import { callTimeoutMs, classifyError, FollowUpError, getConnections, llmTuning, openRole, parseRetryAfter, probeRole, resetConnectionsCache, resetLlmState, runRole, setFunnel, withRole } from './index.ts';
+import { callTimeoutMs, classifyError, FollowUpError, getConnections, llmTuning, openRole, parseRetryAfter, probeRole, resetConnectionsCache, resetLlmState, runRole, SessionEndedError, setFunnel, withRole } from './index.ts';
 import { FakeFunnel, makeCtx, seedProject, usageOf } from './testkit.ts';
 
 const schema = z.object({ kind: z.enum(['a', 'b']), note: z.string().optional() });
@@ -866,6 +866,27 @@ describe('a conversation that continues after the first answer', () => {
     assert.equal((await talk.send('go on')).text, 'second');
     assert.equal(fake.calls[1].sessionId, undefined);
     assert.match(fake.calls[1].prompt, /first/);
+    talk.close();
+  });
+
+  test('a liveOnly follow-up whose session closes while it waits for a slot sends nothing', async () => {
+    setRoutes({ writer: { primary: route('codex') }, bulk: { primary: route('codex') } }, { codex: 1 });
+    fake.next(live('s1', 'the draft'));
+    const talk = await openRole(kit.ctx, { ...base, role: 'writer' });
+    // Another call holds the only Codex slot, and the writer's session closes while the follow-up waits for it.
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    fake.next(async () => { await held; return { text: 'other' }; });
+    const other = runRole(kit.ctx, { ...base, role: 'bulk' });
+    while (fake.calls.length < 2) await new Promise((r) => setImmediate(r));
+    const followUp = talk.send('patch it', { liveOnly: true }).then(() => null, (err: unknown) => err);
+    fake.live.delete('s1');
+    finish();
+    await other;
+    const err = await followUp;
+    assert.ok(err instanceof SessionEndedError, String(err));
+    assert.ok(err instanceof FollowUpError);
+    assert.equal(fake.calls.length, 2, 'no replay without the draft');
     talk.close();
   });
 

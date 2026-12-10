@@ -122,6 +122,9 @@ export interface FollowUp { text: string; usage: Usage }
 /** A follow-up that failed. It has the kind, action and wait of the TaskError a first call would have thrown. The caller decides what to do, usually to keep what it has. */
 export class FollowUpError extends TaskError {}
 
+/** A `liveOnly` follow-up found the model's session closed once it had its provider slot, so nothing was sent. */
+export class SessionEndedError extends FollowUpError {}
+
 /** The answer to a first call, and the conversation it started. Follow-ups go to the model that answered, on the route that answered. */
 export interface RoleConversation<T> {
   readonly result: RunRoleResult<T>;
@@ -129,9 +132,10 @@ export interface RoleConversation<T> {
    * Sends one more message. A live session gets only the message. Without one (a provider that keeps no process, or a
    * session that died) a new conversation carries the system prompt, the first prompt, the last answer and the message.
    * Images need a route that reads them. Throws FollowUpError when the route fails, and the abort reason when the
-   * caller's signal aborts. Each call is a usage row and holds one provider slot while it runs.
+   * caller's signal aborts. Each call is a usage row and holds one provider slot while it runs. With `liveOnly`, a session that
+   * has ended by the time the call has its slot is not replayed: send throws SessionEndedError and sends nothing.
    */
-  send(prompt: string, options?: { images?: Buffer[] }): Promise<FollowUp>;
+  send(prompt: string, options?: { images?: Buffer[]; liveOnly?: boolean }): Promise<FollowUp>;
   /** Whether the next send continues the model's session. When it does not, the model sees only the first prompt and its last answer. */
   live(): boolean;
   /** Ends the model's process. Safe to call again. */
@@ -144,7 +148,7 @@ export interface RoleConversation<T> {
  */
 export async function openRole<T = string>(ctx: AppContext, opts: RunRoleOptions<T>): Promise<RoleConversation<T>> {
   const { result, convo } = await startConversation(ctx, opts);
-  return { result, send: (prompt, options) => convo.send(prompt, options?.images), live: () => convo.live(), close: () => convo.close() };
+  return { result, send: (prompt, options) => convo.send(prompt, options?.images, options?.liveOnly), live: () => convo.live(), close: () => convo.close() };
 }
 
 /** openRole with the close in a finally, so a throwing callback cannot leak the session. */
@@ -387,13 +391,15 @@ class Conversation {
   }
 
   /** A follow-up from the caller. It takes a provider slot for the call only, so a caller that works between turns blocks nobody. */
-  async send(prompt: string, images?: Buffer[]): Promise<FollowUp> {
+  async send(prompt: string, images?: Buffer[], liveOnly = false): Promise<FollowUp> {
     if (this.closed) throw new FollowUpError('The conversation is closed.', 'input');
     if (images?.length && !routeReadsImages(this.funnel, this.route)) throw new FollowUpError(`${this.route.provider}/${this.route.model} cannot read images.`, 'input');
     const release = await slotsFor(this.ctx).acquire(this.route.provider, this.opts.signal);
     try {
       // The handle may have been closed while this call waited for its slot.
       if (this.closed) throw new FollowUpError('The conversation is closed.', 'input');
+      // Checked after the wait for a slot, because the funnel closes an idle session during that wait.
+      if (liveOnly && !this.live()) throw new SessionEndedError('The model session ended before this follow-up.', 'input');
       const out = await this.next(prompt, { images });
       return { text: out.text, usage: out.usage };
     } catch (err) {

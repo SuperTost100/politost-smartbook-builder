@@ -549,6 +549,19 @@ describe('teaching plan per chapter and its use in drafting', () => {
     assert.doesNotMatch(fake.calls[2].prompt, /EXAM EXAMPLE TO SOLVE IN FULL|massimo e minimo assoluti/);
   });
 
+  test('a planned exam example is left out once the section has moved to other topics', async () => {
+    seedChapterWithExams();
+    const part = (sectionId: string, examExample: string | null) => ({ sectionId, opening: 'Domanda?', owns: [], uses: [], anchorExample: null, examExample, misconceptions: [], figureIdea: null });
+    const plan = { thread: null, notation: [], sections: [part('s1', Q1), part('s2', null)] };
+    fake.next(() => ({ structured: plan as never, text: JSON.stringify(plan), usage: usageOf(40, 30) }));
+    await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    // After planning, the author moves s1 from the derivatives topic to Lagrange; the stored plan still names Q1.
+    ctx.db.run(`UPDATE outline_revisions SET outline = json_set(outline, '$.chapters[0].sections[0].topicIds', json_array('t2'))`);
+    fake.next(written({ markdown: 'Prima sezione.' }));
+    await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.doesNotMatch(fake.calls[1].prompt, /EXAM EXAMPLE TO SOLVE IN FULL|Calcolare la derivata/);
+  });
+
   test('normalizeChapterPlan drops unknown, wrong-topic and duplicate examExample ids', () => {
     seedChapterWithExams();
     const outline = ctx.db.get<{ outline: string }>('SELECT outline FROM outline_revisions LIMIT 1')!;
@@ -657,6 +670,34 @@ describe('the student reader pass runs after the self-check', () => {
     assert.equal(r.studentCheck, 'ok');
     assert.deepEqual(r.studentStuckPoints, []);
     assert.equal(fake.calls.length, 2);
+  });
+
+  test('a patch with as many paragraphs may rewrite a flagged paragraph but not one the student did not flag', async () => {
+    const a = 'Questa relazione lega tensione, corrente e resistenza in ogni resistore lineare.';
+    const b = 'Prima di sostituire conviene portare ogni grandezza nelle unità del Sistema Internazionale.';
+    const first = draftMd.replace('Sostituendo i valori', `${a}\n\n${b}\n\nSostituendo i valori`);
+    const flagged = [{ block: 4, quote: 'Questa relazione lega', kind: 'unmotivated', question: 'Perché serve questa legge qui?' }];
+    const run = (markdown: string) => {
+      seedOutline([['c1', ['s1']]]);
+      options({ selfCheck: false, studentCheck: true });
+      fake.next(
+        live('w1', written({ markdown: first, summary: 'Legge di Ohm.' })),
+        () => ({ structured: { stuckPoints: flagged } as never, text: '{}', usage: usageOf(20, 15) }),
+        written({ markdown, summary: 'Legge di Ohm.' }),
+      );
+      return sectionDraft(ctx, startTask('section.draft', { nodeId: 's1', force: true }));
+    };
+    // Paragraph 4 is flagged: rewriting it whole is the fix.
+    const fixed = first.replace(a, 'Per trovare la tensione serve una relazione tra le tre grandezze del circuito: è la legge di Ohm.');
+    const ok = await run(fixed);
+    assert.equal(ok.studentCheck, 'patched', String(ok.studentCheckNote));
+    assert.equal(current('s1'), fixed.replace(' [[n1]]', ''));
+    // Paragraph 5 is not flagged: keeping the paragraph count does not let the patch rewrite it.
+    const rewritten = first.replace(b, 'La potenza dissipata dal resistore si ricava moltiplicando tensione e corrente tra loro.');
+    const r = await run(rewritten);
+    assert.equal(r.studentCheck, 'kept');
+    assert.match(String(r.studentCheckNote), /rewrites paragraph 5, which the student did not flag/);
+    assert.equal(current('s1'), first.replace(' [[n1]]', ''), 'the draft, not the patch, is stored');
   });
 
   const stuck = [{ block: 1, quote: 'Quanto vale la tensione', kind: 'dense', question: 'Che cosa devo calcolare?' }];

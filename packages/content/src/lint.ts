@@ -334,7 +334,8 @@ export function examStatsReason(masked: string, language?: string): string | nul
 const MAX_PROSE_SENTENCE_WORDS = 45;
 const SENTENCE_CLOSERS = new Set([')', ']', '"', "'", '»', '”', '*', '_']);
 /** Common Italian and English abbreviations whose trailing period does not end a sentence. */
-const ABBREV = /\b(?:fig|tab|cap|sez|pag|pp|p|n|nr|no|es|ecc|cfr|vol|eq|ex|sec|ch|vs|prof|dr)$/i;
+// "no" is left out: it ends ordinary sentences ("the answer is no."), and Italian writes "n." for a number.
+const ABBREV = /\b(?:fig|tab|cap|sez|pag|pp|p|n|nr|es|ecc|cfr|vol|eq|ex|sec|ch|vs|prof|dr)$/i;
 
 /**
  * Splits a prose paragraph (one or more consecutive text lines) into sentences and returns those with more than
@@ -373,8 +374,9 @@ function longProseSentences(run: ScannedLine[]): { line: number; words: number; 
     let j = i + 1;
     while (j < masked.length && ('.!?…'.includes(masked[j]) || SENTENCE_CLOSERS.has(masked[j]))) j++;
     if (j < masked.length && !/\s/.test(masked[j])) { i = j - 1; continue; }
+    // Skip real white space only: masked math or code is blank in `masked`, and a sentence may start with it ("$f$ è continua").
     let k = j;
-    while (k < masked.length && /\s/.test(masked[k])) k++;
+    while (k < raw.length && /\s/.test(raw[k])) k++;
     if (k < masked.length && /\p{Ll}/u.test(masked[k])) { i = j - 1; continue; }
     check(j);
     i = j - 1;

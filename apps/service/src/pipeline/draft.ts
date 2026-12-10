@@ -8,7 +8,7 @@ import { json, newId, now } from '../db/db.ts';
 import { bookFigureList, bookFigures, buildFigures, commitFigures, discardUnstored, rewriteImageRefs } from '../figures/materialize.ts';
 import { photosAvailable } from '../figures/stock.ts';
 import { gatherEvidence, transcribePage } from '../evidence/index.ts';
-import { FollowUpError, runRole, withRole, type RoleConversation } from '../llm/index.ts';
+import { FollowUpError, runRole, SessionEndedError, withRole, type RoleConversation } from '../llm/index.ts';
 import { carryCitations, currentHead, insertProposal } from '../repo/content.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { readyProgram } from '../repo/program.ts';
@@ -212,11 +212,12 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   } : undefined;
   let examExample: { id: string; label: string; statement: string; solution: string } | undefined;
   if (sectionTeaching?.examExample) {
-    // The plan may be older than the author's last change to the sources: the question must still count, as in chapterExamStats.
-    const q = ctx.db.get<{ id: string; exam_group: string | null; number: string | null; statement: string; solution: string; status: string }>(
-      `SELECT id, exam_group, number, statement, solution, status FROM questions WHERE project_id = ? AND id = ? AND kind = 'exam' AND ${COUNTED_QUESTION_SQL}`,
+    // The plan may be older than the author's last change to the sources or the outline: the question must still count, as in
+    // chapterExamStats, and still be on one of the section's topics, as normalizeChapterPlan requires.
+    const q = ctx.db.get<{ id: string; exam_group: string | null; number: string | null; statement: string; solution: string; status: string; topic_ids: string }>(
+      `SELECT id, exam_group, number, statement, solution, status, topic_ids FROM questions WHERE project_id = ? AND id = ? AND kind = 'exam' AND ${COUNTED_QUESTION_SQL}`,
       projectId, sectionTeaching.examExample);
-    if (q) {
+    if (q && (!section.topicIds.length || json<string[]>(q.topic_ids, []).some((id) => section.topicIds.includes(id)))) {
       const base = q.exam_group ? examLabel(q.exam_group) : (project.language === 'it' ? 'Esame' : 'Exam');
       const num = q.number ? (project.language === 'it' ? `, esercizio ${q.number}` : `, exercise ${q.number}`) : '';
       // The prompt calls a stored solution the source of truth, so only a checked one is passed; otherwise the writer solves it.
@@ -431,6 +432,27 @@ function lostParagraph(before: string, after: string): string | null {
   return null;
 }
 
+/**
+ * Why a student patch must not replace the draft because it rewrites a paragraph the student did not flag, or null. A patch
+ * with as many paragraphs as the draft passes lostParagraph without any paragraph being compared, so here each paragraph the
+ * student did not name must keep at least half of its words; a flagged one may be rewritten. A patch that adds paragraphs
+ * is left to lostParagraph, which looks for every paragraph of the draft. A paragraph of fewer than four words is a formula
+ * or a label and may change.
+ */
+function rewritesUnflagged(before: string, after: string, stuckPoints: StudentStuckPoint[]): string | null {
+  const old = splitBlocks(extractCitations(before, splitBlocks).markdown).map((b) => b.text);
+  const next = splitBlocks(extractCitations(after, splitBlocks).markdown).map((b) => b.text);
+  if (old.length !== next.length) return null;
+  const flagged = new Set(stuckPoints.map((s) => s.block - 1));
+  for (const [i, text] of old.entries()) {
+    const words = paragraphWords(text);
+    if (flagged.has(i) || words.length < 4) continue;
+    const kept = new Set(paragraphWords(next[i]));
+    if (words.filter((w) => kept.has(w)).length / words.length < 0.5) return `it rewrites paragraph ${i + 1}, which the student did not flag`;
+  }
+  return null;
+}
+
 /** Shared guard for whole-section follow-up revisions (self-check and student pass). */
 function draftGuardReason(before: DraftAnswer, after: DraftAnswer, lint: (markdown: string) => LintFinding[]): string | null {
   const keys = new Set(after.figures.map((f) => f.key));
@@ -499,20 +521,20 @@ async function runStudentPass(
   }
   if (!stuckPoints.length) return { data: base, studentCheck: 'ok', stuckPoints: [] };
 
-  // A new conversation would carry only the first prompt and the writer's last answer (an "OK", or a correction cut at 12,000
-  // characters), not the draft to patch.
-  if (!talk.live()) return { data: base, studentCheck: 'kept', stuckPoints, note: 'the writer session ended before the patch, so it no longer has the draft' };
   t.progress(`Patching ${stuckPoints.length} student stuck point${stuckPoints.length > 1 ? 's' : ''} in "${opts.sectionTitle}"`);
   let reply: string;
   try {
-    reply = (await talk.send(studentPatchPrompt({ language: opts.language, stuckPoints, selfCheckDiscarded: opts.selfCheckDiscarded }))).text;
+    // A new conversation would carry only the first prompt and the writer's last answer (an "OK", or a correction cut at 12,000
+    // characters), not the draft to patch, so the patch goes only to a session that is still open once the call has its slot.
+    reply = (await talk.send(studentPatchPrompt({ language: opts.language, stuckPoints, selfCheckDiscarded: opts.selfCheckDiscarded }), { liveOnly: true })).text;
   } catch (err) {
+    if (err instanceof SessionEndedError) return { data: base, studentCheck: 'kept', stuckPoints, note: 'the writer session ended before the patch, so it no longer has the draft' };
     if (err instanceof FollowUpError) return { data: base, studentCheck: 'kept', stuckPoints, note: 'the student patch follow-up failed' };
     throw err;
   }
   const patched = parse(sanitizeModelCode(reply));
   if (!patched.ok) return { data: base, studentCheck: 'kept', stuckPoints, note: `the patch could not be read: ${patched.problem}` };
-  const reason = draftGuardReason(base, patched.data, lint);
+  const reason = draftGuardReason(base, patched.data, lint) ?? rewritesUnflagged(base.markdown, patched.data.markdown, stuckPoints);
   if (reason) return { data: base, studentCheck: 'kept', stuckPoints, note: reason };
   return { data: patched.data, studentCheck: 'patched', stuckPoints };
 }

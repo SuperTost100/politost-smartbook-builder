@@ -793,6 +793,13 @@ test('sentence-long: flags explanatory prose over 45 words outside math as minor
   // Clean short sentences split cleanly.
   const clean = 'Un punto $x_0$ è di equilibrio stabile se la forza riporta il corpo verso $x_0$ da entrambi i lati. Questo accade quando $E_p\'(x) < 0$ a sinistra e $E_p\'(x) > 0$ a destra.';
   assert.ok(!has(clean, 'sentence-long'));
+  // A sentence that ends in "no" ends there, and so does one followed by a sentence that opens with inline math.
+  const second = 'Il prossimo esempio mostra come controllare ogni ipotesi in ordine e spiega perché la stessa conclusione non vale quando una di quelle ipotesi non è soddisfatta.';
+  const endsInNo = 'Se ti chiedi se questa regola vale per ogni possibile scelta dei valori iniziali senza nessuna ipotesi aggiuntiva sul dominio, la risposta è no.';
+  assert.ok(!has(`${endsInNo} ${second}`, 'sentence-long'), 'a final "no." is not an abbreviation');
+  const opensWithMath = '$f$ è continua su tutto l\'intervallo chiuso, e il suo valore in ciascuno dei due estremi segue direttamente dalla definizione data nel paragrafo precedente.';
+  assert.ok(!has(`${second} ${opensWithMath}`, 'sentence-long'), 'a sentence may open with inline math');
+  assert.ok(has(`${second.replace(/\.$/, ',')} ${endsInNo.replace(/^Se/, 'e se')}`, 'sentence-long'), 'the two joined into one sentence are still flagged');
   // Exercises and questions are not checked.
   assert.ok(!lintQuestionText(fisicaEquilibrio, { file: 'q1', language: 'it' }).some((f) => f.rule === 'sentence-long'));
 });
