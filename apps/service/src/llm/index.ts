@@ -132,6 +132,8 @@ export interface RoleConversation<T> {
    * caller's signal aborts. Each call is a usage row and holds one provider slot while it runs.
    */
   send(prompt: string, options?: { images?: Buffer[] }): Promise<FollowUp>;
+  /** Whether the next send continues the model's session. When it does not, the model sees only the first prompt and its last answer. */
+  live(): boolean;
   /** Ends the model's process. Safe to call again. */
   close(): void;
 }
@@ -142,7 +144,7 @@ export interface RoleConversation<T> {
  */
 export async function openRole<T = string>(ctx: AppContext, opts: RunRoleOptions<T>): Promise<RoleConversation<T>> {
   const { result, convo } = await startConversation(ctx, opts);
-  return { result, send: (prompt, options) => convo.send(prompt, options?.images), close: () => convo.close() };
+  return { result, send: (prompt, options) => convo.send(prompt, options?.images), live: () => convo.live(), close: () => convo.close() };
 }
 
 /** openRole with the close in a finally, so a throwing callback cannot leak the session. */
@@ -359,11 +361,15 @@ class Conversation {
     return this.call({ prompt: this.opts.prompt, images: this.opts.images }, jsonSchema);
   }
 
+  /** The model's session is still open, so the next turn continues it. */
+  live(): boolean {
+    return !!this.sessionId && this.funnel.sessions().some((x) => x.sessionId === this.sessionId);
+  }
+
   /** The next turn: the message alone in a live session, or the whole conversation in a new one. */
   next(message: string, extra: { images?: Buffer[]; jsonSchema?: Record<string, unknown> } = {}): Promise<CallOutput> {
-    const live = !!this.sessionId && this.funnel.sessions().some((x) => x.sessionId === this.sessionId);
     return this.call(
-      live ? { prompt: message, sessionId: this.sessionId, images: extra.images } : { prompt: replayPrompt(this.opts.prompt, this.lastText, message), images: [...(this.opts.images ?? []), ...(extra.images ?? [])] },
+      this.live() ? { prompt: message, sessionId: this.sessionId, images: extra.images } : { prompt: replayPrompt(this.opts.prompt, this.lastText, message), images: [...(this.opts.images ?? []), ...(extra.images ?? [])] },
       extra.jsonSchema,
     );
   }

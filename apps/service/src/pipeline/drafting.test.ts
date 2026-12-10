@@ -515,6 +515,40 @@ describe('teaching plan per chapter and its use in drafting', () => {
     assert.deepEqual(loadChapterPlan(ctx, P, 'c1')!.plan.sections.map((x) => x.sectionId), ['s1', 's2']);
   });
 
+  test('a stored plan that names a section the chapter no longer has is not reused either', async () => {
+    seedChapterWithExams();
+    const part = (sectionId: string) => ({ sectionId, opening: 'Domanda?', owns: [], uses: [], anchorExample: null, examExample: null, misconceptions: [], figureIdea: null });
+    const both = { thread: null, notation: [], sections: [part('s1'), part('s2')] };
+    const onlyS1 = { thread: null, notation: [], sections: [part('s1')] };
+    fake.next(
+      () => ({ structured: both as never, text: JSON.stringify(both), usage: usageOf(40, 30) }),
+      () => ({ structured: onlyS1 as never, text: JSON.stringify(onlyS1), usage: usageOf(40, 30) }),
+    );
+    await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    ctx.db.run(`UPDATE outline_revisions SET outline = json_remove(outline, '$.chapters[0].sections[1]')`);
+    const again = await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    assert.equal(again.reused, undefined);
+    assert.equal(fake.calls.length, 2);
+    assert.deepEqual(loadChapterPlan(ctx, P, 'c1')!.plan.sections.map((x) => x.sectionId), ['s1']);
+  });
+
+  test('a planned exam example that no longer counts is left out, and an unchecked solution is not the source of truth', async () => {
+    seedChapterWithExams();
+    const part = (sectionId: string, examExample: string) => ({ sectionId, opening: 'Domanda?', owns: [], uses: [], anchorExample: null, examExample, misconceptions: [], figureIdea: null });
+    const plan = { thread: null, notation: [], sections: [part('s1', Q1), part('s2', Q2)] };
+    fake.next(() => ({ structured: plan as never, text: JSON.stringify(plan), usage: usageOf(40, 30) }));
+    await chapterPlan(ctx, startTask('chapter.plan', { chapterId: 'c1' }));
+    // After planning, the author leaves Q1's solution unchecked and removes the source of Q2.
+    ctx.db.run(`UPDATE questions SET status = 'draft' WHERE id = ?`, Q1);
+    ctx.db.run(`UPDATE questions SET resource_id = 'removed-source' WHERE id = ?`, Q2);
+    fake.next(written({ markdown: 'Prima sezione.' }), written({ markdown: 'Seconda sezione.' }));
+    await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    await sectionDraft(ctx, startTask('section.draft', { nodeId: 's2' }));
+    assert.match(fake.calls[1].prompt, /EXAM EXAMPLE TO SOLVE IN FULL[\s\S]*Calcolare la derivata[\s\S]*No stored solution/);
+    assert.doesNotMatch(fake.calls[1].prompt, /Si ha \$f'\(x\)/);
+    assert.doesNotMatch(fake.calls[2].prompt, /EXAM EXAMPLE TO SOLVE IN FULL|massimo e minimo assoluti/);
+  });
+
   test('normalizeChapterPlan drops unknown, wrong-topic and duplicate examExample ids', () => {
     seedChapterWithExams();
     const outline = ctx.db.get<{ outline: string }>('SELECT outline FROM outline_revisions LIMIT 1')!;
@@ -576,6 +610,23 @@ describe('the student reader pass runs after the self-check', () => {
     assert.equal(fake.calls[2].sessionId, 'w1', 'the student patch goes to the same writer conversation');
     assert.match(fake.calls[2].prompt, /A first-year student got stuck at these places/);
     assert.deepEqual(fake.closed, ['w1']);
+  });
+
+  test('when the writer session has ended, the stuck points are kept and no patch is asked of a writer without the draft', async () => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: true });
+    const stuckPoints = [{ block: 4, quote: 'Sostituendo i valori troviamo', kind: 'skipped-step', question: 'Come si convertono kΩ e mA?' }];
+    fake.next(
+      live('w1', written({ markdown: draftMd, summary: 'Legge di Ohm.' })),
+      // The student reads for longer than the writer session stays open.
+      () => { fake.live.delete('w1'); return { structured: { stuckPoints } as never, text: JSON.stringify({ stuckPoints }), usage: usageOf(20, 15) }; },
+    );
+    const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: 's1' }));
+    assert.equal(r.studentCheck, 'kept');
+    assert.match(String(r.studentCheckNote), /writer session ended/);
+    assert.deepEqual(r.studentStuckPoints, stuckPoints);
+    assert.equal(fake.calls.length, 2);
+    assert.equal(current('s1'), draftMd.replace(' [[n1]]', ''));
   });
 
   test('a student patch that loses a formula key is rejected and the original draft is kept', async () => {

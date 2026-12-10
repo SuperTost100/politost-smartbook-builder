@@ -16,7 +16,7 @@ import { chapterExamStats, examFrequency, examLabel, examSessionTotal, examSymbo
 import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, selfCheckPrompt, studentCheckPrompt, studentCheckSchema, studentPatchPrompt, type StudentStuckPoint } from './prompts.ts';
 import { loadChapterPlan } from './plan.ts';
 import { dropDecorative, figurePlaces } from './figureCheck.ts';
-import { chapterPlanText, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, outlineNodeIds, revisionForTask, truncate } from './util.ts';
+import { chapterPlanText, COUNTED_QUESTION_SQL, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, outlineNodeIds, revisionForTask, truncate } from './util.ts';
 
 const MAX_TRANSCRIBED_PAGES = 4;
 /** The writer gets the clean text of at most this many cited pages. The quotes already carry the rest. */
@@ -207,17 +207,20 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   const chapterTeaching = storedPlan ? {
     thread: storedPlan.plan.thread,
     notation: storedPlan.plan.notation,
-    ownership: storedPlan.plan.sections.map((sp) => ({ sectionId: sp.sectionId, title: titleById.get(sp.sectionId) ?? sp.sectionId, owns: sp.owns })),
+    // A plan kept after its replanning failed may name sections that have left the chapter: the writer must not defer to them.
+    ownership: storedPlan.plan.sections.filter((sp) => titleById.has(sp.sectionId)).map((sp) => ({ sectionId: sp.sectionId, title: titleById.get(sp.sectionId)!, owns: sp.owns })),
   } : undefined;
   let examExample: { id: string; label: string; statement: string; solution: string } | undefined;
   if (sectionTeaching?.examExample) {
-    const q = ctx.db.get<{ id: string; exam_group: string | null; number: string | null; statement: string; solution: string }>(
-      'SELECT id, exam_group, number, statement, solution FROM questions WHERE project_id = ? AND id = ?',
+    // The plan may be older than the author's last change to the sources: the question must still count, as in chapterExamStats.
+    const q = ctx.db.get<{ id: string; exam_group: string | null; number: string | null; statement: string; solution: string; status: string }>(
+      `SELECT id, exam_group, number, statement, solution, status FROM questions WHERE project_id = ? AND id = ? AND kind = 'exam' AND ${COUNTED_QUESTION_SQL}`,
       projectId, sectionTeaching.examExample);
     if (q) {
       const base = q.exam_group ? examLabel(q.exam_group) : (project.language === 'it' ? 'Esame' : 'Exam');
       const num = q.number ? (project.language === 'it' ? `, esercizio ${q.number}` : `, exercise ${q.number}`) : '';
-      examExample = { id: q.id, label: `${base}${num}`, statement: q.statement, solution: q.solution ?? '' };
+      // The prompt calls a stored solution the source of truth, so only a checked one is passed; otherwise the writer solves it.
+      examExample = { id: q.id, label: `${base}${num}`, statement: q.statement, solution: q.status === 'verified' ? q.solution ?? '' : '' };
     }
   }
   const photos = project.options.figures && !guide && photosAvailable(ctx);
@@ -496,6 +499,9 @@ async function runStudentPass(
   }
   if (!stuckPoints.length) return { data: base, studentCheck: 'ok', stuckPoints: [] };
 
+  // A new conversation would carry only the first prompt and the writer's last answer (an "OK", or a correction cut at 12,000
+  // characters), not the draft to patch.
+  if (!talk.live()) return { data: base, studentCheck: 'kept', stuckPoints, note: 'the writer session ended before the patch, so it no longer has the draft' };
   t.progress(`Patching ${stuckPoints.length} student stuck point${stuckPoints.length > 1 ? 's' : ''} in "${opts.sectionTitle}"`);
   let reply: string;
   try {

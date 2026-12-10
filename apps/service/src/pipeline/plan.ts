@@ -241,11 +241,11 @@ export async function chapterPlan(ctx: AppContext, t: TaskContext) {
   const content = chapter.sections.filter((s) => s.role !== 'exam-guide');
   if (!content.length) return { chapterId, skipped: 'no content sections' };
 
-  // A stored plan is reused, so a section written again later follows the same plan. A section added to the chapter since
-  // has no part in it, and then the chapter is planned again.
+  // A stored plan is reused, so a section written again later follows the same plan. When the chapter's sections changed
+  // since (one added, removed or moved away), the plan no longer fits and the chapter is planned again.
   const existing = loadChapterPlan(ctx, projectId, chapterId);
   const planned = new Set(existing?.plan.sections.map((s) => s.sectionId));
-  if (existing && !t.task.input.force && content.every((s) => planned.has(s.id))) {
+  if (existing && !t.task.input.force && planned.size === content.length && content.every((s) => planned.has(s.id))) {
     return { chapterId, reused: true, sections: existing.plan.sections.length };
   }
 
