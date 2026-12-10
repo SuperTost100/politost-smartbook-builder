@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -10,7 +10,7 @@ import { resetConnectionsCache, resetLlmState, setFunnel } from '../llm/index.ts
 import { FakeFunnel, makeCtx, seedProject, usageOf, written } from '../llm/testkit.ts';
 import { headRevision } from '../pipeline/util.ts';
 import { platformDataDir } from '../config.ts';
-import { assertNotLiveDataDir, redraftSections } from './redraft.ts';
+import { assertNotLiveDataDir, claimRedraftTarget, redraftSections } from './redraft.ts';
 
 let fake: FakeFunnel;
 let kit: ReturnType<typeof makeCtx>;
@@ -57,6 +57,24 @@ test('assertNotLiveDataDir refuses missing path, default live folder, subdirecto
   } finally {
     rmSync(fakeLive, { recursive: true, force: true });
     rmSync(linkDir, { recursive: true, force: true });
+  }
+});
+
+test('claimRedraftTarget refuses a folder a running service holds and an id that is a path, and takes a free folder', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-target-'));
+  try {
+    assert.match(String(claimRedraftTarget({ dataDir: dir }, ['s1', '../../escape'])), /"..\/..\/escape" is not a section id/);
+    // The parent process stands for a service that is running on the folder.
+    writeFileSync(join(dir, 'service.pid'), String(process.ppid));
+    assert.match(String(claimRedraftTarget({ dataDir: dir }, ['s1'])), new RegExp(`process ${process.ppid}\\) is using`));
+    rmSync(join(dir, 'service.pid'));
+    const claimed = claimRedraftTarget({ dataDir: dir }, ['s1', 'a-b_c']);
+    assert.equal(typeof claimed, 'object');
+    assert.equal(readFileSync(join(dir, 'service.pid'), 'utf8'), String(process.pid));
+    (claimed as { release: () => void }).release();
+    assert.equal(existsSync(join(dir, 'service.pid')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

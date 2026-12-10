@@ -169,7 +169,7 @@ cp -a ~/.local/share/politost-smart-builder /tmp/sb-copy
 npm run redraft -- --data-dir /tmp/sb-copy --project <id> --sections <nodeId,…> --out /tmp/redraft-out
 ```
 
-It plans each affected chapter again (`--reuse-plan` keeps a stored plan), then writes each section with the self-check and the student pass and commits the result in that folder as a draft task would. For each section it writes `<out>/<nodeId>.md` with the stored text and `<out>/<nodeId>.json` with the task results (self-check, student pass with the stuck points, lint findings, model, calls by role), and `<out>/results.json` gathers them with the chapter plans. It refuses the live data folder (also through a symlink or a folder inside it) and never gathers evidence: a section without a stored evidence packet is skipped with a message.
+It plans each affected chapter again (`--reuse-plan` keeps a stored plan), then writes each section with the self-check and the student pass and commits the result in that folder as a draft task would. For each section it writes `<out>/<nodeId>.md` with the stored text and `<out>/<nodeId>.json` with the task results (self-check, student pass with the stuck points, lint findings, model, calls by role), and `<out>/results.json` gathers them with the chapter plans. It refuses the live data folder (also through a symlink or a folder inside it) and any folder a running service holds, and takes that folder's lock while it runs. A copy made while the service ran holds the service's lock file: delete `service.pid` in the copy first. It never gathers evidence: a section without a stored evidence packet is skipped with a message.
 
 ### Exam guide
 

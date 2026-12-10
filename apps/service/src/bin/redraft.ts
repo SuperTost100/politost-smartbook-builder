@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { lintSection, type LintFinding } from '@smartbuilder/content';
-import { defaultDataDir, parseArgs, paths, platformDataDir } from '../config.ts';
+import { type Config, defaultDataDir, lockDataDir, parseArgs, paths, platformDataDir } from '../config.ts';
 import { createContext, type AppContext } from '../context.ts';
 import { newId, now } from '../db/db.ts';
 import type { TaskContext } from '../queue/queue.ts';
@@ -69,6 +69,19 @@ function canonicalPath(p: string): string {
   if (parent === abs) return abs;
   const leaf = abs.slice(parent.length).replace(/^[/\\]+/, '');
   return join(canonicalPath(parent), leaf);
+}
+
+/**
+ * Checks the section ids and takes the data folder's lock, or says why it cannot. The ids name the report files in --out, so
+ * one with a path in it could write outside that folder. A service using the folder would race the rewrites, so the folder
+ * must be one no service holds: a copy, or the folder of a stopped service.
+ */
+export function claimRedraftTarget(config: Pick<Config, 'dataDir'>, nodeIds: string[]): string | { release: () => void } {
+  const badId = nodeIds.find((id) => !/^[\w-]+$/.test(id));
+  if (badId) return `"${badId}" is not a section id: ids hold only letters, digits, "-" and "_".`;
+  const lock = lockDataDir(config);
+  if ('heldBy' in lock) return `A Smart Builder service (process ${lock.heldBy}) is using ${config.dataDir}. Stop it, or redraft a copy of the folder. A copy made while the service ran holds its lock: delete service.pid in the copy first.`;
+  return lock;
 }
 
 /**
@@ -305,9 +318,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.error(`No database in ${config.dataDir}.`);
     process.exit(1);
   }
+  const nodeIds = sectionsArg.split(',').map((s) => s.trim()).filter(Boolean);
+  const target = claimRedraftTarget(config, nodeIds);
+  if (typeof target === 'string') {
+    console.error(target);
+    process.exit(1);
+  }
+  process.on('exit', target.release);
   const ctx = createContext(config);
   try {
-    const nodeIds = sectionsArg.split(',').map((s) => s.trim()).filter(Boolean);
     const result = await redraftSections(ctx, { projectId, nodeIds, outDir, reusePlan, onProgress: (m) => console.error(m) });
     for (const ch of result.chapters) {
       const calls = ch.calls.map((c) => `${c.role}:${c.calls}`).join(', ') || '0';
