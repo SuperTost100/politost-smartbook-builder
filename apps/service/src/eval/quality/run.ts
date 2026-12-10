@@ -1,10 +1,10 @@
 // The quality round's evaluation: runs what is missing from the cache, then writes Q/report-<split>.md and .json.
 //   npm run eval:quality -- --split test|dev [--arms new,current,human-it,textbook] [--judges gpt,gemini,qwen,claude]
-//     [--readers qwen,haiku] [--layers jury,novice,metrics] [--prompt standard|open] [--control] [--items id,id] [--dry-run] [--report-only] [--q <dir>]
+//     [--readers gpt,qwen,haiku] [--layers jury,novice,metrics] [--prompt standard|open] [--control] [--items id,id] [--dry-run] [--report-only] [--q <dir>]
 // --report-only writes the report from the cached answers without calling any model.
 // The first arm is the candidate; the jury compares it with each of the others. The novice layer reads with --readers
-// (gemini, qwen, grok, haiku; default qwen,haiku). Haiku is the writer's family and is reported apart. Grok is off by
-// default. Only items whose arm files exist are run.
+// (gpt, gemini, qwen, grok, haiku; default gpt,qwen,haiku). Haiku is the writer's family and is reported apart. Grok is
+// off by default; Gemini's weekly quota is out. Only items whose arm files exist are run.
 // --prompt open runs the open jury prompt instead (jury only). --control runs the negative control instead: `current`
 // against `human-it` and `textbook` with the standard prompt. Both default to the judges gpt and claude.
 // The report always shows every cached verdict of every variant, whichever of them this run called.
@@ -17,16 +17,16 @@ import { CRITERION_KEYS, JURY_PROMPT_VERSION, OPEN_PROMPT_VERSION, OpenVerdictSc
 import { textMetrics, type TextMetrics } from './metrics.ts';
 import { JUDGES, NOVICES, PARALLEL, QuotaError, WRITER_FAMILY_READERS, askCached, funnelCaller, hashKey, readCache, runLimited, type Caller, type Family, type ModelSpec, type Reader } from './models.ts';
 import { writeNormalised } from './normalise.ts';
-import { NOVICE_PROMPT_VERSION, NOVICE_RUNS, StuckSchema, novicePrompt, quoteMatchRate, type StuckAnswer } from './novice.ts';
-import { POOLED, SIMILAR_LENGTH, compare, correctnessRow, metricsByArm, noviceByArm, passBar, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type CorrectnessRow, type JuryRecord, type NoviceRecord, type PromptVariant } from './report.ts';
+import { NOVICE_PROMPT_VERSION, NOVICE_RUNS, StuckSchema, foundQuotes, novicePrompt, quoteMatchRate, type StuckAnswer } from './novice.ts';
+import { POOLED, SIMILAR_LENGTH, compare, correctnessRow, metricsByArm, noviceByArm, passBar, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type CorrectnessRow, type JuryRecord, type NovicePair, type NoviceRecord, type PromptVariant } from './report.ts';
 
 const LAYERS = ['jury', 'novice', 'metrics'] as const;
 type Layer = (typeof LAYERS)[number];
 const FAMILIES: Family[] = ['gpt', 'gemini', 'qwen', 'grok', 'claude'];
 const DEFAULT_JUDGES: Family[] = ['gpt', 'gemini', 'qwen', 'claude'];
 const SIDE_JUDGES: Family[] = ['gpt', 'claude'];
-const READERS: Reader[] = ['gemini', 'qwen', 'grok', 'haiku'];
-const DEFAULT_READERS: Reader[] = ['qwen', 'haiku'];
+const READERS: Reader[] = ['gpt', 'gemini', 'qwen', 'grok', 'haiku'];
+const DEFAULT_READERS: Reader[] = ['gpt', 'qwen', 'haiku'];
 const PROMPTS: PromptVariant[] = ['standard', 'open'];
 /** The negative control: a builder text against the human baselines, to show the jury does not favour any builder text. */
 const CONTROL = { candidate: 'current' as Arm, others: ['human-it', 'textbook'] as Arm[] };
@@ -222,7 +222,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       const kinds: Record<string, number> = {};
       for (const s of answer.stuck) kinds[s.kind] = (kinds[s.kind] ?? 0) + 1;
       const text = texts.get(j.meta.item as string)!.get(j.meta.arm as Arm)!;
-      noviceRecords.push({ item: j.meta.item as string, arm: j.meta.arm as Arm, family: j.spec.family as Reader, run: j.meta.run as number, stuck: answer.stuck.length, quoteMatch: quoteMatchRate(answer, text), kinds });
+      noviceRecords.push({ item: j.meta.item as string, arm: j.meta.arm as Arm, family: j.spec.family as Reader, run: j.meta.run as number, stuck: answer.stuck.length, verified: foundQuotes(answer, text), quoteMatch: quoteMatchRate(answer, text), kinds });
     }
   }
   const families = (prompt: PromptVariant, cand: Arm) => FAMILIES.filter((f) => juryRecords.some((r) => r.family === f && r.prompt === prompt && r.candidate === cand));
@@ -258,14 +258,24 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       return c && r ? { cand: f(c), other: f(r) } : null;
     };
   };
-  const noviceCommon = new Map<Arm, { cand: number; other: number } | null>();
-  const noviceWriterCommon = new Map<Arm, { cand: number; other: number } | null>();
+  const noviceCommon = new Map<Arm, NovicePair | null>();
+  const noviceByReader = new Map<Reader, Map<Arm, NovicePair | null>>();
+  const novicePair = (rs: NoviceRecord[], other: Arm): NovicePair | null => {
+    const nc = commonItems(other, (id, arm) => rs.some((r) => r.item === id && r.arm === arm));
+    if (!nc.size) return null;
+    const rows = noviceByArm(rs, words, nc);
+    const [verified, raw] = [pairOf(rows, (r) => r.verifiedPer1000)(other), pairOf(rows, (r) => r.per1000)(other)];
+    return verified && raw ? { verified, raw } : null;
+  };
   const gulpCommon = new Map<Arm, { cand: number; other: number } | null>();
   const studentsCommon = new Map<Arm, number | null>();
   for (const other of others) {
-    for (const [map, rs] of [[noviceCommon, noviceRecords.filter((r) => !apart(r))], [noviceWriterCommon, noviceRecords.filter(apart)]] as const) {
-      const nc = commonItems(other, (id, arm) => rs.some((r) => r.item === id && r.arm === arm));
-      map.set(other, nc.size ? pairOf(noviceByArm(rs, words, nc), (r) => r.per1000)(other) : null);
+    noviceCommon.set(other, novicePair(noviceRecords.filter((r) => !apart(r)), other));
+    for (const reader of READERS) {
+      const rs = noviceRecords.filter((r) => r.family === reader);
+      if (!rs.length) continue;
+      if (!noviceByReader.has(reader)) noviceByReader.set(reader, new Map());
+      noviceByReader.get(reader)!.set(other, novicePair(rs, other));
     }
     const gc = commonItems(other, (id, arm) => texts.get(id)?.has(arm) ?? false);
     gulpCommon.set(other, gc.size ? pairOf(metricsByArm(metrics, [candidate, other], gc), (r) => r.gulpease)(other) : null);
@@ -277,7 +287,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
     comparisons,
     textbookFull,
     novice: noviceCommon,
-    noviceWriter: noviceWriterCommon,
+    noviceByReader,
     gulpease: gulpCommon,
     students: studentsCommon,
     studentsNote: students && !studentsUsable ? `scores.json holds the ${studentsFrom ?? 'no'} split, not ${o.split}` : null,
@@ -400,16 +410,17 @@ function renderMarkdown(r: Report): string {
   } else out.push('Not run.', '');
 
   out.push('## Layer 2: novice reader', '');
-  out.push(`Readers with answers: ${famList(r.novices)}, two runs each. Words: prose words plus one per formula. "Quotes found" is the share of stuck points whose quote is in the text. The kind table gives the mean stuck points of each kind per reading.`, '');
+  out.push(`Readers with answers: ${famList(r.novices)}, two runs each. Words: prose words plus one per formula. "Quotes found" is the share of stuck points whose quote is in the text; "verified" counts only those, and bar 2 is decided on them. The kind table gives the mean stuck points of each kind per reading, unverified.`, '');
   const kinds = ['undefined-term', 'skipped-step', 'unmotivated', 'ambiguous', 'dense', 'notation'];
   const noviceTables = (rows: typeof r.novice) => {
-    out.push('| Arm | Items | Stuck per 1,000 words | Stuck per section | By reader (per 1,000 words) | Quotes found |', '|---|---|---|---|---|---|');
-    for (const n of rows) out.push(`| ${n.arm} | ${n.items} | ${f1(n.per1000)} | ${f1(n.perSection)} | ${Object.entries(n.byFamily).map(([f, v]) => `${f} ${f1(v ?? null)}`).join(', ')} | ${n.quoteMatch === null ? '–' : pct(n.quoteMatch)} |`);
+    out.push('| Arm | Items | Verified per 1,000 words | Verified per section | Raw per 1,000 words | Raw per section | By reader per 1,000 words (verified / raw) | Quotes found |', '|---|---|---|---|---|---|---|---|');
+    for (const n of rows) out.push(`| ${n.arm} | ${n.items} | ${f1(n.verifiedPer1000)} | ${f1(n.verifiedPerSection)} | ${f1(n.per1000)} | ${f1(n.perSection)} | ${Object.entries(n.byFamily).map(([f, v]) => `${f} ${f1(v?.verifiedPer1000 ?? null)} / ${f1(v?.per1000 ?? null)}`).join(', ')} | ${n.quoteMatch === null ? '–' : pct(n.quoteMatch)} |`);
     out.push('', `| Arm | ${kinds.join(' | ')} |`, `|---|${kinds.map(() => '---').join('|')}|`);
     for (const n of rows) out.push(`| ${n.arm} | ${kinds.map((k) => f1(n.kinds[k] ?? 0)).join(' | ')} |`);
     out.push('');
   };
   out.push('### Readers outside the writer\'s family (these count)', '');
+  if (r.novices.some((n) => n.family === 'gpt')) out.push("GPT reads from the family of the pipeline's own student pass (gpt-6-luna), so it may share that pass's blind spots.", '');
   if (r.novice.length) noviceTables(r.novice);
   else out.push('Not run.', '');
   out.push('### Haiku, the writer\'s family (shown apart, never counted)', '');

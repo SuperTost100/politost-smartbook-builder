@@ -10,7 +10,8 @@ export type PromptVariant = 'standard' | 'open';
 
 /** One judged order: the candidate arm is text A when `candidateIsA`. The open prompt has no criteria. */
 export interface JuryRecord { item: string; candidate: Arm; other: Arm; family: Family; candidateIsA: boolean; prompt: PromptVariant; overall: Winner; criteria: Partial<Record<Criterion, Winner>>; reason: string | null }
-export interface NoviceRecord { item: string; arm: Arm; family: Reader; run: number; stuck: number; quoteMatch: number | null; kinds: Record<string, number> }
+/** One reading. `verified` counts the stuck points whose quote is found in the text. */
+export interface NoviceRecord { item: string; arm: Arm; family: Reader; run: number; stuck: number; verified: number; quoteMatch: number | null; kinds: Record<string, number> }
 
 export const POOLED = 'pooled';
 
@@ -97,7 +98,7 @@ export function correctnessRow(file: unknown): CorrectnessRow | null {
   return { item: f.id, current: cur, new: nw, newBeforeFix: n(f.newBeforeFix), sameRevision: !!f.newBeforeFix?.revId && f.newBeforeFix.revId === f.new?.revId };
 }
 
-export interface NoviceArm { arm: Arm; items: number; per1000: number; perSection: number; quoteMatch: number | null; byFamily: Partial<Record<Reader, number>>; kinds: Record<string, number> }
+export interface NoviceArm { arm: Arm; items: number; per1000: number; perSection: number; verifiedPer1000: number; verifiedPerSection: number; quoteMatch: number | null; byFamily: Partial<Record<Reader, { per1000: number; verifiedPer1000: number }>>; kinds: Record<string, number> }
 
 /** Stuck points per 1,000 words (the word count of metrics.ts), averaged over runs and models per item, then over items. */
 export function noviceByArm(records: NoviceRecord[], words: (item: string, arm: Arm) => number, itemFilter?: Set<string>): NoviceArm[] {
@@ -107,6 +108,7 @@ export function noviceByArm(records: NoviceRecord[], words: (item: string, arm: 
     const items = [...new Set(rs.map((r) => r.item))];
     if (!items.length) continue;
     const rate = (r: NoviceRecord) => (r.stuck / words(r.item, arm)) * 1000;
+    const verifiedRate = (r: NoviceRecord) => (r.verified / words(r.item, arm)) * 1000;
     const byItem = (sel: NoviceRecord[], f: (r: NoviceRecord) => number) => mean([...new Set(sel.map((r) => r.item))].map((it) => mean(sel.filter((r) => r.item === it).map(f))));
     const kinds: Record<string, number> = {};
     for (const r of rs) for (const [k, n] of Object.entries(r.kinds)) kinds[k] = (kinds[k] ?? 0) + n / rs.length;
@@ -116,8 +118,13 @@ export function noviceByArm(records: NoviceRecord[], words: (item: string, arm: 
       items: items.length,
       per1000: byItem(rs, rate),
       perSection: byItem(rs, (r) => r.stuck),
+      verifiedPer1000: byItem(rs, verifiedRate),
+      verifiedPerSection: byItem(rs, (r) => r.verified),
       quoteMatch: matches.length ? mean(matches) : null,
-      byFamily: Object.fromEntries([...new Set(rs.map((r) => r.family))].map((f) => [f, byItem(rs.filter((r) => r.family === f), rate)])),
+      byFamily: Object.fromEntries([...new Set(rs.map((r) => r.family))].map((f) => {
+        const mine = rs.filter((r) => r.family === f);
+        return [f, { per1000: byItem(mine, rate), verifiedPer1000: byItem(mine, verifiedRate) }];
+      })),
       kinds,
     });
   }
@@ -177,6 +184,15 @@ export interface PassLine { bar: string; status: Status; detail: string }
 const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
 const num = (x: number) => x.toFixed(1);
 
+/** Bar 2 is decided on the verified stuck points (quote found in the text); the raw count is shown beside it. */
+export interface NovicePair { verified: { cand: number; other: number }; raw: { cand: number; other: number } }
+
+/** Notes on readers whose family is close to the texts or to the pipeline. */
+export const READER_NOTES: Partial<Record<Reader, string>> = {
+  haiku: "the writer's family, not counted",
+  gpt: "the family of the pipeline's student pass",
+};
+
 export interface PassInputs {
   candidate: Arm;
   /** The non-Claude judge families that ran. */
@@ -184,11 +200,12 @@ export interface PassInputs {
   comparisons: ComparisonResult[];
   /** The textbook comparison on the items whose textbook passage is not a partial match (sensitivity line). */
   textbookFull: ComparisonResult | null;
-  /** Novice and metric numbers on the items both arms have, keyed by the other arm. */
-  novice: Map<Arm, { cand: number; other: number } | null>;
+  /** Novice stuck points per 1,000 words of the counted readers pooled, on the items both arms have, keyed by the other arm. */
+  novice: Map<Arm, NovicePair | null>;
+  /** The same per reader, the writer's family (haiku) included: shown as info, never a verdict. */
+  noviceByReader?: Map<Reader, Map<Arm, NovicePair | null>>;
+  /** Gulpease on the items both arms have, keyed by the other arm. */
   gulpease: Map<Arm, { cand: number; other: number } | null>;
-  /** The same novice numbers from the writer's own family (haiku): shown, never counted. */
-  noviceWriter?: Map<Arm, { cand: number; other: number } | null>;
   /** Points of the candidate above each arm on the small students' counted questions. */
   students: Map<Arm, number | null>;
   /** Why the student numbers are left out (scores.json of another split), shown in place of "not measured". */
@@ -239,16 +256,21 @@ export function passBar(p: PassInputs): PassLine[] {
     lines.push(v ? { bar, status: ok(v) ? 'PASS' : 'MISS', detail: show(v) } : { bar, status: 'n/a', detail: 'not measured' });
   const against = (v: Pair) => `${num(v.cand)} against ${num(v.other)}`;
   const fewer = (v: Pair) => (v.cand <= v.other ? `${pct(1 - v.cand / v.other)} fewer` : `${pct(v.cand / v.other - 1)} more`);
+  const noviceDetail = (v: NovicePair) => `verified ${against(v.verified)} (${fewer(v.verified)}); raw ${against(v.raw)} (${fewer(v.raw)})`;
   for (const other of vs(['current', 'human-it'] as Arm[])) {
-    relative(`2. Novice: at least 30% fewer stuck points per 1,000 words than ${other}`, p.novice.get(other), (v) => v.cand <= 0.7 * v.other, (v) => `${against(v)} (${fewer(v)})`);
-  }
-  for (const [other, v] of p.noviceWriter ?? []) {
-    if (other === p.candidate) continue;
-    lines.push({ bar: `2. Novice, haiku (the writer's family, not counted): fewer stuck points per 1,000 words than ${other}`, status: v ? 'info' : 'n/a', detail: v ? `${against(v)} (${fewer(v)})` : 'not measured' });
+    const v = p.novice.get(other);
+    const bar = `2. Novice: at least 30% fewer verified stuck points per 1,000 words than ${other}`;
+    lines.push(v ? { bar, status: v.verified.cand <= 0.7 * v.verified.other ? 'PASS' : 'MISS', detail: noviceDetail(v) } : { bar, status: 'n/a', detail: 'not measured' });
   }
   if (p.candidate !== 'textbook') {
     const v = p.novice.get('textbook');
-    lines.push({ bar: '2. Novice against textbook (no threshold)', status: v ? 'info' : 'n/a', detail: v ? `${against(v)} (${fewer(v)})` : 'not measured' });
+    lines.push({ bar: '2. Novice against textbook (no threshold)', status: v ? 'info' : 'n/a', detail: v ? noviceDetail(v) : 'not measured' });
+  }
+  for (const [reader, byArm] of p.noviceByReader ?? []) {
+    for (const [other, v] of byArm) {
+      if (other === p.candidate || !v) continue;
+      lines.push({ bar: `2. Novice, ${reader}${READER_NOTES[reader] ? ` (${READER_NOTES[reader]})` : ''}: against ${other}`, status: 'info', detail: noviceDetail(v) });
+    }
   }
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     const lead = p.students.get(other) ?? null;

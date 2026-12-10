@@ -17,7 +17,7 @@ test('pass bar: textbook line at 60%, a sensitivity line that never decides, and
     families: ['gpt', 'gemini', 'qwen'],
     comparisons: [comparison('current', 0.8), comparison('human-it', 0.8), comparison('textbook', 0.65)],
     textbookFull: comparison('textbook', 0.55),
-    novice: new Map([['textbook', { cand: 5, other: 6 }]]),
+    novice: new Map([['textbook', { verified: { cand: 5, other: 6 }, raw: { cand: 9, other: 6 } }]]),
     gulpease: new Map(),
     students: new Map([['textbook', -2]]),
     correctness: null,

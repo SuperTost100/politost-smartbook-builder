@@ -85,6 +85,8 @@ test('end to end on the dev split with a fake model: cache, retry on bad JSON, r
   assert.equal(current.per1000, 0);
   assert.equal(human.perSection, 2);
   assert.equal(human.quoteMatch, 0.5);
+  assert.equal(human.verifiedPerSection, 1);
+  assert.equal(human.byFamily.grok!.verifiedPer1000 * 2, human.byFamily.grok!.per1000);
   assert.ok(report.passBar.some((l) => l.bar.startsWith('2. Novice') && l.bar.endsWith('human-it') && l.status === 'PASS'));
   assert.equal(readFileSync(join(q, 'arms-normalised/current/a.md'), 'utf8'), '**Esempio.** Testo corrente a, con una frase.\n');
   assert.match(readFileSync(join(q, 'report-dev.md'), 'utf8'), /# Quality round: dev split/);
@@ -124,7 +126,7 @@ test('end to end on the dev split with a fake model: cache, retry on bad JSON, r
   assert.equal(withHaiku.noviceWriter.find((n) => n.arm === 'current')!.perSection, 1);
   const line = withHaiku.passBar.find((l) => l.bar.startsWith('2. Novice, haiku') && l.bar.endsWith('human-it'))!;
   assert.equal(line.status, 'info');
-  assert.ok(withHaiku.passBar.some((l) => l.bar === '2. Novice: at least 30% fewer stuck points per 1,000 words than human-it' && l.status === 'PASS'));
+  assert.ok(withHaiku.passBar.some((l) => l.bar === '2. Novice: at least 30% fewer verified stuck points per 1,000 words than human-it' && l.status === 'PASS'));
 });
 
 test('length subsets: win rate where the candidate is shorter and where it is within 15%', () => {

@@ -39,9 +39,13 @@ ${text.trim()}
 
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
 
-/** Share of stuck points whose quote is really in the text (a check on the reader, not part of the measure). */
-export function quoteMatchRate(answer: StuckAnswer, text: string): number | null {
-  if (!answer.stuck.length) return null;
+/** Stuck points whose quote is really in the text (after squashing white space and case). */
+export function foundQuotes(answer: StuckAnswer, text: string): number {
   const hay = squash(text);
-  return answer.stuck.filter((s) => s.quote.trim() && hay.includes(squash(s.quote))).length / answer.stuck.length;
+  return answer.stuck.filter((s) => s.quote.trim() && hay.includes(squash(s.quote))).length;
+}
+
+/** Share of stuck points whose quote is really in the text; null when there are none. */
+export function quoteMatchRate(answer: StuckAnswer, text: string): number | null {
+  return answer.stuck.length ? foundQuotes(answer, text) / answer.stuck.length : null;
 }

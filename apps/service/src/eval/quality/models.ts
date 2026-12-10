@@ -11,7 +11,7 @@ import { privateHome } from '../../llm/homes.ts';
 
 export type Family = 'gpt' | 'gemini' | 'qwen' | 'grok' | 'claude';
 /** Layer 2 readers. Haiku is Claude, the family that writes the texts: it is reported apart and never counts toward the pass. */
-export type Reader = 'gemini' | 'qwen' | 'grok' | 'haiku';
+export type Reader = 'gpt' | 'gemini' | 'qwen' | 'grok' | 'haiku';
 export const WRITER_FAMILY_READERS: Reader[] = ['haiku'];
 
 export interface ModelSpec {
@@ -35,10 +35,12 @@ export const JUDGES: Record<Family, ModelSpec> = {
 };
 
 /**
- * Layer 2: families the pipeline's own student pass (gpt-6-luna) does not use. Haiku was added on 10 Dec 2026 because
- * the Antigravity quota cannot carry the Carbon readings; Gemini still fills in when the quota allows.
+ * Layer 2. Gemini Carbon was the first reader; on 10 Dec 2026 its quota ran out for the week, so Haiku (the writer's
+ * family, reported apart) and GPT were added. GPT is the family of the pipeline's own student pass (gpt-6-luna), so it
+ * may share that pass's blind spots; it still counts.
  */
 export const NOVICES: Record<Reader, ModelSpec> = {
+  gpt: { family: 'gpt', provider: 'codex', model: 'gpt-6.2-sol', effort: 'low' },
   // gemini-3.8-flash is listed but Antigravity does not offer it to this account (9 Dec 2026): Carbon is the non-Neon Gemini it offers.
   gemini: { family: 'gemini', provider: 'antigravity', model: 'gemini-4-carbon', effort: 'medium' },
   qwen: QWEN,
