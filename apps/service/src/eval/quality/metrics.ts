@@ -58,7 +58,8 @@ export function sentences(text: string): Sentence[] {
   }
   const out: Sentence[] = [];
   for (const p of paragraphs) {
-    for (const s of p.split(/(?<=[.!?…])\s+/)) {
+    // A sentence can end inside emphasis: "**Non dividere per zero!** Poi continua." is two.
+    for (const s of p.split(/(?<=[.!?…][*_]*)\s+/)) {
       const words = s.match(WORD) ?? [];
       const formulas = s.split(MATH).length - 1;
       if (words.length === 0 && formulas === 0) continue;
@@ -112,9 +113,9 @@ export function longSentenceShare(text: string): number | null {
   return s.filter((x) => x.words + x.formulas > 40).length / s.length;
 }
 
-/** Worked examples: paragraphs or headings that start with "Esempio" (bold or not, numbered or not). */
+/** Worked examples: paragraphs or headings outside code that start with "Esempio" (bold or not, numbered or not). */
 export function countExamples(text: string): number {
-  return text.split('\n').filter((line) => /^(?:#{1,6}\s+)?(?:\*\*)?Esempio\b/i.test(line.trim())).length;
+  return stripCode(text).split('\n').filter((line) => /^(?:#{1,6}\s+)?(?:\*\*)?Esempio\b/i.test(line.trim())).length;
 }
 
 export interface TextMetrics {

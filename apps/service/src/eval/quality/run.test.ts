@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { CRITERION_KEYS, candidateScore, combineOrders } from './jury.ts';
+import { gulpease } from './metrics.ts';
 import { extractJson, quotaNotice, type Caller } from './models.ts';
 import { compare, correctnessRow, passBar, studentLead, studentsSplit, type CorrectnessRow, type JuryRecord } from './report.ts';
 import { parseOptions, roundsOf, run } from './run.ts';
@@ -163,10 +164,65 @@ test('bar 5 sums blocker and major findings; scores.json is labelled by the spli
 });
 
 test('a dry run calls nothing', async () => {
+  let calls = 0;
   const fake: Caller = async () => {
+    calls++;
     throw new Error('called');
   };
   assert.equal(await run(parseOptions(['--split', 'test', '--dry-run', '--q', q]), fake), null);
+  assert.equal(calls, 0);
+});
+
+test('two arms with the same text, and the two orders of one text, each get their own answers', async () => {
+  // human-it of item a is the current text word for word, so its prompts are the same as current's.
+  writeFileSync(join(q, 'baseline/a/human-it.md'), '**Esempio.** Testo corrente a, con una frase.\n');
+  const calls: string[] = [];
+  const seen = new Map<string, number>();
+  const fake: Caller = async (_spec, prompt) => {
+    if (!prompt.startsWith('You are an experienced')) {
+      calls.push('novice');
+      return JSON.stringify({ stuck: [] });
+    }
+    calls.push('jury');
+    const [a, b] = [prompt.split('=== TEXT A ===')[1].split('=== END OF TEXT A ===')[0], prompt.split('=== TEXT B ===')[1].split('=== END OF TEXT B ===')[0]];
+    if (a !== b) return verdict(a.includes('Testo corrente') ? 'A' : 'B');
+    // Same text on both sides: A, then B. One answer reused for both orders would read as A then A, a flip.
+    seen.set(prompt, (seen.get(prompt) ?? 0) + 1);
+    return verdict(seen.get(prompt) === 1 ? 'A' : 'B');
+  };
+  await run(parseOptions(['--split', 'dev', '--arms', 'current', '--layers', 'novice', '--readers', 'qwen', '--q', q]), fake);
+  assert.equal(readFileSync(join(q, 'arms-normalised/human-it/a.md'), 'utf8'), readFileSync(join(q, 'arms-normalised/current/a.md'), 'utf8'));
+  calls.length = 0;
+  const report = (await run(parseOptions(['--split', 'dev', '--arms', 'current,human-it', '--judges', 'qwen', '--readers', 'qwen', '--q', q]), fake))!;
+  // 2 items × 2 orders, and 2 items × 2 runs of human-it: none of them answered by a cached answer of another job.
+  assert.equal(calls.filter((c) => c === 'jury').length, 4);
+  assert.equal(calls.filter((c) => c === 'novice').length, 4);
+  assert.equal(report.rounds[0].jury[0].rows.find((r) => r.family === 'qwen')!.flipRate, 0);
+  assert.equal(report.missing.main.missing, 0);
+  // Every answer is read back as its own job's.
+  calls.length = 0;
+  await run(parseOptions(['--split', 'dev', '--arms', 'current,human-it', '--judges', 'qwen', '--readers', 'qwen', '--q', q]), fake);
+  assert.equal(calls.length, 0);
+});
+
+test('the Gulpease bar compares the two arms on the items both have a score for', async () => {
+  // b's human-it text is a formula with no prose, so it has no Gulpease score; b's current text is much harder to read.
+  writeFileSync(join(q, 'baseline/b/human-it.md'), '$$x = 1$$\n');
+  writeFileSync(join(q, 'arms/current/b.md'), '## p2 | Derivata\n\nUna considerazione straordinariamente complicata sull\'incrementabilità differenziale.\n');
+  const report = (await run(parseOptions(['--split', 'dev', '--arms', 'current,human-it', '--report-only', '--q', q])))!;
+  const g = (arm: string) => gulpease(readFileSync(join(q, 'arms-normalised', arm, 'a.md'), 'utf8'))!;
+  assert.equal(gulpease(readFileSync(join(q, 'arms-normalised/human-it/b.md'), 'utf8')), null);
+  assert.equal(report.rounds[0].passBar.find((l) => l.bar === '4. Gulpease not below human-it')!.detail, `${g('current').toFixed(1)} against ${g('human-it').toFixed(1)}`);
+});
+
+test('a report narrowed with --items leaves bar 3 unmeasured, since scores.json is pooled over the whole split', async () => {
+  mkdirSync(join(q, 'students'));
+  writeFileSync(join(q, 'students/scores.json'), JSON.stringify({ arms: { current: { qwen: { items: { a: {}, b: {} } } } }, compare: { 'current-vs-human-it': { pooled: { diffPoints: 9 } } } }));
+  const bar3 = async (extra: string[]) => (await run(parseOptions(['--split', 'dev', '--arms', 'current,human-it', '--report-only', '--q', q, ...extra])))!.rounds[0].passBar.find((l) => l.bar === '3. Small students: at least 5 points above human-it')!;
+  assert.equal((await bar3([])).status, 'PASS');
+  const narrowed = await bar3(['--items', 'a']);
+  assert.equal(narrowed.status, 'n/a');
+  assert.match(narrowed.detail, /--items/);
 });
 
 test('a round with no text on the split is left out, and the report prints the note of its split only when there is one', async () => {
@@ -178,6 +234,9 @@ test('a round with no text on the split is left out, and the report prints the n
   assert.equal(report.note, null);
   const md = () => readFileSync(join(q, 'report-test.md'), 'utf8');
   assert.doesNotMatch(md(), /new-r2` \(round 2\)|round 2:/);
+  // No verdicts at all is not a run in which the candidate lost nothing.
+  assert.match(md(), /### Pairs not won\n\nNo pairs judged\./);
+  assert.doesNotMatch(md(), /No pair where/);
   writeFileSync(join(q, 'report-note-test.md'), 'Round 2 was stopped.\n');
   await run(parseOptions(['--split', 'test', '--report-only', '--q', q]));
   assert.match(md(), /\. Prompts: [^\n]*\n\nRound 2 was stopped\.\n\nItems:/);

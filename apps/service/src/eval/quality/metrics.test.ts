@@ -40,4 +40,10 @@ test('long sentences count formulas as words', () => {
 
 test('worked examples', () => {
   assert.equal(countExamples('**Esempio.** Uno.\n\n**Esempio** (con titolo). Due.\n\n### Esempio 3\n\nTesto con esempio dentro.\n\nEsempio 4. Quattro.'), 4);
+  assert.equal(countExamples('### Esempio 1\n\n```\nEsempio = 1\n```\n'), 1);
+});
+
+test('a sentence that ends inside emphasis ends there', () => {
+  assert.equal(sentences('Prima frase. **Non dividere per zero!** Poi continua.').length, 3);
+  assert.equal(sentences('***La somma è una funzione di $x$.*** La serie converge.').length, 2);
 });

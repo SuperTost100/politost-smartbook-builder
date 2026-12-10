@@ -17,7 +17,7 @@ export const POOLED = 'pooled';
 
 /** A plain win rate (mean pair score) on a subset of pairs, with no interval. */
 export interface Subset { pairs: number; items: number; winRate: number | null }
-type Row = { family: Family | typeof POOLED; items: number; pairs: number; winRate: number; lo: number; hi: number; flipRate: number; criteria: Partial<Record<Criterion, number>>; lengthRatio: number; lengthControlled: number | null; slope: number | null; shorter: Subset; similar: Subset };
+type Row = { family: Family | typeof POOLED; items: number; pairs: number; winRate: number; lo: number; hi: number; flipRate: number; criteria: Partial<Record<Criterion, number>>; lengthRatio: number; lengthControlled: number | null; slope: number | null; noFit: string | null; shorter: Subset; similar: Subset };
 
 /** A pair (item, judge, both orders) that the candidate did not win outright, with what the judge said. */
 export interface NotWon { item: string; family: Family; score: number; flip: boolean; winners: [Winner, Winner]; reasons: [string | null, string | null]; lengthRatio: number }
@@ -26,6 +26,8 @@ export interface ComparisonResult { candidate: Arm; other: Arm; prompt: PromptVa
 
 /** Within this share of the other text's length, two texts count as of similar length. */
 export const SIMILAR_LENGTH = 0.15;
+/** Slack for floating-point rounding when a ratio sits exactly on a threshold. */
+const EPS = 1e-9;
 
 /** Win rates of the candidate against one arm, per judge family and pooled over the non-Claude families. */
 export function compare(candidate: Arm, other: Arm, records: JuryRecord[], words: (item: string, arm: Arm) => number, families: Family[], prompt: PromptVariant = 'standard'): ComparisonResult {
@@ -56,7 +58,11 @@ export function compare(candidate: Arm, other: Arm, records: JuryRecord[], words
     const perItem = (f: (p: Pair) => number) => items.map((it) => mean(ps.filter((p) => p.item === it).map(f)));
     const ci = bootstrapMean(perItem((p) => p.score));
     const fit = logistic(ps.map((p) => p.logRatio), ps.map((p) => p.score));
-    const degenerate = ps.every((p) => p.score === ps[0].score);
+    // When every pair has the same score there is nothing to regress on: no number rather than a fitted 99.9%. When
+    // every pair has the same length ratio, other than 1, the fit cannot tell the length effect from the intercept.
+    const noFit = ps.every((p) => p.score === ps[0].score) ? `every pair scored ${ps[0].score}`
+      : ps.every((p) => p.logRatio === ps[0].logRatio) && ps[0].logRatio !== 0 ? `every pair has length ratio ${Math.exp(ps[0].logRatio).toFixed(2)}`
+      : null;
     const criteria: Partial<Record<Criterion, number>> = {};
     for (const k of CRITERION_KEYS) {
       const with_ = ps.filter((p) => p.criteria[k] !== undefined);
@@ -72,11 +78,12 @@ export function compare(candidate: Arm, other: Arm, records: JuryRecord[], words
       flipRate: ps.filter((p) => p.flip).length / ps.length,
       criteria,
       lengthRatio: Math.exp(mean(items.map((it) => ps.find((p) => p.item === it)!.logRatio))),
-      // When every pair has the same score there is nothing to regress on: no number rather than a fitted 99.9%.
-      lengthControlled: degenerate ? null : fit.atZero,
-      slope: degenerate ? null : fit.slope,
+      lengthControlled: noFit ? null : fit.atZero,
+      slope: noFit ? null : fit.slope,
+      noFit,
       shorter: subset(ps.filter((p) => p.logRatio < 0)),
-      similar: subset(ps.filter((p) => Math.abs(Math.exp(p.logRatio) - 1) <= SIMILAR_LENGTH)),
+      // EPS: 85 words against 100 is within 15%, though the ratio comes back from log and exp a hair above it.
+      similar: subset(ps.filter((p) => Math.abs(Math.exp(p.logRatio) - 1) <= SIMILAR_LENGTH + EPS)),
     };
   };
   const rows = [
@@ -304,7 +311,7 @@ export function passBar(p: PassInputs): PassLine[] {
     const bar = `1. Not only longer: length-controlled pooled win rate over ${c.other} > 50%`;
     const sub = (name: string, x: Subset) => `${name} ${x.winRate === null ? '–' : pct(x.winRate)} of ${x.pairs} pairs`;
     if (r.lengthControlled === null) {
-      lines.push({ bar, status: 'n/a', detail: `no fit: every pair scored ${r.winRate}; ${sub(`${p.candidate} shorter`, r.shorter)}, ${sub('within ±15%', r.similar)} (length ratio ${r.lengthRatio.toFixed(2)})` });
+      lines.push({ bar, status: 'n/a', detail: `no fit: ${r.noFit}; ${sub(`${p.candidate} shorter`, r.shorter)}, ${sub('within ±15%', r.similar)} (length ratio ${r.lengthRatio.toFixed(2)})` });
     } else {
       lines.push({ bar, status: r.lengthControlled > 0.5 ? 'PASS' : 'MISS', detail: `${pct(r.lengthControlled)} at equal length (raw ${pct(r.winRate)}, length ratio ${r.lengthRatio.toFixed(2)})` });
     }
@@ -324,7 +331,8 @@ export function passBar(p: PassInputs): PassLine[] {
     ...(v.readers ? [`readers ${v.readers.join(', ')}`] : []),
   ].join('; ');
   const notMeasured = p.noviceNote ?? 'not measured';
-  const bar2 = (v: NovicePair) => (v.verified.cand <= 0.7 * v.verified.other ? 'PASS' : 'MISS');
+  // EPS: one verified stuck point in 180 words against one in 126 is exactly 30% fewer.
+  const bar2 = (v: NovicePair) => (v.verified.cand <= 0.7 * v.verified.other + EPS ? 'PASS' : 'MISS');
   for (const other of vs(['current', 'human-it'] as Arm[])) {
     const v = p.novice.get(other);
     const bar = `2. Novice: at least 30% fewer verified stuck points per 1,000 words than ${other}`;
