@@ -1,6 +1,6 @@
 // The quality round's evaluation: runs what is missing from the cache, then writes Q/report-<split>.md and .json.
-//   npm run eval:quality -- --split test|dev [--arms new,new-r2,current,human-it,textbook] [--judges gpt,gemini,qwen,claude]
-//     [--readers gpt,qwen,haiku] [--layers jury,novice,metrics] [--prompt standard|open] [--control] [--items id,id] [--dry-run] [--report-only] [--q <dir>]
+//   npm run eval:quality -- --split test|dev [--arms new,new-r2,new-r3,current,human-it,textbook] [--candidate <arm>] [--judges gpt,gemini,qwen,claude]
+//     [--readers gpt,qwen,haiku] [--layers jury,novice,metrics] [--prompt standard|open|register] [--control] [--items id,id] [--dry-run] [--report-only] [--q <dir>]
 // --report-only writes the report from the cached answers without calling any model.
 // The pipeline's arms in --arms are the candidates, one per round (`new` round 1, `new-r2` round 2); the jury compares
 // each with every other arm, and `new-r2` with `new` as information. With no pipeline arm the first arm is the
@@ -9,18 +9,22 @@
 // off by default; Gemini's weekly quota is out. Only items whose arm files exist are run.
 // --prompt open runs the open jury prompt instead (jury only). --control runs the negative control instead: `current`
 // against `human-it` and `textbook` with the standard prompt. Both default to the judges gpt and claude.
+// --prompt register runs the register prompt of amendment 5 (jury only, cached apart in Q/jury-register).
+// --candidate <arm> makes that arm the only candidate and every other arm in --arms a baseline, so `new-r3` meets round 1
+// (`new`) like any baseline; the report then goes to Q/report-<split>-<arm>.md. A register round (`new-r3`) gets the
+// pass bar of amendment 5. --arms defaults to the arms of rounds 1 and 2.
 // The report always shows every cached verdict of every variant, whichever of them this run called.
 // The local model (qwen) needs our Ollama on 127.0.0.1:11435: ~/.local/ollama/start.sh, then stop.sh.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ARMS, CANDIDATE_ARMS, DEFAULT_Q, TEXTBOOK_PARTIAL, armSource, loadContexts, loadManifest, normalisedPath, type Arm, type Item } from './items.ts';
-import { CRITERION_KEYS, JURY_PROMPT_VERSION, OPEN_PROMPT_VERSION, OpenVerdictSchema, VerdictSchema, juryPrompt, openJuryPrompt, type Criterion, type OpenVerdict, type Verdict, type Winner } from './jury.ts';
+import { ARMS, CANDIDATE_ARMS, DEFAULT_ARMS, DEFAULT_Q, REGISTER_ROUNDS, TEXTBOOK_PARTIAL, armSource, loadContexts, loadManifest, normalisedPath, type Arm, type Item } from './items.ts';
+import { JURY_PROMPT_VERSION, OPEN_PROMPT_VERSION, OpenVerdictSchema, REGISTER_PROMPT_VERSION, RegisterVerdictSchema, VerdictSchema, juryPrompt, openJuryPrompt, registerJuryPrompt, type OpenVerdict, type Winner } from './jury.ts';
 import { textMetrics, type TextMetrics } from './metrics.ts';
 import { JUDGES, NOVICES, PARALLEL, QuotaError, WRITER_FAMILY_READERS, askCached, funnelCaller, hashKey, readCache, runLimited, type Caller, type Family, type ModelSpec, type Reader } from './models.ts';
 import { writeNormalised } from './normalise.ts';
 import { NOVICE_PROMPT_VERSION, NOVICE_RUNS, StuckSchema, foundQuotes, novicePrompt, quoteMatchRate, type StuckAnswer } from './novice.ts';
-import { POOLED, SIMILAR_LENGTH, compare, correctnessFromRecord, correctnessRow, matchedNovice, metricsByArm, noviceByArm, passBar, readerReadings, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type CorrectnessRow, type JuryRecord, type NovicePair, type NoviceRecord, type ReaderPair, type PromptVariant } from './report.ts';
+import { POOLED, SIMILAR_LENGTH, compare, correctnessFromRecord, correctnessRow, criterionKeys, matchedNovice, metricsByArm, noviceByArm, passBar, passBarRegister, readerReadings, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type CorrectnessRow, type JuryRecord, type NovicePair, type NoviceRecord, type ReaderPair, type PromptVariant } from './report.ts';
 
 const LAYERS = ['jury', 'novice', 'metrics'] as const;
 type Layer = (typeof LAYERS)[number];
@@ -29,16 +33,23 @@ const DEFAULT_JUDGES: Family[] = ['gpt', 'gemini', 'qwen', 'claude'];
 const SIDE_JUDGES: Family[] = ['gpt', 'claude'];
 const READERS: Reader[] = ['gpt', 'gemini', 'qwen', 'grok', 'haiku'];
 const DEFAULT_READERS: Reader[] = ['gpt', 'qwen', 'haiku'];
-const PROMPTS: PromptVariant[] = ['standard', 'open'];
+const PROMPTS: PromptVariant[] = ['standard', 'open', 'register'];
+/** Per prompt: what makes its cache key, how it is written, how its answer is checked, and where its answers are cached. */
+const PROMPT_SPECS = {
+  standard: { version: JURY_PROMPT_VERSION, write: juryPrompt, schema: VerdictSchema, dir: 'jury' },
+  open: { version: OPEN_PROMPT_VERSION, write: openJuryPrompt, schema: OpenVerdictSchema, dir: 'jury' },
+  register: { version: REGISTER_PROMPT_VERSION, write: registerJuryPrompt, schema: RegisterVerdictSchema, dir: 'jury-register' },
+} as const;
 /** The negative control: a builder text against the human baselines, to show the jury does not favour any builder text. */
 const CONTROL = { candidate: 'current' as Arm, pairs: [['current', 'human-it'], ['current', 'textbook']] as [Arm, Arm][] };
 
 /**
- * The rounds in --arms: each pipeline arm (`new`, `new-r2`) is a candidate and meets every other arm; with no pipeline
- * arm the first arm is the candidate. `new-r2` against `new` is judged too, as information (amendment 3).
+ * The rounds in --arms: each pipeline arm (`new`, `new-r2`, `new-r3`) is a candidate and meets every other arm; with no
+ * pipeline arm the first arm is the candidate. `new-r2` against `new` is judged too, as information (amendment 3). A
+ * `candidate` given with --candidate is the only one, and every other arm, pipeline arms included, is a baseline.
  */
-export function roundsOf(arms: Arm[]) {
-  const candidates = arms.filter((a) => CANDIDATE_ARMS.includes(a));
+export function roundsOf(arms: Arm[], candidate: Arm | null = null) {
+  const candidates = candidate ? [candidate] : arms.filter((a) => CANDIDATE_ARMS.includes(a));
   if (!candidates.length) candidates.push(arms[0]);
   const baselines = arms.filter((a) => !candidates.includes(a));
   const between: [Arm, Arm] | null = candidates.includes('new') && candidates.includes('new-r2') ? ['new-r2', 'new'] : null;
@@ -46,7 +57,7 @@ export function roundsOf(arms: Arm[]) {
   return { candidates, baselines, between, pairs };
 }
 
-export interface Options { q: string; split: 'dev' | 'test'; arms: Arm[]; judges: Family[]; readers: Reader[]; layers: Layer[]; prompt: PromptVariant; control: boolean; items: string[] | null; dryRun: boolean; reportOnly: boolean }
+export interface Options { q: string; split: 'dev' | 'test'; arms: Arm[]; candidate: Arm | null; judges: Family[]; readers: Reader[]; layers: Layer[]; prompt: PromptVariant; control: boolean; items: string[] | null; dryRun: boolean; reportOnly: boolean }
 
 export function parseOptions(argv: string[]): Options {
   const value = (name: string) => {
@@ -66,13 +77,15 @@ export function parseOptions(argv: string[]): Options {
   };
   const split = value('split');
   if (split !== 'dev' && split !== 'test') throw new Error('--split dev|test is required.');
-  const arms = list('arms', ARMS, ARMS);
+  const arms = list('arms', ARMS, DEFAULT_ARMS);
   if (arms.length < 1) throw new Error('--arms needs at least one arm.');
+  const candidate = (value('candidate') ?? null) as Arm | null;
+  if (candidate !== null && !arms.includes(candidate)) throw new Error(`--candidate ${candidate} is not one of --arms (${arms.join(', ')}).`);
   const prompt = (value('prompt') ?? 'standard') as PromptVariant;
-  if (!PROMPTS.includes(prompt)) throw new Error('--prompt standard|open.');
+  if (!PROMPTS.includes(prompt)) throw new Error(`--prompt ${PROMPTS.join('|')}.`);
   const control = argv.includes('--control');
-  const side = control || prompt === 'open';
-  return { q: value('q') ?? DEFAULT_Q, split, arms, judges: list('judges', FAMILIES, side ? SIDE_JUDGES : DEFAULT_JUDGES), readers: list('readers', READERS, DEFAULT_READERS), layers: list('layers', LAYERS, LAYERS), prompt, control, items: value('items')?.split(',') ?? null, dryRun: argv.includes('--dry-run'), reportOnly: argv.includes('--report-only') };
+  const side = control || prompt !== 'standard';
+  return { q: value('q') ?? DEFAULT_Q, split, arms, candidate, judges: list('judges', FAMILIES, side ? SIDE_JUDGES : DEFAULT_JUDGES), readers: list('readers', READERS, DEFAULT_READERS), layers: list('layers', LAYERS, LAYERS), prompt, control, items: value('items')?.split(',') ?? null, dryRun: argv.includes('--dry-run'), reportOnly: argv.includes('--report-only') };
 }
 
 interface Job<T> { layer: 'jury' | 'novice'; spec: ModelSpec; dir: string; key: string; prompt: string; label: string; meta: Record<string, unknown>; schema: import('zod').ZodType<T> }
@@ -101,7 +114,8 @@ function buildJobs(q: string, items: Item[], texts: Map<string, Map<Arm, string>
   };
   // The plan for a split counts the pipeline's arms as present; the baselines count only where their files exist.
   const text = (item: Item, arm: Arm) => texts.get(item.id)?.get(arm) ?? (assumeNew && CANDIDATE_ARMS.includes(arm) ? '(new arm to come)' : undefined);
-  const open = plan.prompt === 'open';
+  const variant = PROMPT_SPECS[plan.prompt];
+  const tag = plan.prompt === 'standard' ? '' : `-${plan.prompt}`;
   for (const item of items) {
     const ctx = contexts.items[item.id];
     if (!ctx) continue;
@@ -113,10 +127,10 @@ function buildJobs(q: string, items: Item[], texts: Map<string, Map<Arm, string>
         const spec = JUDGES[family];
         for (const candidateIsA of [true, false]) {
           const [x, y] = candidateIsA ? [a, b] : [b, a];
-          const prompt = open ? openJuryPrompt(item, ctx, x, y) : juryPrompt(item, ctx, x, y);
+          const prompt = variant.write(item, ctx, x, y);
           // The standard key is unchanged from the first runs, so their cached verdicts still count.
-          const key = hashKey([family, spec.model, spec.effort, open ? OPEN_PROMPT_VERSION : JURY_PROMPT_VERSION, prompt]);
-          push({ layer: 'jury', spec, dir: join(q, 'jury'), key, prompt, label: `jury${open ? '-open' : ''} ${family} ${item.id} ${candidate}${candidateIsA ? '>' : '<'}${other}`, meta: { item: item.id, candidate, other, candidateIsA, prompt: plan.prompt }, schema: open ? OpenVerdictSchema : VerdictSchema });
+          const key = hashKey([family, spec.model, spec.effort, variant.version, prompt]);
+          push({ layer: 'jury', spec, dir: join(q, variant.dir), key, prompt, label: `jury${tag} ${family} ${item.id} ${candidate}${candidateIsA ? '>' : '<'}${other}`, meta: { item: item.id, candidate, other, candidateIsA, prompt: plan.prompt }, schema: variant.schema });
         }
       }
     }
@@ -141,12 +155,14 @@ function runPlan(o: Options): Plan {
   const jury = o.layers.includes('jury') ? o.judges : [];
   if (o.control) return { pairs: CONTROL.pairs, prompt: 'standard', juryFamilies: jury, noviceFamilies: [], noviceArms: [] };
   const novice = o.prompt === 'standard' && o.layers.includes('novice') ? o.readers : [];
-  return { pairs: roundsOf(o.arms).pairs, prompt: o.prompt, juryFamilies: jury, noviceFamilies: novice, noviceArms: o.arms };
+  return { pairs: roundsOf(o.arms, o.candidate).pairs, prompt: o.prompt, juryFamilies: jury, noviceFamilies: novice, noviceArms: o.arms };
 }
 
 /** What the report reads from the cache: every family, every variant. `expected` are the families whose missing answers it counts. */
 function reportPlans(o: Options) {
-  const { pairs } = roundsOf(o.arms);
+  const { pairs, candidates } = roundsOf(o.arms, o.candidate);
+  // The register plan only where it is asked for, so a report of rounds 1 and 2 reads as before.
+  const withRegister = o.prompt === 'register' || candidates.some((c) => REGISTER_ROUNDS.includes(c));
   const standardRun = !o.control && o.prompt === 'standard';
   const none = { noviceFamilies: [] as Reader[], noviceArms: [] as Arm[] };
   const expect = (jury: Family[], novice: Reader[] = []) => ({ jury, novice, all: [...jury, ...novice.filter((r) => !(jury as string[]).includes(r))] });
@@ -154,13 +170,15 @@ function reportPlans(o: Options) {
     main: { plan: { pairs, prompt: 'standard', juryFamilies: FAMILIES, noviceFamilies: READERS, noviceArms: o.arms } as Plan, expected: expect(standardRun ? o.judges : DEFAULT_JUDGES, standardRun ? o.readers : DEFAULT_READERS) },
     open: { plan: { pairs, prompt: 'open', juryFamilies: FAMILIES, ...none } as Plan, expected: expect(!o.control && o.prompt === 'open' ? o.judges : SIDE_JUDGES) },
     control: { plan: { pairs: CONTROL.pairs, prompt: 'standard', juryFamilies: FAMILIES, ...none } as Plan, expected: expect(o.control ? o.judges : SIDE_JUDGES) },
+    ...(withRegister ? { register: { plan: { pairs, prompt: 'register', juryFamilies: FAMILIES, ...none } as Plan, expected: expect(!o.control && o.prompt === 'register' ? o.judges : SIDE_JUDGES) } } : {}),
   };
 }
 
 function countByModel(jobs: Job<unknown>[]): string[] {
   const counts = new Map<string, number>();
   for (const j of jobs) {
-    const k = `${j.layer}${j.label.startsWith('jury-open') ? ' (open prompt)' : ''} ${j.spec.provider}/${j.spec.model} (${j.spec.effort})`;
+    const variant = /^jury-(\w+)/.exec(j.label)?.[1];
+    const k = `${j.layer}${variant ? ` (${variant} prompt)` : ''} ${j.spec.provider}/${j.spec.model} (${j.spec.effort})`;
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   return [...counts.entries()].map(([k, n]) => `  ${k}: ${n}`);
@@ -215,11 +233,15 @@ export async function run(o: Options, call: Caller | null = null) {
     });
   }
   const report = buildReport(o, all, items, texts, contexts, errors);
-  writeFileSync(join(o.q, `report-${o.split}.json`), `${JSON.stringify(report, null, 1)}\n`);
-  writeFileSync(join(o.q, `report-${o.split}.md`), renderMarkdown(report));
-  console.log(`Wrote ${join(o.q, `report-${o.split}.md`)} and .json.${errors.length ? ` ${errors.length} calls failed.` : ''}`);
+  const name = reportName(o);
+  writeFileSync(join(o.q, `report-${name}.json`), `${JSON.stringify(report, null, 1)}\n`);
+  writeFileSync(join(o.q, `report-${name}.md`), renderMarkdown(report));
+  console.log(`Wrote ${join(o.q, `report-${name}.md`)} and .json.${errors.length ? ` ${errors.length} calls failed.` : ''}`);
   return report;
 }
+
+/** `dev` or `test`, with the arm of --candidate after it, so a report of one round never overwrites the report of the others. */
+export const reportName = (o: Pick<Options, 'split' | 'candidate'>) => (o.candidate ? `${o.split}-${o.candidate}` : o.split);
 
 type Report = ReturnType<typeof buildReport>;
 
@@ -229,12 +251,12 @@ function juryRecord(j: Job<unknown>, value: unknown): JuryRecord {
     const v = value as OpenVerdict;
     return { ...base, overall: v.winner, criteria: {}, reason: v.reason };
   }
-  const v = value as Verdict;
-  return { ...base, overall: v.overall, criteria: Object.fromEntries(CRITERION_KEYS.map((k) => [k, v.criteria[k].winner])) as Record<Criterion, Winner>, reason: v.reason ?? null };
+  const v = value as { overall: Winner; criteria: Record<string, { winner: Winner }>; reason?: string };
+  return { ...base, overall: v.overall, criteria: Object.fromEntries(criterionKeys(base.prompt).map((k) => [k, v.criteria[k].winner])), reason: v.reason ?? null };
 }
 
 function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<string, Map<Arm, string>>, contexts: ReturnType<typeof loadContexts>, errors: string[]) {
-  const { candidates, baselines } = roundsOf(o.arms);
+  const { candidates, baselines } = roundsOf(o.arms, o.candidate);
   // A round whose arm has no text on this split is left out, unless it is the only one.
   const present = candidates.filter((c) => items.some((i) => texts.get(i.id)?.has(c)));
   const rounds = present.length ? present : candidates.slice(0, 1);
@@ -301,6 +323,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
     const comparisons: ComparisonResult[] = baselines.map((other) => compare(candidate, other, juryRecords, words, FAMILIES, 'standard'));
     const textbookFull = baselines.includes('textbook') ? compare(candidate, 'textbook', juryRecords.filter((r) => !TEXTBOOK_PARTIAL.has(r.item)), words, FAMILIES) : null;
     const open = baselines.map((other) => compare(candidate, other, juryRecords, words, FAMILIES, 'open')).filter((c) => c.rows.length);
+    const register = baselines.map((other) => compare(candidate, other, juryRecords, words, FAMILIES, 'register')).filter((c) => c.rows.length);
     const correctness = correctnessOf(candidate);
 
     // Pass-bar numbers on the items both arms have.
@@ -351,7 +374,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       gulpCommon.set(other, gc.size ? pairOf(metricsByArm(metrics, [candidate, other], gc), (r) => r.gulpease)(other) : null);
       studentsCommon.set(other, studentsUsable ? studentLead(students, candidate, other) : null);
     }
-    const bar = passBar({
+    const inputs = {
       candidate,
       families: plans.main.expected.jury.filter((f) => f !== 'claude'),
       comparisons,
@@ -364,8 +387,13 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
       students: studentsCommon,
       studentsNote: !students || studentsUsable ? null : studentsFrom !== o.split ? `scores.json holds the ${studentsFrom ?? 'no'} split, not ${o.split}` : 'scores.json is pooled over the whole split, not the items chosen with --items',
       correctness: correctness.length ? correctness : null,
-    });
-    return { candidate, jury: comparisons, textbookFull, open, correctness, passBar: bar };
+    };
+    // Amendment 5: a register round is judged on its own bars, its metrics taken on the items it has.
+    const own = new Set(items.filter((i) => has(i.id, candidate)).map((i) => i.id));
+    const bar = REGISTER_ROUNDS.includes(candidate)
+      ? passBarRegister({ ...inputs, register, metrics: metricsByArm(metrics, [candidate, ...baselines], own) })
+      : passBar(inputs);
+    return { candidate, jury: comparisons, textbookFull, open, register, correctness, passBar: bar };
   };
   const roundResults = rounds.map(roundOf);
   const between = rounds.includes('new') && rounds.includes('new-r2')
@@ -383,7 +411,8 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
     openJudges: families('open', rounds).map((f) => JUDGES[f]),
     controlJudges: families('standard', [CONTROL.candidate]).map((f) => JUDGES[f]),
     novices: READERS.filter((f) => noviceRecords.some((r) => r.family === f)).map((f) => NOVICES[f]),
-    promptVersions: { jury: JURY_PROMPT_VERSION, open: OPEN_PROMPT_VERSION, novice: NOVICE_PROMPT_VERSION },
+    registerJudges: families('register', rounds).map((f) => JUDGES[f]),
+    promptVersions: { jury: JURY_PROMPT_VERSION, open: OPEN_PROMPT_VERSION, register: REGISTER_PROMPT_VERSION, novice: NOVICE_PROMPT_VERSION },
     items: items.map((i) => ({ id: i.id, arms: [...(texts.get(i.id)?.keys() ?? [])] })),
     noContext: items.filter((i) => !contexts.items[i.id]).map((i) => i.id),
     missing,
@@ -396,7 +425,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
     metrics: metricRows,
     metricsPerItem: Object.fromEntries([...metrics.entries()].map(([id, m]) => [id, Object.fromEntries(m)])),
     /** Q/report-note-<split>.md, printed under the header: what the protocol's amendments say about this split. */
-    note: existsSync(join(o.q, `report-note-${o.split}.md`)) ? readFileSync(join(o.q, `report-note-${o.split}.md`), 'utf8').trim() : null,
+    note: existsSync(join(o.q, `report-note-${reportName(o)}.md`)) ? readFileSync(join(o.q, `report-note-${reportName(o)}.md`), 'utf8').trim() : null,
     studentsSplit: studentsFrom,
     students: students ? studentComparisons(students) : null,
   };
@@ -409,9 +438,10 @@ const judgeName = (f: string) => (f === POOLED ? '**pooled**' : f);
 function winTable(out: string[], c: ComparisonResult, withCriteria: boolean) {
   out.push('| Judge | Items | Win rate | 95% interval | Order flips | Length ratio | Length-controlled |', '|---|---|---|---|---|---|---|');
   for (const x of c.rows) out.push(`| ${judgeName(x.family)} | ${x.items} | ${pct(x.winRate)} | ${pct(x.lo)} – ${pct(x.hi)} | ${pct(x.flipRate)} | ${x.lengthRatio.toFixed(2)} | ${pct(x.lengthControlled)} |`);
-  if (withCriteria) {
-    out.push('', `| Judge | ${CRITERION_KEYS.join(' | ')} |`, `|---|${CRITERION_KEYS.map(() => '---').join('|')}|`);
-    for (const x of c.rows) out.push(`| ${judgeName(x.family)} | ${CRITERION_KEYS.map((k) => pct(x.criteria[k] ?? null)).join(' | ')} |`);
+  const keys = criterionKeys(c.prompt);
+  if (withCriteria && keys.length) {
+    out.push('', `| Judge | ${keys.join(' | ')} |`, `|---|${keys.map(() => '---').join('|')}|`);
+    for (const x of c.rows) out.push(`| ${judgeName(x.family)} | ${keys.map((k) => pct(x.criteria[k] ?? null)).join(' | ')} |`);
   }
   out.push('');
 }
@@ -444,7 +474,7 @@ function notWonList(out: string[], cs: ComparisonResult[]) {
   out.push('');
 }
 
-/** "round 1" for `new`, "round 2" for `new-r2`, nothing for an arm that is not the pipeline's. */
+/** "round 1" for `new`, "round 2" for `new-r2`, "round 3" for `new-r3`, nothing for an arm that is not the pipeline's. */
 const roundName = (arm: Arm) => (CANDIDATE_ARMS.includes(arm) ? `round ${CANDIDATE_ARMS.indexOf(arm) + 1}` : '');
 const roundLabel = (arm: Arm) => `\`${arm}\`${roundName(arm) ? ` (${roundName(arm)})` : ''}`;
 
@@ -478,7 +508,7 @@ function renderMarkdown(r: Report): string {
   out.push(`Items: ${r.items.length}. ${r.items.map((i) => `${i.id} (${i.arms.join(', ') || 'no arms'})`).join('; ')}.`, '');
   if (r.noContext.length) out.push(`No context in \`context.json\` for ${r.noContext.join(', ')}: no model answers for them; their metrics still count.`, '');
   const m = r.missing;
-  out.push(`Answers still missing (failed or not run): standard jury and novice ${m.main.missing} of ${m.main.of} (${m.main.families.join(', ')}); open prompt ${m.open.missing} of ${m.open.of} (${m.open.families.join(', ')}); negative control ${m.control.missing} of ${m.control.of} (${m.control.families.join(', ')}). The numbers below use what is cached.`, '');
+  out.push(`Answers still missing (failed or not run): standard jury and novice ${m.main.missing} of ${m.main.of} (${m.main.families.join(', ')}); open prompt ${m.open.missing} of ${m.open.of} (${m.open.families.join(', ')}); ${m.register ? `register prompt ${m.register.missing} of ${m.register.of} (${m.register.families.join(', ')}); ` : ''}negative control ${m.control.missing} of ${m.control.of} (${m.control.families.join(', ')}). The numbers below use what is cached.`, '');
 
   out.push('## Layer 1: jury', '');
   out.push(`Judges with verdicts: ${famList(r.judges)}. Win rate counts a tie as half; both orders of a pair are averaged, so a verdict that flips with the order counts as a tie. Interval: 95% bootstrap over items (10,000 resamples, fixed seed). "Pooled" is every judge but Claude; Claude is reported apart and never pooled. Length-controlled: logistic regression of the score on the log word-count ratio, read at ratio 1. When every pair has the same score the regression has nothing to fit: the table shows – and the length table below is the check.`, '');
@@ -526,6 +556,23 @@ function renderMarkdown(r: Report): string {
     }
   } else out.push('Not run.', '');
 
+  if (r.missing.register) {
+    out.push('## Layer 1, register prompt', '');
+    out.push(`Amendment 5: a professor choosing the textbook of a first-year engineering course compares the register of a university text, the precision of terms, the full hypotheses of statements, the rigour of proofs and derivations, and whether a serious student can still learn from the text (${r.promptVersions.register}). Both orders, quotes required, Claude apart. Judges with verdicts: ${famList(r.registerJudges)}.`, '');
+    const shown = r.rounds.filter((x) => x.register.length);
+    if (!shown.length) out.push('Not run.', '');
+    for (const round of shown) {
+      for (const c of round.register) {
+        out.push(heading(c, ', register prompt'), '');
+        winTable(out, c, true);
+      }
+      out.push(`### Length, register prompt${two ? `, ${roundLabel(round.candidate)}` : ''}`, '');
+      lengthTable(out, round.register);
+      out.push(`### Pairs not won, register prompt${two ? `, ${roundLabel(round.candidate)}` : ''}`, '');
+      notWonList(out, round.register);
+    }
+  }
+
   out.push('## Negative control', '');
   out.push(`\`current\` (the published builder text) against the human baselines, standard prompt. If the jury handed every builder text a win, \`current\` would win these too. Judges with verdicts: ${famList(r.controlJudges)}.`, '');
   if (r.control.length) {
@@ -565,8 +612,8 @@ function renderMarkdown(r: Report): string {
 
   out.push('## Layer 4: metrics', '');
   if (r.metrics.length) {
-    out.push('Means over the items each arm has. Gulpease on the prose with maths, code and labels removed.', '', '| Arm | Items | Words | Gulpease | Sentences over 40 words | Worked examples |', '|---|---|---|---|---|---|');
-    for (const x of r.metrics) out.push(`| ${x.arm} | ${x.items} | ${Math.round(x.words)} | ${f1(x.gulpease)} | ${pct(x.longSentences)} | ${f1(x.examples)} |`);
+    out.push('Means over the items each arm has. Gulpease on the prose with maths, code and labels removed. Words per sentence and sentences under 10 words (amendment 5, bar 3): maths removed, sentences split after a full stop, sentences of at least 3 words, pooled over the items.', '', '| Arm | Items | Words | Gulpease | Sentences over 40 words | Words per sentence | Sentences under 10 words | Worked examples |', '|---|---|---|---|---|---|---|---|');
+    for (const x of r.metrics) out.push(`| ${x.arm} | ${x.items} | ${Math.round(x.words)} | ${f1(x.gulpease)} | ${pct(x.longSentences)} | ${f1(x.sentenceWords)} | ${pct(x.shortSentences)} | ${f1(x.examples)} |`);
     out.push('');
   } else out.push('Not run.', '');
 
@@ -590,7 +637,9 @@ function renderMarkdown(r: Report): string {
 
   out.push('## Pass bar', '');
   if (!r.candidates.some((c) => CANDIDATE_ARMS.includes(c))) out.push(`The candidate here is \`${r.candidates[0]}\`, not a pipeline arm: these lines only exercise the harness.`, '');
-  if (two) out.push('Round 1 and round 2 side by side, each against the same baselines.', '');
+  const registerRound = r.rounds.some((x) => REGISTER_ROUNDS.includes(x.candidate));
+  if (two) out.push(registerRound ? `${r.rounds.map((x) => roundLabel(x.candidate)).join(' and ')} side by side, each against the same baselines.` : 'Round 1 and round 2 side by side, each against the same baselines.', '');
+  if (registerRound) out.push('A round of the academic register (amendment 5) has the bars of amendment 5: the register jury, the teaching jury, the sentence shape, the novice reader, the small students and correctness. Gulpease and long sentences are information and decide nothing.', '');
   passBarTable(out, r.rounds);
   out.push('', 'Novice and Gulpease lines compare the two arms on the items both have.', '');
   if (r.errors.length) out.push('## Failed calls', '', ...r.errors.map((e) => `- ${e}`), '');

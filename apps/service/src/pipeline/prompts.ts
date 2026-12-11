@@ -7,7 +7,7 @@ import { META_SEPARATOR, bodyFormatRule, bodyParser } from '../llm/body.ts';
 import { codeString, describeIssues, dropOptionalNulls, fillAbsentNulls, rawJsonSchema, toProviderSchema } from '../llm/schema.ts';
 import { figureSchemaFor } from '../figures/materialize.ts';
 
-export const PROMPT_VERSION = 27;
+export const PROMPT_VERSION = 28;
 
 const LANGUAGE_NAMES: Record<string, string> = { it: 'Italian', en: 'English', fr: 'French', de: 'German', es: 'Spanish', pt: 'Portuguese' };
 export const languageName = (code: string) => LANGUAGE_NAMES[code] ?? code;
@@ -514,6 +514,7 @@ export function draftPrompt(p: DraftPromptInput) {
     : (p.section.depth === 'deep' ? '1200-2200' : p.section.depth === 'brief' ? '400-800' : '800-1500');
   const remarkTitle = it ? 'Casi particolari' : 'Special cases';
   const summaryLabel = it ? '**In breve.**' : '**In short.**';
+  const connectives = it ? '"poiché", "quindi", "purché", "mentre"' : '"because", "hence", "provided that", "whereas"';
   const handwaves = it
     ? '"procedendo analogamente", "si verifica facilmente", "con calcoli analoghi", "già bilanciate", "basta sostituire", "si trova subito", "omettiamo i calcoli"'
     : '"proceeding similarly", "it is easy to verify", "with similar calculations", "already balanced", "simply substitute", "we omit the calculations"';
@@ -560,8 +561,8 @@ TEACHING RULES (follow these alongside every format and rigour rule above)
 - Open concrete-first: start with the teaching plan's opening (the concrete question, phenomenon or small computation) in one or two short paragraphs, and answer it as the section unfolds. Only then give the formal definition. Never open cold with an abstract formal setup. The opening stands on its own: it states every number and object it uses, refers to nothing the student has not met yet (an object from an earlier section gets its link), and does not give away the answer, which comes once the section has built the tools.
 - Explain before formalising: before each :::definition or :::theorem box, write one short paragraph in plain words saying what it means and why it is needed (a picture, a number or a physical/chemical meaning). A theorem whose proof is not asked at the exam gets two or three lines right after it explaining why it is true. A proof that uses a construction (an auxiliary function, a substitution) first states the idea behind the construction in one plain sentence before introducing the formula.
 - Worked examples in method sections: first work the plan's anchor example in full in an :::example box, naming each step after the step of the method it carries out (with bold labels or a numbered list, never ### headings inside a box) and writing the intermediate result after each step. When an exam example is given below, state it and solve it in full in a second :::example box, using its stored solution as the source of truth for the result while showing every intermediate calculation explicitly. Never write ${handwaves} or similar inside an :::example box: where something is already balanced or follows from the same computation, show the count or the line that proves it.
-- Concrete mistake boxes: inside every :::mistake box, show the wrong step as a student would actually write it (two to five lines), point out which line breaks and why, and write the right line. Typical mistakes appear only as such boxes: no paragraph or list of "${it ? 'Errori tipici' : 'Typical mistakes'}", and nowhere in the section generic advice such as ${genericAdvice}.
-- Short sentences and rule first: put one idea per sentence, keeping explanatory prose sentences to at most about 35 words. State the core rule first, plainly. Put edge cases, exceptions and technical qualifications in one :::remark{title="${remarkTitle}"} block after the paragraph (never nested inside another box), never as clauses spliced into the main sentence.
+- Concrete mistake boxes: inside every :::mistake box, show the wrong step as a student would actually write it (two to five lines), then explain in connected prose which line breaks and why (the faulty line and the reason in the same sentence, never a bare verdict followed by a separate reason), and write the right line. Typical mistakes appear only as such boxes: no paragraph or list of "${it ? 'Errori tipici' : 'Typical mistakes'}", and nowhere in the section generic advice such as ${genericAdvice}.
+- University register: write as a university textbook for engineering students does. Use complete, connected sentences that carry the reasoning (${connectives}), precise terminology and statements with their full hypotheses. Let each sentence be as long as its thought needs. Do not chop an argument into a string of short sentences and do not use a conversational or school tone. State the core rule first; a qualification that belongs to a statement stays in the statement, and a true side case goes in one :::remark{title="${remarkTitle}"} block after the paragraph (never nested inside another box).
 - Consistent notation and no repetition: use only the notation of the chapter plan (one meaning per symbol). Never repeat an example, definition or figure owned by another section; refer back to it by link, with the section's title as the link text, never by number ("${it ? 'sezione 1' : 'section 1'}"). Introduce every symbol the first time this section uses it, even one from the chapter plan such as an indexed family of functions. The chapter thread and the teaching plan are your notes: never name them in the text (no "${it ? 'filo conduttore' : 'running example'}", no "${it ? 'piano' : 'plan'}").
 - Closing summary for method sections: end a section that teaches a method with ${summaryLabel} followed by a list of 3 to 5 lines stating what to remember and the steps of the method.
 - ${draftAnswerFormat(p.figures)}`,
@@ -790,7 +791,7 @@ Return JSON {"stuckPoints": [...]} with at most 8 entries, most serious first. E
   - skipped-step: a calculation, algebra, sign, balancing or derivation step jumped over so you cannot see how one line follows from the previous one;
   - unmotivated: a definition, theorem or proof construction (auxiliary function, substitution) dropped from the sky without first saying in plain words what it is for or why it works;
   - ambiguous: a sentence, pronoun or condition whose meaning or scope is unclear;
-  - dense: an overloaded sentence (especially over ~35-45 words) or paragraph that buries the main rule under caveats;
+  - dense: a sentence or paragraph whose logic you cannot follow, because it packs steps, conditions or caveats together without showing how they connect or buries the main rule under them (a sentence is not dense just because it is long);
   - notation: a symbol not introduced here or in the prerequisites, or inconsistent notation;
 - question: the concrete question you would ask the professor here, in ${lang}.`,
   };
@@ -800,12 +801,12 @@ Return JSON {"stuckPoints": [...]} with at most 8 entries, most serious first. E
 export function studentPatchPrompt(p: { language: string; stuckPoints: StudentStuckPoint[]; selfCheckDiscarded?: boolean }) {
   const remarkTitle = p.language === 'it' ? 'Casi particolari' : 'Special cases';
   const list = p.stuckPoints.map((s, i) => `${i + 1}. [Block ${s.block}] (${s.kind}) "${s.quote}" — Question: ${s.question}`).join('\n');
-  return `A first-year student got stuck at these places. Fix only these places: add the missing step, definition, motivation or picture; split the dense sentence. Change nothing else, delete nothing.
+  return `A first-year student got stuck at these places. Fix only these places: add the missing step, definition, motivation or picture, or make the connection the student could not follow explicit. Change nothing else, delete nothing.
 ${p.selfCheckDiscarded ? '\nNote: your earlier self-check revision was not used, so apply these fixes to the draft before it (your first version).\n' : ''}
 STUCK POINTS:
 ${list}
 
-When splitting a dense sentence or adding a qualification, state the core rule plainly first and put edge cases in a :::remark{title="${remarkTitle}"} after the paragraph (never nested inside another box). Put each addition where it belongs, never between a sentence and the next one that refers back to it ("per questo", "quindi", "this is why"), and keep each new sentence under about 35 words. Edit flagged blocks in place (keep the opening and closing paragraphs of the section intact; if the first or last block is flagged, clarify it in place rather than prepending or appending a separate note).
+When adding a qualification, state the core rule first and put edge cases in a :::remark{title="${remarkTitle}"} after the paragraph (never nested inside another box). Put each addition where it belongs, never between a sentence and the next one that refers back to it ("per questo", "quindi", "this is why"), and write it in the register of the surrounding text: the complete, connected sentences of a university textbook, not a string of short sentences or a conversational aside. Edit flagged blocks in place (keep the opening and closing paragraphs of the section intact; if the first or last block is flagged, clarify it in place rather than prepending or appending a separate note).
 Answer with the full corrected answer in the same format as before (the section, the line ${META_SEPARATOR}, then the JSON object), keeping every heading, formula key, ::: block, figure and [[n…]] marker where it is. The answer goes into the book as it is, so do not say what you changed: no sentence before the section or after it, and the first line of your answer is the first line of the section.`;
 }
 

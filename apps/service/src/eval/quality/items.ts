@@ -9,12 +9,18 @@ export const DEFAULT_BOOKS = join(homedir(), 'code/politost-books');
 
 /**
  * The openstax arm was dropped (PROTOCOL.md, amendment of 9 Dec 2026): its files are never read. `textbook` came with
- * amendment 2, `new-r2` (the second pipeline round) with amendment 3.
+ * amendment 2, `new-r2` (the second pipeline round) with amendment 3, `new-r3` (the third, academic register) with amendment 5.
  */
-export const ARMS = ['new', 'new-r2', 'current', 'human-it', 'textbook'] as const;
+export const ARMS = ['new', 'new-r2', 'new-r3', 'current', 'human-it', 'textbook'] as const;
 export type Arm = (typeof ARMS)[number];
+/** The arms a run takes when --arms is not given: those of rounds 1 and 2, so a run without --arms does what it did before round 3. */
+export const DEFAULT_ARMS: readonly Arm[] = ['new', 'new-r2', 'current', 'human-it', 'textbook'];
 /** The pipeline's arms, one per round. Each is judged against the baselines; the other arms are the baselines. */
-export const CANDIDATE_ARMS: readonly Arm[] = ['new', 'new-r2'];
+export const CANDIDATE_ARMS: readonly Arm[] = ['new', 'new-r2', 'new-r3'];
+/** The rounds whose pass bar is the one of amendment 5 (register jury, sentence shape) instead of the original one. */
+export const REGISTER_ROUNDS: readonly Arm[] = ['new-r3'];
+/** Where the pipeline's dev runs write each round: `arms/<dir>/<nodeId>.md`. */
+const DEV_DIRS: Partial<Record<Arm, string>> = { new: 'new-dev', 'new-r2': 'new-dev-r2', 'new-r3': 'new-dev-r3' };
 
 const ItemSchema = z.object({
   id: z.string(),
@@ -52,15 +58,13 @@ export function loadContexts(q: string): Contexts {
   return JSON.parse(readFileSync(path, 'utf8')) as Contexts;
 }
 
-/**
- * The files an arm may come from, first match wins. The pipeline's dev runs write `arms/new-dev/<nodeId>.md`, and
- * `arms/new-dev-r2/<nodeId>.md` for round 2.
- */
+/** The files an arm may come from, first match wins. On the dev split a pipeline arm also reads its dev run (DEV_DIRS). */
 export function armSources(q: string, arm: Arm, item: Item): string[] {
   switch (arm) {
     case 'new':
     case 'new-r2':
-      return [join(q, 'arms', arm, `${item.id}.md`), join(q, 'arms', arm, `${item.nodeId}.md`), ...(item.split === 'dev' ? [join(q, 'arms', arm === 'new' ? 'new-dev' : 'new-dev-r2', `${item.nodeId}.md`)] : [])];
+    case 'new-r3':
+      return [join(q, 'arms', arm, `${item.id}.md`), join(q, 'arms', arm, `${item.nodeId}.md`), ...(item.split === 'dev' ? [join(q, 'arms', DEV_DIRS[arm]!, `${item.nodeId}.md`)] : [])];
     case 'current':
       return [join(q, 'arms/current', `${item.id}.md`)];
     case 'human-it':

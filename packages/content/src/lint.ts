@@ -53,7 +53,6 @@ export const LINT_RULES = [
   'label-repeated',
   'proof-repeated',
   'box-heading',
-  'sentence-long',
   'example-handwave',
 ] as const;
 export type LintRule = (typeof LINT_RULES)[number];
@@ -175,7 +174,6 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'label-repeated': 'major',
   'proof-repeated': 'major',
   'box-heading': 'major',
-  'sentence-long': 'minor',
   'example-handwave': 'minor',
 };
 
@@ -329,61 +327,7 @@ export function examStatsReason(masked: string, language?: string): string | nul
   return patterns.find((p) => p.re.test(masked))?.why ?? null;
 }
 
-// -- prose readability and example handwaves ---------------------------------------------------
-
-const MAX_PROSE_SENTENCE_WORDS = 45;
-const SENTENCE_CLOSERS = new Set([')', ']', '"', "'", '»', '”', '*', '_']);
-/** Common Italian and English abbreviations whose trailing period does not end a sentence. */
-// "no" is left out: it ends ordinary sentences ("the answer is no."), and Italian writes "n." for a number.
-const ABBREV = /\b(?:fig|tab|cap|sez|pag|pp|p|n|nr|es|ecc|cfr|vol|eq|ex|sec|ch|vs|prof|dr)$/i;
-
-/**
- * Splits a prose paragraph (one or more consecutive text lines) into sentences and returns those with more than
- * MAX_PROSE_SENTENCE_WORDS words outside math and inline code. Line numbers are 1-based.
- */
-function longProseSentences(run: ScannedLine[]): { line: number; words: number; quote: string }[] {
-  const raw = run.map((l) => l.raw).join('\n');
-  const masked = run.map((l) => l.masked).join('\n').replace(/\{\{[^}\n]*\}\}|\]\([^)\n]*\)/g, (m) => ' '.repeat(m.length));
-  // Character offset of the start of each line in `raw` (same length as `masked`).
-  const lineStarts: number[] = [];
-  let off = 0;
-  for (const l of run) {
-    lineStarts.push(off);
-    off += l.raw.length + 1;
-  }
-  const lineOf = (pos: number) => {
-    let idx = 0;
-    for (let k = 1; k < lineStarts.length; k++) if (lineStarts[k] <= pos) idx = k;
-    return run[idx].n;
-  };
-  const out: { line: number; words: number; quote: string }[] = [];
-  let start = 0;
-  const check = (end: number) => {
-    const slice = raw.slice(start, end);
-    const lead = slice.length - slice.trimStart().length;
-    const body = slice.trim();
-    const maskSlice = masked.slice(start, end);
-    const count = (maskSlice.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? []).length;
-    if (body && count > MAX_PROSE_SENTENCE_WORDS) out.push({ line: lineOf(start + lead), words: count, quote: body });
-    start = end;
-  };
-  for (let i = 0; i < masked.length; i++) {
-    const ch = masked[i];
-    if (!'.!?…'.includes(ch)) continue;
-    if (ch === '.' && ABBREV.test(masked.slice(Math.max(0, i - 10), i))) continue;
-    let j = i + 1;
-    while (j < masked.length && ('.!?…'.includes(masked[j]) || SENTENCE_CLOSERS.has(masked[j]))) j++;
-    if (j < masked.length && !/\s/.test(masked[j])) { i = j - 1; continue; }
-    // Skip real white space only: masked math or code is blank in `masked`, and a sentence may start with it ("$f$ è continua").
-    let k = j;
-    while (k < raw.length && /\s/.test(raw[k])) k++;
-    if (k < masked.length && /\p{Ll}/u.test(masked[k])) { i = j - 1; continue; }
-    check(j);
-    i = j - 1;
-  }
-  check(masked.length);
-  return out;
-}
+// -- example handwaves ------------------------------------------------------------------------
 
 const EXAMPLE_HANDWAVE: RegExp[] = [
   // Italian
@@ -952,7 +896,7 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
     }
   }
 
-  // sentence-long and example-handwave (sections and compiled chapters only) ---------------
+  // example-handwave (sections and compiled chapters only) ---------------------------------
   if (o.mode === 'source' || o.mode === 'chapter') {
     const roles = lineRoles(lines.map((l) => l.raw));
     // Skip YAML frontmatter in compiled chapter files.
@@ -963,59 +907,21 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
       }
     }
     const boxStack: string[] = [];
-    let inListItem = false;
-    let proseRun: ScannedLine[] = [];
-    const flushRun = () => {
-      if (!proseRun.length) return;
-      for (const s of longProseSentences(proseRun)) {
-        add(mk('sentence-long', file, `Explanatory sentence has ${s.words} words outside math (limit ${MAX_PROSE_SENTENCE_WORDS}). Split it into shorter sentences or move edge cases into a :::remark block.`, s.line, s.quote));
-      }
-      proseRun = [];
-    };
-    for (let i = 0; i < lines.length; i++) {
+    for (let i = fmEnd + 1; i < lines.length; i++) {
       const l = lines[i];
       const role = roles[i];
-      if (i <= fmEnd) continue;
       if (role === 'box-open') {
-        flushRun();
-        inListItem = false;
         boxStack.push(boxOpening(l.raw)?.name ?? '');
         continue;
       }
       if (role === 'box-close') {
-        flushRun();
-        inListItem = false;
         boxStack.pop();
         continue;
       }
-      if (role !== 'prose') {
-        flushRun();
-        inListItem = false;
-        continue;
-      }
-      const inExample = boxStack.includes('example');
-      const inProof = boxStack.includes('proof');
-      if (inExample && (l.kind === 'text' || l.kind === 'list')) {
-        const hit = exampleHandwaveMatch(l.masked);
-        if (hit) add(mk('example-handwave', file, `Worked example skips steps ("${hit}"). Show the calculation explicitly instead.`, l.n, l.raw));
-      }
-      if (l.kind === 'list') {
-        flushRun();
-        inListItem = true;
-        continue;
-      }
-      if (l.kind !== 'text' || l.raw.includes('$$')) {
-        flushRun();
-        if (l.kind === 'blank' || l.kind === 'heading' || l.kind === 'math' || l.kind === 'table') inListItem = false;
-        continue;
-      }
-      if (inListItem || inProof) {
-        flushRun();
-        continue;
-      }
-      proseRun.push(l);
+      if (role !== 'prose' || !boxStack.includes('example') || (l.kind !== 'text' && l.kind !== 'list')) continue;
+      const hit = exampleHandwaveMatch(l.masked);
+      if (hit) add(mk('example-handwave', file, `Worked example skips steps ("${hit}"). Show the calculation explicitly instead.`, l.n, l.raw));
     }
-    flushRun();
   }
 
   // empty section --------------------------------------------------------------------------

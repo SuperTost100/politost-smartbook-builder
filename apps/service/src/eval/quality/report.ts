@@ -1,15 +1,23 @@
 // Turns the cached answers into the numbers of the report and the pass bar of PROTOCOL.md.
 import type { Arm } from './items.ts';
-import { CRITERION_KEYS, candidateScore, combineOrders, type Criterion, type Winner } from './jury.ts';
+import { CRITERION_KEYS, REGISTER_KEYS, candidateScore, combineOrders, type Winner } from './jury.ts';
 import type { TextMetrics } from './metrics.ts';
 import { WRITER_FAMILY_READERS, type Family, type Reader } from './models.ts';
 import { bootstrapMean, logistic, mean } from './stats.ts';
 
-/** `standard` is the six-criterion prompt of PROTOCOL.md; `open` asks only which text to study from. */
-export type PromptVariant = 'standard' | 'open';
+/**
+ * `standard` is the six-criterion prompt of PROTOCOL.md; `open` asks only which text to study from; `register` is the
+ * five-criterion prompt of amendment 5 (does it read as a university textbook).
+ */
+export type PromptVariant = 'standard' | 'open' | 'register';
 
-/** One judged order: the candidate arm is text A when `candidateIsA`. The open prompt has no criteria. */
-export interface JuryRecord { item: string; candidate: Arm; other: Arm; family: Family; candidateIsA: boolean; prompt: PromptVariant; overall: Winner; criteria: Partial<Record<Criterion, Winner>>; reason: string | null }
+/** The criteria a prompt's verdicts carry, in the order the report shows them. The open prompt has none. */
+export function criterionKeys(prompt: PromptVariant): readonly string[] {
+  return prompt === 'standard' ? CRITERION_KEYS : prompt === 'register' ? REGISTER_KEYS : [];
+}
+
+/** One judged order: the candidate arm is text A when `candidateIsA`. Criteria are those of `criterionKeys(prompt)`. */
+export interface JuryRecord { item: string; candidate: Arm; other: Arm; family: Family; candidateIsA: boolean; prompt: PromptVariant; overall: Winner; criteria: Partial<Record<string, Winner>>; reason: string | null }
 /** One reading. `verified` counts the stuck points whose quote is found in the text. */
 export interface NoviceRecord { item: string; arm: Arm; family: Reader; run: number; stuck: number; verified: number; quoteMatch: number | null; kinds: Record<string, number> }
 
@@ -17,7 +25,7 @@ export const POOLED = 'pooled';
 
 /** A plain win rate (mean pair score) on a subset of pairs, with no interval. */
 export interface Subset { pairs: number; items: number; winRate: number | null }
-type Row = { family: Family | typeof POOLED; items: number; pairs: number; winRate: number; lo: number; hi: number; flipRate: number; criteria: Partial<Record<Criterion, number>>; lengthRatio: number; lengthControlled: number | null; slope: number | null; noFit: string | null; shorter: Subset; similar: Subset };
+type Row = { family: Family | typeof POOLED; items: number; pairs: number; winRate: number; lo: number; hi: number; flipRate: number; criteria: Partial<Record<string, number>>; lengthRatio: number; lengthControlled: number | null; slope: number | null; noFit: string | null; shorter: Subset; similar: Subset };
 
 /** A pair (item, judge, both orders) that the candidate did not win outright, with what the judge said. */
 export interface NotWon { item: string; family: Family; score: number; flip: boolean; winners: [Winner, Winner]; reasons: [string | null, string | null]; lengthRatio: number }
@@ -31,7 +39,8 @@ const EPS = 1e-9;
 
 /** Win rates of the candidate against one arm, per judge family and pooled over the non-Claude families. */
 export function compare(candidate: Arm, other: Arm, records: JuryRecord[], words: (item: string, arm: Arm) => number, families: Family[], prompt: PromptVariant = 'standard'): ComparisonResult {
-  type Pair = { item: string; family: Family; score: number; flip: boolean; criteria: Partial<Record<Criterion, number>>; logRatio: number };
+  type Pair = { item: string; family: Family; score: number; flip: boolean; criteria: Partial<Record<string, number>>; logRatio: number };
+  const keys = criterionKeys(prompt);
   const pairs: Pair[] = [];
   const notWon: NotWon[] = [];
   const mine = records.filter((r) => r.candidate === candidate && r.other === other && r.prompt === prompt);
@@ -41,8 +50,8 @@ export function compare(candidate: Arm, other: Arm, records: JuryRecord[], words
       const ba = mine.find((r) => r.item === item && r.family === family && !r.candidateIsA);
       if (!ab || !ba) continue;
       const { score, flip } = combineOrders(candidateScore(ab.overall, true), candidateScore(ba.overall, false));
-      const criteria: Partial<Record<Criterion, number>> = {};
-      for (const k of CRITERION_KEYS) {
+      const criteria: Partial<Record<string, number>> = {};
+      for (const k of keys) {
         const [x, y] = [ab.criteria[k], ba.criteria[k]];
         if (x && y) criteria[k] = combineOrders(candidateScore(x, true), candidateScore(y, false)).score;
       }
@@ -63,8 +72,8 @@ export function compare(candidate: Arm, other: Arm, records: JuryRecord[], words
     const noFit = ps.every((p) => p.score === ps[0].score) ? `every pair scored ${ps[0].score}`
       : ps.every((p) => p.logRatio === ps[0].logRatio) && ps[0].logRatio !== 0 ? `every pair has length ratio ${Math.exp(ps[0].logRatio).toFixed(2)}`
       : null;
-    const criteria: Partial<Record<Criterion, number>> = {};
-    for (const k of CRITERION_KEYS) {
+    const criteria: Partial<Record<string, number>> = {};
+    for (const k of keys) {
       const with_ = ps.filter((p) => p.criteria[k] !== undefined);
       if (with_.length) criteria[k] = mean([...new Set(with_.map((p) => p.item))].map((it) => mean(with_.filter((p) => p.item === it).map((p) => p.criteria[k]!))));
     }
@@ -179,14 +188,17 @@ export function readerReadings(records: NoviceRecord[], reader: Reader, cand: Ar
   return { have, of: want.size * runs * 2 };
 }
 
-export interface MetricsArm { arm: Arm; items: number; words: number; gulpease: number; longSentences: number; examples: number }
+export interface MetricsArm { arm: Arm; items: number; words: number; gulpease: number; longSentences: number; examples: number; sentenceWords: number; shortSentences: number }
 
 export function metricsByArm(metrics: Map<string, Map<Arm, TextMetrics>>, arms: Arm[], itemFilter?: Set<string>): MetricsArm[] {
   return arms.flatMap((arm) => {
     const ms = [...metrics.entries()].filter(([it]) => !itemFilter || itemFilter.has(it)).map(([, m]) => m.get(arm)).filter((m): m is TextMetrics => !!m);
     if (!ms.length) return [];
     const avg = (f: (m: TextMetrics) => number | null) => mean(ms.map(f).filter((x): x is number => x !== null));
-    return [{ arm, items: ms.length, words: avg((m) => m.words), gulpease: avg((m) => m.gulpease), longSentences: avg((m) => m.longSentences), examples: avg((m) => m.examples) }];
+    // The sentence shape pools the sentences of every item, as the protocol's figures do (amendment 5).
+    const sum = (f: (m: TextMetrics) => number) => ms.reduce((a, m) => a + f(m), 0);
+    const n = sum((m) => m.shape.sentences);
+    return [{ arm, items: ms.length, words: avg((m) => m.words), gulpease: avg((m) => m.gulpease), longSentences: avg((m) => m.longSentences), examples: avg((m) => m.examples), sentenceWords: n ? sum((m) => m.shape.words) / n : NaN, shortSentences: n ? sum((m) => m.shape.short) / n : NaN }];
   });
 }
 
@@ -279,8 +291,11 @@ export interface PassInputs {
   correctness: CorrectnessRow[] | null;
 }
 
-/** The pass bar of PROTOCOL.md, line by line. Claude is never in the pooled numbers. */
-export function passBar(p: PassInputs): PassLine[] {
+/**
+ * The lines of the teaching jury (bar 1 of PROTOCOL.md and amendment 2), numbered `n`. With `others`, the length lines
+ * cover only the comparisons with those arms.
+ */
+function juryLines(p: PassInputs, n: string, others?: Arm[]): PassLine[] {
   const lines: PassLine[] = [];
   const pooled = (other: Arm) => p.comparisons.find((c) => c.other === other)?.rows.find((r) => r.family === POOLED) ?? null;
   const vs = <T extends Arm>(arms: T[]) => arms.filter((a) => a !== p.candidate);
@@ -288,11 +303,11 @@ export function passBar(p: PassInputs): PassLine[] {
     ? { bar, status: r.winRate >= threshold && r.lo > 0.5 ? 'PASS' : 'MISS', detail: `${pct(r.winRate)} [${pct(r.lo)}, ${pct(r.hi)}], ${r.items} items` }
     : { bar, status: 'n/a', detail: 'no verdicts' });
   for (const [other, threshold] of ([['current', 0.7], ['human-it', 0.75], ['textbook', 0.6]] as [Arm, number][]).filter(([a]) => a !== p.candidate)) {
-    lines.push(winLine(`1. Jury pooled: beats ${other} ≥ ${pct(threshold)}, lower bound > 50%${other === 'textbook' ? ' (items that have it)' : ''}`, threshold, pooled(other)));
+    lines.push(winLine(`${n}. Jury pooled: beats ${other} ≥ ${pct(threshold)}, lower bound > 50%${other === 'textbook' ? ' (items that have it)' : ''}`, threshold, pooled(other)));
   }
   if (p.candidate !== 'textbook') {
     const r = p.textbookFull?.rows.find((x) => x.family === POOLED) ?? null;
-    const line = winLine(`1. Sensitivity: beats textbook ≥ 60.0%, lower bound > 50%, on items whose textbook match is not partial`, 0.6, r);
+    const line = winLine(`${n}. Sensitivity: beats textbook ≥ 60.0%, lower bound > 50%, on items whose textbook match is not partial`, 0.6, r);
     lines.push({ ...line, status: line.status === 'n/a' ? 'n/a' : 'info', detail: `${line.status === 'n/a' ? '' : `${line.status === 'PASS' ? 'meets' : 'misses'} it: `}${line.detail}` });
   }
   for (const other of vs(['current', 'human-it'] as Arm[])) {
@@ -300,15 +315,15 @@ export function passBar(p: PassInputs): PassLine[] {
     const fams = p.families.map((f) => ({ f, r: c?.rows.find((r) => r.family === f) }));
     const have = fams.filter((x) => x.r);
     lines.push({
-      bar: `1. Each judge family prefers it over ${other}`,
+      bar: `${n}. Each judge family prefers it over ${other}`,
       status: have.some((x) => x.r!.winRate <= 0.5) ? 'MISS' : have.length < 3 || have.length < fams.length ? 'n/a' : 'PASS',
       detail: fams.map((x) => `${x.f} ${x.r ? pct(x.r.winRate) : 'none'}`).join(', '),
     });
   }
-  for (const c of p.comparisons) {
+  for (const c of p.comparisons.filter((x) => !others || others.includes(x.other))) {
     const r = c.rows.find((x) => x.family === POOLED);
     if (!r) continue;
-    const bar = `1. Not only longer: length-controlled pooled win rate over ${c.other} > 50%`;
+    const bar = `${n}. Not only longer: length-controlled pooled win rate over ${c.other} > 50%`;
     const sub = (name: string, x: Subset) => `${name} ${x.winRate === null ? '–' : pct(x.winRate)} of ${x.pairs} pairs`;
     if (r.lengthControlled === null) {
       lines.push({ bar, status: 'n/a', detail: `no fit: ${r.noFit}; ${sub(`${p.candidate} shorter`, r.shorter)}, ${sub('within ±15%', r.similar)} (length ratio ${r.lengthRatio.toFixed(2)})` });
@@ -316,6 +331,13 @@ export function passBar(p: PassInputs): PassLine[] {
       lines.push({ bar, status: r.lengthControlled > 0.5 ? 'PASS' : 'MISS', detail: `${pct(r.lengthControlled)} at equal length (raw ${pct(r.winRate)}, length ratio ${r.lengthRatio.toFixed(2)})` });
     }
   }
+  return lines;
+}
+
+/** The pass bar of PROTOCOL.md, line by line. Claude is never in the pooled numbers. */
+export function passBar(p: PassInputs): PassLine[] {
+  const lines: PassLine[] = juryLines(p, '1');
+  const vs = <T extends Arm>(arms: T[]) => arms.filter((a) => a !== p.candidate);
   type Pair = { cand: number; other: number };
   const relative = (bar: string, v: Pair | null | undefined, ok: (v: Pair) => boolean, show: (v: Pair) => string) =>
     lines.push(v ? { bar, status: ok(v) ? 'PASS' : 'MISS', detail: show(v) } : { bar, status: 'n/a', detail: 'not measured' });
@@ -382,5 +404,59 @@ export function passBar(p: PassInputs): PassLine[] {
     const [cur, nw] = [p.correctness.reduce((a, r) => a + r.current, 0), p.correctness.reduce((a, r) => a + r.new, 0)];
     lines.push({ bar: bar5, status: nw <= cur ? 'PASS' : 'MISS', detail: `${nw} against ${cur} on ${p.correctness.length} items` });
   }
+  return lines;
+}
+
+export interface RegisterPassInputs extends PassInputs {
+  /** The candidate against each other arm with the register prompt. */
+  register: ComparisonResult[];
+  /** Metrics of the candidate and of the other arms, each over the items the candidate has. */
+  metrics: MetricsArm[];
+}
+
+/** Amendment 5, bar 3: the range of the mean words per sentence and the largest share of sentences under 10 words. */
+export const SHAPE_BAR = { minWords: 18, maxWords: 36, maxShort: 0.25 };
+
+/**
+ * The pass bar of amendment 5, for a register round (`new-r3`). Gulpease and the share of long sentences are shown as
+ * information and decide nothing. Claude is never in the pooled numbers.
+ */
+export function passBarRegister(p: RegisterPassInputs): PassLine[] {
+  const lines: PassLine[] = [];
+  for (const [other, threshold] of [['new', 0.7], ['current', 0.5], ['human-it', 0.5], ['textbook', 0.5]] as [Arm, number][]) {
+    const r = p.register.find((c) => c.other === other)?.rows.find((x) => x.family === POOLED) ?? null;
+    const bar = `1. Register jury pooled: ${other === 'new' ? 'beats round 1 (new)' : `reaches against ${other}`} ≥ ${pct(threshold)}`;
+    lines.push(r ? { bar, status: r.winRate >= threshold ? 'PASS' : 'MISS', detail: `${pct(r.winRate)} [${pct(r.lo)}, ${pct(r.hi)}], ${r.items} items` } : { bar, status: 'n/a', detail: 'no verdicts' });
+  }
+  lines.push(...juryLines(p, '2', ['current', 'human-it', 'textbook']));
+  const cand = p.metrics.find((m) => m.arm === p.candidate);
+  const { minWords, maxWords, maxShort } = SHAPE_BAR;
+  const shapeBar = `3. Sentence shape: ${minWords} to ${maxWords} words per sentence, at most ${pct(maxShort)} under 10 words`;
+  if (!cand || !Number.isFinite(cand.sentenceWords) || !Number.isFinite(cand.shortSentences)) lines.push({ bar: shapeBar, status: 'n/a', detail: 'not measured' });
+  else {
+    const ok = cand.sentenceWords >= minWords && cand.sentenceWords <= maxWords && cand.shortSentences <= maxShort;
+    const others = p.metrics.filter((m) => m.arm !== p.candidate).map((m) => `${m.arm} ${num(m.sentenceWords)}, ${pct(m.shortSentences)}`).join('; ');
+    lines.push({ bar: shapeBar, status: ok ? 'PASS' : 'MISS', detail: `${num(cand.sentenceWords)} words, ${pct(cand.shortSentences)} under 10 words, ${cand.items} items${others ? ` (${others})` : ''}` });
+  }
+  const novice = p.novice.get('current');
+  const round1 = p.novice.get('new');
+  const noviceBar = '4. Novice: no more verified stuck points per 1,000 words than current';
+  lines.push(novice
+    ? { bar: noviceBar, status: novice.verified.cand <= novice.verified.other + EPS ? 'PASS' : 'MISS', detail: `${num(novice.verified.cand)} against ${num(novice.verified.other)}${round1 ? `; round 1 (new) ${num(round1.verified.other)} on the items both rounds have` : ''}${novice.readers ? `; readers ${novice.readers.join(', ')}` : ''}` }
+    : { bar: noviceBar, status: 'n/a', detail: p.noviceNote ?? 'not measured' });
+  const lead = p.students.get('current') ?? null;
+  const studentsBar = '5. Small students: no lower than current';
+  lines.push(lead === null ? { bar: studentsBar, status: 'n/a', detail: p.studentsNote ?? 'not measured' } : { bar: studentsBar, status: lead >= 0 ? 'PASS' : 'MISS', detail: `${lead >= 0 ? '+' : ''}${num(lead)} points` });
+  const bar6 = '6. No more blocker or major correctness findings than current';
+  if (!p.correctness?.length) lines.push({ bar: bar6, status: 'n/a', detail: 'no review findings for this arm on this split' });
+  else {
+    const [cur, nw] = [p.correctness.reduce((a, r) => a + r.current, 0), p.correctness.reduce((a, r) => a + r.new, 0)];
+    lines.push({ bar: bar6, status: nw <= cur ? 'PASS' : 'MISS', detail: `${nw} against ${cur} on ${p.correctness.length} items` });
+  }
+  for (const other of ['current', 'human-it'] as Arm[]) {
+    const g = p.gulpease.get(other);
+    lines.push({ bar: `Gulpease against ${other} (information)`, status: g ? 'info' : 'n/a', detail: g ? `${num(g.cand)} against ${num(g.other)}` : 'not measured' });
+  }
+  if (cand && Number.isFinite(cand.longSentences)) lines.push({ bar: 'Sentences over 40 words (information)', status: 'info', detail: p.metrics.map((m) => `${m.arm} ${pct(m.longSentences)}`).join(', ') });
   return lines;
 }

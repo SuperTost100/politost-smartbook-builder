@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countExamples, countWords, gulpease, longSentenceShare, sentences } from './metrics.ts';
+import { countExamples, countWords, gulpease, longSentenceShare, sentenceShape, sentences } from './metrics.ts';
 
 test('words: prose words plus one per formula', () => {
   // "Sia", "una", "funzione", "e", "un", "punto" = 6 words, plus $f$, $x_0$ and the display formula.
@@ -46,4 +46,12 @@ test('worked examples', () => {
 test('a sentence that ends inside emphasis ends there', () => {
   assert.equal(sentences('Prima frase. **Non dividere per zero!** Poi continua.').length, 3);
   assert.equal(sentences('***La somma è una funzione di $x$.*** La serie converge.').length, 2);
+});
+
+test('sentence shape: maths removed, split after a full stop, sentences under 3 words dropped', () => {
+  // 13 words (the formula is not one), then 4, then "Ecco." (1 word, dropped). A heading runs into the next sentence.
+  const text = 'Sia $f$ una funzione continua su un intervallo chiuso e limitato del piano reale. Allora esiste il massimo. Ecco.';
+  assert.deepEqual(sentenceShape(text), { sentences: 2, words: 17, short: 1 });
+  assert.deepEqual(sentenceShape('### Titolo\n\nLa derivata esiste.'), { sentences: 1, words: 5, short: 1 });
+  assert.deepEqual(sentenceShape('$$x = 1$$'), { sentences: 0, words: 0, short: 0 });
 });

@@ -113,6 +113,27 @@ export function longSentenceShare(text: string): number | null {
   return s.filter((x) => x.words + x.formulas > 40).length / s.length;
 }
 
+/** Amendment 5, bar 3: sentences of fewer words than this are left out of the sentence shape. */
+const SHAPE_MIN_WORDS = 3;
+/** A sentence with fewer words than this counts as short. */
+export const SHORT_SENTENCE_WORDS = 10;
+
+/** Counts of one text for the sentence shape; an arm sums them over its items (metricsByArm). */
+export interface SentenceShape { sentences: number; words: number; short: number }
+
+/**
+ * The sentence shape of amendment 5 (bar 3), measured as the protocol's own figures were: maths removed from the
+ * normalised text, sentences split after ".", "!" or "?" and white space (a heading or label runs into the next
+ * sentence), words as white-space tokens, and only sentences of at least 3 words.
+ * shortcut: this split is cruder than sentences() above (a list dash counts as a word), kept because the bar's range was
+ * set from numbers measured this way; a bar measured with sentences() would need a range set again.
+ */
+export function sentenceShape(text: string): SentenceShape {
+  const prose = stripCode(text).replace(DISPLAY, ' ').replace(INLINE, ' ');
+  const counts = prose.split(/(?<=[.!?])\s+/).map((s) => s.split(/\s+/).filter(Boolean).length).filter((n) => n >= SHAPE_MIN_WORDS);
+  return { sentences: counts.length, words: counts.reduce((a, n) => a + n, 0), short: counts.filter((n) => n < SHORT_SENTENCE_WORDS).length };
+}
+
 /** Worked examples: paragraphs or headings outside code that start with "Esempio" (bold or not, numbered or not). */
 export function countExamples(text: string): number {
   return stripCode(text).split('\n').filter((line) => /^(?:#{1,6}\s+)?(?:\*\*)?Esempio\b/i.test(line.trim())).length;
@@ -123,8 +144,9 @@ export interface TextMetrics {
   gulpease: number | null;
   longSentences: number | null;
   examples: number;
+  shape: SentenceShape;
 }
 
 export function textMetrics(text: string): TextMetrics {
-  return { words: countWords(text), gulpease: gulpease(text), longSentences: longSentenceShare(text), examples: countExamples(text) };
+  return { words: countWords(text), gulpease: gulpease(text), longSentences: longSentenceShare(text), examples: countExamples(text), shape: sentenceShape(text) };
 }
