@@ -222,7 +222,8 @@ function AddLink({ open, onClose, projectId, defaultRole, onAdded }: { open: boo
   const submit = () => {
     const typed = url.trim();
     const address = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`;
-    if (/^https?:\/\/[^\s/]+\.\S*$/i.test(address) && URL.canParse(address)) add.mutate(address);
+    // mailto:name@example.com would otherwise pass as https://mailto:name@example.com, a page of example.com with a user name.
+    if (/^https?:\/\/[^\s/]+\.\S*$/i.test(address) && URL.canParse(address) && !new URL(address).username) add.mutate(address);
     else setError('Enter a web address, such as https://www.example.com/notes.');
   };
   return (
