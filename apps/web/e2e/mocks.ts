@@ -20,7 +20,7 @@ const projects = [
 ];
 
 const resources = [
-  { id: 'rs1', projectId: 'p1', kind: 'pdf', role: 'theory', filename: 'Dispense_Analisi_1_Capitoli_1-6.pdf', url: null, sha256: 'a'.repeat(64), size: 4_820_000, included: true, status: 'ready', error: null, pageCount: 142, pagesNeedingVision: 6, pagesTranscribed: 2, splitSessions: null, splitQuestions: null, splitWarning: null, createdAt: ago(9000) },
+  { id: 'rs1', projectId: 'p1', kind: 'pdf', role: 'theory', filename: 'Dispense_Analisi_1_Capitoli_1-6.pdf', url: null, sha256: 'a'.repeat(64), size: 4_820_000, included: true, status: 'ready', error: null, pageCount: 142, pagesNeedingVision: 6, pagesTranscribed: 2, splitSessions: null, splitQuestions: null, splitWarning: null, slides: false, createdAt: ago(9000) },
   { id: 'rs2', projectId: 'p1', kind: 'pdf', role: 'exams', filename: 'Temi_desame_2019-2024.pdf', url: null, sha256: 'b'.repeat(64), size: 12_100_000, included: true, status: 'extracting', error: null, pageCount: 0, pagesNeedingVision: 0, pagesTranscribed: 0, splitSessions: null, splitQuestions: null, splitWarning: null, createdAt: ago(5) },
   { id: 'rs3', projectId: 'p1', kind: 'md', role: 'mixed', filename: 'appunti.md', url: null, sha256: 'c'.repeat(64), size: 9_200, included: false, status: 'ready', error: null, pageCount: 3, pagesNeedingVision: 0, pagesTranscribed: 0, splitSessions: null, splitQuestions: null, splitWarning: null, createdAt: ago(800) },
 ];
@@ -210,7 +210,8 @@ export async function mockApi(page: Page, opts: { empty?: boolean; program?: boo
     if (proj) return json(projects.find((p) => p.id === proj[1]) ?? projects[0]);
     if (/\/resources$/.test(path)) return json(resources);
     if (/\/resources\/[^/]+$/.test(path) || /\/index$/.test(path)) return json(path.endsWith('/index') ? { resourceId: 'rs1', origin: 'extracted', entries: [{ title: 'Capitolo 1. Limiti', level: 1, page: 8 }, { title: '1.1 Intorni', level: 2, page: 9 }, { title: '1.2 Definizione di limite', level: 2, page: 11 }, { title: 'Capitolo 2. Derivate', level: 1, page: 30 }] } : null);
-    if (/\/api\/resources\/[^/]+\/pages$/.test(path)) return json(Array.from({ length: 142 }, (_, i) => ({ id: `pg${i}`, idx: i, label: String(i + 1), quality: i % 23 === 5 ? 'garbled' : 'good' })));
+    if (/\/api\/resources\/[^/]+\/pages$/.test(path)) return json(Array.from({ length: 142 }, (_, i) => ({ id: `pg${i}`, idx: i, label: String(i + 1), quality: i % 23 === 5 ? 'garbled' : 'good', transcribed: false, reading: null })));
+    if (/\/api\/projects\/\w+\/links$/.test(path)) return json([]);
     if (/\/api\/resources\/[^/]+\/pages\/\d+$/.test(path)) return json({ id: 'pg', resourceId: 'rs1', idx: 11, label: '12', text: 'Definizione 2.3. Sia f : A → R e x0 punto di accumulazione di A. Si dice che f ha limite L per x che tende a x0 se per ogni ε > 0 esiste δ > 0 tale che |f(x) − L| < ε per ogni x ∈ A con 0 < |x − x0| < δ.\n\nEsempio. La funzione f(x) = 2x + 1 ha limite 5 per x → 2.', quality: 'good', transcript: 'Definizione. Sia $f: A \\to \\mathbb{R}$. Si scrive $\\lim_{x\\to x_0} f(x)=L$ se $\\forall \\varepsilon>0\\ \\exists\\delta>0$.', transcriptModel: 'gpt-6-luna' });
     if (/\/topics$/.test(path)) return json(topics);
     if (/\/outline$/.test(path)) return json({ current: { id: 'o1', projectId: 'p1', outline, origin: 'ai', createdAt: ago(300), approvedAt: null, note: '' }, history: [] });

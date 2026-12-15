@@ -70,8 +70,7 @@ test('create a book', async ({ page }) => {
   await expect(page).toHaveURL(/\/books\/[^/]+\/sources/);
   bookId = new URL(page.url()).pathname.split('/')[2];
   await expect(page.getByRole('heading', { name: 'Sources', level: 1 })).toBeVisible();
-  await expect(page.getByText('Selected material is sent to the configured AI providers and NotebookLM.')).toBeVisible();
-  await expect(page.getByText('Adding a file or a link starts Prepare by itself, and Prepare reads it with the AI models.')).toBeVisible();
+  await expect(page.getByText('Adding a file reads its text and finds its links on this computer. Nothing is sent to an AI model or to NotebookLM until you click a button that says so.')).toBeVisible();
 });
 
 test('upload fixtures/sample.md and see it in Sources', async ({ page }) => {
@@ -79,11 +78,12 @@ test('upload fixtures/sample.md and see it in Sources', async ({ page }) => {
   await page.getByTestId('source-file-input').setInputFiles({ name: 'sample.md', mimeType: 'text/markdown', buffer: Buffer.from(readFileSync(FIXTURE)) });
   const row = page.getByRole('list', { name: 'Sources' }).getByRole('listitem').filter({ hasText: 'sample.md' });
   await expect(row).toBeVisible();
-  await expect(row.getByText(/Ready|Reading|Queued/)).toBeVisible();
-  await expect(row.getByText('Ready')).toBeVisible({ timeout: 20_000 });
-  await row.getByRole('link', { name: 'sample.md' }).click();
-  await expect(page.getByLabel('Inspector for sample.md')).toBeVisible();
-  await expect(page.getByRole('listbox', { name: 'Pages' })).toBeVisible();
+  await expect(row.getByText(/^All \d+ pages? read\.$/)).toBeVisible({ timeout: 20_000 });
+  // Adding a file reads it on this computer only: no run starts.
+  await expect(page.getByRole('button', { name: /Idle/ })).toBeVisible();
+  await row.getByRole('link', { name: /^Page 1, read$/ }).click();
+  await expect(page.getByRole('heading', { name: /^Page 1 of \d+$/, level: 1 })).toBeVisible();
+  await expect(page.getByText('Text the builder uses')).toBeVisible();
 });
 
 test('seed an outline through the API and approve it', async ({ page, request }) => {
@@ -237,7 +237,7 @@ test('new sources appear without reloading', async ({ page, request }) => {
   await expect(page.getByText('sample.md').first()).toBeVisible();
   const up = await request.post(`/api/projects/${bookId}/resources`, { headers: H, multipart: { role: 'exams', file: { name: 'live-update.md', mimeType: 'text/markdown', buffer: Buffer.from('# Prova\n\nTesto.') } } });
   expect(up.ok(), await up.text()).toBeTruthy();
-  await expect(page.getByRole('link', { name: 'live-update.md' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('heading', { name: 'live-update.md' })).toBeVisible({ timeout: 10_000 });
 });
 
 async function openBlockEditor(page: Page, n: number) {

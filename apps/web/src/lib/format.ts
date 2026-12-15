@@ -61,7 +61,7 @@ export function newId(prefix: string): string {
 }
 
 export const RUN_KIND_LABEL: Record<RunSummary['kind'], string> = {
-  prepare: 'Preparing sources',
+  prepare: 'Map topics',
   plan: 'Planning outline',
   generate: 'Drafting',
   review: 'Reviewing',

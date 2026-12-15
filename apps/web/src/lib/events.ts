@@ -4,7 +4,7 @@ import type { ServiceEvent } from '@smartbuilder/domain';
 import { apiUrl } from './api';
 
 const EVENT_TYPES: ServiceEvent['type'][] = [
-  'task.state', 'task.progress', 'run.state', 'resource.state', 'content.saved', 'proposal.created', 'proposal.decided',
+  'task.state', 'task.progress', 'run.state', 'resource.state', 'link.state', 'content.saved', 'proposal.created', 'proposal.decided',
   'issue.created', 'issue.updated', 'question.updated', 'asset.updated', 'enrichment.updated', 'outline.created', 'export.ready', 'log',
 ];
 
@@ -28,7 +28,8 @@ const INVALIDATE: Record<string, string[]> = {
   'question.updated': ['questions', 'topics'],
   'asset.updated': ['assets', 'preview'],
   'enrichment.updated': ['enrichments'],
-  'resource.state': ['resources', 'pages', 'page', 'source-index', 'project', 'projects'],
+  'resource.state': ['resources', 'pages', 'page', 'source-index', 'links', 'project', 'projects'],
+  'link.state': ['links', 'resources', 'pages', 'page', 'project', 'projects'],
   'outline.created': ['outline', 'topics', 'project', 'projects'],
   'export.ready': ['exports', 'project', 'projects'],
 };

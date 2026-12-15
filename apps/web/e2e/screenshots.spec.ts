@@ -22,7 +22,7 @@ for (const size of sizes) {
       };
 
       test('projects', async ({ page }) => { await page.goto('/'); await expect(page.getByRole('heading', { name: 'Books' })).toBeVisible(); await shot(page, 'projects'); });
-      test('sources', async ({ page }) => { await page.goto('/books/p1/sources/rs1'); await expect(page.getByText('Source inspector')).toBeVisible(); await shot(page, 'sources'); });
+      test('sources', async ({ page }) => { await page.goto('/books/p1/sources'); await expect(page.getByRole('group', { name: 'The 142 pages' })).toBeVisible(); await shot(page, 'sources'); });
       test('outline', async ({ page }) => { await page.goto('/books/p1/outline'); await expect(page.getByRole('heading', { name: 'Topic coverage' })).toBeVisible(); await shot(page, 'outline'); });
       test('manuscript', async ({ page }) => { await page.goto('/books/p1/manuscript/s1'); await expect(page.locator('.ms-block').first()).toBeVisible(); await page.locator('.ms-block').nth(2).click(); await expect(page.locator('.ev-img.is-in').first()).toBeVisible(); await shot(page, 'manuscript'); });
     });

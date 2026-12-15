@@ -48,7 +48,7 @@ test.describe('Sources: adding what the book already has', () => {
   test('a link whose page is already stored says so', async ({ page }) => {
     await page.route(/\/api\/projects\/p1\/resources\/url$/, (route) => answer(route, { ...existing(), kind: 'url', filename: 'Appunti di Analisi', url: 'https://example.com/appunti', duplicate: true }));
     await page.goto('/books/p1/sources');
-    await page.getByRole('button', { name: 'Add link' }).click();
+    await page.getByRole('button', { name: 'Add a link by hand' }).click();
     const dialog = page.getByRole('dialog', { name: 'Add link' });
     await dialog.getByLabel('Address').fill('https://example.com/appunti');
     await dialog.getByRole('button', { name: 'Add link' }).click();
@@ -61,7 +61,7 @@ test.describe('Sources: the Add link dialog', () => {
 
   test('focus starts in Address, so an address typed at once is kept', async ({ page }) => {
     await page.goto('/books/p1/sources');
-    await page.getByRole('button', { name: 'Add link' }).click();
+    await page.getByRole('button', { name: 'Add a link by hand' }).click();
     const dialog = page.getByRole('dialog', { name: 'Add link' });
     await expect(dialog.getByLabel('Address')).toBeFocused();
     await page.keyboard.type('example.com');
@@ -75,7 +75,7 @@ test.describe('Sources: the Add link dialog', () => {
       return answer(route, { id: 'rs9', projectId: 'p1', kind: 'url', role: 'theory', filename: 'example.com', url: sent.at(-1), sha256: 'd'.repeat(64), size: 1000, included: true, status: 'queued', error: null, pageCount: 0, pagesNeedingVision: 0, pagesTranscribed: 0, splitSessions: null, splitQuestions: null, splitWarning: null, createdAt: ago(0), duplicate: false });
     });
     await page.goto('/books/p1/sources');
-    await page.getByRole('button', { name: 'Add link' }).click();
+    await page.getByRole('button', { name: 'Add a link by hand' }).click();
     const dialog = page.getByRole('dialog', { name: 'Add link' });
     const address = dialog.getByLabel('Address');
     const add = dialog.getByRole('button', { name: 'Add link' });

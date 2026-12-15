@@ -393,7 +393,7 @@ test.describe('Sources: exam split warning', () => {
 
   const splitTask = (over: Record<string, unknown> = {}) => ({ id: 'tk7', runId: 'r7', kind: 'resource.split', label: 'Split esami-2024.pdf with AI', state: 'running', attempts: 1, provider: 'codex', error: null, waitReason: null, resourceId: 'rsBad', applied: null, startedAt: ago(1), finishedAt: null, ...over });
   const NOT_APPLIED = 'The AI split of esami-2024.pdf was not applied. The solution of exercise 2 of "Esame del 12 febbraio 2024" does not start with the line the model quoted on page 9, or it comes before the exercise.';
-  /** The newest Prepare run as the service lists it, and its tasks. A test changes `run.summary` and `run.tasks` to move the run on. */
+  /** The newest Map topics run as the service lists it, and its tasks. A test changes `run.summary` and `run.tasks` to move the run on. */
   async function keepRun(page: Page, summary: ReturnType<typeof aiRun> | null, tasks: unknown[] = []) {
     const run = { summary, tasks, detailFetches: 0 };
     await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, run.summary ? [run.summary] : []));
@@ -504,13 +504,13 @@ test.describe('Sources: exam split warning', () => {
     await expect(row.getByText(/questions? found/)).toHaveCount(0);
   });
 
-  test('a refusal while Prepare runs is shown in the row and the file keeps its warning', async ({ page }) => {
+  test('a refusal while Map topics runs is shown in the row and the file keeps its warning', async ({ page }) => {
     await keepResources(page, [examBad()]);
-    await page.route(/\/api\/resources\/rsBad\/split$/, (route) => answer(route, { error: { code: 'prepare_running', message: 'Prepare is running. Split this file when it has finished.', action: 'Wait for the run to finish, or open it from the Run panel.' } }, 409));
+    await page.route(/\/api\/resources\/rsBad\/split$/, (route) => answer(route, { error: { code: 'prepare_running', message: 'Map topics is running. Split this file when it has finished.', action: 'Wait for the run to finish, or open it from the Run panel.' } }, 409));
     await page.goto('/books/p1/sources');
     await page.getByRole('button', { name: 'Split with AI' }).click();
     const alert = page.getByRole('alert');
-    await expect(alert).toContainText('Prepare is running. Split this file when it has finished. Wait for the run to finish');
+    await expect(alert).toContainText('Map topics is running. Split this file when it has finished. Wait for the run to finish');
     await expect(alert).toContainText('1 session and 0 questions found');
     await expect(alert.getByRole('button', { name: 'Try again' })).toBeEnabled();
   });
@@ -546,30 +546,129 @@ test.describe('Sources: exam split warning', () => {
   });
 });
 
-test.describe('Sources: the notice follows the evidence setting', () => {
-  test('with local evidence the notice says nothing goes to NotebookLM, and with NotebookLM it names it', async ({ page }) => {
-    await mockApi(page, { evidenceMode: 'local' });
-    await page.goto('/books/p1/sources');
-    const notice = page.locator('.so-notice');
-    await expect(notice).toHaveText('Selected material is sent to the configured AI providers. Evidence is searched on this computer, so nothing goes to NotebookLM.');
-    await expect(notice).not.toContainText('providers and NotebookLM');
-
-    await page.unrouteAll();
-    await mockApi(page);
-    await page.goto('/books/p1/sources');
-    await expect(page.locator('.so-notice')).toHaveText('Selected material is sent to the configured AI providers and NotebookLM.');
+test.describe('Sources: AI work waits for a button that says what it sends', () => {
+  const deck = resource({ id: 'rsDeck', filename: 'lezione-3.pdf', pageCount: 6, size: 2_000_000, slides: true });
+  /** Six slides: slide 2 has garbled text and slide 4 is an image, so both wait for AI reading until they are transcribed. */
+  const slides = (over: (i: number) => Record<string, unknown> = () => ({})) =>
+    Array.from({ length: 6 }, (_, i) => ({ id: `sp${i}`, idx: i, label: String(i + 1), quality: i === 1 ? 'garbled' : i === 3 ? 'empty' : 'good', transcribed: false, reading: null, ...over(i) }));
+  const allRead = slides(() => ({ transcribed: true }));
+  const link = (over: Record<string, unknown>) => ({
+    id: 'l1', projectId: 'p1', resourceId: 'rsDeck', page: 2, pageLabel: '3', origin: 'annotation', address: 'https://example.org/notes', printed: '', anchor: 'the notes',
+    ticked: true, guess: "The builder's guess: study material.", state: 'found', reason: null, httpStatus: null, repaired: false, archive: null, offer: null,
+    childId: null, readFrom: null, needsLogin: false, public: false, publicUrl: null, updatedAt: ago(1), ...over,
   });
 
-  test('while the settings are not known the notice does not rule NotebookLM out', async ({ page }) => {
-    await mockApi(page);
+  async function deckBook(page: Page, pages: unknown[], links: unknown[], evidenceMode?: 'local' | 'notebooklm') {
+    await mockApi(page, evidenceMode ? { evidenceMode } : {});
+    await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, [deck]));
+    await page.route(/\/api\/resources\/rsDeck\/pages$/, (route) => answer(route, pages));
+    await page.route(/\/api\/projects\/p1\/links$/, (route) => answer(route, links));
+  }
+
+  test('adding a deck sends nothing, and one button named after what it reads sends the unread slides and opens the ticked links', async ({ page }) => {
+    await deckBook(page, slides(), [link({}), link({ id: 'l2', ticked: false, anchor: 'a citation' })]);
+    const posts: unknown[] = [];
+    await page.route(/\/api\/resources\/rsDeck\/pages\/read$/, (route) => { posts.push(route.request().postDataJSON()); return answer(route, slides()); });
+    await page.route(/\/api\/projects\/p1\/links\/read$/, (route) => { posts.push(route.request().postDataJSON()); return answer(route, []); });
+    await page.goto('/books/p1/sources');
+    const end = page.getByRole('region', { name: 'What happens next' });
+    await expect(end).toContainText('1 deck added. Nothing has left this computer.');
+    await expect(end).toContainText('The button sends the images of 2 slides to Codex (GPT-6 Sol) and opens the 1 ticked link. Nothing goes to NotebookLM yet.');
+    await expect(page.getByRole('button', { name: 'Map topics' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Read 2 slides and 1 link' }).click();
+    await expect.poll(() => posts).toEqual([{ pages: [1, 3] }, { linkIds: ['l1'] }]);
+  });
+
+  test('Map topics says where the text goes, following the evidence setting', async ({ page }) => {
+    const end = page.getByRole('region', { name: 'What happens next' });
+    await deckBook(page, allRead, [], 'local');
+    await page.goto('/books/p1/sources');
+    await expect(end).toContainText('6 of 6 slides read.');
+    await expect(end).toContainText('Evidence is searched on this computer, so nothing goes to NotebookLM.');
+    await expect(page.getByRole('button', { name: 'Map topics' })).toBeEnabled();
+
+    await page.unrouteAll();
+    await deckBook(page, allRead, []);
+    await page.goto('/books/p1/sources');
+    await expect(end).toContainText('and uploads the files to NotebookLM.');
+
+    await page.unrouteAll();
+    await deckBook(page, allRead, []);
     await page.route('**/api/settings', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' }));
     await page.goto('/books/p1/sources');
-    await expect(page.locator('.so-notice')).toHaveText('Selected material is sent to the configured AI providers, and to NotebookLM if evidence is read there. The evidence setting is not known yet.');
+    await expect(end).toContainText('and the files to NotebookLM if evidence is read there.');
+  });
+
+  test('while Map topics runs the button waits, and when it has finished the topics lead to the outline', async ({ page }) => {
+    await deckBook(page, allRead, []);
+    const runs = { list: [aiRun('running')] };
+    await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, runs.list));
+    await page.goto('/books/p1/sources');
+    const end = page.getByRole('region', { name: 'What happens next' });
+    await expect(end).toContainText('Map topics is running.');
+    await expect(page.getByRole('button', { name: 'Map topics is running' })).toBeDisabled();
+    runs.list = [aiRun('completed')];
+    await page.reload();
+    await expect(end).toContainText(`Map topics finished: ${mockData().topics.length} topics found in 1 deck.`);
+    await expect(page.getByRole('link', { name: 'Go to Outline' })).toBeVisible();
+  });
+
+  const troubled = [
+    link({ id: 'lb', state: 'blocked', httpStatus: 403, reason: 'The site refused the builder (error 403), which is how sites turn away automated readers. Open the page in your browser, save it as PDF and add the file to this link.' }),
+    link({ id: 'ld', anchor: 'the old page', address: 'https://example.org/old', state: 'dead', httpStatus: 404, reason: 'The page no longer exists (error 404). The Internet Archive has a copy from 11 February 2023, which the builder reads only if you accept it.', archive: { url: 'https://web.archive.org/web/20230211000000/https://example.org/old', capturedAt: '2023-02-11T10:00:00Z' } }),
+    link({ id: 'lf', anchor: 'the busy page', address: 'https://example.org/busy', state: 'failed', httpStatus: 429, reason: 'The site asked the builder to slow down (error 429). Read the link again in a few minutes.' }),
+  ];
+
+  test('a link that could not be read says why once and offers what can be done', async ({ page }) => {
+    await deckBook(page, allRead, troubled);
+    const asked: string[] = [];
+    await page.route(/\/api\/links\/ld\/archive$/, (route) => { asked.push('archive'); return answer(route, troubled[1]); });
+    await page.route(/\/api\/projects\/p1\/links\/read$/, (route) => { asked.push(JSON.stringify(route.request().postDataJSON())); return answer(route, []); });
+    await page.goto('/books/p1/sources');
+    const row = (words: string) => page.locator('.so-link').filter({ hasText: `Behind the words "${words}"` });
+    const why = (words: string) => row(words).locator('p').filter({ hasText: /^Why:/ });
+    await expect(why('the notes')).toHaveText('Why: The site refused the builder (error 403), which is how sites turn away automated readers.');
+    await expect(row('the notes').locator('p').filter({ hasText: /^What you can do:/ })).toContainText('save it as PDF and add the file to this link. It stays tied to slide 3.');
+    await expect(row('the notes').getByRole('button', { name: 'Add the saved PDF' })).toBeVisible();
+    await expect(why('the old page')).toHaveText('Why: The page no longer exists (error 404).');
+    await expect(row('the old page')).toContainText('an archived copy from 11 February 2023 exists on the Internet Archive. Use it?');
+    await row('the old page').getByRole('button', { name: 'Use the archived copy' }).click();
+    await row('the busy page').getByRole('button', { name: 'Read this link again' }).click();
+    await expect.poll(() => asked).toEqual(['archive', '{"linkIds":["lf"]}']);
+    await expect(page.getByRole('region', { name: 'What happens next' })).toContainText('0 of 3 links read, 3 could not be read.');
+  });
+
+  test('the link rows and the slide screen fit a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await deckBook(page, allRead, troubled);
+    await page.goto('/books/p1/sources');
+    await expect(page.getByRole('button', { name: 'Use the archived copy' })).toBeVisible();
+    await noOverflow(page);
+    await page.getByRole('link', { name: 'Slide 2, read with AI' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Slide 2 of 6' })).toBeVisible();
+    await noOverflow(page);
+  });
+
+  test('a garbled slide is read with AI from its own screen, and the arrow keys move between slides', async ({ page }) => {
+    await deckBook(page, slides(), []);
+    await page.route(/\/api\/resources\/rsDeck\/pages\/1$/, (route) => answer(route, { id: 'sp1', resourceId: 'rsDeck', idx: 1, label: '2', text: 'Il se%ore cultu- rale e crea.vo', quality: 'garbled', transcript: null, transcriptModel: null, reading: null }));
+    const posts: unknown[] = [];
+    await page.route(/\/api\/resources\/rsDeck\/pages\/read$/, (route) => { posts.push(route.request().postDataJSON()); return answer(route, slides()); });
+    await page.goto('/books/p1/sources');
+    await page.getByRole('link', { name: 'Slide 2, text garbled' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Slide 2 of 6' })).toBeVisible();
+    await expect(page.getByText('Sends the image of slide 2 to Codex (GPT-6 Sol).')).toBeVisible();
+    await page.getByRole('button', { name: 'Read this slide with AI' }).click();
+    await expect.poll(() => posts).toEqual([{ pages: [1] }]);
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('heading', { level: 1, name: 'Slide 3 of 6' })).toBeVisible();
+    await page.getByRole('link', { name: '‹ Back to Sources' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Sources' })).toBeVisible();
   });
 });
 
 test.describe('Run panel: warnings', () => {
-  test('a completed Prepare run with warnings is not shown as a plain success', async ({ page }) => {
+  test('a completed Map topics run with warnings is not shown as a plain success', async ({ page }) => {
     await mockApi(page);
     const run = aiRun('completed', [{ taskId: 'tk', label: 'Split esami-2024.pdf with AI', message: 'The AI split of esami-2024.pdf was not applied. The model found no exercise.' }]);
     await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [run, { ...aiRun('completed'), id: 'r6', createdAt: ago(60) }]));
