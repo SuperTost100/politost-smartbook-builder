@@ -32,7 +32,7 @@ export function mapResource(r: Rec): Resource {
     sha256: r.sha256, size: Number(r.size), included: bool(r.included), status: r.status as ResourceStatus, error: r.error ?? null,
     pageCount: Number(r.page_count), pagesNeedingVision: Number(r.vision_pages ?? 0), pagesTranscribed: Number(r.transcribed_pages ?? 0),
     splitSessions: own ? own.sessions : null, splitQuestions: own ? own.questions : null, splitWarning: own && bool(r.included) ? own.warning : null,
-    linkedFrom: json<Resource['linkedFrom']>(r.linked_from, null), createdAt: r.created_at,
+    linkedFrom: json<Resource['linkedFrom']>(r.linked_from, null), slides: json<{ slides?: boolean }>(r.meta, {}).slides === true, createdAt: r.created_at,
   };
 }
 

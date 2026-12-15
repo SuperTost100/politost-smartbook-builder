@@ -13,7 +13,7 @@ import { installFakes, multipart, projectBody, startApp, type TestApp } from './
 
 const PROSE = ['Il corso presenta i concetti principali della materia', 'e mostra come applicarli a casi reali con esempi.'];
 // Slide 2 has no text at all, as an image-only slide; slide 3 has text that a font broke.
-const DECK = makePdf([PROSE, [], ['La conEgurazione del se%ore', 'dipende dalla crea4vita delle persone', 'e dalla qualiEca del lavoro.', ...PROSE]]);
+const DECK = makePdf([PROSE, [], ['La conEgurazione del se%ore', 'dipende dalla crea4vita delle persone', 'e dalla qualiEca del lavoro.', ...PROSE]], [], [842, 595]);
 
 let t: TestApp;
 let fakes: ReturnType<typeof installFakes>;
@@ -60,6 +60,7 @@ describe('adding a file', () => {
     const r = (await t.req('GET', `/api/projects/${projectId}/resources`)).body[0];
     assert.equal(r.status, 'ready');
     assert.equal(r.pageCount, 3);
+    assert.equal(r.slides, true, 'pages wider than tall are slides');
     const pages = (await t.req('GET', `/api/resources/${rid}/pages`)).body;
     assert.deepEqual(pages.map((p: { quality: string; transcribed: boolean; reading: unknown }) => [p.quality, p.transcribed, p.reading]), [
       ['good', false, null], ['empty', false, null], ['garbled', false, null],
@@ -137,6 +138,14 @@ describe('reading pages with AI', () => {
     } finally {
       restarted.db.close();
     }
+  });
+
+  it('calls the pages of a portrait PDF pages, not slides', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('portrait'));
+    const up = multipart({ role: 'theory' }, [{ name: 'file', filename: 'Dispense.pdf', type: 'application/pdf', data: makePdf([PROSE]) }]);
+    await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers);
+    await filesIdle(p.id);
+    assert.equal((await t.req('GET', `/api/projects/${p.id}/resources`)).body[0].slides, false);
   });
 
   it('readPages answers with the page list even when every page is already read', () => {

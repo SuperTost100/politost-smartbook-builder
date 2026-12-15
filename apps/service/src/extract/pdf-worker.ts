@@ -45,12 +45,15 @@ function extract(file: string): ExtractedPdf {
   const doc = openPdf(file);
   const n = doc.countPages();
   const read: { label: string; text: string }[] = [];
+  let wide = 0;
   for (let i = 0; i < n; i++) {
     if (cancelled()) throw new Error('cancelled');
     let raw = '';
     let label = '';
     try {
       const page = doc.loadPage(i);
+      const [x0, y0, x1, y1] = page.getBounds();
+      if (x1 - x0 > y1 - y0) wide++;
       label = (page.getLabel() ?? '').trim();
       raw = page.toStructuredText('').asText();
       page.destroy();
@@ -65,7 +68,7 @@ function extract(file: string): ExtractedPdf {
   const pages: ExtractedPdf['pages'] = read.map((p, i) => ({
     idx: i, label: p.label, text: repairAccents(p.text), quality: classes[i].quality, score: Number(classes[i].signals.score.toFixed(2)),
   }));
-  return { pages, outline: flattenOutline(doc) };
+  return { pages, outline: flattenOutline(doc), slides: n > 0 && wide / n > 0.5 };
 }
 
 interface CharBox { quad: mupdf.Quad }

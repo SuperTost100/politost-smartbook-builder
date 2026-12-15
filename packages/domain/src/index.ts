@@ -189,6 +189,8 @@ export interface Resource {
    * or address the author added. Optional so that fixtures written before it still type. The service always sets it.
    */
   linkedFrom?: { linkId: string; resourceId: string; page: number } | null;
+  /** The pages are slides: a PowerPoint file, or a PDF whose pages are mostly wider than tall. Optional like linkedFrom. */
+  slides?: boolean;
   createdAt: string;
 }
 
