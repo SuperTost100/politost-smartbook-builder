@@ -24,7 +24,7 @@ export function findProject(ctx: AppContext, id: string): Project | null {
 
 export function getProject(ctx: AppContext, id: string): Project {
   const p = findProject(ctx, id);
-  if (!p) throw notFound('This project');
+  if (!p) throw notFound('This book');
   return p;
 }
 

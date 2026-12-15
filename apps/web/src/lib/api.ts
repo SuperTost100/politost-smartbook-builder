@@ -122,6 +122,11 @@ export function errorText(e: unknown): string {
   return d.action ? `${d.message} ${d.action}` : d.message;
 }
 
+/** The service answered 404: what was asked for is not there, and reloading the page does not bring it back. */
+export function isNotFound(e: unknown): boolean {
+  return e instanceof ApiRequestError && e.status === 404;
+}
+
 export function isConflict(e: unknown): boolean {
   return e instanceof ApiRequestError && e.status === 409;
 }

@@ -103,7 +103,9 @@ describe('projects', () => {
 
     const bad = await t.req('POST', '/api/projects', { title: '', subject: 'x', slug: 'Bad Slug' });
     assert.equal(bad.status, 400);
-    assert.equal((await t.req('GET', '/api/projects/nope')).status, 404);
+    const missing = await t.req('GET', '/api/projects/nope');
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.message, 'This book was not found. It may have been deleted.', 'the app calls it a book everywhere');
   });
 
   it('counts as drafted only the sections still in the outline', async () => {

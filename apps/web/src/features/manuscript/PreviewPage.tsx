@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { preprocessContent } from '@politost/content-core';
-import { api, errorText } from '../../lib/api';
+import { api, describeError, errorText, isNotFound } from '../../lib/api';
 import { qk, useManuscript } from '../../lib/queries';
 import { resolveAssetFrom } from '../../lib/assets';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
@@ -46,8 +46,9 @@ export default function PreviewPage() {
   const back = ms.isPending ? null
     : chapter ? (origin && (origin === chapter.chapterId || chapter.sections.some((s) => s.sectionId === origin)) ? origin : chapter.sections[0]?.sectionId)
       : origin;
-  const prev = chapters[idx - 1];
-  const next = chapters[idx + 1];
+  // An unknown chapter (idx -1) has no neighbours: chapters[0] is not the one after it.
+  const prev = chapter ? chapters[idx - 1] : undefined;
+  const next = chapter ? chapters[idx + 1] : undefined;
 
   return (
     <div className="ui-page ui-page--wide">
@@ -63,7 +64,8 @@ export default function PreviewPage() {
       </div>
 
       {q.isLoading && <div className="ui-skeleton" style={{ height: 300, width: '100%', maxWidth: 'calc(var(--reading-width) + 2 * var(--space-12))', margin: '0 auto' }} />}
-      {q.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(q.error)}</div>}
+      {/* A chapter that is not in the outline does not come back with a reload, so only the message is shown; Back to editing leads to the book. */}
+      {q.error && <div className="ui-banner ui-banner--danger" role="alert">{isNotFound(q.error) ? describeError(q.error).message : errorText(q.error)}</div>}
 
       {parsed && (
         <article className="reader-preview" aria-label="Chapter as in the reader">

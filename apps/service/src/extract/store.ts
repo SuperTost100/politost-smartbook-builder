@@ -91,7 +91,7 @@ export async function storeResource(
   opts: { fetch?: Pick<SafeFetchOptions, 'allowPrivate' | 'signal' | 'maxBytes' | 'timeoutMs'> } = {},
 ): Promise<string> {
   if (!ROLES.includes(input.role)) throw new ExtractError(`Unknown source role "${input.role}". Use theory, exercises, exams or mixed.`);
-  if (!ctx.db.get('SELECT 1 FROM projects WHERE id = ?', projectId)) throw new ExtractError('That project was not found.', 404, 'not_found');
+  if (!ctx.db.get('SELECT 1 FROM projects WHERE id = ?', projectId)) throw new ExtractError('That book was not found.', 404, 'not_found');
 
   let kind: ResourceKind;
   let bytes: Buffer;

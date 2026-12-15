@@ -137,3 +137,30 @@ test.describe('Outline: while the outline is generated', () => {
     await expect(editor.getByRole('button', { name: 'Generate outline' })).toHaveCount(0);
   });
 });
+
+test.describe('Pages for a book or chapter that does not exist', () => {
+  test.beforeEach(async ({ page }) => { await mockApi(page); });
+
+  test('an unknown book says so in words about books, links to the books list and does not leave the switcher loading', async ({ page }) => {
+    const missing = { error: { code: 'not_found', message: 'This book was not found. It may have been deleted.', action: 'Reload the page.' } };
+    await page.route(/\/api\/projects\/nope(\/.*)?$/, (route) => answer(route, missing, 404));
+    await page.goto('/books/nope/sources');
+    const main = page.locator('main');
+    await expect(main.getByText('This book was not found. It may have been deleted.')).toBeVisible();
+    await expect(page.getByText(/project/i)).toHaveCount(0);
+    await expect(page.getByText(/Reload the page/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Switch book' })).not.toContainText('Loading…');
+    await main.getByRole('link', { name: 'All books' }).click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test('an unknown chapter in Preview does not suggest reloading and offers no next chapter', async ({ page }) => {
+    await page.route(/\/api\/projects\/p1\/chapters\/nope\/preview$/, (route) => answer(route, { error: { code: 'not_found', message: 'This chapter is not in the outline.', action: 'Reload the page.' } }, 404));
+    await page.goto('/books/p1/preview/nope');
+    await expect(page.getByText('This chapter is not in the outline.')).toBeVisible();
+    await expect(page.getByText(/Reload the page/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Cap\. \d/ })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Back to editing' }).click();
+    await expect(page).toHaveURL(/\/books\/p1\/manuscript/);
+  });
+});

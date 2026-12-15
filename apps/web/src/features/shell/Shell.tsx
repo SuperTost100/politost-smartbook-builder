@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react
 import { Icon, Logo } from '../../components/Icon';
 import { Menu } from '../../components/Menu';
 import { Dialog } from '../../components/Dialog';
+import { describeError, isNotFound } from '../../lib/api';
 import { useServiceEvents } from '../../lib/events';
 import { useIssues, useProject, useProjects } from '../../lib/queries';
 import { runPill } from '../../lib/format';
@@ -25,13 +26,23 @@ export function Shell() {
   const match = useMatch('/books/:id/*');
   const bookId = match?.params.id;
   const stream = useServiceEvents(bookId);
+  // A book that does not exist (a deleted book, a mistyped address) gets one message for every tab, with the way back.
+  const project = useProject(bookId);
+  const missing = isNotFound(project.error);
 
   return (
     <>
       <a className="sh-skip" href="#main">Skip to content</a>
       <TopBar bookId={bookId} stream={stream} />
       <main id="main" className="sh-main" tabIndex={-1}>
-        <Outlet />
+        {missing ? (
+          <div className="ui-page">
+            <div className="ui-empty">
+              <p className="ui-empty__text">{describeError(project.error).message}</p>
+              <Link className="ui-btn" to="/">All books</Link>
+            </div>
+          </div>
+        ) : <Outlet />}
       </main>
     </>
   );
@@ -77,7 +88,7 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
         <Menu
           label="Switch book"
           buttonClass="sh-switch" rootClass="sh-menu"
-          button={<><span className="sh-switch__title">{project.data?.title ?? 'Loading…'}</span><Icon name="chevron-down" size={14} /></>}
+          button={<><span className="sh-switch__title">{project.data?.title ?? (isNotFound(project.error) ? 'Book not found' : 'Loading…')}</span><Icon name="chevron-down" size={14} /></>}
         >
           {(close) => (
             <>
