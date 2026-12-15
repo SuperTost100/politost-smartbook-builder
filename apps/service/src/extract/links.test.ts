@@ -181,3 +181,8 @@ test('isLoginPage stays fast on a body of unclosed input tags', () => {
   assert.equal(isLoginPage('https://a.example.org/x', '<input '.repeat(60_000), ''), false);
   assert.ok(performance.now() - started < 1500, 'the password-field search must not be quadratic');
 });
+
+test('coverOffer finds the PDF after letters whose lower case is longer', () => {
+  const offer = coverOffer('<p>İİİİ</p><a href="/x.pdf">Download</a>', 'İİİİ', 'https://reports.example.org/cover/');
+  assert.equal(offer?.url, 'https://reports.example.org/x.pdf');
+});

@@ -263,7 +263,8 @@ export function coverOffer(html: string, markdown: string, pageUrl: string): { u
   if (words >= COVER_MAX_WORDS) return null;
   const base = new URL(pageUrl);
   const site = base.hostname.replace(/^www\./, '');
-  const lower = html.toLowerCase();
+  // Only ASCII letters are folded: toLowerCase() can change the length of other letters, and the offsets must fit `html`.
+  const lower = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
   const found: { url: string; text: string }[] = [];
   let close = -1;
   for (let from = 0; found.length < 200;) {

@@ -453,4 +453,15 @@ describe('links that share a source, late results and the owner\'s choices', () 
     const after = await linksOf(deck);
     assert.deepEqual(after.map((l) => [l.id, l.state, l.ticked, !!l.childId]), [[annotation.id, 'read', true, true]]);
   });
+
+  it('keeps the owner\'s choice on a garbled link when it merges into another link of the slide', async () => {
+    const deck = await addDeck('Privato.pdf', makeDeck([{ lines: ['Read more', 'h#ps://merge.example.org/x'], links: [{ line: 0, uri: 'https://merge.example.org/x' }] }]));
+    const printed = (await linksOf(deck)).find((l) => l.state === 'unreadable')!;
+    const patched = await t.req('PATCH', `/api/links/${printed.id}`, { public: false });
+    assert.equal(patched.status, 200);
+    t.ctx.db.run('UPDATE pages SET transcript = ? WHERE resource_id = ? AND idx = 0', 'Read more\nhttps://merge.example.org/x', deck);
+    await read([printed.id]);
+    const [after] = await linksOf(deck);
+    assert.deepEqual([after.state, after.public, after.publicUrl], ['read', false, null]);
+  });
 });

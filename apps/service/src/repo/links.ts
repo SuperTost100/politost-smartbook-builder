@@ -183,7 +183,17 @@ export function repairLinksOnPage(ctx: AppContext, resourceId: string, idx: numb
     const address = repairFromTranscript(r.printed, transcript);
     if (!address) continue;
     repaired++;
-    if (linkWithAddress(ctx, resourceId, idx, address) && !r.child_id) {
+    const twin = r.child_id ? null : linkWithAddress(ctx, resourceId, idx, address);
+    if (twin) {
+      // What the owner chose on the unreadable row stays his choice on the link that remains.
+      ctx.db.run(
+        `UPDATE resource_links SET
+           ticked = CASE WHEN o.ticked_by_owner = 1 THEN o.ticked ELSE resource_links.ticked END,
+           ticked_by_owner = max(resource_links.ticked_by_owner, o.ticked_by_owner),
+           public = CASE WHEN o.public_by_owner = 1 THEN o.public ELSE resource_links.public END,
+           public_by_owner = max(resource_links.public_by_owner, o.public_by_owner)
+         FROM (SELECT ticked, ticked_by_owner, public, public_by_owner FROM resource_links WHERE id = ?) AS o
+         WHERE resource_links.id = ?`, r.id, twin.id);
       ctx.db.run('DELETE FROM resource_links WHERE id = ?', r.id);
       ctx.events.emit('link.state', { linkId: r.id, resourceId, deleted: true }, { projectId: r.project_id });
       continue;
