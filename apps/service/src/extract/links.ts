@@ -233,6 +233,18 @@ export function proseWords(markdown: string): number {
     .reduce((a, b) => a + b, 0);
 }
 
+/** Below this many words of prose a page with a password field is a login form rather than a page that also has one. */
+export const LOGIN_MAX_WORDS = 100;
+
+/**
+ * True when a fetched page is a login form: by its address, or by a password field on a page with little prose. Many
+ * sites put a member login form in the header of every page, so a password field alone does not make a login page.
+ */
+export function isLoginPage(finalUrl: string, html: string, markdown: string): boolean {
+  if (looksLikeLogin(finalUrl)) return true;
+  return /<input\b[^>]*\btype\s*=\s*["']?password/i.test(html) && proseWords(markdown) < LOGIN_MAX_WORDS;
+}
+
 /** Below this many words of prose a page that offers a document on its own site is a cover for that document. */
 export const COVER_MAX_WORDS = 300;
 

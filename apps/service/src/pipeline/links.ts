@@ -10,7 +10,7 @@ import { transcribePage } from '../evidence/index.ts';
 import { ExtractError } from '../extract/errors.ts';
 import { extractResource } from '../extract/extract.ts';
 import { htmlToMarkdown } from '../extract/html.ts';
-import { coverOffer, looksLikeLogin, namedParts } from '../extract/links.ts';
+import { coverOffer, isLoginPage, looksLikeLogin, namedParts } from '../extract/links.ts';
 import { rangePages } from '../extract/excerpt.ts';
 import { selectInWorker, subsetInWorker } from '../extract/pdf-runner.ts';
 import { HttpStatusError, PDF_TYPES, safeFetch, type FetchedPage, type SafeFetchOptions } from '../extract/safe-fetch.ts';
@@ -153,11 +153,13 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
   }
   const isHtml = /html/i.test(page.contentType);
   const text = page.body.toString('utf8');
-  if (looksLikeLogin(page.finalUrl) || (isHtml && /<input\b[^>]*\btype\s*=\s*["']?password/i.test(text))) {
+  const md = isHtml ? htmlToMarkdown(text).markdown : text.trim();
+  // A cover page can carry the site's member login form too, so the document it offers comes before that form.
+  const cover = isHtml && md.trim() && !looksLikeLogin(page.finalUrl) ? coverOffer(text, md, page.finalUrl) : null;
+  if (!cover && isLoginPage(page.finalUrl, isHtml ? text : '', md)) {
     updateLink(ctx, link.id, { state: 'blocked', needsLogin: true, httpStatus: page.status, reason: `The page asks for a login. ${SAVE_AS_PDF}` });
     return;
   }
-  const md = isHtml ? htmlToMarkdown(text).markdown : text.trim();
   if (!md.trim()) {
     const why = page.status === 202
       ? 'The site answered without a page (status 202), which is how some sites turn away automated readers.'
@@ -165,7 +167,6 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
     updateLink(ctx, link.id, { state: 'blocked', httpStatus: page.status, reason: `${why} ${SAVE_AS_PDF}` });
     return;
   }
-  const cover = isHtml ? coverOffer(text, md, page.finalUrl) : null;
   if (cover) return offerDocument(ctx, link, page, cover);
   return storeLinkSource(ctx, link, { url: address, page, role: LINK_ROLE }, 'page', page.status);
 }

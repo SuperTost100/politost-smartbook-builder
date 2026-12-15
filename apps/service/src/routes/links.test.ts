@@ -43,6 +43,8 @@ const REPORT = makePdf(Array.from({ length: 40 }, (_, idx) => {
 }));
 
 const prose = (topic: string) => Array.from({ length: 12 }, (_, i) => `<p>${Array.from({ length: 40 }, (_, j) => `${topic}${i}x${j}`).join(' ')}</p>`).join('');
+// Many sites put a member login form in the header of every page, real content included.
+const LOGIN_WIDGET = `<form class="login" method="post" action="/wp-login.php"><input type="text" name="log"><input type="password" name="pwd"></form>`;
 const html = (title: string, body: string) => Buffer.from(`<html><head><title>${title}</title></head><body>${body}</body></html>`);
 const page = (body: Buffer, contentType = 'text/html; charset=utf-8', status = 200): FetchedPage => ({ finalUrl: '', status, contentType, body, redirects: [] });
 
@@ -52,9 +54,9 @@ const LOGIN_COPY = makePdf([['Materiali del corso salvati dal portale.']]);
 const RESPONSES: Record<string, () => FetchedPage> = {
   'https://law.example.eu/doc?id=1': () => page(html('', '<script>challenge()</script>'), 'text/html', 202),
   'https://cultura.example.eu/it/settori-creativi': () => page(html('Settori culturali e creativi', prose('cultura'))),
-  'https://reports.example.org/ricerca/rapporto/': () => page(html('Rapporto 2024', `<h1>Rapporto 2024</h1><p>Il rapporto annuale in breve.</p><a class="btn" href="/uploads/Rapporto-2024.pdf"><span>Scarica la ricerca</span></a>`)),
+  'https://reports.example.org/ricerca/rapporto/': () => page(html('Rapporto 2024', `${LOGIN_WIDGET}<h1>Rapporto 2024</h1><p>Il rapporto annuale in breve.</p><a class="btn" href="/uploads/Rapporto-2024.pdf"><span>Scarica la ricerca</span></a>`)),
   'https://reports.example.org/uploads/Rapporto-2024.pdf': () => page(REPORT, 'application/pdf'),
-  'https://it.example.org/wiki/Classe': () => page(html('Classe creativa', prose('classe'))),
+  'https://it.example.org/wiki/Classe': () => page(html('Classe creativa', LOGIN_WIDGET + prose('classe'))),
   'https://archive.org/wayback/available?url=https%3A%2F%2Fstats.example.eu%2Fgone': () => page(Buffer.from(JSON.stringify({ archived_snapshots: { closest: { available: true, status: '200', timestamp: '20230311120000', url: 'http://web.archive.org/web/20230311120000/https://stats.example.eu/gone' } } })), 'application/json'),
   'https://web.archive.org/web/20230311120000id_/https://stats.example.eu/gone': () => page(html('ESSnet Cultura', prose('archivio'))),
 };

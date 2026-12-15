@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressOfPrinted, coverOffer, defaultTick, namedParts, normalizeAddress, pageLinks, printedAddresses, proseWords, repairFromTranscript } from './links.ts';
+import { addressOfPrinted, coverOffer, defaultTick, isLoginPage, namedParts, normalizeAddress, pageLinks, printedAddresses, proseWords, repairFromTranscript } from './links.ts';
 import { printedOffset, rangePages, selectParts, type PageLines } from './excerpt.ts';
 
 // Synthetic text only: no slide of a real course is copied here.
@@ -143,4 +143,13 @@ test('selectParts prefers the bookmarks, and guesses ten pages when no heading i
   const outline = [{ title: '1.2 Musica', level: 2, page: 12 }, { title: '1.2.1 Dettaglio', level: 3, page: 14 }, { title: '1.3 Teatro', level: 2, page: 17 }];
   assert.deepEqual(selectParts(report(), outline, [{ number: '1.2', printedPage: 22 }], false), [{ number: '1.2', printedPage: 22, from: 12, to: 16, found: 'outline' }]);
   assert.deepEqual(selectParts(report(), [], [{ number: '7.7', printedPage: 20 }], false), [{ number: '7.7', printedPage: 20, from: 10, to: 19, found: 'page' }]);
+});
+
+test('isLoginPage: a login address or a password field on a page with little prose; a member login form beside real prose is not', () => {
+  const form = '<form method="post" action="/wp-login.php"><input type="text" name="log"><input type=password name="pwd"></form>';
+  const prose = Array.from({ length: 4 }, (_, i) => Array.from({ length: 30 }, (_, j) => `parola${i}x${j}`).join(' ')).join('\n\n');
+  assert.equal(isLoginPage('https://site.example.org/articolo', form, 'Accedi\n\nNome utente'), true);
+  assert.equal(isLoginPage('https://site.example.org/articolo', form, prose), false);
+  assert.equal(isLoginPage('https://site.example.org/articolo', '<p>testo</p>', 'Accedi'), false);
+  assert.equal(isLoginPage('https://webeep.example.it/course/view.php', '<p>testo</p>', prose), true);
 });
