@@ -214,22 +214,28 @@ function AddLink({ open, onClose, projectId, defaultRole, onAdded }: { open: boo
   const [role, setRole] = useState<ResourceRole>(defaultRole);
   const [error, setError] = useState<string | null>(null);
   const add = useMutation({
-    mutationFn: () => api('POST /api/projects/:id/resources/url', { params: { id: projectId }, body: { url: url.trim(), role } }),
+    mutationFn: (address: string) => api('POST /api/projects/:id/resources/url', { params: { id: projectId }, body: { url: address, role } }),
     onSuccess: (r) => { toast(r.duplicate ? `Already in the book: ${r.filename}` : 'Link added'); setUrl(''); setError(null); onAdded(); onClose(); },
     onError: (e) => setError(errorText(e)),
   });
-  const valid = /^https?:\/\/\S+$/i.test(url.trim());
+  // An address typed without a scheme, such as example.com/notes, gets https:// in front. The service takes only http and https.
+  const submit = () => {
+    const typed = url.trim();
+    const address = /^[a-z][a-z0-9+.-]*:/i.test(typed) ? typed : `https://${typed}`;
+    if (/^https?:\/\/[^\s/]+\.\S*$/i.test(address) && URL.canParse(address)) add.mutate(address);
+    else setError('Enter a web address, such as https://www.example.com/notes.');
+  };
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title="Add link"
-      footer={<><button type="button" className="ui-btn" onClick={onClose}>Cancel</button><button type="submit" form="so-link-form" className="ui-btn ui-btn--accent" disabled={!valid || add.isPending}>Add link</button></>}
+      footer={<><button type="button" className="ui-btn" onClick={onClose}>Cancel</button><button type="submit" form="so-link-form" className="ui-btn ui-btn--accent" disabled={!url.trim() || add.isPending}>Add link</button></>}
     >
-      <form id="so-link-form" className="ui-stack" onSubmit={(e) => { e.preventDefault(); if (valid) add.mutate(); }}>
+      <form id="so-link-form" className="ui-stack" noValidate onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <div className="ui-field">
           <label className="ui-field__label" htmlFor="so-url">Address</label>
-          <input id="so-url" className="ui-input" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" autoFocus />
+          <input id="so-url" className="ui-input" type="url" value={url} onChange={(e) => { setUrl(e.target.value); setError(null); }} placeholder="https://" data-autofocus />
           <span className="ui-field__hint">A public page or PDF. The text is saved with the book's sources.</span>
         </div>
         <div className="ui-field">

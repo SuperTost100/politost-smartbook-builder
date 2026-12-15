@@ -55,3 +55,40 @@ test.describe('Sources: adding what the book already has', () => {
     await expect(page.getByText('Already in the book: Appunti di Analisi')).toBeVisible();
   });
 });
+
+test.describe('Sources: the Add link dialog', () => {
+  test.beforeEach(async ({ page }) => { await mockApi(page); });
+
+  test('focus starts in Address, so an address typed at once is kept', async ({ page }) => {
+    await page.goto('/books/p1/sources');
+    await page.getByRole('button', { name: 'Add link' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add link' });
+    await expect(dialog.getByLabel('Address')).toBeFocused();
+    await page.keyboard.type('example.com');
+    await expect(dialog.getByLabel('Address')).toHaveValue('example.com');
+  });
+
+  test('an address without https:// gets it added, and one that is still not an address gets a message', async ({ page }) => {
+    const sent: string[] = [];
+    await page.route(/\/api\/projects\/p1\/resources\/url$/, (route) => {
+      sent.push((route.request().postDataJSON() as { url: string }).url);
+      return answer(route, { id: 'rs9', projectId: 'p1', kind: 'url', role: 'theory', filename: 'example.com', url: sent.at(-1), sha256: 'd'.repeat(64), size: 1000, included: true, status: 'queued', error: null, pageCount: 0, pagesNeedingVision: 0, pagesTranscribed: 0, splitSessions: null, splitQuestions: null, splitWarning: null, createdAt: ago(0), duplicate: false });
+    });
+    await page.goto('/books/p1/sources');
+    await page.getByRole('button', { name: 'Add link' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add link' });
+    const address = dialog.getByLabel('Address');
+    const add = dialog.getByRole('button', { name: 'Add link' });
+
+    await address.fill('not an address');
+    await add.click();
+    await expect(dialog.getByRole('alert')).toContainText('Enter a web address');
+    expect(sent).toEqual([]);
+
+    await address.fill('example.com/appunti');
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await add.click();
+    await expect(page.getByText('Link added')).toBeVisible();
+    expect(sent).toEqual(['https://example.com/appunti']);
+  });
+});

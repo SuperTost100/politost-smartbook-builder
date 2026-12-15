@@ -71,6 +71,9 @@ export function Dialog({ open, onClose, title, children, footer, variant = 'moda
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       shown.current = true;
       el.showModal();
+      // React's autoFocus runs before showModal(), while the dialog is still closed, so it never takes. A control marked
+      // data-autofocus gets focus here instead; without one the browser focuses the first control, the close button.
+      el.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     }
     if (!open && shown.current) {
       if (el.open) el.close();
