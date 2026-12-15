@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useBlocker } from 'react-router-dom';
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
 import type { Outline, OutlineChapter, OutlineSection, ProgramItem, Resource, Topic } from '@smartbuilder/domain';
 import { api, errorText, isConflict } from '../../lib/api';
@@ -8,6 +8,7 @@ import { coverage, emptyOutline, examSessionTotal, mergeSections, move, newChapt
 import { newId, slugify, timeAgo } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
+import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import './outline.css';
 
@@ -33,6 +34,16 @@ export default function OutlinePage() {
   const initial = useRef<Outline | null>(null);
 
   const dirty = !!draft && !same(draft, initial.current);
+
+  // Unsaved edits are not dropped without a question, as in the figure dialog: the browser asks on a reload or a closed
+  // tab, and a move to another screen of the app waits for the author's answer.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
 
   // Adopt the server outline when we have no unsaved edits; otherwise offer it.
   useEffect(() => {
@@ -160,9 +171,9 @@ export default function OutlinePage() {
           {outlineQ.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(outlineQ.error)}</div>}
           {!outlineQ.isLoading && draft === null && (
             <div className="ui-empty">
-              <p className="ui-empty__text">{hasSources ? 'No outline yet. Generate one from your sources, or start an empty one and write it yourself.' : 'An outline needs sources first. Add a source, then generate the outline.'}</p>
+              <p className="ui-empty__text">{running ? <><span className="ui-spinner" />The outline is being planned from your sources. It shows here when the run finishes.</> : hasSources ? 'No outline yet. Generate one from your sources, or start an empty one and write it yourself.' : 'An outline needs sources first. Add a source, then generate the outline.'}</p>
               <div className="ui-row">
-                {hasSources ? <button type="button" className="ui-btn ui-btn--accent" onClick={() => plan.mutate()} disabled={plan.isPending}>Generate outline</button> : <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Add sources</Link>}
+                {running ? null : hasSources ? <button type="button" className="ui-btn ui-btn--accent" onClick={() => plan.mutate()} disabled={plan.isPending}>Generate outline</button> : <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Add sources</Link>}
                 <button type="button" className="ui-btn" onClick={() => { initial.current = null; setDraft({ ...emptyOutline(), chapters: [newChapter(1)] }); }}>Start an empty outline</button>
               </div>
             </div>
@@ -210,6 +221,17 @@ export default function OutlinePage() {
           <Coverage outline={draft} topics={topics} total={examSessionTotal(questionsQ.data ?? [])} onExclude={(topicId, reason) => update((o) => ({ ...o, exclusions: [...o.exclusions.filter((e) => e.topicId !== topicId), ...(reason !== null ? [{ topicId, reason }] : [])] }))} loading={topicsQ.isLoading} />
         </aside>
       </div>
+
+      <ConfirmDialog
+        open={blocker.state === 'blocked'}
+        title="Leave without saving?"
+        message="Your changes to the outline are not saved. If you leave this page, they are lost."
+        confirmLabel="Leave without saving"
+        cancelLabel="Keep editing"
+        danger
+        onConfirm={() => blocker.proceed?.()}
+        onClose={() => blocker.reset?.()}
+      />
     </div>
   );
 }

@@ -42,6 +42,14 @@ function deletedText(d: { removedQuestions: number; keptQuestions: number }) {
   return parts.length ? `Source deleted: ${parts.join(', ')}.` : 'Source deleted';
 }
 
+/** What the toast says after an upload. A file whose content the book already has comes back marked as a duplicate. */
+function addedText(r: { filename: string; duplicate: boolean }[]) {
+  const added = r.filter((x) => !x.duplicate).length;
+  const dups = r.filter((x) => x.duplicate).map((x) => x.filename);
+  const parts = [added && (added === 1 ? 'Source added' : `${added} sources added`), dups.length && `Already in the book: ${dups.join(', ')}`].filter(Boolean);
+  return parts.join('. ');
+}
+
 export default function SourcesPage() {
   useDocumentTitle('Sources');
   const pid = useBookId();
@@ -67,7 +75,7 @@ export default function SourcesPage() {
       for (const f of files) form.append('file', f, f.name);
       return api('POST /api/projects/:id/resources', { params: { id: pid }, form });
     },
-    onSuccess: (r) => { toast(r.length === 1 ? 'Source added' : `${r.length} sources added`); refresh(); },
+    onSuccess: (r) => { toast(addedText(r)); refresh(); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
   const patch = useMutation({
@@ -206,22 +214,29 @@ function AddLink({ open, onClose, projectId, defaultRole, onAdded }: { open: boo
   const [role, setRole] = useState<ResourceRole>(defaultRole);
   const [error, setError] = useState<string | null>(null);
   const add = useMutation({
-    mutationFn: () => api('POST /api/projects/:id/resources/url', { params: { id: projectId }, body: { url: url.trim(), role } }),
-    onSuccess: () => { toast('Link added'); setUrl(''); setError(null); onAdded(); onClose(); },
+    mutationFn: (address: string) => api('POST /api/projects/:id/resources/url', { params: { id: projectId }, body: { url: address, role } }),
+    onSuccess: (r) => { toast(r.duplicate ? `Already in the book: ${r.filename}` : 'Link added'); setUrl(''); setError(null); onAdded(); onClose(); },
     onError: (e) => setError(errorText(e)),
   });
-  const valid = /^https?:\/\/\S+$/i.test(url.trim());
+  // An address typed without a scheme, such as example.com/notes or example.com:8080/notes, gets https:// in front. The service takes only http and https.
+  const submit = () => {
+    const typed = url.trim();
+    const address = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`;
+    // mailto:name@example.com would otherwise pass as https://mailto:name@example.com, a page of example.com with a user name.
+    if (/^https?:\/\/[^\s/]+\.\S*$/i.test(address) && URL.canParse(address) && !new URL(address).username) add.mutate(address);
+    else setError('Enter a web address, such as https://www.example.com/notes.');
+  };
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title="Add link"
-      footer={<><button type="button" className="ui-btn" onClick={onClose}>Cancel</button><button type="submit" form="so-link-form" className="ui-btn ui-btn--accent" disabled={!valid || add.isPending}>Add link</button></>}
+      footer={<><button type="button" className="ui-btn" onClick={onClose}>Cancel</button><button type="submit" form="so-link-form" className="ui-btn ui-btn--accent" disabled={!url.trim() || add.isPending}>Add link</button></>}
     >
-      <form id="so-link-form" className="ui-stack" onSubmit={(e) => { e.preventDefault(); if (valid) add.mutate(); }}>
+      <form id="so-link-form" className="ui-stack" noValidate onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <div className="ui-field">
           <label className="ui-field__label" htmlFor="so-url">Address</label>
-          <input id="so-url" className="ui-input" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" autoFocus />
+          <input id="so-url" className="ui-input" type="url" value={url} onChange={(e) => { setUrl(e.target.value); setError(null); }} placeholder="https://" data-autofocus />
           <span className="ui-field__hint">A public page or PDF. The text is saved with the book's sources.</span>
         </div>
         <div className="ui-field">

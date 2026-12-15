@@ -76,6 +76,8 @@ export function installFakes(patch: Partial<RouteDeps> = {}): { calls: Calls; re
       if (!('bytes' in input)) throw new Error('url not faked');
       const id = newId();
       const sha = createHash('sha256').update(input.bytes).digest('hex');
+      const existing = ctx.db.get<{ id: string }>('SELECT id FROM resources WHERE project_id = ? AND sha256 = ?', projectId, sha);
+      if (existing) return existing.id; // like the real store
       const dir = paths.resources(ctx.config, projectId);
       mkdirSync(dir, { recursive: true });
       const path = join(dir, `${sha}.pdf`);

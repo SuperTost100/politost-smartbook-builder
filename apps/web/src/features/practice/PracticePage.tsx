@@ -191,12 +191,13 @@ type Field = 'statement' | 'hint' | 'solution';
 
 function QuestionEditor({ q, reveal, pid, topics, chapters, onClose }: { q: Question; /** Changes each time the author opens this question; 0 when the address opened it. */ reveal: number; pid: string; topics: Topic[]; chapters: { chapterId: string; number: number; title: string }[]; onClose: () => void }) {
   // Below 1100 px the editor sits under the whole list (practice.css), so opening a question scrolls to it and puts focus on
-  // its heading. Beside the list there is nothing to move.
+  // its heading. Beside the list there is nothing to move. The scroll jumps: under a list of hundreds of questions a smooth
+  // scroll runs for a second or more, and a touch on a phone stops it halfway down the list.
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!reveal || !matchMedia('(max-width: 1100px)').matches) return;
-    root.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    root.current?.scrollIntoView({ block: 'start' });
     heading.current?.focus({ preventScroll: true });
   }, [reveal]);
   const qc = useQueryClient();

@@ -103,7 +103,19 @@ describe('projects', () => {
 
     const bad = await t.req('POST', '/api/projects', { title: '', subject: 'x', slug: 'Bad Slug' });
     assert.equal(bad.status, 400);
-    assert.equal((await t.req('GET', '/api/projects/nope')).status, 404);
+    const missing = await t.req('GET', '/api/projects/nope');
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.message, 'This book was not found. It may have been deleted.', 'the app calls it a book everywhere');
+  });
+
+  it('counts as drafted only the sections still in the outline', async () => {
+    const { projectId } = await projectWithOutline(t, 'counts-removed');
+    saveHuman(t.ctx, projectId, 's1', 'Testo.', null);
+    saveHuman(t.ctx, projectId, 's-removed', 'Sezione tolta dallo schema.', null);
+    saveHuman(t.ctx, projectId, 'c1', 'Introduzione.', null, 'chapter-intro');
+    const row = (await t.req('GET', '/api/projects')).body.find((p: { id: string }) => p.id === projectId);
+    assert.deepEqual([row.counts.drafted, row.counts.sections], [1, 2]);
+    assert.equal(row.stage, 'drafting', 'one of two sections drafted is not review');
   });
 
   it('deletes rows and folder and reports that a notebook is kept', async () => {
@@ -142,6 +154,37 @@ describe('resources', () => {
     await t.req('DELETE', `/api/resources/${res.body[0].id}`);
     assert.ok(!existsSync(path));
     assert.equal((await t.req('GET', `/api/projects/${p.id}/resources`)).body.length, 1);
+  });
+
+  it('marks a file the book already has as a duplicate and does not prepare it again', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('uploads-dup'));
+    const once = multipart({}, [{ name: 'file', filename: 'one.pdf', type: 'application/pdf', data: 'same bytes' }]);
+    const first = await t.req('POST', `/api/projects/${p.id}/resources`, once.payload, once.headers);
+    assert.equal(first.body[0].duplicate, false);
+    const before = fakes.calls.startRun.length;
+    const again = multipart({}, [{ name: 'file', filename: 'one copy.pdf', type: 'application/pdf', data: 'same bytes' }]);
+    const second = await t.req('POST', `/api/projects/${p.id}/resources`, again.payload, again.headers);
+    assert.equal(second.status, 200);
+    assert.deepEqual(second.body.map((r: { id: string; duplicate: boolean }) => [r.id, r.duplicate]), [[first.body[0].id, true]]);
+    assert.equal(fakes.calls.startRun.length, before, 'no prepare run for a pure duplicate');
+
+    // A new file next to a duplicate is prepared, and the duplicate is still marked.
+    const mixed = multipart({}, [
+      { name: 'file', filename: 'one.pdf', type: 'application/pdf', data: 'same bytes' },
+      { name: 'file', filename: 'two.pdf', type: 'application/pdf', data: 'other bytes' },
+    ]);
+    const third = await t.req('POST', `/api/projects/${p.id}/resources`, mixed.payload, mixed.headers);
+    assert.deepEqual(third.body.map((r: { duplicate: boolean }) => r.duplicate), [true, false]);
+    assert.equal(fakes.calls.startRun.length, before + 1);
+
+    // A link whose page content is already stored comes back the same way.
+    const restore = overrideDeps({ storeResource: async () => first.body[0].id });
+    try {
+      const link = await t.req('POST', `/api/projects/${p.id}/resources/url`, { url: 'https://example.com/notes' });
+      assert.equal(link.status, 200);
+      assert.deepEqual([link.body.id, link.body.duplicate], [first.body[0].id, true]);
+      assert.equal(fakes.calls.startRun.length, before + 1);
+    } finally { restore(); }
   });
 
   it('prepares the files stored before one in the same upload was refused', async () => {
