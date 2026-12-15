@@ -78,12 +78,13 @@ test('upload fixtures/sample.md and see it in Sources', async ({ page }) => {
   await page.getByTestId('source-file-input').setInputFiles({ name: 'sample.md', mimeType: 'text/markdown', buffer: Buffer.from(readFileSync(FIXTURE)) });
   const row = page.getByRole('list', { name: 'Sources' }).getByRole('listitem').filter({ hasText: 'sample.md' });
   await expect(row).toBeVisible();
-  await expect(row.getByText(/^All \d+ pages? read\.$/)).toBeVisible({ timeout: 20_000 });
-  // Adding a file reads it on this computer only: no run starts.
+  await expect(row.getByText(/^Markdown, \d+ pages?, /)).toBeVisible({ timeout: 20_000 });
+  // Adding a file reads it on this computer only: no run starts, and the next step waits for the Map topics button.
+  await expect(page.getByRole('region', { name: 'What happens next' })).toContainText('1 file read.');
+  await expect(page.getByRole('button', { name: 'Map topics' })).toBeEnabled();
   await expect(page.getByRole('button', { name: /Idle/ })).toBeVisible();
-  await row.getByRole('link', { name: /^Page 1, read$/ }).click();
-  await expect(page.getByRole('heading', { name: /^Page 1 of \d+$/, level: 1 })).toBeVisible();
-  await expect(page.getByText('Text the builder uses')).toBeVisible();
+  await row.getByText('Index of this file').click();
+  await expect(row.getByRole('link', { name: 'Definizione di limite' })).toBeVisible();
 });
 
 test('seed an outline through the API and approve it', async ({ page, request }) => {
