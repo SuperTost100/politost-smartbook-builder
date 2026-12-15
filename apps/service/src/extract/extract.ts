@@ -11,6 +11,7 @@ import { extractPdfInWorker, renderPdfInWorker, abortError } from './pdf-runner.
 import type { ExtractedPage, OutlineFlat } from './pdf-types.ts';
 import { splitMarkdown } from './markdown.ts';
 import { writeAtomic } from './store.ts';
+import { scanLinks } from './scan.ts';
 
 interface ResourceRow {
   id: string;
@@ -156,6 +157,13 @@ export async function extractResource(ctx: AppContext, resourceId: string, signa
       ctx.db.update('resources', resourceId, { status: 'ready', error: null, page_count: pages.length, meta });
     });
     ctx.events.emit('resource.state', { resourceId, status: 'ready', pageCount: pages.length }, { projectId: row.project_id });
+    try {
+      await scanLinks(ctx, resourceId, signal);
+    } catch (err) {
+      // The text is read; links that could not be found are left for a later scan, and the file stays usable.
+      if (signal.aborted) throw err;
+      ctx.events.emit('log', { message: `The links of "${row.filename}" could not be found: ${err instanceof Error ? err.message : String(err)}` }, { projectId: row.project_id });
+    }
     return { pages: pages.length, garbled: counts.garbled + counts.empty, index };
   } catch (err) {
     if (signal.aborted || (err as Error).name === 'AbortError') {

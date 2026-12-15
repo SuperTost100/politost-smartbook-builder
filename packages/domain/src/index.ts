@@ -184,7 +184,97 @@ export interface Resource {
   splitQuestions: number | null;
   /** Set only for an included source with the Exams role. Null when the split looks right. */
   splitWarning: SplitWarning | null;
+  /**
+   * Set when this source was read from a link in another file: the link, that file and its 0-based page. Null for a file
+   * or address the author added. Optional so that fixtures written before it still type. The service always sets it.
+   */
+  linkedFrom?: { linkId: string; resourceId: string; page: number } | null;
   createdAt: string;
+}
+
+// ---------- Links found in files ----------
+
+/**
+ * found: listed, not read. unreadable: the printed address is garbled and could not be repaired yet. reading: the builder
+ * is opening it. read: its content is a source (childId). offered: the page is a cover for a document, which waits for the
+ * author's choice. blocked: the site refuses automated readers or asks for a login, so the author can add the saved file.
+ * dead: the page no longer exists (404 or 410), with an archived copy when the Internet Archive has one. failed: any other
+ * problem, with the reason.
+ */
+export type LinkState = 'found' | 'unreadable' | 'reading' | 'read' | 'offered' | 'blocked' | 'dead' | 'failed';
+
+/** Where the source of a read link came from. cover: only the cover page, the document it offers was left out. */
+export type LinkReadFrom = 'page' | 'archive' | 'upload' | 'document' | 'cover';
+
+/** One part a slide names ("paragrafo 3.5 p. 158") and the document pages chosen for it, 0-based and inclusive. */
+export interface LinkPart {
+  number: string;
+  printedPage: number;
+  from: number;
+  to: number;
+  /** outline: from the document's bookmarks; heading: from the part's heading in the text; page: only the page number was found, so the end is a guess. */
+  found: 'outline' | 'heading' | 'page';
+}
+
+/** The document a cover page offers. */
+export interface LinkOffer {
+  url: string;
+  /** File name in the address, and the words of the link on the cover page. */
+  fileName: string;
+  linkText: string;
+  /** Words of the cover page's own prose. */
+  coverWords: number;
+  /** Pages of the document. Null when it could not be downloaded, and then `error` says why. */
+  pageCount: number | null;
+  /** The parts the slide names, with their pages. Empty when the slide names none, and then only "whole" and "none" are offered. */
+  parts: LinkPart[];
+  /** Pages "only the pages the slide names" reads. */
+  namedPages: number;
+  /** The author's choice. Null until made. none: only the cover page is read. */
+  choice: 'named' | 'whole' | 'none' | null;
+  error: string | null;
+}
+
+/** A link found in a file: a clickable link (annotation) or an address printed on a page. */
+export interface ResourceLink {
+  id: string;
+  projectId: string;
+  /** The file the link was found in. */
+  resourceId: string;
+  /** 0-based page (slide) index and its printed label. */
+  page: number;
+  pageLabel: string;
+  origin: 'annotation' | 'text';
+  /** The address to open. Null while the printed address is unreadable. */
+  address: string | null;
+  /** The address as the page text prints it, garbled glyphs included. Empty for a clickable link whose address is not printed. */
+  printed: string;
+  /** The words a clickable link covers. Empty for a printed address. */
+  anchor: string;
+  ticked: boolean;
+  /** Why the builder ticked it or not, one sentence for the author. */
+  guess: string;
+  state: LinkState;
+  /** Why the link was not read, in plain words. Set for unreadable, blocked, dead and failed. */
+  reason: string | null;
+  /** HTTP status of the last attempt, when the site answered. */
+  httpStatus: number | null;
+  /** The address was garbled in the text and was read from the page image. */
+  repaired: boolean;
+  /** dead links: the closest copy in the Internet Archive, null when it has none. Read only after the author accepts it. */
+  archive: { url: string; capturedAt: string } | null;
+  /** offered links: the document the cover page offers. Kept after the choice, so the author can choose again. */
+  offer: LinkOffer | null;
+  /** The source read from this link, and where it came from. */
+  childId: string | null;
+  readFrom: LinkReadFrom | null;
+  /** The address asked for a login, or looks like a login page. */
+  needsLogin: boolean;
+  /** The address may appear in the book's references. Set by the builder when the link is read; the author can change it. */
+  public: boolean;
+  /** The address the references show (the page, its archived copy or the document). Null unless public and read. */
+  publicUrl: string | null;
+  updatedAt: string;
 }
 
 export type PageQuality = 'good' | 'garbled' | 'empty';
@@ -437,7 +527,10 @@ export interface EvidenceNote {
   verified: boolean;
   /** Short claim this note supports, written by the evidence reader. */
   claim: string;
-  /** Web page the quote was found on (outside research); resourceId and page are null then. */
+  /**
+   * Web page the quote was found on. Outside research sets it, with resourceId and page null. The section view also sets it
+   * for a quote from a public linked page (ResourceLink.publicUrl), with resourceId and page kept.
+   */
   url?: string;
   title?: string;
 }
@@ -618,7 +711,7 @@ export interface ServiceEvent {
   runId: string | null;
   taskId: string | null;
   type:
-    | 'task.state' | 'task.progress' | 'run.state' | 'resource.state'
+    | 'task.state' | 'task.progress' | 'run.state' | 'resource.state' | 'link.state'
     | 'content.saved' | 'proposal.created' | 'proposal.decided' | 'issue.created' | 'issue.updated' | 'question.updated' | 'asset.updated' | 'enrichment.updated' | 'outline.created' | 'export.ready' | 'log';
   data: Record<string, unknown>;
   createdAt: string;

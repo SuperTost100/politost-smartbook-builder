@@ -1,11 +1,14 @@
 // Runs inside a worker_thread: all CPU-bound mupdf work lives here so the API event loop stays free.
 // Keep this file free of non-erasable TypeScript syntax (enums, parameter properties).
 import { parentPort, workerData } from 'node:worker_threads';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import * as mupdf from 'mupdf';
 import { classifyPage, cleanText, repairAccents } from './quality.ts';
 import { locateSpan } from './match.ts';
-import type { WorkerJob, ExtractedPdf, RenderedPage, OutlineFlat } from './pdf-types.ts';
+import { pageLinks } from './links.ts';
+import { printedOffset, selectParts, type PageLines } from './excerpt.ts';
+import type { NamedPart } from './links.ts';
+import type { WorkerJob, ExtractedPdf, RenderedPage, OutlineFlat, PageLinks, Selection } from './pdf-types.ts';
 
 mupdf.setLog(null);
 
@@ -128,8 +131,121 @@ function lineRects(boxes: (CharBox | null)[], start: number, end: number): mupdf
   return rects;
 }
 
+/**
+ * The words under each link rectangle. A word belongs to a link when it overlaps the rectangle: converted slides often
+ * draw the rectangle a little narrower than the text, so a glyph-by-glyph test would cut words in half.
+ */
+function anchors(page: mupdf.Page, groups: mupdf.Rect[][]): string[] {
+  const out = groups.map(() => [] as string[]);
+  if (!groups.length) return [];
+  let word = '';
+  let box = [Infinity, Infinity, -Infinity, -Infinity];
+  const flush = () => {
+    if (word.trim()) {
+      const cy = (box[1] + box[3]) / 2;
+      groups.forEach((rects, i) => {
+        if (rects.some((r) => box[2] >= r[0] - 2 && box[0] <= r[2] + 2 && cy >= r[1] - 3 && cy <= r[3] + 3)) out[i].push(word.trim());
+      });
+    }
+    word = '';
+    box = [Infinity, Infinity, -Infinity, -Infinity];
+  };
+  page.toStructuredText('').walk({
+    beginLine() {},
+    onChar(c, _origin, _font, _size, quad) {
+      if (/\s/.test(c)) return flush();
+      word += c;
+      box = [Math.min(box[0], quad[0], quad[4]), Math.min(box[1], quad[1], quad[3]), Math.max(box[2], quad[2], quad[6]), Math.max(box[3], quad[5], quad[7])];
+    },
+    endLine() { flush(); },
+  });
+  return out.map((w) => w.join(' '));
+}
+
+/** Link annotations and printed addresses of every page. Internal links (to a page of the same file) are not links to read. */
+function links(file: string): PageLinks[] {
+  const doc = openPdf(file);
+  const out: PageLinks[] = [];
+  for (let i = 0; i < doc.countPages(); i++) {
+    if (cancelled()) throw new Error('cancelled');
+    try {
+      const page = doc.loadPage(i);
+      // A link drawn over several lines is one annotation per line, all with the same address.
+      const byUri = new Map<string, mupdf.Rect[]>();
+      for (const l of page.getLinks()) {
+        if (!l.isExternal() || !/^(https?|mailto):/i.test(l.getURI())) continue;
+        byUri.set(l.getURI(), [...(byUri.get(l.getURI()) ?? []), l.getBounds()]);
+      }
+      const words = anchors(page, [...byUri.values()]);
+      const raw = page.toStructuredText('').asText();
+      const garbled = classifyPage(cleanText(raw)).quality === 'garbled';
+      const found = pageLinks([...byUri.keys()].map((uri, k) => ({ uri, anchor: words[k] })), raw, garbled);
+      if (found.length) out.push({ page: i, links: found });
+      page.destroy();
+    } catch {
+      // A page mupdf cannot read has no links to offer; its text extraction reports the problem.
+    }
+  }
+  return out;
+}
+
+function hasPageLabels(doc: mupdf.Document): boolean {
+  const pdf = doc.asPDF();
+  if (!pdf) return false;
+  try { return !pdf.getTrailer().get('Root').get('PageLabels').isNull(); } catch { return false; }
+}
+
+/** Every page as lines of text, with the top of each line as a share of the page height (0 is the top edge). */
+function pageLines(doc: mupdf.Document): PageLines[] {
+  const out: PageLines[] = [];
+  for (let i = 0; i < doc.countPages(); i++) {
+    if (cancelled()) throw new Error('cancelled');
+    const lines: string[] = [];
+    const tops: number[] = [];
+    let label = String(i + 1);
+    try {
+      const page = doc.loadPage(i);
+      label = (page.getLabel() ?? '').trim() || label;
+      const [, y0, , y1] = page.getBounds();
+      let line = '';
+      let top = 0;
+      page.toStructuredText('').walk({
+        beginLine(bbox) { line = ''; top = (bbox[1] - y0) / Math.max(1, y1 - y0); },
+        onChar(c) { line += c; },
+        endLine() { if (line.trim()) { lines.push(line); tops.push(top); } },
+      });
+      page.destroy();
+    } catch { /* an unreadable page has no lines */ }
+    out.push({ idx: i, label, lines, tops });
+  }
+  return out;
+}
+
+function select(file: string, parts: NamedPart[]): Selection {
+  const doc = openPdf(file);
+  const pages = pageLines(doc);
+  const labels = hasPageLabels(doc);
+  const ranges = selectParts(pages, flattenOutline(doc), parts, labels);
+  return { pageCount: pages.length, offset: printedOffset(pages, labels), ranges };
+}
+
+function subset(file: string, pages: number[], offset: number, out: string): { pages: number } {
+  const doc = openPdf(file).asPDF();
+  if (!doc) throw new Error('This document is not a PDF.');
+  doc.rearrangePages(pages);
+  // One label run per block of consecutive pages, so the pages keep the numbers printed on them.
+  for (let k = 0; k < pages.length; k++) {
+    if (k === 0 || pages[k] !== pages[k - 1] + 1) doc.setPageLabels(k, 'D', '', Math.max(1, pages[k] + offset));
+  }
+  writeFileSync(out, doc.saveToBuffer('garbage,compress').asUint8Array());
+  return { pages: pages.length };
+}
+
 try {
   if (job.op === 'extract') parentPort!.postMessage({ ok: true, value: extract(job.file) });
+  else if (job.op === 'links') parentPort!.postMessage({ ok: true, value: links(job.file) });
+  else if (job.op === 'select') parentPort!.postMessage({ ok: true, value: select(job.file, job.parts) });
+  else if (job.op === 'subset') parentPort!.postMessage({ ok: true, value: subset(job.file, job.pages, job.offset, job.out) });
   else parentPort!.postMessage({ ok: true, value: render(job.file, job.idx, job.scale, job.highlight) });
 } catch (err) {
   parentPort!.postMessage({ ok: false, error: err instanceof Error ? err.message : String(err) });

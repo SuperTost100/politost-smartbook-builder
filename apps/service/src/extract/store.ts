@@ -6,7 +6,7 @@ import type { AppContext } from '../context.ts';
 import { newId, now } from '../db/db.ts';
 import { paths, toDataPath } from '../config.ts';
 import { ExtractError } from './errors.ts';
-import { safeFetch, type SafeFetchOptions } from './safe-fetch.ts';
+import { PDF_TYPES, safeFetch, type FetchedPage, type SafeFetchOptions } from './safe-fetch.ts';
 import { htmlToMarkdown } from './html.ts';
 
 const ROLES = ['theory', 'exercises', 'exams', 'mixed'];
@@ -83,10 +83,37 @@ export function writeAtomic(file: string, data: Buffer | string) {
 
 const EXT: Record<ResourceKind, string> = { pdf: 'pdf', docx: 'docx', pptx: 'pptx', md: 'md', url: 'html' };
 
+/** Largest PDF read from a web address: reports and books behind a link are often bigger than a web page. */
+export const MAX_LINKED_PDF_BYTES = 50 * 1024 * 1024;
+
+export type StoreInput =
+  | { filename: string; bytes: Buffer; role: string }
+  | { url: string; role: string }
+  /** A page already fetched (a link read from a slide), stored under `url` without fetching it again. */
+  | { url: string; page: FetchedPage; role: string };
+
+/**
+ * True when fetched bytes are a PDF: the signature opens the body, after an optional UTF-8 byte order mark and
+ * whitespace. A web page that only mentions the signature in its text stays a page.
+ */
+export function isPdfBytes(b: Buffer): boolean {
+  let i = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
+  while (i < b.length && i < 1024 && (b[i] === 0x20 || (b[i] >= 0x09 && b[i] <= 0x0d))) i++;
+  return b.subarray(i, i + 5).toString('latin1') === '%PDF-';
+}
+
+/** File name for a PDF read from an address: the last part of its path, or the host. */
+function pdfName(finalUrl: string): string {
+  const u = new URL(finalUrl);
+  let last = '';
+  try { last = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() ?? ''); } catch { last = ''; }
+  return /\.pdf$/i.test(last) ? last : `${last || u.hostname}.pdf`;
+}
+
 export async function storeResource(
   ctx: AppContext,
   projectId: string,
-  input: { filename: string; bytes: Buffer; role: string } | { url: string; role: string },
+  input: StoreInput,
   /** `fetch` is for tests (local fixture servers); routes never pass it. */
   opts: { fetch?: Pick<SafeFetchOptions, 'allowPrivate' | 'signal' | 'maxBytes' | 'timeoutMs'> } = {},
 ): Promise<string> {
@@ -101,18 +128,25 @@ export async function storeResource(
   let derived: string | null = null;
 
   if ('url' in input) {
-    const page = await safeFetch(input.url, opts.fetch);
+    const page = 'page' in input ? input.page : await safeFetch(input.url, { maxBytes: MAX_LINKED_PDF_BYTES, ...opts.fetch, types: PDF_TYPES });
     bytes = page.body;
-    kind = 'url';
     url = input.url.trim();
-    const isHtml = /html/i.test(page.contentType);
-    const text = bytes.toString('utf8');
-    const conv = isHtml ? htmlToMarkdown(text) : { title: '', markdown: text.trim() };
-    if (!conv.markdown.trim()) throw new ExtractError('That page has no readable text.', 400, 'url_empty', 'Open it in a browser. If it needs a login, save it as PDF and upload that.');
-    derived = conv.markdown;
-    const host = new URL(page.finalUrl).hostname;
-    filename = cleanName(conv.title || host);
-    Object.assign(meta, { fetchedAt: now(), finalUrl: page.finalUrl, contentType: page.contentType, title: conv.title, redirects: page.redirects });
+    Object.assign(meta, { fetchedAt: now(), finalUrl: page.finalUrl, contentType: page.contentType, redirects: page.redirects });
+    if (isPdfBytes(bytes)) {
+      // A PDF behind an address is read like an uploaded PDF, whatever type the server declared.
+      kind = 'pdf';
+      filename = cleanName(pdfName(page.finalUrl));
+    } else {
+      if (!/^text\//i.test(page.contentType)) throw new ExtractError('That address leads to a file that is neither a web page nor a PDF.', 400, 'url_type', 'Download the file and upload it instead.');
+      kind = 'url';
+      const isHtml = /html/i.test(page.contentType);
+      const text = bytes.toString('utf8');
+      const conv = isHtml ? htmlToMarkdown(text) : { title: '', markdown: text.trim() };
+      if (!conv.markdown.trim()) throw new ExtractError('That page has no readable text.', 400, 'url_empty', 'Open it in a browser. If it needs a login, save it as PDF and upload that.');
+      derived = conv.markdown;
+      filename = cleanName(conv.title || new URL(page.finalUrl).hostname);
+      meta.title = conv.title;
+    }
   } else {
     bytes = input.bytes;
     filename = cleanName(input.filename);

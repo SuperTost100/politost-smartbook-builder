@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { detectKind, storeResource, extractResource, renderPageImage, findPassage, searchPages, segmentQuestions, ExtractError, isBlockedAddress, safeFetch, htmlToMarkdown, LIBREOFFICE_MISSING } from './index.ts';
 import { segmentExams, segmentNumberedQuiz } from './segment.ts';
+import { HttpStatusError } from './safe-fetch.ts';
+import { isPdfBytes } from './store.ts';
 import { seedPage, seedResource } from '../llm/testkit.ts';
 import { paths, resolveDataPath } from '../config.ts';
 import { makeCtx, makePdf, makeZip, makeDocx } from './testkit.ts';
@@ -197,6 +199,11 @@ test('safeFetch against a local fixture server: HTML to Markdown, redirects, siz
     } else if (url.pathname === '/slow') {
       res.setHeader('content-type', 'text/plain');
       res.write('start');
+    } else if (url.pathname === '/missing-big') {
+      const body = Buffer.alloc(64 * 1024, 65);
+      // Without content-length the body is chunked, so only the streamed size can exceed the limit.
+      res.writeHead(404, url.searchParams.has('declared') ? { 'content-type': 'text/html', 'content-length': body.length } : { 'content-type': 'text/html' });
+      res.end(body);
     } else res.statusCode = 404, res.end('no');
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -211,6 +218,10 @@ test('safeFetch against a local fixture server: HTML to Markdown, redirects, siz
     await assert.rejects(safeFetch(`${base}/big`, { allowPrivate: true, maxBytes: 1024 * 1024 }), /larger than/);
     await assert.rejects(safeFetch(`${base}/img`, { allowPrivate: true }), /Only web pages/);
     await assert.rejects(safeFetch(`${base}/missing`, { allowPrivate: true }), /status 404/);
+    // An error page larger than the limit is still the error, so a caller can tell a dead page from a refusal.
+    for (const path of ['/missing-big', '/missing-big?declared=1']) {
+      await assert.rejects(safeFetch(`${base}${path}`, { allowPrivate: true, maxBytes: 1024 }), (e: HttpStatusError) => e instanceof HttpStatusError && e.httpStatus === 404, path);
+    }
     await assert.rejects(safeFetch(`${base}/slow`, { allowPrivate: true, timeoutMs: 300 }), /longer than 20 seconds/);
     // Without the test switch the same server is refused.
     await assert.rejects(safeFetch(`${base}/page`), /private or local/);
@@ -281,6 +292,55 @@ test('URL resource: raw HTML and derived Markdown stored, fetch date and final U
     server.closeAllConnections();
     server.close();
   }
+});
+
+test('URL resource: a PDF behind an address is stored and read as a PDF, whatever type the server declares', async () => {
+  const { ctx, projectId } = makeCtx();
+  const pdf = synthetic();
+  const server = http.createServer((req, res) => {
+    if (req.url === '/rapporto.pdf') res.setHeader('content-type', 'application/pdf');
+    else if (req.url === '/download') res.setHeader('content-type', 'text/plain'); // a misconfigured server
+    else if (req.url === '/bin') res.setHeader('content-type', 'application/octet-stream');
+    else if (req.url === '/zip') { res.setHeader('content-type', 'application/octet-stream'); return res.end(Buffer.from('PK not a pdf')); }
+    else if (req.url === '/mention') { res.setHeader('content-type', 'text/html'); return res.end('<html><body><p>The header of a PDF file is %PDF-1.7, followed by the objects.</p></body></html>'); }
+    else if (req.url === '/waf') { res.statusCode = 202; res.setHeader('content-type', 'text/html'); return res.end('<html><script>challenge()</script></html>'); }
+    else { res.statusCode = 410; return res.end('gone'); }
+    res.end(pdf);
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const id = await storeResource(ctx, projectId, { url: `${base}/rapporto.pdf`, role: 'theory' }, { fetch: { allowPrivate: true } });
+    const row = ctx.db.get<{ kind: string; url: string; filename: string; path: string; sha256: string }>('SELECT kind, url, filename, path, sha256 FROM resources WHERE id = ?', id)!;
+    assert.deepEqual([row.kind, row.url, row.filename, row.path], ['pdf', `${base}/rapporto.pdf`, 'rapporto.pdf', `projects/${projectId}/resources/${row.sha256}.pdf`]);
+    assert.deepEqual(readFileSync(resolveDataPath(ctx.config, row.path)), pdf);
+    const out = await extractResource(ctx, id, signal());
+    assert.equal(out.pages, 3);
+    assert.match(ctx.db.get<{ text: string }>('SELECT text FROM pages WHERE resource_id = ? AND idx = 2', id)!.text, /integrali impropri/);
+    for (const path of ['/download', '/bin']) {
+      const other = makeCtx();
+      const oid = await storeResource(other.ctx, other.projectId, { url: `${base}${path}`, role: 'theory' }, { fetch: { allowPrivate: true } });
+      assert.equal(other.ctx.db.get<{ kind: string }>('SELECT kind FROM resources WHERE id = ?', oid)!.kind, 'pdf', path);
+    }
+    await assert.rejects(storeResource(ctx, projectId, { url: `${base}/zip`, role: 'theory' }, { fetch: { allowPrivate: true } }), /neither a web page nor a PDF/);
+    // A page that only mentions the PDF signature stays a page.
+    const mention = await storeResource(ctx, projectId, { url: `${base}/mention`, role: 'theory' }, { fetch: { allowPrivate: true } });
+    assert.equal(ctx.db.get<{ kind: string }>('SELECT kind FROM resources WHERE id = ?', mention)!.kind, 'url');
+    const waf = await safeFetch(`${base}/waf`, { allowPrivate: true });
+    assert.equal(waf.status, 202);
+    await assert.rejects(safeFetch(`${base}/gone`, { allowPrivate: true }), (e: HttpStatusError) => e instanceof HttpStatusError && e.httpStatus === 410 && /status 410/.test(e.message));
+    await assert.rejects(safeFetch(`${base}/rapporto.pdf`, { allowPrivate: true }), /Only web pages/, 'a PDF is accepted only when the caller asks for it');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('isPdfBytes: the signature at the start of the body, after a BOM or whitespace, and nowhere else', () => {
+  assert.equal(isPdfBytes(Buffer.from('%PDF-1.7\n')), true);
+  assert.equal(isPdfBytes(Buffer.from('﻿\r\n  %PDF-1.4\n')), true);
+  assert.equal(isPdfBytes(Buffer.from('<html><body>The header is %PDF-1.7.</body></html>')), false);
+  assert.equal(isPdfBytes(Buffer.from('')), false);
 });
 
 // ---------- Office files ----------

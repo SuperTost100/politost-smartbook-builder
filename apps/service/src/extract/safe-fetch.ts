@@ -68,10 +68,22 @@ export function isBlockedAddress(address: string): boolean {
 
 export interface FetchedPage {
   finalUrl: string;
+  /** HTTP status of the final answer, always 2xx. A 202 with no text is how some sites turn away automated readers. */
+  status: number;
   contentType: string;
   body: Buffer;
   redirects: string[];
 }
+
+/** The page answered with a status outside 2xx and 3xx. `httpStatus` lets a caller tell a dead page (404, 410) from a refusal. */
+export class HttpStatusError extends ExtractError {
+  constructor(readonly httpStatus: number) {
+    super(`The page answered with status ${httpStatus}.`, 400, 'url_status', 'Open it in a browser to check it is public.');
+  }
+}
+
+/** Content types read as PDF documents when a caller accepts them. Some servers send a PDF as a generic binary. */
+export const PDF_TYPES = ['application/pdf', 'application/x-pdf', 'application/octet-stream', 'binary/octet-stream'];
 
 export interface SafeFetchOptions {
   signal?: AbortSignal;
@@ -79,6 +91,8 @@ export interface SafeFetchOptions {
   allowPrivate?: boolean;
   maxBytes?: number;
   timeoutMs?: number;
+  /** Content types accepted besides text/html and text/plain, such as PDF_TYPES or application/json. */
+  types?: string[];
 }
 
 /** The error for a signal that fired: timeout or cancellation. */
@@ -117,9 +131,10 @@ async function resolvePublic(host: string, url: string, allowPrivate: boolean): 
   return addrs;
 }
 
-/** GET with manual redirects, DNS pinning, size and time limits. Only text/html and text/plain are accepted. */
+/** GET with manual redirects, DNS pinning, size and time limits. Only text/html and text/plain are accepted, plus `opts.types`. */
 export async function safeFetch(input: string, opts: SafeFetchOptions = {}): Promise<FetchedPage> {
   const maxBytes = opts.maxBytes ?? MAX_BYTES;
+  const accepted = new Set(['text/html', 'text/plain', ...(opts.types ?? [])]);
   const deadline = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS);
   const signal = opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline;
   let current: URL;
@@ -133,25 +148,25 @@ export async function safeFetch(input: string, opts: SafeFetchOptions = {}): Pro
     if (current.protocol !== 'http:' && current.protocol !== 'https:') refuse(current.href, `only http and https are supported, not ${current.protocol}`);
     if (current.username || current.password) refuse(current.href, 'addresses with a user name or password are not supported');
     const addrs = await abortable(resolvePublic(current.hostname, current.href, !!opts.allowPrivate), signal);
-    const res = await requestOnce(current, addrs, signal, maxBytes);
+    const res = await requestOnce(current, addrs, signal, maxBytes, accepted);
     if (res.status >= 300 && res.status < 400 && res.location) {
       if (hop >= MAX_REDIRECTS) throw new ExtractError(`The page redirected more than ${MAX_REDIRECTS} times.`, 400, 'url_redirects');
       current = new URL(res.location, current);
       redirects.push(current.href);
       continue;
     }
-    if (res.status < 200 || res.status >= 300) throw new ExtractError(`The page answered with status ${res.status}.`, 400, 'url_status', 'Open it in a browser to check it is public.');
+    if (res.status < 200 || res.status >= 300) throw new HttpStatusError(res.status);
     const type = res.contentType.split(';')[0].trim().toLowerCase();
-    if (type !== 'text/html' && type !== 'text/plain') {
+    if (!accepted.has(type)) {
       throw new ExtractError(`Only web pages and plain text are supported (this one is ${type || 'of unknown type'}).`, 400, 'url_type', 'Download the file and upload it instead.');
     }
-    return { finalUrl: current.href, contentType: res.contentType, body: res.body, redirects };
+    return { finalUrl: current.href, status: res.status, contentType: res.contentType, body: res.body, redirects };
   }
 }
 
 interface Once { status: number; location: string | null; contentType: string; body: Buffer }
 
-function requestOnce(url: URL, addrs: { address: string; family: number }[], signal: AbortSignal, maxBytes: number): Promise<Once> {
+function requestOnce(url: URL, addrs: { address: string; family: number }[], signal: AbortSignal, maxBytes: number, accepted: Set<string>): Promise<Once> {
   return new Promise<Once>((resolve, reject) => {
     const lib = url.protocol === 'https:' ? https : http;
     const host = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname;
@@ -164,7 +179,7 @@ function requestOnce(url: URL, addrs: { address: string; family: number }[], sig
         headers: {
           host: url.host,
           'user-agent': 'PoliTost-Smart-Builder/0.1 (+local)',
-          accept: 'text/html,text/plain;q=0.9,*/*;q=0.1',
+          accept: [...accepted].some((t) => PDF_TYPES.includes(t)) ? 'text/html,application/pdf;q=0.9,text/plain;q=0.8,*/*;q=0.1' : 'text/html,text/plain;q=0.9,*/*;q=0.1',
           'accept-encoding': 'gzip, deflate, br',
         },
         // Connect only to the addresses that passed the policy check (no second, unchecked resolution).
@@ -179,12 +194,14 @@ function requestOnce(url: URL, addrs: { address: string; family: number }[], sig
         const status = res.statusCode ?? 0;
         const location = typeof res.headers.location === 'string' ? res.headers.location : null;
         const contentType = String(res.headers['content-type'] ?? '');
-        if (status >= 300 && status < 400) {
+        // A redirect or an error answer is settled by its status alone, so its body is skipped and the size limits, which
+        // are for the page the caller reads, do not hide the status.
+        if (status < 200 || status >= 300) {
           res.resume();
           return resolve({ status, location, contentType, body: Buffer.alloc(0) });
         }
         const type = contentType.split(';')[0].trim().toLowerCase();
-        if (status >= 200 && status < 300 && type !== 'text/html' && type !== 'text/plain') {
+        if (status >= 200 && status < 300 && !accepted.has(type)) {
           res.resume();
           return resolve({ status, location, contentType, body: Buffer.alloc(0) });
         }

@@ -3,6 +3,7 @@ import type { Page, PageQuality } from '@smartbuilder/domain';
 import { TaskError } from '../queue/queue.ts';
 import type { AppContext } from '../context.ts';
 import { now } from '../db/db.ts';
+import { repairLinksOnPage } from '../repo/links.ts';
 import { deps } from './deps.ts';
 
 interface PageRow { id: string; rowid: number; resource_id: string; idx: number; label: string; text: string; quality: string; transcript: string | null; transcript_model: string | null; project_id: string; language: string }
@@ -50,6 +51,8 @@ export async function transcribePage(ctx: AppContext, resourceId: string, idx: n
     const res = ctx.db.run('UPDATE pages_fts SET transcript = ? WHERE rowid = ?', transcript, row.rowid);
     if (Number(res.changes) === 0) ctx.db.run('INSERT INTO pages_fts (rowid, text, transcript) VALUES (?, ?, ?)', row.rowid, row.text, transcript);
   });
+  // An address the PDF text garbled can be read from the image: the page's unreadable links become normal links.
+  repairLinksOnPage(ctx, resourceId, idx, transcript);
   return toPage(load()!);
 }
 

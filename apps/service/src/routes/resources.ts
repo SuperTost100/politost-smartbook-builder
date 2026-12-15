@@ -5,7 +5,7 @@ import type { Resource, ResourceRole } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  deleteResource, getPage, getResource, getSourceIndex, listPages, listResources, updateResource,
+  claimResource, deleteResource, getPage, getResource, getSourceIndex, listPages, listResources, updateResource,
 } from '../repo/index.ts';
 import { computePriorities } from '../pipeline/prepare.ts';
 import { workedOnQuestions } from '../pipeline/examSplit.ts';
@@ -56,6 +56,7 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
     try {
       for (const f of files) {
         const id = await deps.storeResource(ctx, projectId, { filename: f.filename, bytes: f.bytes, role });
+        claimResource(ctx, id);
         if (!stored.some((r) => r.id === id)) stored.push({ ...getResource(ctx, id), duplicate: known.has(id) });
       }
     } finally {
@@ -73,6 +74,7 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
     }), req.body);
     const known = knownResourceIds(ctx, projectId);
     const id = await deps.storeResource(ctx, projectId, { url: body.url, role: body.role });
+    claimResource(ctx, id);
     const duplicate = known.has(id);
     if (!duplicate) deps.startRun(ctx, projectId, 'prepare');
     return { ...getResource(ctx, id), duplicate };

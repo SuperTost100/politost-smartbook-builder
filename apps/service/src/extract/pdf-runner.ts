@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads';
-import type { WorkerJob, ExtractedPdf, RenderedPage } from './pdf-types.ts';
+import type { NamedPart } from './links.ts';
+import type { WorkerJob, ExtractedPdf, RenderedPage, PageLinks, Selection } from './pdf-types.ts';
 
 const WORKER_URL = new URL('./pdf-worker.ts', import.meta.url);
 
@@ -46,3 +47,10 @@ export const extractPdfInWorker = (file: string, signal?: AbortSignal) => runWor
 
 export const renderPdfInWorker = (file: string, idx: number, scale: number, highlight: string | undefined, signal?: AbortSignal) =>
   runWorker<RenderedPage>({ op: 'render', file, idx, scale, highlight }, signal);
+
+export const linksInWorker = (file: string, signal?: AbortSignal) => runWorker<PageLinks[]>({ op: 'links', file }, signal);
+
+export const selectInWorker = (file: string, parts: NamedPart[], signal?: AbortSignal) => runWorker<Selection>({ op: 'select', file, parts }, signal);
+
+export const subsetInWorker = (file: string, pages: number[], offset: number, out: string, signal?: AbortSignal) =>
+  runWorker<{ pages: number }>({ op: 'subset', file, pages, offset, out }, signal);

@@ -3,6 +3,7 @@ import type { AppContext } from '../context.ts';
 import { deps, overrideDeps, type RouteDeps } from './deps.ts';
 import { registerEventRoutes } from './events.ts';
 import { registerFigureRoutes } from './figures.ts';
+import { registerLinkRoutes } from './links.ts';
 import { registerManuscriptRoutes } from './manuscript.ts';
 import { registerMaterialRoutes } from './material.ts';
 import { registerProgramRoutes } from './program.ts';
@@ -21,6 +22,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: AppContext, over
   registerProjectRoutes(app, ctx);
   registerProgramRoutes(app, ctx);
   registerResourceRoutes(app, ctx);
+  registerLinkRoutes(app, ctx);
   registerRunRoutes(app, ctx);
   registerManuscriptRoutes(app, ctx);
   registerFigureRoutes(app, ctx);

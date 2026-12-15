@@ -3,6 +3,7 @@ import { lockDataDir, parseArgs } from '../config.ts';
 import { createContext } from '../context.ts';
 import { buildServer, lanToken } from '../server.ts';
 import { registerHandlers } from '../pipeline/index.ts';
+import { failInterruptedReadings } from '../repo/links.ts';
 
 const config = parseArgs(process.argv.slice(2));
 const lock = lockDataDir(config);
@@ -12,6 +13,7 @@ if ('heldBy' in lock) {
 }
 process.on('exit', lock.release);
 const ctx = createContext(config);
+failInterruptedReadings(ctx);
 registerHandlers(ctx);
 const app = await buildServer(ctx);
 await app.listen({ host: config.host, port: config.port });

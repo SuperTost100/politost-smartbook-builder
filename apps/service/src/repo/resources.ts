@@ -1,11 +1,12 @@
 import { existsSync, rmSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import type { Page, PageQuality, Resource, ResourceKind, ResourceRole, ResourceStatus, SourceIndex, SourceIndexEntry, SplitWarning, Topic } from '@smartbuilder/domain';
 import { paths, resolveDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
 import { notFound } from './errors.ts';
 import { issuesChanged } from './issues.ts';
+import { linkFilesDir, updateLink } from './links.ts';
 import { questionsChanged } from './questions.ts';
 import { bool, type Rec } from './util.ts';
 
@@ -15,7 +16,8 @@ import { bool, type Rec } from './util.ts';
 const RESOURCE_SQL = `
   SELECT r.*,
     (SELECT COUNT(*) FROM pages p WHERE p.resource_id = r.id AND p.quality IN ('garbled', 'empty')) AS vision_pages,
-    (SELECT COUNT(*) FROM pages p WHERE p.resource_id = r.id AND p.transcript IS NOT NULL) AS transcribed_pages
+    (SELECT COUNT(*) FROM pages p WHERE p.resource_id = r.id AND p.transcript IS NOT NULL) AS transcribed_pages,
+    (SELECT json_object('linkId', l.id, 'resourceId', l.resource_id, 'page', l.page) FROM resource_links l WHERE l.child_id = r.id ORDER BY l.created_at LIMIT 1) AS linked_from
   FROM resources r`;
 
 /** What the last split of an exam file found, kept in the resource's meta by the pipeline. */
@@ -30,7 +32,7 @@ export function mapResource(r: Rec): Resource {
     sha256: r.sha256, size: Number(r.size), included: bool(r.included), status: r.status as ResourceStatus, error: r.error ?? null,
     pageCount: Number(r.page_count), pagesNeedingVision: Number(r.vision_pages ?? 0), pagesTranscribed: Number(r.transcribed_pages ?? 0),
     splitSessions: own ? own.sessions : null, splitQuestions: own ? own.questions : null, splitWarning: own && bool(r.included) ? own.warning : null,
-    createdAt: r.created_at,
+    linkedFrom: json<Resource['linkedFrom']>(r.linked_from, null), createdAt: r.created_at,
   };
 }
 
@@ -68,6 +70,12 @@ export function updateResource(ctx: AppContext, id: string, patch: { role?: Reso
 export function deleteResource(ctx: AppContext, id: string): { removedQuestions: number; keptQuestions: number } {
   const row = ctx.db.get<Rec>('SELECT * FROM resources WHERE id = ?', id);
   if (!row) throw notFound('This source');
+  const links = ctx.db.all<{ id: string; child_id: string | null }>('SELECT id, child_id FROM resource_links WHERE resource_id = ?', id);
+  for (const l of links) rmSync(join(linkFilesDir(ctx, row.project_id), l.id), { recursive: true, force: true });
+  // A source read from a link that is removed by itself leaves the link not ticked, so it is not read again by default.
+  for (const l of ctx.db.all<{ id: string }>('SELECT id FROM resource_links WHERE child_id = ?', id)) {
+    updateLink(ctx, l.id, { childId: null, state: 'found', reason: null, ticked: false, readFrom: null });
+  }
   const gone: string[] = [];
   const kept: string[] = [];
   ctx.db.tx(() => {
@@ -91,7 +99,26 @@ export function deleteResource(ctx: AppContext, id: string): { removedQuestions:
   const file = typeof row.path === 'string' && row.path ? resolve(resolveDataPath(ctx.config, row.path)) : null;
   if (!shared && file && file.startsWith(projectDir) && existsSync(file)) rmSync(file, { force: true });
   rmSync(paths.pageCache(ctx.config, row.project_id, id), { recursive: true, force: true });
+  // The file's links went with its row, so the sources read from them go too, unless another link still uses them or the
+  // owner added the same content himself.
+  for (const child of new Set(links.map((l) => l.child_id).filter((c): c is string => !!c))) releaseLinkSource(ctx, child);
   return { removedQuestions: gone.length, keptQuestions: kept.length };
+}
+
+/**
+ * Removes a source that exists only because a link created it, once no link uses it. A source the owner added himself,
+ * or added again after a link created it, stays. Returns true when the source was removed.
+ */
+export function releaseLinkSource(ctx: AppContext, id: string): boolean {
+  if (!ctx.db.get('SELECT 1 FROM resources WHERE id = ? AND from_link = 1', id)) return false;
+  if (ctx.db.get('SELECT 1 FROM resource_links WHERE child_id = ?', id)) return false;
+  deleteResource(ctx, id);
+  return true;
+}
+
+/** The owner added this content himself (an upload or an address), so the source stays when the links that read it go. */
+export function claimResource(ctx: AppContext, id: string): void {
+  ctx.db.run('UPDATE resources SET from_link = 0 WHERE id = ?', id);
 }
 
 // ---------- pages ----------

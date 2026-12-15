@@ -1,10 +1,10 @@
 // Manuscript read models: outline + current text + proposals + evidence + issues + compiled Markdown.
 import { formatModelText, numberChapters, type ChapterInput } from '@smartbuilder/content';
-import type { ChapterView, Outline, SectionView } from '@smartbuilder/domain';
+import type { ChapterView, EvidencePacket, Outline, SectionView } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  activeIssuesByNode, currentHead, currentHeads, effectiveOutline, findNode, getProject, latestEvidenceByNode, pendingProposals, listAssets, replaceLintIssues,
+  activeIssuesByNode, currentHead, currentHeads, effectiveOutline, findNode, getProject, latestEvidenceByNode, pendingProposals, listAssets, publicLinkSources, replaceLintIssues,
 } from '../repo/index.ts';
 import { deps } from './deps.ts';
 import { outlineNodeIds, sectionRole } from '../pipeline/util.ts';
@@ -112,10 +112,25 @@ export function bookContext(ctx: AppContext, projectId: string, outline: Outline
   return { known: numbering.sectionNumbers, opts: { language, knownFormulas: numbering.formulaNumbers, assets: new Set(assets.map((a) => `assets/${a.filename}`)), assetMeta } };
 }
 
+/**
+ * A quote from a page read from a public link shows that page's address in the section's references, as a quote that
+ * outside research found on the web does. Done when the view is built, so the author's later change of `public` shows at once.
+ */
+function withLinkAddresses(packets: Map<string, EvidencePacket>, links: Map<string, { url: string; title: string }>): Map<string, EvidencePacket> {
+  if (!links.size) return packets;
+  for (const [node, p] of packets) {
+    packets.set(node, { ...p, notes: p.notes.map((n) => {
+      const link = n.resourceId && !n.url ? links.get(n.resourceId) : undefined;
+      return link ? { ...n, url: link.url, title: link.title } : n;
+    }) });
+  }
+  return packets;
+}
+
 function viewsFor(ctx: AppContext, projectId: string, outline: Outline, only?: { chapterIndex: number; sectionIndex: number | null }) {
   const heads = currentHeads(ctx, projectId);
   const proposals = pendingProposals(ctx, projectId);
-  const evidence = latestEvidenceByNode(ctx, projectId);
+  const evidence = withLinkAddresses(latestEvidenceByNode(ctx, projectId), publicLinkSources(ctx, projectId));
   const issues = activeIssuesByNode(ctx, projectId);
   const { known, opts } = bookContext(ctx, projectId, outline, heads);
   const view = (chapterId: string, nodeId: string, title: string, compiled: string): SectionView => ({
