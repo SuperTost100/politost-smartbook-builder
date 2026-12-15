@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Smart Builder, UX round 2: a book that is already written</title>
+<link rel="stylesheet" href="wire.css">
+</head>
+<body>
+
+<div id="app"></div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<div class="mbar" id="mbar" role="region" aria-label="Mockup controls">
+  <div class="mbar-a">
+    <div class="seg" id="var" role="group" aria-label="Alternative for this screen" hidden>
+      <button type="button" data-var="a" aria-pressed="true"></button>
+      <button type="button" data-var="b" aria-pressed="false"></button>
+    </div>
+    <button type="button" class="mb" data-act="decisions">Decisions</button>
+  </div>
+  <div class="mbar-b">
+    <button type="button" class="mb ic" data-act="prev" aria-label="Previous screen">&lsaquo;</button>
+    <select id="scr" aria-label="Screen"></select>
+    <button type="button" class="mb ic" data-act="next" aria-label="Next screen">&rsaquo;</button>
+  </div>
+</div>
+
+<dialog id="decisions" aria-labelledby="dec-h">
+  <div class="dlg-h">
+    <h2 id="dec-h">Decisions in this round</h2>
+    <button type="button" class="btn sm" data-act="closeDec">Close</button>
+  </div>
+  <p class="mut">Each marker on the wireframes points to one of these. Where a decision has two alternatives, the A and B switch in the bottom bar shows both on that screen. Answer by number.</p>
+  <ol id="dec-list" class="dec-list"></ol>
+</dialog>
+
+<script src="wire.js"></script>
+</body>
+</html>
