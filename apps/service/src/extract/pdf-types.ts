@@ -6,7 +6,8 @@ export interface OutlineFlat { title: string; level: number; /** 0-based */ page
 
 export interface ExtractedPage { idx: number; label: string; text: string; quality: PageQuality; score: number }
 
-export interface ExtractedPdf { pages: ExtractedPage[]; outline: OutlineFlat[] }
+/** slides: most pages are wider than tall, as a deck exported from PowerPoint or Keynote. */
+export interface ExtractedPdf { pages: ExtractedPage[]; outline: OutlineFlat[]; slides: boolean }
 
 export interface RenderedPage { png: Uint8Array; width: number; height: number; highlighted: boolean }
 

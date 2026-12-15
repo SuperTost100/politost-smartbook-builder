@@ -1,6 +1,7 @@
 import type { AppContext } from '../context.ts';
 import type { Db } from '../db/db.ts';
 import { tokenize, scoreInPage, MIN_SCORE } from './match.ts';
+import { inBookSql } from '../repo/util.ts';
 
 interface PageTokens { idx: number; text: string[]; transcript: string[] | null }
 interface Cached { sig: string; pages: PageTokens[] }
@@ -79,7 +80,7 @@ export function searchPages(ctx: AppContext, projectId: string, query: string, o
        FROM pages_fts
        JOIN pages p ON p.rowid = pages_fts.rowid
        JOIN resources r ON r.id = p.resource_id
-      WHERE pages_fts MATCH ? AND r.project_id = ? AND r.included = 1${filter}
+      WHERE pages_fts MATCH ? AND r.project_id = ? AND ${inBookSql('r')}${filter}
       ORDER BY rank LIMIT ?`,
     ...params,
   );

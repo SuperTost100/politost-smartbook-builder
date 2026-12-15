@@ -3,7 +3,7 @@
 // Mutations require the header `x-smartbuilder: 1` (CSRF guard).
 import type {
   AlignmentReport, DrawingFamily, CourseProgram, ExamFormat, ProgramInput, ProgramItem,
-  Asset, BookOptions, BookOptionsPatch, ContentRevision, Enrichment, EvidencePacket, Outline, OutlineRevision, Page, Project,
+  Asset, BookOptions, BookOptionsPatch, ContentRevision, Enrichment, EvidencePacket, Outline, OutlineRevision, Page, PageLight, Project,
   IssueSeverity, ProjectInput, ProjectSummary, Question, Resource, ResourceLink, ResourceRole, ReviewIssue, RunSummary, Settings,
   SourceIndex, TaskRow, Topic, UsageRow, UsageSummary, Role,
 } from './index.ts';
@@ -128,7 +128,13 @@ export interface Api {
   'DELETE /api/resources/:rid': { res: { ok: true; removedQuestions: number; keptQuestions: number } };
   /** Asks the bulk model where the sessions and exercises of one exam file start. Starts a prepare run; the answer replaces the file's questions only when it is valid. */
   'POST /api/resources/:rid/split': { res: RunSummary };
-  'GET /api/resources/:rid/pages': { res: Pick<Page, 'id' | 'idx' | 'label' | 'quality'>[] };
+  'GET /api/resources/:rid/pages': { res: PageLight[] };
+  /**
+   * Reads pages with the vision model in the background and returns the page list. Without pages: every page whose text is
+   * garbled or missing and that has no transcription yet, plus the ones whose reading failed. With pages (0-based): those,
+   * read again even if they have a transcription. Refused for a file left out of the book. `resource.state` events follow.
+   */
+  'POST /api/resources/:rid/pages/read': { body: { pages?: number[] }; res: PageLight[] };
   'GET /api/resources/:rid/pages/:idx': { res: Page };
   /** PNG of the page. Query: scale (default 1.5), highlight (text to mark). */
   'GET /api/resources/:rid/pages/:idx/image': { res: Blob };

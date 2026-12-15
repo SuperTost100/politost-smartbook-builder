@@ -5,7 +5,7 @@ import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { conflict, notFound } from './errors.ts';
 import { reviewState } from './issues.ts';
-import { placeholders, type Rec } from './util.ts';
+import { inBookSql, placeholders, type Rec } from './util.ts';
 
 const ACTIVE_RUN = ['running', 'pausing', 'paused', 'waiting', 'cancelling'];
 
@@ -62,6 +62,22 @@ function outlineSectionIds(ctx: AppContext, p: Project): string[] {
   return (outline.chapters ?? []).flatMap((c) => (c.sections ?? []).map((s) => s.id));
 }
 
+/**
+ * The sources a topic map is made from, as one string to compare: every source the book uses that was read, with its role.
+ * Map topics stores it with the map, and the book's summary compares it with the sources of now.
+ */
+export function topicSourceSet(ctx: AppContext, projectId: string): string {
+  const rows = ctx.db.all<{ id: string; role: string }>(`SELECT r.id, r.role FROM resources r WHERE r.project_id = ? AND r.status = 'ready' AND ${inBookSql('r')} ORDER BY r.id`, projectId);
+  return JSON.stringify(rows.map((r) => `${r.id}:${r.role}`));
+}
+
+/** The book has topics, and its sources changed since the map was made. False when the map predates the record of its sources. */
+function topicsOutdated(ctx: AppContext, projectId: string): boolean {
+  const stored = ctx.db.get<{ topic_sources: string | null }>('SELECT topic_sources FROM projects WHERE id = ?', projectId)?.topic_sources ?? null;
+  if (stored === null || !ctx.db.get('SELECT 1 FROM topics WHERE project_id = ?', projectId)) return false;
+  return stored !== topicSourceSet(ctx, projectId);
+}
+
 function summarize(ctx: AppContext, p: Project): ProjectSummary {
   const n = (sql: string) => Number(ctx.db.get<Rec>(sql, p.id)?.n ?? 0);
   const run = ctx.db.get<Rec>(`SELECT id FROM runs WHERE project_id = ? AND status IN (${placeholders(ACTIVE_RUN.length)}) ORDER BY rowid DESC LIMIT 1`, p.id, ...ACTIVE_RUN);
@@ -78,7 +94,10 @@ function summarize(ctx: AppContext, p: Project): ProjectSummary {
     openIssues: n(`SELECT COUNT(*) AS n FROM review_issues WHERE project_id = ? AND status IN ('open', 'proposed')`),
   };
   const hasOutline = () => n('SELECT COUNT(*) AS n FROM outline_revisions WHERE project_id = ?') > 0;
-  return { ...p, stage: currentStage(p, counts, hasOutline), counts, activeRun: run ? ctx.queue.runSummary(run.id) : null, review: reviewState(ctx, p.id) };
+  return {
+    ...p, stage: currentStage(p, counts, hasOutline), counts, activeRun: run ? ctx.queue.runSummary(run.id) : null, review: reviewState(ctx, p.id),
+    topicsOutdated: topicsOutdated(ctx, p.id),
+  };
 }
 
 /**

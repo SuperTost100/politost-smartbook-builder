@@ -1,6 +1,6 @@
 import { existsSync, rmSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import type { Page, PageQuality, Resource, ResourceKind, ResourceRole, ResourceStatus, SourceIndex, SourceIndexEntry, SplitWarning, Topic } from '@smartbuilder/domain';
+import type { Page, PageLight, PageQuality, PageReading, Resource, ResourceKind, ResourceRole, ResourceStatus, SourceIndex, SourceIndexEntry, SplitWarning, Topic } from '@smartbuilder/domain';
 import { paths, resolveDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
@@ -8,7 +8,7 @@ import { notFound } from './errors.ts';
 import { issuesChanged } from './issues.ts';
 import { linkFilesDir, updateLink } from './links.ts';
 import { questionsChanged } from './questions.ts';
-import { bool, type Rec } from './util.ts';
+import { bool, inBookSql, type Rec } from './util.ts';
 
 // ---------- resources ----------
 
@@ -17,7 +17,8 @@ const RESOURCE_SQL = `
   SELECT r.*,
     (SELECT COUNT(*) FROM pages p WHERE p.resource_id = r.id AND p.quality IN ('garbled', 'empty')) AS vision_pages,
     (SELECT COUNT(*) FROM pages p WHERE p.resource_id = r.id AND p.transcript IS NOT NULL) AS transcribed_pages,
-    (SELECT json_object('linkId', l.id, 'resourceId', l.resource_id, 'page', l.page) FROM resource_links l WHERE l.child_id = r.id ORDER BY l.created_at LIMIT 1) AS linked_from
+    (SELECT json_object('linkId', l.id, 'resourceId', l.resource_id, 'page', l.page) FROM resource_links l WHERE l.child_id = r.id ORDER BY l.created_at LIMIT 1) AS linked_from,
+    ${inBookSql('r')} AS in_book
   FROM resources r`;
 
 /** What the last split of an exam file found, kept in the resource's meta by the pipeline. */
@@ -32,7 +33,9 @@ export function mapResource(r: Rec): Resource {
     sha256: r.sha256, size: Number(r.size), included: bool(r.included), status: r.status as ResourceStatus, error: r.error ?? null,
     pageCount: Number(r.page_count), pagesNeedingVision: Number(r.vision_pages ?? 0), pagesTranscribed: Number(r.transcribed_pages ?? 0),
     splitSessions: own ? own.sessions : null, splitQuestions: own ? own.questions : null, splitWarning: own && bool(r.included) ? own.warning : null,
-    linkedFrom: json<Resource['linkedFrom']>(r.linked_from, null), createdAt: r.created_at,
+    linkedFrom: json<Resource['linkedFrom']>(r.linked_from, null), fromLink: bool(r.from_link), inBook: bool(r.in_book),
+    // A PowerPoint file is slides even when it was read before the meta recorded it.
+    slides: r.kind === 'pptx' || json<{ slides?: boolean }>(r.meta, {}).slides === true, createdAt: r.created_at,
   };
 }
 
@@ -123,17 +126,19 @@ export function claimResource(ctx: AppContext, id: string): void {
 
 // ---------- pages ----------
 
-export type PageLight = Pick<Page, 'id' | 'idx' | 'label' | 'quality'>;
+function pageReading(r: Rec): PageReading | null {
+  return r.vision_state ? { state: r.vision_state as PageReading['state'], error: r.vision_error ?? null, retryAt: r.vision_retry_at ?? null } : null;
+}
 
 export function listPages(ctx: AppContext, resourceId: string): PageLight[] {
-  return ctx.db.all<Rec>('SELECT id, idx, label, quality FROM pages WHERE resource_id = ? ORDER BY idx', resourceId)
-    .map((r) => ({ id: r.id, idx: Number(r.idx), label: r.label, quality: r.quality as PageQuality }));
+  return ctx.db.all<Rec>(`SELECT id, idx, label, quality, transcript IS NOT NULL AS transcribed, vision_state, vision_error, vision_retry_at FROM pages WHERE resource_id = ? ORDER BY idx`, resourceId)
+    .map((r) => ({ id: r.id, idx: Number(r.idx), label: r.label, quality: r.quality as PageQuality, transcribed: bool(r.transcribed), reading: pageReading(r) }));
 }
 
 export function mapPage(r: Rec): Page {
   return {
     id: r.id, resourceId: r.resource_id, idx: Number(r.idx), label: r.label, text: r.text, quality: r.quality as PageQuality,
-    transcript: r.transcript ?? null, transcriptModel: r.transcript_model ?? null,
+    transcript: r.transcript ?? null, transcriptModel: r.transcript_model ?? null, reading: pageReading(r),
   };
 }
 

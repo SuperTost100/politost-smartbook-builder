@@ -60,7 +60,7 @@ test('defaultTick: printed study pages are ticked; citations, mail, social, logi
   assert.equal(t(null, 'text', '', 'h#ps://x.example.org/a').ticked, true, 'a garbled printed address is still printed on the slide');
   const citation = t('https://law.example.eu/doc', 'annotation', 'base giuridica', '');
   assert.equal(citation.ticked, false);
-  assert.match(citation.guess, /Behind the words "base giuridica"/);
+  assert.match(citation.guess, /a citation of a source, not study material/);
   assert.equal(t('https://stats.example.eu/page', 'annotation', 'https://stats.example.eu/page', '').ticked, true, 'a clickable address that is printed counts as printed');
   assert.equal(t('mailto:prof@example.edu', 'annotation', 'scrivetemi', '').ticked, false);
   assert.equal(t('https://www.youtube.com/watch?v=1').ticked, false);

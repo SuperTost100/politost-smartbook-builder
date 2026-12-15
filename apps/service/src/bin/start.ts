@@ -4,6 +4,8 @@ import { createContext } from '../context.ts';
 import { buildServer, lanToken } from '../server.ts';
 import { registerHandlers } from '../pipeline/index.ts';
 import { failInterruptedReadings } from '../repo/links.ts';
+import { resumeFiles } from '../pipeline/files.ts';
+import { resumeReading } from '../pipeline/pageReading.ts';
 
 const config = parseArgs(process.argv.slice(2));
 const lock = lockDataDir(config);
@@ -18,6 +20,8 @@ registerHandlers(ctx);
 const app = await buildServer(ctx);
 await app.listen({ host: config.host, port: config.port });
 ctx.queue.start();
+resumeFiles(ctx);
+resumeReading(ctx);
 
 const lines = [`PoliTost Smart Builder ${config.version.replace('-', ' ')}`, `Data: ${config.dataDir}`];
 if (config.lan) {

@@ -103,6 +103,7 @@ export async function extractResource(ctx: AppContext, resourceId: string, signa
       if (signal.aborted) throw abortError();
       const out = await extractPdfInWorker(pdf, signal);
       pages = out.pages;
+      meta.slides = row.kind === 'pptx' || out.slides;
       entries = out.outline.map((o: OutlineFlat) => ({ title: o.title, level: o.level, page: o.page }));
     } else if (row.kind === 'md' || row.kind === 'url') {
       const mdFile = row.kind === 'url' ? join(dirname(file), String(meta.derivedFile ?? `${row.sha256}.md`)) : file;

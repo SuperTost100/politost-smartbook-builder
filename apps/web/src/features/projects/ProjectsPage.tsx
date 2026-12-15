@@ -106,7 +106,7 @@ function ProjectCard({ p, lead }: { p: ProjectSummary; lead: boolean }) {
           {STEPS.map((s, i) => (
             <li key={s} className={`pj-step${i < step ? ' is-done' : ''}${i === step ? ' is-current' : ''}`} aria-current={i === step ? 'step' : undefined}>
               <span className="pj-step__mark" aria-hidden="true">{i < step ? <Icon name="check" size={11} /> : null}</span>
-              <span className="pj-step__label">{s}{i === step && p.stage === 'mapping' ? ' (mapping)' : ''}</span>
+              <span className="pj-step__label">{s}{i === step && p.stage === 'mapping' ? ' (Map topics)' : ''}</span>
             </li>
           ))}
         </ol>

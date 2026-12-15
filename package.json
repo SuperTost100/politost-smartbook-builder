@@ -31,7 +31,8 @@
     "validate-all": "node --import tsx apps/service/src/bin/validate-all.ts",
     "figure-packages": "node scripts/fetch-figure-packages.mjs",
     "eval:quality": "node --import tsx apps/service/src/eval/quality/run.ts",
-    "eval:quality:current": "node --import tsx apps/service/src/eval/quality/current-arm.ts"
+    "eval:quality:current": "node --import tsx apps/service/src/eval/quality/current-arm.ts",
+    "eval:garbled": "node --import tsx apps/service/src/eval/garbled/run.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.1",

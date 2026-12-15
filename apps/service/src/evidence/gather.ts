@@ -10,6 +10,7 @@ import { notebookStatus, queryNotebook } from './nlm.ts';
 import { syncNotebook } from './sync.ts';
 import { clipQuote, quoteInText } from './verify.ts';
 import type { EvidenceRequest } from './index.ts';
+import { inBookSql } from '../repo/util.ts';
 
 const MAX_PAGES = 14;
 const MAX_CHARS = 60_000;
@@ -51,7 +52,7 @@ function toPacket(r: PacketRow): EvidencePacket {
 
 /** Requested resources, or every included theory (and mixed) resource of the project. */
 function resolveResources(ctx: AppContext, req: EvidenceRequest): string[] {
-  const rows = ctx.db.all<{ id: string; role: string }>(`SELECT id, role FROM resources WHERE project_id = ? AND included = 1 AND status = 'ready' ORDER BY created_at, id`, req.projectId);
+  const rows = ctx.db.all<{ id: string; role: string }>(`SELECT r.id, r.role FROM resources r WHERE r.project_id = ? AND ${inBookSql('r')} AND r.status = 'ready' ORDER BY r.created_at, r.id`, req.projectId);
   if (req.resourceIds.length) {
     const ok = new Set(rows.map((r) => r.id));
     const wanted = req.resourceIds.filter((id) => ok.has(id));

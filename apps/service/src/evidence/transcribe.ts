@@ -21,7 +21,26 @@ const SYSTEM = [
   'Output only the transcription: no preamble, no commentary, no code fence around the whole page.',
 ].join(' ');
 
-export async function transcribePage(ctx: AppContext, resourceId: string, idx: number, opts: { signal?: AbortSignal; force?: boolean; runId?: string; taskId?: string } = {}): Promise<Page> {
+/** Transcriptions under way, by page: a second caller for the same page waits for the first instead of sending the image again. */
+const inFlight = new Map<string, Promise<Page>>();
+
+/**
+ * The transcript of a page, read from its image by the vision model. `force` reads it again even when one is stored. A
+ * call without a signal for a page whose reading is already under way (the author's "Read with AI" and the repair of a
+ * garbled link address on the same slide) shares that reading.
+ */
+export function transcribePage(ctx: AppContext, resourceId: string, idx: number, opts: { signal?: AbortSignal; force?: boolean; runId?: string; taskId?: string } = {}): Promise<Page> {
+  const key = `${resourceId}:${idx}`;
+  const running = inFlight.get(key);
+  if (running && !opts.signal) return running;
+  const job = transcribe(ctx, resourceId, idx, opts);
+  if (opts.signal) return job;
+  inFlight.set(key, job);
+  void job.catch(() => undefined).finally(() => { if (inFlight.get(key) === job) inFlight.delete(key); });
+  return job;
+}
+
+async function transcribe(ctx: AppContext, resourceId: string, idx: number, opts: { signal?: AbortSignal; force?: boolean; runId?: string; taskId?: string }): Promise<Page> {
   const load = () => ctx.db.get<PageRow>(
     `SELECT p.id, p.rowid AS rowid, p.resource_id, p.idx, p.label, p.text, p.quality, p.transcript, p.transcript_model, r.project_id, pr.language
      FROM pages p JOIN resources r ON r.id = p.resource_id JOIN projects pr ON pr.id = r.project_id WHERE p.resource_id = ? AND p.idx = ?`,
@@ -46,11 +65,16 @@ export async function transcribePage(ctx: AppContext, resourceId: string, idx: n
   if (!transcript) throw new TaskError('The vision model returned an empty transcription.', 'temporary');
   const model = `${out.route.provider}/${out.route.model}`;
 
-  ctx.db.tx(() => {
+  // The file can be deleted, or read again with new page rows, while the model works. The page row and its search row
+  // are written only if the page read is still there under the same row id, which a page added since could have reused.
+  const stored = ctx.db.tx(() => {
+    if (ctx.db.get<{ rowid: number }>('SELECT rowid FROM pages WHERE id = ?', row.id)?.rowid !== row.rowid) return false;
     ctx.db.run('UPDATE pages SET transcript = ?, transcript_model = ?, transcript_at = ? WHERE id = ?', transcript, model, now(), row.id);
     const res = ctx.db.run('UPDATE pages_fts SET transcript = ? WHERE rowid = ?', transcript, row.rowid);
     if (Number(res.changes) === 0) ctx.db.run('INSERT INTO pages_fts (rowid, text, transcript) VALUES (?, ?, ?)', row.rowid, row.text, transcript);
+    return true;
   });
+  if (!stored) throw new TaskError(`Page ${idx + 1} was removed while the vision model read it.`, 'input');
   // An address the PDF text garbled can be read from the image: the page's unreadable links become normal links.
   repairLinksOnPage(ctx, resourceId, idx, transcript);
   return toPage(load()!);

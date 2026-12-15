@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import type { RunSummary, TaskRow, TaskState } from '@smartbuilder/domain';
 import { api, describeError } from '../../lib/api';
 import { qk, useProject, useRun, useRuns } from '../../lib/queries';
@@ -116,9 +117,10 @@ export function RunView({ projectId }: { projectId: string }) {
     return (
       <div className="rn-root">
         <div className="ui-empty">
-          <p className="ui-empty__text">No runs yet. A run reads your sources, plans the outline or drafts the book, and keeps going while this window is closed.</p>
+          <p className="ui-empty__text">No runs yet. A run maps the topics of your sources, plans the outline or drafts the book, and keeps going while this window is closed.</p>
           <div className="ui-row">
-            <button type="button" className="ui-btn ui-btn--accent" disabled={start.isPending} onClick={() => start.mutate('prepare')}>Prepare sources</button>
+            {/* Map topics starts from Sources, where the button says what it sends to which model. */}
+            <Link className="ui-btn ui-btn--accent" to={`/books/${projectId}/sources`}>Go to Sources</Link>
             {canGenerate && <button type="button" className="ui-btn" onClick={() => start.mutate('generate')}>Generate book</button>}
           </div>
         </div>

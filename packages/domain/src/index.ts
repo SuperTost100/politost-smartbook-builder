@@ -150,6 +150,11 @@ export interface ProjectSummary extends Project {
   activeRun: RunSummary | null;
   /** Null until a chapter was reviewed. Optional so that fixtures written before it still type. The service always sets it. */
   review?: ReviewState | null;
+  /**
+   * The sources changed since the last topic map was made (one added, left out, put back or given another role), so its
+   * topics may be out of date. Optional so that fixtures written before it still type. The service always sets it.
+   */
+  topicsOutdated?: boolean;
 }
 
 // ---------- Resources and pages ----------
@@ -189,6 +194,18 @@ export interface Resource {
    * or address the author added. Optional so that fixtures written before it still type. The service always sets it.
    */
   linkedFrom?: { linkId: string; resourceId: string; page: number } | null;
+  /**
+   * The source exists only because a link created it, so it shows under its link. False for a file the author added,
+   * even when a link reads the same content. Optional like linkedFrom.
+   */
+  fromLink?: boolean;
+  /**
+   * The runs use this source: it is included, and a source that only a link created is tied to a link in an included
+   * file. Optional like linkedFrom; read it as `included` when missing.
+   */
+  inBook?: boolean;
+  /** The pages are slides: a PowerPoint file, or a PDF whose pages are mostly wider than tall. Optional like linkedFrom. */
+  slides?: boolean;
   createdAt: string;
 }
 
@@ -199,7 +216,7 @@ export interface Resource {
  * is opening it. read: its content is a source (childId). offered: the page is a cover for a document, which waits for the
  * author's choice. blocked: the site refuses automated readers or asks for a login, so the author can add the saved file.
  * dead: the page no longer exists (404 or 410), with an archived copy when the Internet Archive has one. failed: any other
- * problem, with the reason.
+ * problem, with the reason, a garbled address that the slide image did not show either included (its address stays null).
  */
 export type LinkState = 'found' | 'unreadable' | 'reading' | 'read' | 'offered' | 'blocked' | 'dead' | 'failed';
 
@@ -291,7 +308,18 @@ export interface Page {
   /** Vision transcription (Markdown + LaTeX) when available. */
   transcript: string | null;
   transcriptModel: string | null;
+  /** The reading with AI the author started for this page, while it waits, runs or after it failed. Null otherwise. */
+  reading?: PageReading | null;
 }
+
+/**
+ * A page the author asked the vision model to read. queued: waits for the pages before it. failed: the reason is in error,
+ * and retryAt is set when the model's usage limit was reached and the builder tries again by itself at that time.
+ */
+export interface PageReading { state: 'queued' | 'reading' | 'failed'; error: string | null; retryAt: string | null }
+
+/** A page in a file's page list: its text quality, whether the vision model has read it, and a reading under way or failed. */
+export type PageLight = Pick<Page, 'id' | 'idx' | 'label' | 'quality'> & { transcribed: boolean; reading: PageReading | null };
 
 export interface SourceIndexEntry { title: string; level: number; page: number }
 export interface SourceIndex { resourceId: string; origin: 'extracted' | 'inferred'; entries: SourceIndexEntry[] }

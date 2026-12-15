@@ -1,0 +1,84 @@
+// Data the Sources screen and the slide screen share: the pages of each file, the model a role runs on, and the
+// mutations on links and pages.
+import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
+import type { PageLight, Resource, ResourceRole, Role } from '@smartbuilder/domain';
+import { api, errorText } from '../../lib/api';
+import { qk, useConnections, useSettings } from '../../lib/queries';
+import { useToast } from '../../components/Toast';
+
+/** Files whose pages the screen shows: read, and of a kind that has page images. */
+export const hasPages = (r: Resource) => r.status === 'ready' && (r.kind === 'pdf' || r.kind === 'docx' || r.kind === 'pptx');
+
+/** The page lists of these files, by file id. A file still loading is missing from the map. */
+export function usePages(files: Resource[]): { pages: Map<string, PageLight[]>; loading: boolean; error: unknown } {
+  const results = useQueries({
+    queries: files.map((r) => ({ queryKey: qk.pages(r.id), queryFn: () => api('GET /api/resources/:rid/pages', { params: { rid: r.id } }) })),
+  });
+  const pages = new Map<string, PageLight[]>();
+  results.forEach((q, i) => { if (q.data) pages.set(files[i].id, q.data); });
+  return { pages, loading: results.some((q) => q.isLoading), error: results.find((q) => q.error)?.error ?? null };
+}
+
+/**
+ * The model a role runs on, as the person reads it: "Codex (GPT-6 Luna)". Falls back to the ids while Connections
+ * loads. Null while the settings load.
+ */
+export function useRouteLabel(role: Role): string | null {
+  const route = useSettings().data?.routes[role]?.primary;
+  return useModelLabel(route ? `${route.provider}/${route.model}` : null);
+}
+
+/** "Codex (GPT-6-Luna)" for "codex/gpt-6-luna", the way a run records the model it used; the ids until the connections are known. */
+export function useModelLabel(id: string | null | undefined): string | null {
+  const connections = useConnections();
+  if (!id) return null;
+  const [providerId, modelId] = id.includes('/') ? [id.slice(0, id.indexOf('/')), id.slice(id.indexOf('/') + 1)] : [null, id];
+  const provider = providerId ? connections.data?.providers.find((p) => p.provider === providerId) : undefined;
+  const model = (provider ? provider.models : connections.data?.providers.flatMap((p) => p.models))?.find((m) => m.id === modelId)?.label ?? modelId;
+  return providerId ? `${provider?.label ?? providerId} (${model})` : model;
+}
+
+export function useEvidenceMode() {
+  return useSettings().data?.evidenceMode;
+}
+
+/** Every action of the screen refreshes the same queries: what changed shows on both screens. */
+function useRefresh(pid: string) {
+  const qc = useQueryClient();
+  return () => {
+    for (const key of [qk.resources(pid), qk.links(pid), ['pages'], ['page'], qk.project(pid)]) void qc.invalidateQueries({ queryKey: key as unknown[] });
+  };
+}
+
+export function useSourceActions(pid: string) {
+  const toast = useToast();
+  const refresh = useRefresh(pid);
+  const fail = (e: unknown) => toast(errorText(e), { tone: 'danger' });
+  const opts = { onSuccess: refresh, onError: fail };
+  return {
+    refresh,
+    tick: useMutation({ mutationFn: (v: { id: string; ticked: boolean }) => api('PATCH /api/links/:lid', { params: { lid: v.id }, body: { ticked: v.ticked } }), ...opts }),
+    readLinks: useMutation({ mutationFn: (linkIds: string[]) => api('POST /api/projects/:id/links/read', { params: { id: pid }, body: { linkIds } }), ...opts }),
+    archive: useMutation({ mutationFn: (id: string) => api('POST /api/links/:lid/archive', { params: { lid: id } }), ...opts }),
+    document: useMutation({ mutationFn: (v: { id: string; choice: 'named' | 'whole' | 'none' }) => api('POST /api/links/:lid/document', { params: { lid: v.id }, body: { choice: v.choice } }), ...opts }),
+    attach: useMutation({
+      mutationFn: (v: { id: string; file: File }) => {
+        const form = new FormData();
+        form.append('file', v.file, v.file.name);
+        return api('POST /api/links/:lid/file', { params: { lid: v.id }, form });
+      },
+      ...opts,
+    }),
+    readPages: useMutation({ mutationFn: (v: { rid: string; pages?: number[] }) => api('POST /api/resources/:rid/pages/read', { params: { rid: v.rid }, body: { pages: v.pages } }), ...opts }),
+    patchResource: useMutation({ mutationFn: (v: { rid: string; role?: ResourceRole; included?: boolean }) => api('PATCH /api/resources/:rid', { params: { rid: v.rid }, body: { role: v.role, included: v.included } }), ...opts }),
+  };
+}
+
+export type SourceActions = ReturnType<typeof useSourceActions>;
+
+export const ROLES: { value: ResourceRole; label: string }[] = [
+  { value: 'theory', label: 'Theory' },
+  { value: 'exercises', label: 'Exercises' },
+  { value: 'exams', label: 'Exams' },
+  { value: 'mixed', label: 'Mixed' },
+];

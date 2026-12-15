@@ -1,40 +1,21 @@
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Resource, ResourceRole } from '@smartbuilder/domain';
+import type { PageLight, Resource, ResourceLink, ResourceRole, RunSummary, Topic } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
-import { qk, useResources, useSettings, useTopics } from '../../lib/queries';
-import { bytes, plural } from '../../lib/format';
+import { qk, useLinks, useProject, useResources, useRuns, useTopics } from '../../lib/queries';
+import { plural } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { Dialog, ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
-import { Inspector } from './Inspector';
-import { ExamSplit, SplitFound } from './ExamSplit';
+import { FileCard } from './FileCard';
+import { ROLES, hasPages, useEvidenceMode, usePages, useRouteLabel, useSourceActions, type SourceActions } from './data';
+import { count, inBook, isRead, linkView, listAnd, ownedByLink, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
 import './sources.css';
 
-const ROLES: { value: ResourceRole; label: string }[] = [
-  { value: 'theory', label: 'Theory' },
-  { value: 'exercises', label: 'Exercises' },
-  { value: 'exams', label: 'Exams' },
-  { value: 'mixed', label: 'Mixed' },
-];
 const ACCEPT = '.pdf,.docx,.pptx,.md,.markdown,application/pdf';
-
-const STATUS: Record<Resource['status'], { label: string; tone: string }> = {
-  queued: { label: 'Queued', tone: '' },
-  extracting: { label: 'Reading', tone: 'info' },
-  ready: { label: 'Ready', tone: 'success' },
-  failed: { label: 'Failed', tone: 'danger' },
-};
-
-/** Where the selected material goes, which depends on the book's evidence setting: NotebookLM only when evidence is read there. */
-function destinationText(mode: 'notebooklm' | 'local' | undefined) {
-  if (mode === 'notebooklm') return 'Selected material is sent to the configured AI providers and NotebookLM.';
-  if (mode === 'local') return 'Selected material is sent to the configured AI providers. Evidence is searched on this computer, so nothing goes to NotebookLM.';
-  // Settings still loading or failed: the author may upload before the setting is known, so the notice leaves NotebookLM open.
-  return 'Selected material is sent to the configured AI providers, and to NotebookLM if evidence is read there. The evidence setting is not known yet.';
-}
+const ACTIVE: RunSummary['status'][] = ['running', 'pausing', 'paused', 'waiting', 'cancelling'];
 
 /** What the toast says after a delete: how many questions read from the source went, and how many stayed as the author's own. */
 function deletedText(d: { removedQuestions: number; keptQuestions: number }) {
@@ -54,146 +35,69 @@ export default function SourcesPage() {
   useDocumentTitle('Sources');
   const pid = useBookId();
   const { rid } = useParams();
-  const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
   const resources = useResources(pid);
-  const topics = useTopics(pid);
-  const evidenceMode = useSettings().data?.evidenceMode;
+  const links = useLinks(pid);
+  const actions = useSourceActions(pid);
   const [role, setRole] = useState<ResourceRole>('theory');
-  const [dragging, setDragging] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [toDelete, setToDelete] = useState<Resource | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
 
-  const refresh = () => { void qc.invalidateQueries({ queryKey: qk.resources(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); };
+  const list = useMemo(() => resources.data ?? [], [resources.data]);
+  // A page only a link created sits under its deck and slide, not in the list of files. A file the author added keeps its
+  // own card even when a link reads the same content.
+  const files = list.filter((r) => !ownedByLink(r));
+  const children = useMemo(() => new Map(list.filter((r) => r.linkedFrom).map((r) => [r.id, r])), [list]);
+  const withPages = files.filter(hasPages);
+  const pageLists = usePages(withPages);
+  const { pages } = pageLists;
+  const linksOf = (id: string) => (links.data ?? []).filter((l) => l.resourceId === id);
 
-  const upload = useMutation({
-    mutationFn: (files: File[]) => {
-      const form = new FormData();
-      form.set('role', role);
-      for (const f of files) form.append('file', f, f.name);
-      return api('POST /api/projects/:id/resources', { params: { id: pid }, form });
-    },
-    onSuccess: (r) => { toast(addedText(r)); refresh(); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
-  const patch = useMutation({
-    mutationFn: (v: { rid: string; role?: ResourceRole; included?: boolean }) => api('PATCH /api/resources/:rid', { params: { rid: v.rid }, body: { role: v.role, included: v.included } }),
-    onSuccess: refresh,
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
+  // Opened as /sources/<file>: bring that file into view.
+  const target = !!rid && files.some((r) => r.id === rid);
+  useEffect(() => {
+    if (target) document.getElementById(`file-${rid}`)?.scrollIntoView({ block: 'start' });
+  }, [rid, target]);
+
   const remove = useMutation({
     mutationFn: (r: Resource) => api('DELETE /api/resources/:rid', { params: { rid: r.id } }),
-    onSuccess: (d, r) => { toast(deletedText(d)); setToDelete(null); refresh(); if (rid === r.id) navigate(`/books/${pid}/sources`); },
+    onSuccess: (d, r) => { toast(deletedText(d)); setToDelete(null); actions.refresh(); if (rid === r.id) navigate(`/books/${pid}/sources`); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
-  const prepare = useMutation({
-    mutationFn: () => api('POST /api/projects/:id/runs', { params: { id: pid }, body: { kind: 'prepare' } }),
-    onSuccess: () => { toast('Mapping topics', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
-
-  const addFiles = (list: FileList | File[] | null) => {
-    const files = [...(list ?? [])];
-    if (!files.length) return;
-    const ok = files.filter((f) => /\.(pdf|docx|pptx|md|markdown)$/i.test(f.name));
-    if (ok.length !== files.length) toast(`Skipped ${plural(files.length - ok.length, 'file')}: only PDF, DOCX, PPTX and Markdown are read.`);
-    if (ok.length) upload.mutate(ok);
-  };
-  const onDrop = (e: DragEvent) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); };
-
-  const list = resources.data ?? [];
-  const selected = list.find((r) => r.id === rid);
-  const readyCount = list.filter((r) => r.status === 'ready' && r.included).length;
-  const topicCount = topics.data?.length ?? 0;
 
   return (
     <div className="ui-page ui-page--wide so-page">
       <div className="ui-page__head">
         <div>
           <h1 className="ui-screen-title">Sources</h1>
-          <p className="ui-lede">Notes, slides and past exams the book is built from.</p>
-        </div>
-        <div className="ui-page__actions">
-          {readyCount > 0 && <button type="button" className="ui-btn" onClick={() => prepare.mutate()} disabled={prepare.isPending} title="Finds the topics in your sources so the outline can cover them">{topicCount ? 'Map topics again' : 'Map topics'}</button>}
-          <Link className={`ui-btn${readyCount ? ' ui-btn--accent' : ''}`} to={`/books/${pid}/outline`}>Go to outline</Link>
+          <p className="ui-lede">Add your course material and check what the builder could read.</p>
         </div>
       </div>
 
-      <p className="ui-banner ui-banner--info so-notice"><Icon name="info" />{destinationText(evidenceMode)}</p>
+      <Dropzone pid={pid} first={!resources.isLoading && !resources.error && files.length === 0} role={role} setRole={setRole} onAddLink={() => setLinkOpen(true)} onAdded={() => { void qc.invalidateQueries({ queryKey: qk.resources(pid) }); }} />
 
-      <div className={`so-grid${selected ? ' has-inspector' : ''}`}>
-        <div className="so-left">
-          <div
-            className={`so-drop${dragging ? ' is-over' : ''}`}
-            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={onDrop}
-          >
-            <Icon name="upload" size={22} />
-            <p><strong>Drop files here</strong> or choose them from your computer.</p>
-            <p className="ui-muted so-drop__types">PDF, DOCX, PPTX, Markdown</p>
-            <p className="ui-muted so-drop__types">Adding a file or a link starts Prepare by itself, and Prepare reads it with the AI models.</p>
-            <div className="ui-row so-drop__actions">
-              <div className="ui-field so-role">
-                <label className="ui-field__label" htmlFor="so-role">Role of new files</label>
-                <select id="so-role" className="ui-select ui-select--sm" value={role} onChange={(e) => setRole(e.target.value as ResourceRole)}>
-                  {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-                </select>
-              </div>
-              <input ref={fileInput} type="file" multiple accept={ACCEPT} className="ui-sr" tabIndex={-1} aria-label="Choose source files" data-testid="source-file-input" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
-              <button type="button" className="ui-btn ui-btn--accent" onClick={() => fileInput.current?.click()} disabled={upload.isPending}>{upload.isPending ? <><span className="ui-spinner" />Uploading…</> : 'Choose files'}</button>
-              <button type="button" className="ui-btn" onClick={() => setLinkOpen(true)}><Icon name="link" />Add link</button>
-            </div>
-          </div>
+      {resources.isLoading && <div className="ui-skeleton so-skeleton" aria-label="Loading the sources" />}
+      {resources.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(resources.error)}</div>}
+      {links.error && <div className="ui-banner ui-banner--warning" role="alert">The links of your files could not be loaded. {errorText(links.error)}</div>}
 
-          {resources.isLoading && <div className="ui-skeleton" style={{ height: 96 }} />}
-          {resources.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(resources.error)}</div>}
-          {!resources.isLoading && list.length === 0 && <div className="ui-empty"><p className="ui-empty__text">Add your notes or a past exam to start; PDF files with a text layer work best.</p></div>}
+      {files.length > 0 && (
+        <ul className="so-files" aria-label="Sources">
+          {files.map((r) => (
+            <FileCard key={r.id} pid={pid} r={r} pages={pages.get(r.id)} links={linksOf(r.id)} linked={children} actions={actions} highlighted={r.id === rid} onDelete={() => setToDelete(r)} />
+          ))}
+        </ul>
+      )}
 
-          <ul className="so-list" aria-label="Sources">
-            {list.map((r) => (
-              <li key={r.id} className={`so-row${r.id === rid ? ' is-selected' : ''}${r.included ? '' : ' is-excluded'}${r.splitWarning ? ' so-row--warn' : ''}`}>
-                <div className="so-row__top">
-                  <Link className="so-row__name ui-wrap" to={`/books/${pid}/sources/${r.id}`} aria-current={r.id === rid ? 'true' : undefined}>
-                    <Icon name={r.kind === 'url' ? 'link' : 'file'} size={16} />{r.filename}
-                  </Link>
-                  <span className={`ui-badge ui-badge--${STATUS[r.status].tone || 'neutral'}`}>{r.status === 'extracting' && <span className="ui-spinner" />}{STATUS[r.status].label}</span>
-                </div>
-                <div className="so-row__meta ui-muted">
-                  <span className="ui-mono">{r.kind}</span>
-                  <span>{bytes(r.size)}</span>
-                  {r.status === 'ready' && <span>{plural(r.pageCount, 'page')}</span>}
-                  {r.pagesNeedingVision > 0 && (
-                    <Link className="so-need" to={`/books/${pid}/sources/${r.id}?filter=reading`}>
-                      {r.pagesNeedingVision} {r.pagesNeedingVision === 1 ? 'page needs' : 'pages need'} reading{r.pagesTranscribed > 0 ? ` (${r.pagesTranscribed} done)` : ''}
-                    </Link>
-                  )}
-                  <SplitFound r={r} />
-                </div>
-                {r.error && <p className="so-row__error">{r.error}</p>}
-                <ExamSplit r={r} pid={pid} />
-                <div className="so-row__controls">
-                  <label className="so-role-inline">
-                    <span className="ui-sr">Role of {r.filename}</span>
-                    <select className="ui-select ui-select--sm" value={r.role} onChange={(e) => patch.mutate({ rid: r.id, role: e.target.value as ResourceRole })}>
-                      {ROLES.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
-                    </select>
-                  </label>
-                  <label className="ui-check"><input type="checkbox" checked={r.included} onChange={(e) => patch.mutate({ rid: r.id, included: e.target.checked })} />Include</label>
-                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--icon so-del" aria-label={`Delete ${r.filename}`} onClick={() => setToDelete(r)}><Icon name="trash" /></button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {files.length > 0 && (
+        <EndBlock
+          pid={pid} files={files} pages={pages} links={links.data ?? []} linked={children} actions={actions}
+          loading={pageLists.loading || links.isLoading} loadError={pageLists.error ?? links.error}
+        />
+      )}
 
-        {selected && <Inspector key={selected.id} projectId={pid} resource={selected} onClose={() => navigate(`/books/${pid}/sources`)} />}
-        {rid && !selected && !resources.isLoading && <div className="ui-empty so-missing"><p className="ui-empty__text">This source is no longer in the book.</p><Link className="ui-btn" to={`/books/${pid}/sources`}>Back to sources</Link></div>}
-      </div>
-
-      <AddLink open={linkOpen} onClose={() => setLinkOpen(false)} projectId={pid} defaultRole={role} onAdded={refresh} />
+      <AddLink open={linkOpen} onClose={() => setLinkOpen(false)} projectId={pid} defaultRole={role} onAdded={actions.refresh} />
       <ConfirmDialog
         open={!!toDelete}
         title="Delete source"
@@ -206,6 +110,213 @@ export default function SourcesPage() {
       />
     </div>
   );
+}
+
+function Dropzone({ pid, first, role, setRole, onAddLink, onAdded }: { pid: string; first: boolean; role: ResourceRole; setRole: (r: ResourceRole) => void; onAddLink: () => void; onAdded: () => void }) {
+  const toast = useToast();
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const upload = useMutation({
+    mutationFn: (files: File[]) => {
+      const form = new FormData();
+      form.set('role', role);
+      for (const f of files) form.append('file', f, f.name);
+      return api('POST /api/projects/:id/resources', { params: { id: pid }, form });
+    },
+    onSuccess: (r) => { toast(addedText(r)); onAdded(); },
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+  });
+  const addFiles = (list: FileList | File[] | null) => {
+    const files = [...(list ?? [])];
+    if (!files.length) return;
+    const ok = files.filter((f) => /\.(pdf|docx|pptx|md|markdown)$/i.test(f.name));
+    if (ok.length !== files.length) toast(`Skipped ${plural(files.length - ok.length, 'file')}: only PDF, DOCX, PPTX and Markdown are read.`);
+    if (ok.length) upload.mutate(ok);
+  };
+  const onDrop = (e: DragEvent) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); };
+  return (
+    <section
+      className={`so-drop${dragging ? ' is-over' : ''}${first ? ' is-first' : ''}`}
+      aria-labelledby="so-drop-title"
+      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+    >
+      <h2 id="so-drop-title" className="so-drop__title"><Icon name="upload" size={18} />{first ? 'Add your course material' : 'Add more material'}</h2>
+      <p>Notes, slides and past exams as PDF, DOCX, PPTX or Markdown. Drop them here or choose them.</p>
+      <p className="so-notice">Adding a file reads its text and finds its links on this computer. Nothing is sent to an AI model or to NotebookLM until you click a button that says so.</p>
+      <div className="so-drop__actions">
+        <label className="so-inline" htmlFor="so-role">Role of new files</label>
+        <select id="so-role" className="ui-select ui-select--sm" value={role} onChange={(e) => setRole(e.target.value as ResourceRole)}>
+          {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+        </select>
+        <input ref={fileInput} type="file" multiple accept={ACCEPT} className="ui-sr" tabIndex={-1} aria-label="Choose source files" data-testid="source-file-input" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+        <button type="button" className={`ui-btn${first ? ' ui-btn--accent' : ''}`} onClick={() => fileInput.current?.click()} disabled={upload.isPending}>{upload.isPending ? <><span className="ui-spinner" />Adding…</> : 'Choose files'}</button>
+        <button type="button" className="ui-btn" onClick={onAddLink}><Icon name="link" />Add a link by hand</button>
+      </div>
+    </section>
+  );
+}
+
+/** The block at the end of the screen: what the next button does, before the click, and where the book stands. */
+function EndBlock({ pid, files, pages, links, linked, actions, loading, loadError }: {
+  pid: string; files: Resource[]; pages: Map<string, PageLight[]>; links: ResourceLink[]; linked: Map<string, Resource>; actions: SourceActions;
+  /** The page or link lists are still loading, or one of them failed: the screen does not know yet what waits for reading. */
+  loading: boolean; loadError: unknown;
+}) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const runs = useRuns(pid);
+  const topics = useTopics(pid);
+  const outdated = useProject(pid).data?.topicsOutdated === true;
+  const evidence = useEvidenceMode();
+  const vision = useRouteLabel('vision');
+  const editor = useRouteLabel('editor');
+  const bulk = useRouteLabel('bulk');
+  const included = files.filter(inBook);
+  const includedIds = new Set(included.map((r) => r.id));
+  const fileLinks = links.filter((l) => includedIds.has(l.resourceId));
+
+  const perFile = included.filter((r) => pages.has(r.id)).map((r) => ({ r, states: pages.get(r.id)!.map(pageState), pages: pages.get(r.id)! }));
+  const todo = perFile.map((f) => ({ r: f.r, slides: f.r.slides, idx: f.pages.filter((_, i) => waitsForReading(f.states[i])).map((p) => p.idx) })).filter((f) => f.idx.length);
+  const readingPages = perFile.map((f) => ({ slides: f.r.slides, n: f.states.filter((s) => s === 'reading').length })).filter((g) => g.n);
+  const toOpen = fileLinks.filter(waitsToOpen);
+  const readingLinks = fileLinks.filter((l) => l.state === 'reading');
+  const stillLocal = included.filter((r) => r.status === 'queued' || r.status === 'extracting');
+  const prepareRuns = (runs.data ?? []).filter((r) => r.kind === 'prepare');
+  const active = prepareRuns.find((r) => ACTIVE.includes(r.status));
+  const last = prepareRuns[0];
+
+  const read = useMutation({
+    mutationFn: async () => {
+      for (const f of todo) await api('POST /api/resources/:rid/pages/read', { params: { rid: f.r.id }, body: { pages: f.idx } });
+      if (toOpen.length) await api('POST /api/projects/:id/links/read', { params: { id: pid }, body: { linkIds: toOpen.map((l) => l.id) } });
+    },
+    onSettled: actions.refresh,
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+  });
+  const mapTopics = useMutation({
+    mutationFn: () => api('POST /api/projects/:id/runs', { params: { id: pid }, body: { kind: 'prepare' } }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: qk.runs(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); },
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+  });
+
+  const decks = included.filter((r) => r.slides).length;
+  const fileParts = [decks ? count(decks, 'deck') : '', included.length - decks ? count(included.length - decks, 'file') : ''];
+  const filesPhrase = listAnd(fileParts);
+  // The linked pages Map topics sends, counted with the service's rule: a page of a deck left out stays out.
+  const linkedRead = [...linked.values()].filter((c) => ownedByLink(c) && inBook(c)).length;
+  const sentPhrase = listAnd([...fileParts, linkedRead ? count(linkedRead, 'linked page') : '']);
+
+  let body: React.ReactNode;
+  let buttons: React.ReactNode = null;
+  let extra: React.ReactNode = null;
+
+  if (!included.length) {
+    body = <p><b>Every file is left out of the book.</b> Include at least one to read it and map its topics.</p>;
+  } else if (stillLocal.length) {
+    body = <p role="status"><span className="ui-spinner" /> <b>Reading the text of {count(stillLocal.length, 'file')} on this computer.</b> The next step appears when it has finished.</p>;
+  } else if (loading) {
+    body = <p role="status"><span className="ui-spinner" /> <b>Checking which slides and links still need reading.</b></p>;
+  } else if (loadError) {
+    body = <p role="alert"><b>The screen could not check which slides and links still need reading.</b> {errorText(loadError)} Reload the page to see the next step.</p>;
+  } else if (readingPages.length || readingLinks.length) {
+    const what = listAnd([pagesPhrase(readingPages), readingLinks.length ? count(readingLinks.length, 'link') : '']);
+    body = <><p role="status"><b>Reading {what}.</b> You can leave this page, and the reading goes on.</p><div className="so-bar" role="progressbar" aria-label="Reading" /></>;
+    buttons = <button type="button" className="ui-btn" disabled>Reading</button>;
+  } else if (todo.length || toOpen.length) {
+    const pagesText = pagesPhrase(todo.map((f) => ({ slides: f.slides, n: f.idx.length })));
+    const label = `Read ${listAnd([pagesText, toOpen.length ? count(toOpen.length, 'link') : ''])}`;
+    const sends = listAnd([
+      todo.length ? `sends the images of ${pagesText} to ${vision ?? 'the vision model'}` : '',
+      toOpen.length ? `opens the ${count(toOpen.length, 'ticked link')}` : '',
+    ]);
+    const garbledAddress = toOpen.some((l) => l.state === 'unreadable') ? ` A garbled address is read from its slide image by the same model.` : '';
+    const untouched = perFile.every((f) => !f.states.some((s) => s === 'ai' || s === 'failed')) && !links.some((l) => !['found', 'unreadable'].includes(l.state)) && !prepareRuns.length;
+    body = (
+      <>
+        <p><b>{untouched ? `${filesPhrase} added. Nothing has left this computer.` : 'Some material is still unread.'}</b></p>
+        <p>The button {sends}.{garbledAddress} Nothing goes to NotebookLM yet.</p>
+      </>
+    );
+    buttons = <button type="button" className="ui-btn ui-btn--accent" disabled={read.isPending} onClick={() => read.mutate()}>{read.isPending ? <><span className="ui-spinner" />Starting…</> : label}</button>;
+  } else if (active) {
+    body = <><p role="status"><b>Map topics is running.</b> It reads {sentPhrase}.</p><div className="so-bar" role="progressbar" aria-label="Map topics is running" /></>;
+    buttons = <><button type="button" className="ui-btn" disabled>Map topics is running</button><Link className="ui-btn ui-btn--link" to={`/books/${pid}/run`}>Open run</Link></>;
+  } else {
+    const open = openPoints(perFile.map((f) => f.states), fileLinks);
+    const allPages = perFile.reduce((s, f) => s + f.states.length, 0);
+    const readPages = perFile.reduce((s, f) => s + f.states.filter(isRead).length, 0);
+    const unitWord = perFile.every((f) => f.r.slides) ? 'slides' : 'pages';
+    const failedLinks = fileLinks.filter((l) => ['blocked', 'dead', 'failed'].includes(linkView(l, true))).length;
+    const notChosen = fileLinks.filter((l) => linkView(l, readingStarted(links.filter((x) => x.resourceId === l.resourceId))) === 'not-chosen').length;
+    const waiting = fileLinks.filter((l) => l.state === 'offered').length;
+    const readLinks = fileLinks.filter((l) => l.state === 'read').length;
+    const sum = [
+      allPages ? `${readPages} of ${allPages} ${unitWord} read.` : '',
+      fileLinks.length ? `${readLinks} of ${count(fileLinks.length, 'link')} read${failedLinks ? `, ${failedLinks} could not be read` : ''}${notChosen ? `, ${notChosen} not chosen` : ''}.` : '',
+      waiting ? `${count(waiting, 'document waits', 'documents wait')} for your choice.` : '',
+    ].filter(Boolean).join(' ');
+    const models = listAnd([...new Set([editor, bulk].filter((x): x is string => !!x))]);
+    const sends = evidence === 'notebooklm'
+      ? `It sends their text to ${models || 'the AI models'} and uploads the files to NotebookLM.`
+      : evidence === 'local'
+        ? `It sends their text to ${models || 'the AI models'}. Evidence is searched on this computer, so nothing goes to NotebookLM.`
+        : `It sends their text to ${models || 'the AI models'}, and the files to NotebookLM if evidence is read there.`;
+    const mapped = (topics.data?.length ?? 0) > 0 && last?.status === 'completed';
+    const failed = last && (last.status === 'failed' || last.status === 'cancelled');
+    if (failed) {
+      body = <><p><b>Map topics {last.status === 'failed' ? 'failed' : 'was cancelled'}.</b> The Run panel shows which step stopped and why.</p><p>{sum}</p><p>{sends}</p></>;
+      buttons = <><button type="button" className="ui-btn ui-btn--accent" disabled={mapTopics.isPending} onClick={() => mapTopics.mutate()}>Map topics again</button><Link className="ui-btn" to={`/books/${pid}/run`}>Open run</Link></>;
+    } else if (mapped && outdated) {
+      body = (
+        <>
+          <p><b>The topics are out of date.</b> The sources changed after Map topics found these {count(topics.data!.length, 'topic')}.</p>
+          {sum && <p>{sum}</p>}
+          <p>Map topics again reads the sources as they are now. {sends}</p>
+        </>
+      );
+      buttons = <><button type="button" className="ui-btn ui-btn--accent" disabled={mapTopics.isPending} onClick={() => mapTopics.mutate()}>{mapTopics.isPending ? <><span className="ui-spinner" />Starting…</> : 'Map topics again'}</button><Link className="ui-btn" to={`/books/${pid}/outline`}>Go to Outline</Link></>;
+      extra = <TopicList topics={topics.data!} />;
+    } else if (mapped) {
+      body = (
+        <>
+          <p><b>Map topics finished: {count(topics.data!.length, 'topic')} found in {sentPhrase}.</b></p>
+          {open > 0 && <p>{count(open, 'point is', 'points are')} still open above. Run Map topics again after you settle {open === 1 ? 'it' : 'them'}.</p>}
+          <p>Next: the outline.</p>
+        </>
+      );
+      buttons = <><Link className="ui-btn ui-btn--accent" to={`/books/${pid}/outline`}>Go to Outline</Link><button type="button" className="ui-btn ui-btn--sm" disabled={mapTopics.isPending} onClick={() => mapTopics.mutate()}>Map topics again</button></>;
+      extra = <TopicList topics={topics.data!} />;
+    } else {
+      body = (
+        <>
+          <p><b>{sum || `${filesPhrase} read.`}</b></p>
+          {open > 0 && <p>You can settle the {count(open, 'open point')} above now or after Map topics.</p>}
+          <p>Map topics lists the topics of the course from every included source. {sends}</p>
+        </>
+      );
+      buttons = <button type="button" className="ui-btn ui-btn--accent" disabled={mapTopics.isPending} onClick={() => mapTopics.mutate()}>{mapTopics.isPending ? <><span className="ui-spinner" />Starting…</> : 'Map topics'}</button>;
+    }
+  }
+
+  return (
+    <section className="so-end ui-card" aria-label="What happens next">
+      <div className="so-end__text">{body}</div>
+      {buttons && <div className="so-end__actions">{buttons}</div>}
+      {extra}
+    </section>
+  );
+}
+
+/** Pages that failed, links that could not be read and documents that wait for a choice: what the author can still settle. */
+function openPoints(states: ReturnType<typeof pageState>[][], links: ResourceLink[]): number {
+  const pages = states.flat().filter((s) => s === 'failed').length;
+  return pages + links.filter((l) => l.ticked && ['blocked', 'dead', 'failed', 'offered'].includes(l.state)).length;
+}
+
+function TopicList({ topics }: { topics: Topic[] }) {
+  return <ul className="so-topics" aria-label="Topics found">{topics.map((t) => <li key={t.id}>{t.name}</li>)}</ul>;
 }
 
 function AddLink({ open, onClose, projectId, defaultRole, onAdded }: { open: boolean; onClose: () => void; projectId: string; defaultRole: ResourceRole; onAdded: () => void }) {
@@ -237,7 +348,7 @@ function AddLink({ open, onClose, projectId, defaultRole, onAdded }: { open: boo
         <div className="ui-field">
           <label className="ui-field__label" htmlFor="so-url">Address</label>
           <input id="so-url" className="ui-input" type="url" value={url} onChange={(e) => { setUrl(e.target.value); setError(null); }} placeholder="https://" data-autofocus />
-          <span className="ui-field__hint">A public page or PDF. The text is saved with the book's sources.</span>
+          <span className="ui-field__hint">A public page or PDF. The builder downloads it now, on this computer, and nothing goes to an AI model.</span>
         </div>
         <div className="ui-field">
           <label className="ui-field__label" htmlFor="so-link-role">Role</label>

@@ -6,9 +6,13 @@ The steps are Sources, Course program, Outline, Drafting, Figures, Review, Align
 
 ## 1. Sources
 
-Add notes, textbooks, exercise collections and past exams, and mark each as Theory, Exercises, Exams or Mixed. **Prepare** then:
+Add notes, textbooks, exercise collections and past exams, and mark each as Theory, Exercises, Exams or Mixed. Adding a file only reads it on this computer: the builder splits it into pages, marks the pages whose text layer is garbled or empty (math in LaTeX-made PDFs, handwriting, scans, fonts that store letters as other glyphs) and finds the links it holds. Nothing goes to an AI model or to NotebookLM until you click a button that says what it sends:
 
-- splits every file into pages and marks pages whose text layer is garbled or empty (math in LaTeX-made PDFs, handwriting, scans);
+- the read button, named after what it reads (**Read 15 slides and 3 links**), sends the images of the garbled and empty pages to the model of the vision role and opens the links you ticked. Each page and link then shows whether it was read, or why it could not be, and a page stopped by a usage limit is tried again by itself at the time the provider gives;
+- **Map topics** is the step below. A linked page read after it is used by the next Map topics, never by a run that starts by itself.
+
+**Map topics** then:
+
 - keeps each source's own table of contents, or reconstructs one from the page headings and labels it *inferred*;
 - splits exam files into sessions and exercises and skips duplicate copies of a session (see [Exam files](#exam-files));
 - uploads the sources to the book's NotebookLM notebook (once per file version), when the evidence setting on Connections is NotebookLM. With Local evidence nothing goes to NotebookLM, and the notice at the top of Sources says so instead of naming it. While the setting is loading or failed to load, the notice says that NotebookLM may be used and the setting is not known yet;
@@ -24,7 +28,7 @@ A solution section is headed "Soluzione", "Soluzioni", "Svolgimento" or "Risoluz
 
 The header table of the next paper (the cells "Corso", "Prova", "Matricola" and their values) is printed before its heading. It is left out of the last exercise or solution of the paper before it, but only when the cells directly precede the session heading and hold at least two different labels, so a solution that ends with "Durata" and "20 s" keeps them.
 
-If the split of an exam file looks wrong, the Sources list says so, and so does the Prepare run, which shows a warning next to its completed status. The file gets a warning when no exercise was found, when the whole file came out as one session because no session heading was recognised, or when every session has at most one question. The list shows the sessions and questions found for each exam file. The Run panel lists the warnings of a finished run and calls it Completed with warnings. A task you skipped while it waited for you (a model CLI that is not installed, a login) is a warning too, with the reason it waited, and for a fix the warning says that its issues stay open. A book prepared before the split was recorded gets the same counts and warning on its next Prepare run, worked out from the stored questions, which stay as they are.
+If the split of an exam file looks wrong, the Sources list says so, and so does the Map topics run, which shows a warning next to its completed status. The file gets a warning when no exercise was found, when the whole file came out as one session because no session heading was recognised, or when every session has at most one question. The list shows the sessions and questions found for each exam file. The Run panel lists the warnings of a finished run and calls it Completed with warnings. A task you skipped while it waited for you (a model CLI that is not installed, a login) is a warning too, with the reason it waited, and for a fix the warning says that its issues stay open. A book prepared before the split was recorded gets the same counts and warning on its next Map topics run, worked out from the stored questions, which stay as they are.
 
 A file with a warning also shows two buttons in its row. **Mark as not an exam** changes the role to Theory, the one role whose questions no longer count for exam frequency or practice, and can be undone from the same row. **Split with AI** is described next.
 
@@ -36,7 +40,7 @@ The bulk model gets the first lines of each page (as plain text, with Markdown m
 
 The builder accepts the answer only when every quoted line is on the page the model names, the boundaries are in page order, every exercise lies inside its session, every solution lies in the session of its exercise and no two exercises share a solution. A quoted line counts as found when it is the start of a line on that page or a line on that page is the start of it, so a short quote such as "Ese" can match the line "Esercizio 3" and the boundary can sit on a different line than the model meant. Look at the sessions and questions it stored before you rely on them. Then it stores the sessions and questions the same way the text rules do, and the topic map classifies them. An answer that does not hold up changes nothing, and the warning stays.
 
-A file whose questions you edited or checked already is not split again, because that would replace them. The check is made again right before the replacement, so an edit made while the model was working is kept. The action is refused while a Prepare run of the book is active, because the topic map of that run would not wait for the new questions. If a source is not an exam, change its role in the Sources list.
+A file whose questions you edited or checked already is not split again, because that would replace them. The check is made again right before the replacement, so an edit made while the model was working is kept. The action is refused while Map topics is running for the book, because the topic map of that run would not wait for the new questions. If a source is not an exam, change its role in the Sources list.
 
 ### Deleting a source
 

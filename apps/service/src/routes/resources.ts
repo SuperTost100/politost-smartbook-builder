@@ -60,8 +60,10 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
         if (!stored.some((r) => r.id === id)) stored.push({ ...getResource(ctx, id), duplicate: known.has(id) });
       }
     } finally {
-      // Files stored before one was refused are kept, so they are prepared like the others. A file already in the book is not prepared again.
-      if (stored.some((r) => !r.duplicate)) deps.startRun(ctx, projectId, 'prepare');
+      // Files stored before one was refused are kept, so they are read like the others. A file already in the book is not
+      // read again. Reading stays on this computer: nothing goes to a model or NotebookLM until the author asks.
+      const fresh = stored.filter((r) => !r.duplicate).map((r) => r.id);
+      if (fresh.length) deps.extractFiles(ctx, projectId, fresh);
     }
     return stored;
   });
@@ -76,7 +78,7 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
     const id = await deps.storeResource(ctx, projectId, { url: body.url, role: body.role });
     claimResource(ctx, id);
     const duplicate = known.has(id);
-    if (!duplicate) deps.startRun(ctx, projectId, 'prepare');
+    if (!duplicate) deps.extractFiles(ctx, projectId, [id]);
     return { ...getResource(ctx, id), duplicate };
   });
 
@@ -94,7 +96,7 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/resources/:rid/split', async (req) => {
     const r = getResource(ctx, idParam(req, 'rid'));
     if (r.role !== 'exams') throw new HttpError(409, 'not_an_exam', 'Only a source marked as Exams can be split this way.', 'Mark the source as Exams, then try again.');
-    if (r.status !== 'ready') throw new HttpError(409, 'not_ready', 'This source has not been read yet.', 'Wait until it is ready, or run Prepare.');
+    if (r.status !== 'ready') throw new HttpError(409, 'not_ready', 'This source has not been read yet.', 'Wait until its text is read, then try again.');
     if (workedOnQuestions(ctx, r.id)) throw new HttpError(409, 'questions_in_use', 'Some questions of this source were edited or checked already, and a new split would replace them.', 'Delete those questions first, or keep the split as it is.');
     return deps.startRun(ctx, r.projectId, 'prepare', { splitResourceId: r.id });
   });
@@ -110,6 +112,11 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
   // ---------- pages ----------
 
   app.get('/api/resources/:rid/pages', async (req) => listPages(ctx, getResource(ctx, idParam(req, 'rid')).id));
+
+  app.post('/api/resources/:rid/pages/read', async (req) => {
+    const body = parse(z.object({ pages: z.array(z.number().int().min(0)).max(5000).optional() }), req.body ?? {});
+    return deps.readPages(ctx, getResource(ctx, idParam(req, 'rid')).id, body.pages);
+  });
 
   app.get('/api/resources/:rid/pages/:idx', async (req) => getPage(ctx, getResource(ctx, idParam(req, 'rid')).id, intParam(req, 'idx')));
 

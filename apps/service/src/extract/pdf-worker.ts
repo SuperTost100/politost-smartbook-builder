@@ -3,7 +3,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { readFileSync, writeFileSync } from 'node:fs';
 import * as mupdf from 'mupdf';
-import { classifyPage, cleanText, repairAccents } from './quality.ts';
+import { classifyPage, classifyPages, cleanText, repairAccents } from './quality.ts';
 import { locateSpan } from './match.ts';
 import { pageLinks } from './links.ts';
 import { printedOffset, selectParts, type PageLines } from './excerpt.ts';
@@ -44,24 +44,31 @@ function flattenOutline(doc: mupdf.Document): OutlineFlat[] {
 function extract(file: string): ExtractedPdf {
   const doc = openPdf(file);
   const n = doc.countPages();
-  const pages: ExtractedPdf['pages'] = [];
+  const read: { label: string; text: string }[] = [];
+  let wide = 0;
   for (let i = 0; i < n; i++) {
     if (cancelled()) throw new Error('cancelled');
     let raw = '';
     let label = '';
     try {
       const page = doc.loadPage(i);
+      const [x0, y0, x1, y1] = page.getBounds();
+      if (x1 - x0 > y1 - y0) wide++;
       label = (page.getLabel() ?? '').trim();
       raw = page.toStructuredText('').asText();
       page.destroy();
     } catch {
       raw = '';
     }
-    const text = cleanText(raw);
-    const { quality, signals } = classifyPage(text);
-    pages.push({ idx: i, label: label || String(i + 1), text: repairAccents(text), quality, score: Number(signals.score.toFixed(2)) });
+    read.push({ label: label || String(i + 1), text: cleanText(raw) });
   }
-  return { pages, outline: flattenOutline(doc) };
+  // Classified together: a font that swaps glyphs breaks every page it is used on, so
+  // what one page shows decides how the quieter pages of the same file are read.
+  const classes = classifyPages(read.map((p) => p.text));
+  const pages: ExtractedPdf['pages'] = read.map((p, i) => ({
+    idx: i, label: p.label, text: repairAccents(p.text), quality: classes[i].quality, score: Number(classes[i].signals.score.toFixed(2)),
+  }));
+  return { pages, outline: flattenOutline(doc), slides: n > 0 && wide / n > 0.5 };
 }
 
 interface CharBox { quad: mupdf.Quad }

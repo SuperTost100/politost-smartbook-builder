@@ -20,14 +20,15 @@ export function makeCtx(): { ctx: AppContext; projectId: string; dir: string } {
 }
 
 /** A small text PDF with optional bookmarks; `outline` pages are 0-based. */
-export function makePdf(pages: string[][], outline: { title: string; page: number }[] = []): Buffer {
+/** `size` is [width, height] in points: A4 portrait by default, [842, 595] for slides. Text starts 82 pt from the top. */
+export function makePdf(pages: string[][], outline: { title: string; page: number }[] = [], size: [number, number] = [595, 842]): Buffer {
   const doc = new mupdf.PDFDocument();
   const font = doc.addSimpleFont(new mupdf.Font('Helvetica'));
   const resources = doc.addObject({ Font: { F1: font } });
   const esc = (s: string) => s.replace(/[\\()]/g, '\\$&');
   for (const lines of pages) {
-    const body = 'BT /F1 14 Tf 72 760 Td 18 TL ' + lines.map((l) => `(${esc(l)}) Tj T*`).join(' ') + ' ET';
-    doc.insertPage(-1, doc.addPage([0, 0, 595, 842], 0, resources, body));
+    const body = `BT /F1 14 Tf 72 ${size[1] - 82} Td 18 TL ` + lines.map((l) => `(${esc(l)}) Tj T*`).join(' ') + ' ET';
+    doc.insertPage(-1, doc.addPage([0, 0, size[0], size[1]], 0, resources, body));
   }
   const it = doc.outlineIterator();
   for (const o of outline) {

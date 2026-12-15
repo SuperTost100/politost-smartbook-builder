@@ -5,6 +5,7 @@ import { ProjectsPage } from './features/projects/ProjectsPage';
 
 const BookSetup = lazy(() => import('./features/setup/BookSetup'));
 const SourcesPage = lazy(() => import('./features/sources/SourcesPage'));
+const SlidePage = lazy(() => import('./features/sources/SlidePage'));
 const OutlinePage = lazy(() => import('./features/outline/OutlinePage'));
 const ManuscriptPage = lazy(() => import('./features/manuscript/ManuscriptPage'));
 const PreviewPage = lazy(() => import('./features/manuscript/PreviewPage'));
@@ -31,6 +32,8 @@ export function App() {
             <Route index element={<Navigate to="sources" replace />} />
             <Route path="settings" element={<BookSetup />} />
             <Route path="sources/:rid?" element={<SourcesPage />} />
+            <Route path="sources/:rid/slides/:n" element={<SlidePage />} />
+            <Route path="sources/:rid/pages/:n" element={<SlidePage />} />
             <Route path="outline" element={<OutlinePage />} />
             <Route path="manuscript/:nodeId?" element={<ManuscriptPage />} />
             <Route path="preview/:chapterId" element={<PreviewPage />} />

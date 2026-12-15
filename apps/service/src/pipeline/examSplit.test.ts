@@ -508,7 +508,7 @@ describe('a split asked for while Prepare runs', () => {
   test('3. it is refused with a clear message, and a Prepare run without it still starts', async () => {
     resource('ex1', 'exams', ES_LAYOUT);
     const run = startRun(ctx, P, 'prepare');
-    assert.throws(() => startRun(ctx, P, 'prepare', { splitResourceId: 'ex1' }), (e: any) => e.status === 409 && e.code === 'prepare_running' && /Prepare is running\. Split this file when it has finished\./.test(e.message));
+    assert.throws(() => startRun(ctx, P, 'prepare', { splitResourceId: 'ex1' }), (e: any) => e.status === 409 && e.code === 'prepare_running' && /Map topics is running\. Split this file when it has finished\./.test(e.message));
     assert.equal(ctx.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM tasks WHERE run_id = ? AND kind = 'resource.split'`, run.id)!.n, 0);
     ctx.db.run(`UPDATE runs SET status = 'cancelled'`);
     assert.doesNotThrow(() => startRun(ctx, P, 'prepare', { splitResourceId: 'ex1' }));

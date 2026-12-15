@@ -1,0 +1,179 @@
+// Adding files and reading their pages, through the API. Adding a file reads it on this computer and starts no run;
+// pages go to the vision model only when the author asks, and the page rows say what happened to each reading.
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createContext } from '../context.ts';
+import { storeResource } from '../extract/index.ts';
+import { makePdf } from '../extract/testkit.ts';
+import { setEvidenceDeps } from '../evidence/index.ts';
+import { extractFiles, filesIdle } from '../pipeline/files.ts';
+import { readingDeps, readingIdle, readPages, resumeReading, stopReadingTimers } from '../pipeline/pageReading.ts';
+import { TaskError } from '../queue/queue.ts';
+import { installFakes, multipart, projectBody, startApp, type TestApp } from './testkit.ts';
+
+const PROSE = ['Il corso presenta i concetti principali della materia', 'e mostra come applicarli a casi reali con esempi.'];
+// Slide 2 has no text at all, as an image-only slide; slide 3 has text that a font broke.
+const DECK = makePdf([PROSE, [], ['La conEgurazione del se%ore', 'dipende dalla crea4vita delle persone', 'e dalla qualiEca del lavoro.', ...PROSE]], [], [842, 595]);
+
+let t: TestApp;
+let fakes: ReturnType<typeof installFakes>;
+const modelCalls: string[] = [];
+const transcribed: number[] = [];
+let failNext: Error | null = null;
+/** While set, the vision model answers only once it resolves. */
+let gate: Promise<void> | null = null;
+const realTranscribe = readingDeps.transcribe;
+
+before(async () => {
+  t = await startApp();
+  // The real store and the real background reading, so the file is written and read; startRun stays fake.
+  fakes = installFakes({ storeResource, extractFiles });
+  setEvidenceDeps({
+    renderPageImage: async () => Buffer.from('png'),
+    runRole: (async () => { modelCalls.push('vision'); await gate; return { text: 'Trascrizione della slide.', data: undefined, route: { provider: 'fake', model: 'vision' }, fallback: false, usage: { inputTokens: 1, outputTokens: 1 } }; }) as never,
+  });
+  readingDeps.transcribe = async (ctx, rid, idx) => {
+    if (failNext) { const e = failNext; failNext = null; throw e; }
+    transcribed.push(idx);
+    return realTranscribe(ctx, rid, idx);
+  };
+});
+after(async () => {
+  readingDeps.transcribe = realTranscribe;
+  stopReadingTimers();
+  setEvidenceDeps();
+  fakes.restore();
+  await t.close();
+});
+
+async function addDeck(slug: string) {
+  const { body: p } = await t.req('POST', '/api/projects', projectBody(slug));
+  const up = multipart({ role: 'theory' }, [{ name: 'file', filename: 'Lezione.pdf', type: 'application/pdf', data: DECK }]);
+  const res = await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers);
+  assert.equal(res.status, 200);
+  await filesIdle(p.id);
+  return { projectId: p.id as string, rid: res.body[0].id as string };
+}
+
+describe('adding a file', () => {
+  it('reads its text and page quality on this computer, and starts no run and no model call', async () => {
+    const runs = fakes.calls.startRun.length;
+    const { projectId, rid } = await addDeck('add-local');
+    const r = (await t.req('GET', `/api/projects/${projectId}/resources`)).body[0];
+    assert.equal(r.status, 'ready');
+    assert.equal(r.pageCount, 3);
+    assert.equal(r.slides, true, 'pages wider than tall are slides');
+    const pages = (await t.req('GET', `/api/resources/${rid}/pages`)).body;
+    assert.deepEqual(pages.map((p: { quality: string; transcribed: boolean; reading: unknown }) => [p.quality, p.transcribed, p.reading]), [
+      ['good', false, null], ['empty', false, null], ['garbled', false, null],
+    ]);
+    assert.equal(fakes.calls.startRun.length, runs, 'no run starts when a file is added');
+    assert.deepEqual(modelCalls, [], 'nothing goes to a model when a file is added');
+  });
+});
+
+describe('reading pages with AI', () => {
+  it('reads the garbled and empty pages only after the author asks, one at a time', async () => {
+    const { projectId, rid } = await addDeck('read-pages');
+    transcribed.length = 0;
+    const started = await t.req('POST', `/api/resources/${rid}/pages/read`, {});
+    assert.equal(started.status, 200);
+    assert.deepEqual(started.body.map((p: { reading: { state: string } | null }) => p.reading?.state ?? null), [null, 'queued', 'queued']);
+    await readingIdle(projectId);
+    assert.deepEqual(transcribed, [1, 2]);
+    const pages = (await t.req('GET', `/api/resources/${rid}/pages`)).body;
+    assert.deepEqual(pages.map((p: { transcribed: boolean; reading: unknown }) => [p.transcribed, p.reading]), [[false, null], [true, null], [true, null]]);
+    // Asked again with nothing left, it reads nothing.
+    transcribed.length = 0;
+    await t.req('POST', `/api/resources/${rid}/pages/read`, {});
+    await readingIdle(projectId);
+    assert.deepEqual(transcribed, []);
+    // One page named by the author is read again, even with a transcription.
+    await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [2] });
+    await readingIdle(projectId);
+    assert.deepEqual(transcribed, [2]);
+  });
+
+  it('keeps the reason of a failure, and a usage limit sets the time of the next try', async () => {
+    const { projectId, rid } = await addDeck('read-quota');
+    failNext = new TaskError('Rate limit reached.', 'quota', undefined, 3_600_000);
+    await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [1] });
+    await readingIdle(projectId);
+    let page = (await t.req('GET', `/api/resources/${rid}/pages`)).body[1];
+    assert.equal(page.reading.state, 'failed');
+    assert.match(page.reading.error, /usage limit/);
+    const wait = Date.parse(page.reading.retryAt) - Date.now();
+    assert.ok(wait > 3_500_000 && wait <= 3_600_000, `retry in about an hour, got ${wait} ms`);
+
+    failNext = new Error('The model answered with nothing.');
+    await t.req('POST', `/api/resources/${rid}/pages/read`, {});
+    await readingIdle(projectId);
+    page = (await t.req('GET', `/api/resources/${rid}/pages`)).body[1];
+    assert.deepEqual(page.reading, { state: 'failed', error: 'The model answered with nothing.', retryAt: null });
+
+    // "Read" without pages takes the failed page again.
+    await t.req('POST', `/api/resources/${rid}/pages/read`, {});
+    await readingIdle(projectId);
+    page = (await t.req('GET', `/api/resources/${rid}/pages/1`)).body;
+    assert.equal(page.reading, null);
+    assert.equal(page.transcript, 'Trascrizione della slide.');
+  });
+
+  it('refuses a file left out of the book and a page that does not exist', async () => {
+    const { rid } = await addDeck('read-refused');
+    assert.equal((await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [9] })).status, 404);
+    await t.req('PATCH', `/api/resources/${rid}`, { included: false });
+    const res = await t.req('POST', `/api/resources/${rid}/pages/read`, {});
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'excluded');
+  });
+
+  it('stores nothing when the file is deleted while the model reads one of its pages, not even on a page that took its row id', async () => {
+    const { projectId, rid } = await addDeck('read-deleted');
+    let open!: () => void;
+    gate = new Promise((r) => { open = r; });
+    const calls = modelCalls.length;
+    await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [2] });
+    while (modelCalls.length === calls) await new Promise((r) => setTimeout(r, 5));
+    const rowid = t.ctx.db.get<{ rowid: number }>('SELECT rowid FROM pages WHERE resource_id = ? AND idx = 2', rid)!.rowid;
+    assert.equal((await t.req('DELETE', `/api/resources/${rid}`)).status, 200);
+    // Another file read now can be given the row ids the deleted pages had.
+    const other = await addDeck('read-deleted-other');
+    open();
+    gate = null;
+    await readingIdle(projectId);
+    const fts = t.ctx.db.get<{ transcript: string }>('SELECT transcript FROM pages_fts WHERE rowid = ?', rowid);
+    const reused = t.ctx.db.get<{ resource_id: string }>('SELECT resource_id FROM pages WHERE rowid = ?', rowid);
+    if (reused) {
+      assert.equal(reused.resource_id, other.rid);
+      assert.equal(fts?.transcript, '', 'the page that took the row id keeps its own empty transcript');
+    } else assert.equal(fts, undefined, 'the deleted page has no search row');
+  });
+
+  it('turns a reading the builder did not finish before a restart into a failure to retry', async () => {
+    const { rid } = await addDeck('read-restart');
+    t.ctx.db.run(`UPDATE pages SET vision_state = 'reading' WHERE resource_id = ? AND idx = 1`, rid);
+    const restarted = createContext(t.ctx.config);
+    try {
+      resumeReading(restarted);
+      const row = restarted.db.get<{ vision_state: string; vision_error: string }>('SELECT vision_state, vision_error FROM pages WHERE resource_id = ? AND idx = 1', rid)!;
+      assert.equal(row.vision_state, 'failed');
+      assert.match(row.vision_error, /stopped while reading/);
+    } finally {
+      restarted.db.close();
+    }
+  });
+
+  it('calls the pages of a portrait PDF pages, not slides', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('portrait'));
+    const up = multipart({ role: 'theory' }, [{ name: 'file', filename: 'Dispense.pdf', type: 'application/pdf', data: makePdf([PROSE]) }]);
+    await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers);
+    await filesIdle(p.id);
+    assert.equal((await t.req('GET', `/api/projects/${p.id}/resources`)).body[0].slides, false);
+  });
+
+  it('readPages answers with the page list even when every page is already read', () => {
+    const rid = t.ctx.db.get<{ id: string }>(`SELECT id FROM resources ORDER BY created_at LIMIT 1`)!.id;
+    assert.equal(readPages(t.ctx, rid, []).length, 3);
+  });
+});

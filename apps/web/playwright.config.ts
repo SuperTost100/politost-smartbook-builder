@@ -6,8 +6,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 const port = Number(process.env.E2E_PORT ?? 5300);
 const dataDir = mkdtempSync(join(tmpdir(), 'smartbuilder-e2e-'));
-// The suite makes no model calls. One test uploads a file, which starts Prepare, and with the model CLIs installed that run
-// called a real model on the developer's account. The service therefore starts as on CI, where no CLI is installed: with a
+// The suite makes no model calls. Uploads used to start Prepare, and with the model CLIs installed that run called a real
+// model on the developer's account; a test that clicks a button that reads with AI would do the same. The service therefore starts as on CI, where no CLI is installed: with a
 // PATH of the system folders only, and with an empty home folder, because cli-funnel also looks for the CLIs in
 // ~/.local/bin, ~/.npm-global/bin and similar places. Node is started by its full path, so it needs no PATH entry.
 // shortcut: Windows keeps its own PATH and home, so the CLIs can still be found there, upgrade when someone develops on Windows.

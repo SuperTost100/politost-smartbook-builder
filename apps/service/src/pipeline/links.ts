@@ -209,7 +209,7 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
 
 /**
  * The address of a link whose printed text is garbled, read from the page image: from the transcript the vision model
- * already made, or from a new one. Returns the repaired link, or null after recording why it stays unreadable.
+ * already made, or from a new one. Returns the repaired link, or null after recording why it could not be read.
  */
 async function repairAddress(ctx: AppContext, link: ResourceLink): Promise<ResourceLink | null> {
   const page = () => ctx.db.get<{ transcript: string | null }>('SELECT transcript FROM pages WHERE resource_id = ? AND idx = ?', link.resourceId, link.page);
@@ -227,8 +227,10 @@ async function repairAddress(ctx: AppContext, link: ResourceLink): Promise<Resou
     return null;
   }
   if (after.address) return after;
+  // Failed, not unreadable again: the screens then show the reason and offer the saved PDF, and reading the link again
+  // would only read the same transcript.
   settle(ctx, link.id, {
-    state: 'unreadable',
+    state: 'failed',
     reason: 'The address is garbled in the PDF text, and the slide image read by the AI model does not show it clearly either. Add the page by hand, or save it as PDF and add the file to this link.',
   });
   return null;
