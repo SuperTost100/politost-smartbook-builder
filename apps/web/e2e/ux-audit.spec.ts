@@ -85,11 +85,11 @@ test.describe('Sources: the Add link dialog', () => {
     await expect(dialog.getByRole('alert')).toContainText('Enter a web address');
     expect(sent).toEqual([]);
 
-    await address.fill('example.com/appunti');
+    await address.fill('example.com:8080/appunti');
     await expect(dialog.getByRole('alert')).toHaveCount(0);
     await add.click();
     await expect(page.getByText('Link added')).toBeVisible();
-    expect(sent).toEqual(['https://example.com/appunti']);
+    expect(sent).toEqual(['https://example.com:8080/appunti']);
   });
 });
 

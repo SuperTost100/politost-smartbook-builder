@@ -218,10 +218,10 @@ function AddLink({ open, onClose, projectId, defaultRole, onAdded }: { open: boo
     onSuccess: (r) => { toast(r.duplicate ? `Already in the book: ${r.filename}` : 'Link added'); setUrl(''); setError(null); onAdded(); onClose(); },
     onError: (e) => setError(errorText(e)),
   });
-  // An address typed without a scheme, such as example.com/notes, gets https:// in front. The service takes only http and https.
+  // An address typed without a scheme, such as example.com/notes or example.com:8080/notes, gets https:// in front. The service takes only http and https.
   const submit = () => {
     const typed = url.trim();
-    const address = /^[a-z][a-z0-9+.-]*:/i.test(typed) ? typed : `https://${typed}`;
+    const address = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`;
     if (/^https?:\/\/[^\s/]+\.\S*$/i.test(address) && URL.canParse(address)) add.mutate(address);
     else setError('Enter a web address, such as https://www.example.com/notes.');
   };
