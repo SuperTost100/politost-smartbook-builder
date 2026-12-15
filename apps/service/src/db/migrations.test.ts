@@ -116,3 +116,29 @@ test('migration 12 adds the chapter_plans table, which cascades on project delet
   assert.equal(db.get(`SELECT 1 FROM chapter_plans`), undefined);
   db.close();
 });
+
+test('migration 13 adds resource_links: one row per slide and address, gone with its deck, and a deleted child only unlinks', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'sbm-')), 'db.sqlite');
+  const raw = new DatabaseSync(file);
+  raw.exec('PRAGMA foreign_keys = ON');
+  for (const m of MIGRATIONS.slice(0, 12)) raw.exec(m);
+  raw.exec('CREATE TABLE schema_version (version INTEGER NOT NULL); INSERT INTO schema_version (version) VALUES (12)');
+  raw.exec(`INSERT INTO projects (id, slug, title, subject, created_at, updated_at) VALUES ('p', 'p', 'P', 'S', 'now', 'now')`);
+  const r = raw.prepare(`INSERT INTO resources (id, project_id, kind, role, filename, sha256, path, created_at) VALUES (?, 'p', ?, 'theory', ?, ?, ?, 'now')`);
+  r.run('deck', 'pdf', 'deck.pdf', 'a', 'a.pdf');
+  r.run('child', 'url', 'page', 'b', 'b.html');
+  raw.close();
+
+  const db = new Db(file);
+  assert.equal(db.get<{ version: number }>('SELECT version FROM schema_version')!.version, MIGRATIONS.length);
+  const row = { project_id: 'p', resource_id: 'deck', page: 3, key: 'https://example.org/a', origin: 'annotation', ticked: 1, state: 'read', child_id: 'child', created_at: 'now', updated_at: 'now' };
+  db.insert('resource_links', { id: 'l1', ...row });
+  assert.throws(() => db.insert('resource_links', { id: 'l2', ...row }), /UNIQUE/);
+  const link = db.get<Record<string, unknown>>(`SELECT * FROM resource_links WHERE id = 'l1'`)!;
+  assert.deepEqual([link.address, link.printed, link.public, link.needs_login, link.details], [null, '', 0, 0, '{}']);
+  db.run(`DELETE FROM resources WHERE id = 'child'`);
+  assert.equal(db.get<{ child_id: string | null }>(`SELECT child_id FROM resource_links WHERE id = 'l1'`)!.child_id, null);
+  db.run(`DELETE FROM resources WHERE id = 'deck'`);
+  assert.equal(db.get(`SELECT 1 FROM resource_links`), undefined);
+  db.close();
+});

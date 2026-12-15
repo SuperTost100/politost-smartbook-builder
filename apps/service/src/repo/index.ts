@@ -2,6 +2,7 @@
 export * from './errors.ts';
 export * from './projects.ts';
 export * from './resources.ts';
+export * from './links.ts';
 export * from './outline.ts';
 export * from './content.ts';
 export * from './questions.ts';

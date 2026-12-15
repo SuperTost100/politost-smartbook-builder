@@ -383,4 +383,37 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (project_id, chapter_id)
   );
   `,
+  // 13: links found in a file's pages (annotations and printed addresses), one row per address and page. child_id is the
+  // resource read from the link. details holds the archived copy of a dead link, the document a cover page offers and
+  // whether the address was repaired from the page image. The file's links go with it; its child resources are removed by
+  // deleteResource, which knows about the files on disk.
+  `
+  CREATE TABLE resource_links (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    resource_id TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+    page INTEGER NOT NULL,
+    key TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    address TEXT,
+    printed TEXT NOT NULL DEFAULT '',
+    anchor TEXT NOT NULL DEFAULT '',
+    ticked INTEGER NOT NULL,
+    guess TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL,
+    reason TEXT,
+    http_status INTEGER,
+    needs_login INTEGER NOT NULL DEFAULT 0,
+    public INTEGER NOT NULL DEFAULT 0,
+    child_id TEXT REFERENCES resources(id) ON DELETE SET NULL,
+    read_from TEXT,
+    details TEXT NOT NULL DEFAULT '{}',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX resource_links_key ON resource_links(resource_id, page, key);
+  CREATE INDEX resource_links_project ON resource_links(project_id);
+  CREATE INDEX resource_links_child ON resource_links(child_id);
+  `,
 ];

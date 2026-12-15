@@ -4,7 +4,7 @@
 import type {
   AlignmentReport, DrawingFamily, CourseProgram, ExamFormat, ProgramInput, ProgramItem,
   Asset, BookOptions, BookOptionsPatch, ContentRevision, Enrichment, EvidencePacket, Outline, OutlineRevision, Page, Project,
-  IssueSeverity, ProjectInput, ProjectSummary, Question, Resource, ResourceRole, ReviewIssue, RunSummary, Settings,
+  IssueSeverity, ProjectInput, ProjectSummary, Question, Resource, ResourceLink, ResourceRole, ReviewIssue, RunSummary, Settings,
   SourceIndex, TaskRow, Topic, UsageRow, UsageSummary, Role,
 } from './index.ts';
 
@@ -134,6 +134,28 @@ export interface Api {
   'GET /api/resources/:rid/pages/:idx/image': { res: Blob };
   'POST /api/resources/:rid/pages/:idx/transcribe': { res: Page };
   'GET /api/resources/:rid/index': { res: SourceIndex | null };
+
+  /**
+   * Links found in the book's files (PDF, Word and PowerPoint), ordered by file, page and position. Files read before links
+   * were found are scanned now, on this computer, without a model. Nothing is opened on the web.
+   */
+  'GET /api/projects/:id/links': { res: ResourceLink[] };
+  /** Finds the links of one file again. Links already read keep their state and source. */
+  'POST /api/resources/:rid/links/scan': { res: ResourceLink[] };
+  /** ticked false on a read link removes the source read from it and sets it back to found. public changes whether the references show its address. */
+  'PATCH /api/links/:lid': { body: { ticked?: boolean; public?: boolean }; res: ResourceLink };
+  /**
+   * Opens links in the background and returns them in state reading; `link.state` events follow. Without linkIds: every
+   * ticked link that is found, unreadable or failed. With linkIds: those links, ticked on the way, in any state but reading
+   * and read. An unreadable address is first read from the page image with the vision model.
+   */
+  'POST /api/projects/:id/links/read': { body: { linkIds?: string[] }; res: ResourceLink[] };
+  /** Reads the archived copy of a dead link, in the background. */
+  'POST /api/links/:lid/archive': { res: ResourceLink };
+  /** The author's choice for the document a cover page offers, done in the background. Choosing again replaces the source. */
+  'POST /api/links/:lid/document': { body: { choice: 'named' | 'whole' | 'none' }; res: ResourceLink };
+  /** multipart/form-data: one file (PDF, Word, PowerPoint or Markdown), the author's saved copy of the page. Read in the background. */
+  'POST /api/links/:lid/file': { res: ResourceLink };
 
   'GET /api/projects/:id/topics': { res: Topic[] };
   'PATCH /api/topics/:tid': { body: Partial<Pick<Topic, 'name' | 'priority' | 'description'>>; res: Topic };
