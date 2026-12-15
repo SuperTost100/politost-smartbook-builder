@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { DEFAULT_ROUTES, ROLES, settingsSchema, type Role, type Settings } from '@smartbuilder/domain';
 import { type Config, paths, toDataPath } from './config.ts';
-import { Db, json, now } from './db/db.ts';
+import { Db, json } from './db/db.ts';
 import { Events } from './events.ts';
 import { Queue } from './queue/queue.ts';
 
@@ -21,8 +21,6 @@ export function createContext(config: Config): AppContext {
   const db = new Db(paths.db(config));
   const events = new Events(db);
   relativizeStoredPaths(db, config);
-  // Link readings run in this process, so after a restart none is running: each one left as reading becomes a failure to retry.
-  db.run(`UPDATE resource_links SET state = 'failed', reason = ?, updated_at = ? WHERE state = 'reading'`, 'The builder stopped while reading this link. Read it again.', now());
 
   const settings = (): Settings => {
     const row = db.get<{ value: string }>(`SELECT value FROM settings WHERE key = 'settings'`);

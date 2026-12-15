@@ -180,6 +180,15 @@ export function repairLinksOnPage(ctx: AppContext, resourceId: string, idx: numb
   return repaired;
 }
 
+/**
+ * Link readings run in the service process, so when the service starts none is running: each link left as reading
+ * becomes a failure to retry. Only the service calls this, after it took the data folder's lock, because a diagnostic
+ * command that opens the same data while the service runs would fail readings that are still going on.
+ */
+export function failInterruptedReadings(ctx: AppContext): void {
+  ctx.db.run(`UPDATE resource_links SET state = 'failed', reason = ?, updated_at = ? WHERE state = 'reading'`, 'The builder stopped while reading this link. Read it again.', now());
+}
+
 /** True when the resource was read from a link. Links inside such a resource are not followed. */
 export function isLinkChild(ctx: AppContext, resourceId: string): boolean {
   return !!ctx.db.get('SELECT 1 FROM resource_links WHERE child_id = ?', resourceId);

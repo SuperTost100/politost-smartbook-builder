@@ -13,7 +13,7 @@ import { HttpStatusError, type FetchedPage } from '../extract/safe-fetch.ts';
 import { makePdf } from '../extract/testkit.ts';
 import { setEvidenceDeps } from '../evidence/index.ts';
 import { linkDeps, linksIdle } from '../pipeline/links.ts';
-import { linkFilesDir } from '../repo/links.ts';
+import { failInterruptedReadings, linkFilesDir } from '../repo/links.ts';
 import { installFakes, multipart, projectWithOutline, startApp, type TestApp } from './testkit.ts';
 
 /** A deck of slides: lines of text from the top, and clickable links drawn over whole lines (0-based line numbers). */
@@ -258,14 +258,17 @@ describe('links found in a deck', () => {
     assert.equal((await t.req('GET', `/api/resources/${wiki.childId}/pages`)).status, 404);
   });
 
-  it('turns a reading the builder did not finish before a restart into a failure to retry', async () => {
+  it('turns a reading the builder did not finish before a restart into a failure to retry, only when the service starts', async () => {
     const slow = await byAddress('slow.example.org');
     t.ctx.db.run(`UPDATE resource_links SET state = 'reading' WHERE id = ?`, slow.id);
+    // A diagnostic command opens the same data while the service runs: the reading goes on.
     const restarted = createContext(t.ctx.config);
     try {
-      const row = restarted.db.get<{ state: string; reason: string }>('SELECT state, reason FROM resource_links WHERE id = ?', slow.id)!;
-      assert.equal(row.state, 'failed');
-      assert.match(row.reason, /stopped while reading/);
+      const row = () => restarted.db.get<{ state: string; reason: string }>('SELECT state, reason FROM resource_links WHERE id = ?', slow.id)!;
+      assert.equal(row().state, 'reading');
+      failInterruptedReadings(restarted);
+      assert.equal(row().state, 'failed');
+      assert.match(row().reason, /stopped while reading/);
     } finally {
       restarted.db.close();
     }
