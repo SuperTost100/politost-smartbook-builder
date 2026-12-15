@@ -65,13 +65,15 @@ export function fakeRun(projectId: string, kind: RunSummary['kind']): RunSummary
 
 export const cleanBook = (findings: LintFinding[] = []): CompiledBook => ({ files: { 'manifest.json': '{}' }, formulaNumbers: {}, sectionNumbers: {}, findings });
 
-export interface Calls { startRun: { projectId: string; kind: string; scope: unknown }[] }
+export interface Calls { startRun: { projectId: string; kind: string; scope: unknown }[]; extractFiles: { projectId: string; resourceIds: string[] }[] }
 
 /** Fake collaborators. Returns the call log and a restore function. */
 export function installFakes(patch: Partial<RouteDeps> = {}): { calls: Calls; restore: () => void } {
-  const calls: Calls = { startRun: [] };
+  const calls: Calls = { startRun: [], extractFiles: [] };
   const restore = overrideDeps({
     startRun: (_ctx, projectId, kind, scope) => { calls.startRun.push({ projectId, kind, scope }); return fakeRun(projectId, kind); },
+    // The fake store writes bytes that are not a real PDF, so the files are only recorded, not read.
+    extractFiles: (_ctx, projectId, resourceIds) => { calls.extractFiles.push({ projectId, resourceIds }); },
     storeResource: async (ctx, projectId, input) => {
       if (!('bytes' in input)) throw new Error('url not faked');
       const id = newId();

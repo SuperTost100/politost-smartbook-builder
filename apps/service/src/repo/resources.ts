@@ -1,6 +1,6 @@
 import { existsSync, rmSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import type { Page, PageQuality, Resource, ResourceKind, ResourceRole, ResourceStatus, SourceIndex, SourceIndexEntry, SplitWarning, Topic } from '@smartbuilder/domain';
+import type { Page, PageLight, PageQuality, PageReading, Resource, ResourceKind, ResourceRole, ResourceStatus, SourceIndex, SourceIndexEntry, SplitWarning, Topic } from '@smartbuilder/domain';
 import { paths, resolveDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
@@ -123,17 +123,19 @@ export function claimResource(ctx: AppContext, id: string): void {
 
 // ---------- pages ----------
 
-export type PageLight = Pick<Page, 'id' | 'idx' | 'label' | 'quality'>;
+function pageReading(r: Rec): PageReading | null {
+  return r.vision_state ? { state: r.vision_state as PageReading['state'], error: r.vision_error ?? null, retryAt: r.vision_retry_at ?? null } : null;
+}
 
 export function listPages(ctx: AppContext, resourceId: string): PageLight[] {
-  return ctx.db.all<Rec>('SELECT id, idx, label, quality FROM pages WHERE resource_id = ? ORDER BY idx', resourceId)
-    .map((r) => ({ id: r.id, idx: Number(r.idx), label: r.label, quality: r.quality as PageQuality }));
+  return ctx.db.all<Rec>(`SELECT id, idx, label, quality, transcript IS NOT NULL AS transcribed, vision_state, vision_error, vision_retry_at FROM pages WHERE resource_id = ? ORDER BY idx`, resourceId)
+    .map((r) => ({ id: r.id, idx: Number(r.idx), label: r.label, quality: r.quality as PageQuality, transcribed: bool(r.transcribed), reading: pageReading(r) }));
 }
 
 export function mapPage(r: Rec): Page {
   return {
     id: r.id, resourceId: r.resource_id, idx: Number(r.idx), label: r.label, text: r.text, quality: r.quality as PageQuality,
-    transcript: r.transcript ?? null, transcriptModel: r.transcript_model ?? null,
+    transcript: r.transcript ?? null, transcriptModel: r.transcript_model ?? null, reading: pageReading(r),
   };
 }
 

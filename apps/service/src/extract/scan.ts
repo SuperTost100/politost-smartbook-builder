@@ -20,7 +20,7 @@ export async function scanLinks(ctx: AppContext, resourceId: string, signal?: Ab
   if (!row || !PDF_PATH_KINDS.includes(row.kind) || isLinkChild(ctx, resourceId)) return false;
   const file = resolveDataPath(ctx.config, row.path);
   const pdf = row.kind === 'pdf' ? file : join(dirname(file), `${row.sha256}.pdf`);
-  if (!existsSync(pdf)) throw new ExtractError('This file has not been read yet, so its links are not known.', 409, 'not_ready', 'Run Prepare, then look again.');
+  if (!existsSync(pdf)) throw new ExtractError('This file has not been read yet, so its links are not known.', 409, 'not_ready', 'Wait until its text is read, then look again.');
   saveFoundLinks(ctx, resourceId, await linksInWorker(pdf, signal));
   return true;
 }

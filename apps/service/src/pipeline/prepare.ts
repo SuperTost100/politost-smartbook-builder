@@ -4,6 +4,7 @@ import type { Question } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { extractResource, splitQuestions } from '../extract/index.ts';
+import { filesIdle } from './files.ts';
 import { runRole } from '../llm/index.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { classifyPrompt, classifySchema, inferIndexPrompt, inferredIndexSchema, topicsPrompt, topicsSchema } from './prompts.ts';
@@ -13,6 +14,8 @@ import { recordSplit, splitResult, storeAuthenticQuestions, summarizeSplit } fro
 
 export async function resourceExtract(ctx: AppContext, t: TaskContext) {
   const resourceId = t.task.input.resourceId as string;
+  // A file added just before Map topics may still be read in the background: wait, so the same file is not read twice at once.
+  await filesIdle(t.task.projectId);
   const r = ctx.db.get<{ status: string; page_count: number }>('SELECT status, page_count FROM resources WHERE id = ?', resourceId);
   if (!r) return { skipped: 'resource deleted' };
   // Already extracted in an earlier attempt or run.
@@ -136,7 +139,7 @@ async function topicsMapLocked(ctx: AppContext, t: TaskContext) {
   if (stored === null && topicCount && !t.task.input.force) ctx.db.run('UPDATE projects SET topic_fingerprint = ? WHERE id = ?', fingerprint, projectId);
   else if (!topicCount || stored !== fingerprint || t.task.input.force) {
     const indexes = sourceIndexesText(ctx, theory, labelOf);
-    if (!indexes.trim()) throw new TaskError('No theory source has a usable index yet.', 'input', 'Add at least one theory source (notes or a textbook), then run Prepare again.');
+    if (!indexes.trim()) throw new TaskError('No theory source has a usable index yet.', 'input', 'Add at least one theory source (notes or a textbook), then click Map topics again.');
     const { data } = await runRole(ctx, {
       role: 'editor', ...topicsPrompt({ subject: project.subject, language: project.language, goals: project.goals, indexes }), schema: topicsSchema,
       projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,

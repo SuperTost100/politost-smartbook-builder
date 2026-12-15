@@ -422,4 +422,12 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX resource_links_child ON resource_links(child_id);
   ALTER TABLE resources ADD COLUMN from_link INTEGER NOT NULL DEFAULT 0;
   `,
+  // 14: reading a page with the vision model after the author asks. vision_state is queued, reading or failed, and NULL
+  // when no reading waits or failed (the transcript column says whether one succeeded). vision_retry_at is when a reading
+  // stopped by the usage limit is tried again.
+  `
+  ALTER TABLE pages ADD COLUMN vision_state TEXT;
+  ALTER TABLE pages ADD COLUMN vision_error TEXT;
+  ALTER TABLE pages ADD COLUMN vision_retry_at TEXT;
+  `,
 ];

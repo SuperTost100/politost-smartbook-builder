@@ -291,7 +291,18 @@ export interface Page {
   /** Vision transcription (Markdown + LaTeX) when available. */
   transcript: string | null;
   transcriptModel: string | null;
+  /** The reading with AI the author started for this page, while it waits, runs or after it failed. Null otherwise. */
+  reading?: PageReading | null;
 }
+
+/**
+ * A page the author asked the vision model to read. queued: waits for the pages before it. failed: the reason is in error,
+ * and retryAt is set when the model's usage limit was reached and the builder tries again by itself at that time.
+ */
+export interface PageReading { state: 'queued' | 'reading' | 'failed'; error: string | null; retryAt: string | null }
+
+/** A page in a file's page list: its text quality, whether the vision model has read it, and a reading under way or failed. */
+export type PageLight = Pick<Page, 'id' | 'idx' | 'label' | 'quality'> & { transcribed: boolean; reading: PageReading | null };
 
 export interface SourceIndexEntry { title: string; level: number; page: number }
 export interface SourceIndex { resourceId: string; origin: 'extracted' | 'inferred'; entries: SourceIndexEntry[] }

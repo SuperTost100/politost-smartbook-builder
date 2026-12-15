@@ -257,7 +257,7 @@ export async function resourceSplit(ctx: AppContext, t: TaskContext) {
   const notApplied = (reason: string) => ({ applied: false, reason, ...splitResult(ctx, resourceId), warning: `The AI split of ${res.filename} was not applied. ${reason}` });
   const pages = ctx.db.all<{ idx: number; text: string; transcript: string | null }>('SELECT idx, text, transcript FROM pages WHERE resource_id = ? ORDER BY idx', resourceId)
     .map((p) => ({ idx: p.idx, text: p.transcript || p.text }));
-  if (!pages.length) throw new TaskError('This source has no readable pages yet.', 'input', 'Run Prepare so the file is read, then split it again.');
+  if (!pages.length) throw new TaskError('This source has no readable pages yet.', 'input', 'Wait until the text of the file is read, then split it again.');
   if (pages.length > AI_SPLIT_MAX_PAGES) return notApplied(`The file has ${pages.length} pages and one call reads at most ${AI_SPLIT_MAX_PAGES}. Split the file into smaller ones.`);
   if (workedOnQuestions(ctx, resourceId)) return notApplied(WORKED_ON);
   const heads = pages.map((p) => `page ${p.idx + 1}:\n${pageHeads(p.text).map((l) => `  ${l}`).join('\n')}`).join('\n');

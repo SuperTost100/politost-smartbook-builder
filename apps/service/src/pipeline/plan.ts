@@ -19,7 +19,7 @@ export async function outlinePlan(ctx: AppContext, t: TaskContext) {
 
   const project = loadProject(ctx, projectId);
   const topics = loadTopics(ctx, projectId);
-  if (!topics.length) throw new TaskError('There is no topic map yet.', 'input', 'Run Prepare on the sources first.');
+  if (!topics.length) throw new TaskError('There is no topic map yet.', 'input', 'Click Map topics on the Sources page first.');
   const sessions = examSessionTotal(ctx, projectId);
   const keyOf = (id: string) => id.slice(9);
   const topicText = topics.map((tp) => `${keyOf(tp.id)} | ${tp.name} | ${tp.examSessions} | ${tp.prerequisites.map(keyOf).join(', ') || '-'}`).join('\n');
