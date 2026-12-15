@@ -106,6 +106,16 @@ describe('projects', () => {
     assert.equal((await t.req('GET', '/api/projects/nope')).status, 404);
   });
 
+  it('counts as drafted only the sections still in the outline', async () => {
+    const { projectId } = await projectWithOutline(t, 'counts-removed');
+    saveHuman(t.ctx, projectId, 's1', 'Testo.', null);
+    saveHuman(t.ctx, projectId, 's-removed', 'Sezione tolta dallo schema.', null);
+    saveHuman(t.ctx, projectId, 'c1', 'Introduzione.', null, 'chapter-intro');
+    const row = (await t.req('GET', '/api/projects')).body.find((p: { id: string }) => p.id === projectId);
+    assert.deepEqual([row.counts.drafted, row.counts.sections], [1, 2]);
+    assert.equal(row.stage, 'drafting', 'one of two sections drafted is not review');
+  });
+
   it('deletes rows and folder and reports that a notebook is kept', async () => {
     const { body: p } = await t.req('POST', '/api/projects', projectBody('doomed'));
     const nid = newId();

@@ -54,21 +54,26 @@ export function getProjectSummary(ctx: AppContext, id: string): ProjectSummary {
   return summarize(ctx, getProject(ctx, id));
 }
 
-function countSections(ctx: AppContext, p: Project): number {
+function outlineSectionIds(ctx: AppContext, p: Project): string[] {
   const row = p.outlineRevId
     ? ctx.db.get<Rec>('SELECT outline FROM outline_revisions WHERE id = ?', p.outlineRevId)
     : ctx.db.get<Rec>('SELECT outline FROM outline_revisions WHERE project_id = ? ORDER BY rowid DESC LIMIT 1', p.id);
-  const outline = json<{ chapters?: { sections?: unknown[] }[] }>(row?.outline, {});
-  return (outline.chapters ?? []).reduce((n, c) => n + (c.sections?.length ?? 0), 0);
+  const outline = json<{ chapters?: { sections?: { id: string }[] }[] }>(row?.outline, {});
+  return (outline.chapters ?? []).flatMap((c) => (c.sections ?? []).map((s) => s.id));
 }
 
 function summarize(ctx: AppContext, p: Project): ProjectSummary {
   const n = (sql: string) => Number(ctx.db.get<Rec>(sql, p.id)?.n ?? 0);
   const run = ctx.db.get<Rec>(`SELECT id FROM runs WHERE project_id = ? AND status IN (${placeholders(ACTIVE_RUN.length)}) ORDER BY rowid DESC LIMIT 1`, p.id, ...ACTIVE_RUN);
+  const sectionIds = outlineSectionIds(ctx, p);
+  // Sections removed from the outline keep their drafts, so only the ones still in it count as drafted.
+  const drafted = sectionIds.length
+    ? Number(ctx.db.get<Rec>(`SELECT COUNT(DISTINCT node_id) AS n FROM content_revisions WHERE project_id = ? AND status = 'current' AND kind = 'section' AND node_id IN (${placeholders(sectionIds.length)})`, p.id, ...sectionIds)?.n ?? 0)
+    : 0;
   const counts = {
     resources: n('SELECT COUNT(*) AS n FROM resources WHERE project_id = ?'),
-    sections: countSections(ctx, p),
-    drafted: n(`SELECT COUNT(DISTINCT node_id) AS n FROM content_revisions WHERE project_id = ? AND status = 'current' AND kind = 'section'`),
+    sections: sectionIds.length,
+    drafted,
     questions: n('SELECT COUNT(*) AS n FROM questions WHERE project_id = ?'),
     openIssues: n(`SELECT COUNT(*) AS n FROM review_issues WHERE project_id = ? AND status IN ('open', 'proposed')`),
   };
