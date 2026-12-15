@@ -161,18 +161,18 @@ export function defaultTick(l: Pick<FoundLink, 'origin' | 'address' | 'printed' 
   const printedOnPage = l.origin === 'text' || !!l.printed || /:\/\/|www\./i.test(l.anchor);
   if (!l.address) {
     return printedOnPage
-      ? { ticked: true, guess: 'Printed on the slide, so it looks like material to read.', needsLogin: false }
+      ? { ticked: true, guess: 'The builder\'s guess: study material, because the slide prints the address for students to open.', needsLogin: false }
       : { ticked: false, guess: 'The address could not be read.', needsLogin: false };
   }
-  if (/^mailto:/i.test(l.address)) return { ticked: false, guess: 'A mail address, not a page.', needsLogin: false };
+  if (/^mailto:/i.test(l.address)) return { ticked: false, guess: 'The builder\'s guess: a mail address, not a page to read.', needsLogin: false };
   const u = new URL(l.address);
   const host = u.hostname.replace(/^www\./, '');
-  if (SOCIAL.some((d) => hostIs(host, d))) return { ticked: false, guess: 'A social network or video site, which has no text to read.', needsLogin: false };
-  if (looksLikeLogin(l.address)) return { ticked: false, guess: 'A login page or a course platform, which the builder cannot open.', needsLogin: true };
-  if ((u.pathname === '/' || u.pathname === '') && !u.search) return { ticked: false, guess: 'The home page of a site, not a page about a topic.', needsLogin: false };
-  if (PERSON_PATH.test(u.pathname)) return { ticked: false, guess: 'A personal page, such as the lecturer\'s.', needsLogin: false };
-  if (!printedOnPage) return { ticked: false, guess: `Behind the words "${l.anchor || 'on the slide'}", so it looks like a citation.`, needsLogin: false };
-  return { ticked: true, guess: 'Printed on the slide, so it looks like material to read.', needsLogin: false };
+  if (SOCIAL.some((d) => hostIs(host, d))) return { ticked: false, guess: 'The builder\'s guess: a social network or a video site, which has no text to read.', needsLogin: false };
+  if (looksLikeLogin(l.address)) return { ticked: false, guess: 'The builder\'s guess: a login page or a course platform, which the builder cannot open.', needsLogin: true };
+  if ((u.pathname === '/' || u.pathname === '') && !u.search) return { ticked: false, guess: 'The builder\'s guess: the home page of a site, not a page about a topic.', needsLogin: false };
+  if (PERSON_PATH.test(u.pathname)) return { ticked: false, guess: 'The builder\'s guess: a personal page, such as the lecturer\'s.', needsLogin: false };
+  if (!printedOnPage) return { ticked: false, guess: 'The builder\'s guess: a citation of a source, not study material, because the address hides behind words of the slide.', needsLogin: false };
+  return { ticked: true, guess: 'The builder\'s guess: study material, because the slide prints the address for students to open.', needsLogin: false };
 }
 
 // ---------- garbled addresses ----------
