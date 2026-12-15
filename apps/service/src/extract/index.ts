@@ -4,6 +4,6 @@ export { extractResource, renderPageImage, LIBREOFFICE_MISSING } from './extract
 export { findPassage, searchPages } from './search.ts';
 export { segmentQuestions, splitQuestions } from './segment.ts';
 export { ExtractError } from './errors.ts';
-export { classifyPage, pageSignals } from './quality.ts';
+export { classifyPage, classifyPages, pageSignals } from './quality.ts';
 export { isBlockedAddress, safeFetch } from './safe-fetch.ts';
 export { htmlToMarkdown } from './html.ts';
