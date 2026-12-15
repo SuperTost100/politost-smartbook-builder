@@ -98,6 +98,7 @@ export default function SlidePage() {
       </div>
 
       {r.status !== 'ready' && <div className="ui-banner ui-banner--info" role="status">The builder is still reading this file. Its {unit}s appear when it has finished.</div>}
+      {pages.isLoading && <div className="ui-skeleton so-skeleton" aria-label={`Loading ${unit} ${num}`} />}
       {pages.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(pages.error)}</div>}
       {state && <section className="so-slide__state ui-card" aria-label={`State of ${unit} ${num}`}>{state}</section>}
 

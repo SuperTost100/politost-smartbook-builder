@@ -74,7 +74,7 @@ export default function SourcesPage() {
         </div>
       </div>
 
-      <Dropzone pid={pid} first={!resources.isLoading && files.length === 0} role={role} setRole={setRole} onAddLink={() => setLinkOpen(true)} onAdded={() => { void qc.invalidateQueries({ queryKey: qk.resources(pid) }); }} />
+      <Dropzone pid={pid} first={!resources.isLoading && !resources.error && files.length === 0} role={role} setRole={setRole} onAddLink={() => setLinkOpen(true)} onAdded={() => { void qc.invalidateQueries({ queryKey: qk.resources(pid) }); }} />
 
       {resources.isLoading && <div className="ui-skeleton so-skeleton" aria-label="Loading the sources" />}
       {resources.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(resources.error)}</div>}
