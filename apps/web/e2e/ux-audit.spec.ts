@@ -1,6 +1,6 @@
 // Bugs found by the UX audit of December 2026. Every test runs on the in-browser API mock and overrides only the routes it needs.
 import { expect, test, type Route } from '@playwright/test';
-import { mockApi } from './mocks';
+import { mockApi, mockData } from './mocks';
 
 const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -90,5 +90,50 @@ test.describe('Sources: the Add link dialog', () => {
     await add.click();
     await expect(page.getByText('Link added')).toBeVisible();
     expect(sent).toEqual(['https://example.com/appunti']);
+  });
+});
+
+test.describe('Outline: unsaved edits', () => {
+  test.beforeEach(async ({ page }) => { await mockApi(page); });
+
+  test('leaving for another tab asks first, Keep editing keeps the edit and Leave without saving goes', async ({ page }) => {
+    await page.goto('/books/p1/outline');
+    const title = page.getByLabel('Title of section 1.1');
+    await title.fill('Definizione di limite, rivista');
+    await expect(page.getByText('You have unsaved changes.')).toBeVisible();
+
+    await page.locator('.sh-tab', { hasText: 'Sources' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Leave without saving?' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(page).toHaveURL(/\/outline$/);
+    await expect(title).toHaveValue('Definizione di limite, rivista');
+
+    await page.locator('.sh-tab', { hasText: 'Sources' }).click();
+    await dialog.getByRole('button', { name: 'Leave without saving' }).click();
+    await expect(page).toHaveURL(/\/sources$/);
+  });
+
+  test('closing or reloading the page with unsaved edits asks the browser to confirm, and without edits it does not', async ({ page }) => {
+    await page.goto('/books/p1/outline');
+    const title = page.getByLabel('Title of section 1.1');
+    await expect(title).toBeVisible();
+    const asked = () => page.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
+    expect(await asked()).toBe(false);
+    await title.fill('Definizione di limite, rivista');
+    expect(await asked()).toBe(true);
+  });
+});
+
+test.describe('Outline: while the outline is generated', () => {
+  test('the empty page says the outline is being planned and does not offer Generate outline', async ({ page }) => {
+    await mockApi(page);
+    const book = { ...structuredClone(mockData().projects[0]), outlineRevId: null, stage: 'outline', activeRun: { id: 'r5', projectId: 'p1', kind: 'plan', status: 'running', createdAt: ago(1), finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] } };
+    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, book));
+    await page.route(/\/api\/projects\/p1\/outline$/, (route) => answer(route, { current: null, history: [] }));
+    await page.goto('/books/p1/outline');
+    const editor = page.getByRole('region', { name: 'Common index' });
+    await expect(editor.getByText('The outline is being planned')).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Generate outline' })).toHaveCount(0);
   });
 });
