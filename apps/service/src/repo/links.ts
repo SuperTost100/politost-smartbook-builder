@@ -15,8 +15,6 @@ export interface LinkDetails {
   offer?: LinkOffer | null;
   /** The address was garbled and was read from the page image. */
   repaired?: boolean;
-  /** This link created its child resource, so removing the link's source removes the resource. False when the book already had it. */
-  createdChild?: boolean;
   /** offered links: the cover page as fetched, kept so "none" stores it without fetching it again. */
   cover?: { finalUrl: string; contentType: string; status: number } | null;
   /** offered links: printed page number minus page index of the document, for the labels of the named pages. */
@@ -82,13 +80,19 @@ export interface LinkPatch {
   public?: boolean;
   childId?: string | null;
   readFrom?: LinkReadFrom | null;
+  /** The owner set ticked or public himself, so `defaults` no longer change them. */
+  tickedByOwner?: boolean;
+  publicByOwner?: boolean;
+  /** The builder's own values, applied only where the owner has not chosen: guess goes with ticked. */
+  defaults?: { ticked?: boolean; guess?: string; public?: boolean };
   /** Merged into the stored details; a key set to undefined is left as it is. */
   details?: Partial<LinkDetails>;
 }
 
-const COLUMNS: Record<Exclude<keyof LinkPatch, 'details'>, string> = {
+const COLUMNS: Record<Exclude<keyof LinkPatch, 'details' | 'defaults'>, string> = {
   address: 'address', ticked: 'ticked', guess: 'guess', state: 'state', reason: 'reason', httpStatus: 'http_status',
-  needsLogin: 'needs_login', public: 'public', childId: 'child_id', readFrom: 'read_from',
+  needsLogin: 'needs_login', public: 'public', childId: 'child_id', readFrom: 'read_from', tickedByOwner: 'ticked_by_owner',
+  publicByOwner: 'public_by_owner',
 };
 
 /** Updates a link and tells the screens. Returns the link as stored. */
@@ -97,6 +101,13 @@ export function updateLink(ctx: AppContext, id: string, patch: LinkPatch): Resou
   for (const [k, col] of Object.entries(COLUMNS)) {
     const v = patch[k as keyof typeof COLUMNS];
     if (v !== undefined) values[col] = v;
+  }
+  if (patch.defaults) {
+    const owner = ctx.db.get<{ t: number; p: number }>('SELECT ticked_by_owner AS t, public_by_owner AS p FROM resource_links WHERE id = ?', id);
+    const { ticked, guess, public: isPublic } = patch.defaults;
+    if (owner && !owner.t && ticked !== undefined) values.ticked = ticked;
+    if (owner && !owner.t && guess !== undefined) values.guess = guess;
+    if (owner && !owner.p && isPublic !== undefined) values.public = isPublic;
   }
   if (patch.details) {
     const merged = { ...linkDetails(ctx, id) };
@@ -151,29 +162,36 @@ export function saveFoundLinks(ctx: AppContext, resourceId: string, pages: { pag
   ctx.events.emit('link.state', { resourceId, scanned: true }, { projectId: res.project_id });
 }
 
+/** The link of a page that has this address, ignoring a trailing slash, or null. */
+export function linkWithAddress(ctx: AppContext, resourceId: string, idx: number, address: string): ResourceLink | null {
+  const r = ctx.db.get<{ id: string }>(
+    'SELECT id FROM resource_links WHERE resource_id = ? AND page = ? AND address IS NOT NULL AND rtrim(address, \'/\') = ?', resourceId, idx, address.replace(/\/$/, ''));
+  return r ? findLink(ctx, r.id) : null;
+}
+
 /**
  * Repairs the unreadable addresses of one page from a transcript of its image, so they become normal links. Called after
  * the vision model read the page. A repaired address that another link of the page already has is that link, so the
- * unreadable row goes. Returns how many links were repaired.
+ * unreadable row goes. A link the owner has not ticked or unticked himself, and that has no source yet, gets the default
+ * tick of its repaired address. Returns how many links were repaired.
  */
 export function repairLinksOnPage(ctx: AppContext, resourceId: string, idx: number, transcript: string): number {
-  const rows = ctx.db.all<{ id: string; printed: string; state: string; child_id: string | null; project_id: string }>(
-    'SELECT id, printed, state, child_id, project_id FROM resource_links WHERE resource_id = ? AND page = ? AND address IS NULL', resourceId, idx);
+  const rows = ctx.db.all<{ id: string; origin: FoundLink['origin']; printed: string; anchor: string; state: string; child_id: string | null; project_id: string }>(
+    'SELECT id, origin, printed, anchor, state, child_id, project_id FROM resource_links WHERE resource_id = ? AND page = ? AND address IS NULL', resourceId, idx);
   let repaired = 0;
   for (const r of rows) {
     const address = repairFromTranscript(r.printed, transcript);
     if (!address) continue;
     repaired++;
-    const twin = ctx.db.get<{ id: string }>(
-      'SELECT id FROM resource_links WHERE resource_id = ? AND page = ? AND address IS NOT NULL AND rtrim(address, \'/\') = ?', resourceId, idx, address.replace(/\/$/, ''));
-    if (twin && !r.child_id) {
+    if (linkWithAddress(ctx, resourceId, idx, address) && !r.child_id) {
       ctx.db.run('DELETE FROM resource_links WHERE id = ?', r.id);
       ctx.events.emit('link.state', { linkId: r.id, resourceId, deleted: true }, { projectId: r.project_id });
       continue;
     }
-    const tick = defaultTick({ origin: 'text', address, printed: r.printed, anchor: '' });
+    const tick = defaultTick({ origin: r.origin, address, printed: r.printed, anchor: r.anchor });
     updateLink(ctx, r.id, {
       address, needsLogin: tick.needsLogin, details: { repaired: true },
+      ...(r.child_id ? {} : { defaults: { ticked: tick.ticked, guess: tick.guess } }),
       ...(r.state === 'unreadable' ? { state: 'found' as const, reason: null } : {}),
     });
   }

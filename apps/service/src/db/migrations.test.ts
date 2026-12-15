@@ -135,7 +135,8 @@ test('migration 13 adds resource_links: one row per slide and address, gone with
   db.insert('resource_links', { id: 'l1', ...row });
   assert.throws(() => db.insert('resource_links', { id: 'l2', ...row }), /UNIQUE/);
   const link = db.get<Record<string, unknown>>(`SELECT * FROM resource_links WHERE id = 'l1'`)!;
-  assert.deepEqual([link.address, link.printed, link.public, link.needs_login, link.details], [null, '', 0, 0, '{}']);
+  assert.deepEqual([link.address, link.printed, link.public, link.needs_login, link.details, link.ticked_by_owner, link.public_by_owner], [null, '', 0, 0, '{}', 0, 0]);
+  assert.equal(db.get<{ from_link: number }>(`SELECT from_link FROM resources WHERE id = 'child'`)!.from_link, 0);
   db.run(`DELETE FROM resources WHERE id = 'child'`);
   assert.equal(db.get<{ child_id: string | null }>(`SELECT child_id FROM resource_links WHERE id = 'l1'`)!.child_id, null);
   db.run(`DELETE FROM resources WHERE id = 'deck'`);

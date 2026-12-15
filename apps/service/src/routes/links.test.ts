@@ -13,7 +13,7 @@ import { HttpStatusError, type FetchedPage } from '../extract/safe-fetch.ts';
 import { makePdf } from '../extract/testkit.ts';
 import { setEvidenceDeps } from '../evidence/index.ts';
 import { linkDeps, linksIdle } from '../pipeline/links.ts';
-import { failInterruptedReadings, linkFilesDir } from '../repo/links.ts';
+import { failInterruptedReadings, linkFilesDir, repairLinksOnPage } from '../repo/links.ts';
 import { installFakes, multipart, projectWithOutline, startApp, type TestApp } from './testkit.ts';
 
 /** A deck of slides: lines of text from the top, and clickable links drawn over whole lines (0-based line numbers). */
@@ -50,6 +50,7 @@ const page = (body: Buffer, contentType = 'text/html; charset=utf-8', status = 2
 
 const SAVED = makePdf([['Copia salvata della pagina, testo del regolamento europeo.']]);
 const LOGIN_COPY = makePdf([['Materiali del corso salvati dal portale.']]);
+const GUIDE = makePdf([['Guida allo studio, capitolo unico.']]);
 
 const RESPONSES: Record<string, () => FetchedPage> = {
   'https://law.example.eu/doc?id=1': () => page(html('', '<script>challenge()</script>'), 'text/html', 202),
@@ -59,8 +60,19 @@ const RESPONSES: Record<string, () => FetchedPage> = {
   'https://it.example.org/wiki/Classe': () => page(html('Classe creativa', LOGIN_WIDGET + prose('classe'))),
   'https://archive.org/wayback/available?url=https%3A%2F%2Fstats.example.eu%2Fgone': () => page(Buffer.from(JSON.stringify({ archived_snapshots: { closest: { available: true, status: '200', timestamp: '20230311120000', url: 'http://web.archive.org/web/20230311120000/https://stats.example.eu/gone' } } })), 'application/json'),
   'https://web.archive.org/web/20230311120000id_/https://stats.example.eu/gone': () => page(html('ESSnet Cultura', prose('archivio'))),
+  'https://shared.example.org/pagina': () => page(html('Pagina condivisa', prose('condivisa'))),
+  'https://docs.example.org/guida.pdf': () => page(GUIDE, 'application/pdf'),
+  'https://late.example.org/articolo': () => page(html('Articolo', prose('tardi'))),
+  'https://latecover.example.org/rapporto/': () => page(html('Rapporto', '<h1>Rapporto</h1><p>In breve.</p><a href="/doc.pdf">Scarica il rapporto</a>')),
+  'https://latecover.example.org/doc.pdf': () => page(REPORT, 'application/pdf'),
+  'https://public.example.org/a': () => page(html('Pagina pubblica', prose('pubblica'))),
+  'https://merge.example.org/x': () => page(html('Approfondimento', prose('unito'))),
 };
-const ERRORS: Record<string, number> = { 'https://stats.example.eu/gone': 404, 'https://portal.example.edu/login': 401, 'https://slow.example.org/articolo': 429 };
+const ERRORS: Record<string, number> = {
+  'https://stats.example.eu/gone': 404, 'https://portal.example.edu/login': 401, 'https://slow.example.org/articolo': 429, 'https://blocked.example.org/p': 403,
+};
+/** Addresses whose answer waits until the test opens the gate. */
+const gates = new Map<string, Promise<void>>();
 
 let t: TestApp;
 let fakes: ReturnType<typeof installFakes>;
@@ -75,6 +87,7 @@ before(async () => {
   fakes = installFakes({ storeResource });
   linkDeps.fetch = async (url) => {
     fetched.push(url);
+    await gates.get(url);
     if (ERRORS[url]) throw new HttpStatusError(ERRORS[url]);
     const r = RESPONSES[url];
     if (!r) throw new Error(`unexpected fetch of ${url}`);
@@ -285,5 +298,159 @@ describe('links found in a deck', () => {
     const left = (await t.req('GET', `/api/projects/${projectId}/resources`)).body;
     assert.deepEqual(left, [], 'every source read from a link went with the deck');
     assert.ok(!existsSync(join(dir, before[3].id)));
+  });
+});
+
+describe('links that share a source, late results and the owner\'s choices', () => {
+  let pid: string;
+  const decks: Record<string, string> = {};
+
+  async function addDeck(filename: string, data: Buffer): Promise<string> {
+    const up = multipart({ role: 'theory' }, [{ name: 'file', filename, type: 'application/pdf', data }]);
+    const id = (await t.req('POST', `/api/projects/${pid}/resources`, up.payload, up.headers)).body[0].id;
+    await extractResource(t.ctx, id, new AbortController().signal);
+    return id;
+  }
+  const linksOf = async (deck: string): Promise<ResourceLink[]> => (await t.req('GET', `/api/projects/${pid}/links`)).body.filter((l: ResourceLink) => l.resourceId === deck);
+  const link = async (id: string): Promise<ResourceLink> => (await t.req('GET', `/api/projects/${pid}/links`)).body.find((l: ResourceLink) => l.id === id);
+  const sources = async (): Promise<{ id: string; status: string; filename: string; url: string | null; linkedFrom: unknown }[]> => (await t.req('GET', `/api/projects/${pid}/resources`)).body;
+  const hasSource = async (id: string) => (await sources()).some((r) => r.id === id);
+  const read = async (ids: string[]) => { await t.req('POST', `/api/projects/${pid}/links/read`, { linkIds: ids }); await linksIdle(pid); };
+  const untick = (id: string) => t.req('PATCH', `/api/links/${id}`, { ticked: false });
+  const attach = async (id: string, filename: string, data: Buffer) => {
+    const up = multipart({}, [{ name: 'file', filename, type: 'application/pdf', data }]);
+    await t.req('POST', `/api/links/${id}/file`, up.payload, up.headers);
+    await linksIdle(pid);
+  };
+  /** Holds the answer for an address until the returned function is called, and waits until the reader asked for it. */
+  const hold = (url: string) => {
+    let open!: () => void;
+    gates.set(url, new Promise<void>((r) => { open = r; }));
+    return {
+      asked: async () => { while (!fetched.includes(url)) await new Promise((r) => setTimeout(r, 5)); },
+      open: () => { gates.delete(url); open(); },
+    };
+  };
+
+  before(async () => {
+    pid = (await projectWithOutline(t, 'links-2')).projectId;
+    decks.a = await addDeck('A.pdf', makeDeck([{ lines: ['Lezione A', 'https://shared.example.org/pagina'] }]));
+    decks.b = await addDeck('B.pdf', makeDeck([{ lines: ['Lezione B', 'https://shared.example.org/pagina'] }]));
+  });
+
+  it('a source two links read goes only when neither of them uses it any more, in either order of unticking', async () => {
+    const [la] = await linksOf(decks.a);
+    const [lb] = await linksOf(decks.b);
+    for (const [first, second] of [[la, lb], [lb, la]]) {
+      await read([la.id]);
+      await read([lb.id]);
+      const child = (await link(la.id)).childId!;
+      assert.equal((await link(lb.id)).childId, child, 'the second link uses the source the first one created');
+      await untick(first.id);
+      assert.ok(await hasSource(child), 'the other link still uses it');
+      await untick(second.id);
+      assert.equal(await hasSource(child), false, `gone after unticking ${second === la ? 'A' : 'B'} last`);
+    }
+  });
+
+  it('a source the links of two decks read goes with the second deck removed', async () => {
+    const [la] = await linksOf(decks.a);
+    const [lb] = await linksOf(decks.b);
+    await read([la.id]);
+    await read([lb.id]);
+    const child = (await link(la.id)).childId!;
+    await t.req('DELETE', `/api/resources/${decks.a}`);
+    assert.ok(await hasSource(child), 'deck B still uses it');
+    await t.req('DELETE', `/api/resources/${decks.b}`);
+    assert.equal(await hasSource(child), false);
+  });
+
+  it('a source the owner also uploads himself stays when the link that read it is unticked', async () => {
+    const deck = await addDeck('Guida.pdf', makeDeck([{ lines: ['Guida', 'https://docs.example.org/guida.pdf'] }]));
+    const [l] = await linksOf(deck);
+    await read([l.id]);
+    const child = (await link(l.id)).childId!;
+    const up = multipart({ role: 'theory' }, [{ name: 'file', filename: 'guida.pdf', type: 'application/pdf', data: GUIDE }]);
+    const again = (await t.req('POST', `/api/projects/${pid}/resources`, up.payload, up.headers)).body[0];
+    assert.deepEqual([again.id, again.duplicate], [child, true]);
+    await untick(l.id);
+    const kept = (await sources()).find((r) => r.id === child);
+    assert.ok(kept, 'the owner\'s own upload stays');
+    assert.equal(kept.linkedFrom, null);
+  });
+
+  it('drops what a reading brings back after the owner removed the deck, and leaves no files of the link', async () => {
+    for (const url of ['https://late.example.org/articolo', 'https://latecover.example.org/rapporto/']) {
+      const deck = await addDeck(`${url.length}.pdf`, makeDeck([{ lines: ['Lettura tardiva', url] }]));
+      const [l] = await linksOf(deck);
+      const before = (await sources()).filter((r) => r.id !== deck).map((r) => r.id);
+      const gate = hold(url);
+      await t.req('POST', `/api/projects/${pid}/links/read`, { linkIds: [l.id] });
+      await gate.asked();
+      await t.req('DELETE', `/api/resources/${deck}`);
+      gate.open();
+      await linksIdle(pid);
+      assert.deepEqual((await sources()).map((r) => r.id), before, url);
+      assert.ok(!existsSync(join(linkFilesDir(t.ctx, pid), l.id)), url);
+    }
+  });
+
+  it('keeps the source a link has when the file meant to replace it cannot be read', async () => {
+    const deck = await addDeck('Bloccata.pdf', makeDeck([{ lines: ['Pagina bloccata', 'https://blocked.example.org/p'] }]));
+    const [l] = await linksOf(deck);
+    await attach(l.id, 'salvata.pdf', makePdf([['Copia salvata della pagina bloccata.']]));
+    const good = await link(l.id);
+    assert.deepEqual([good.state, good.readFrom], ['read', 'upload']);
+    await attach(l.id, 'rotta.pdf', Buffer.from('%PDF-1.4\nthis is not really a pdf'));
+    const after = await link(l.id);
+    assert.deepEqual([after.state, after.childId, after.readFrom], ['read', good.childId, 'upload']);
+    assert.match(after.reason!, /earlier one stays/);
+    const all = await sources();
+    assert.equal(all.find((r) => r.id === good.childId)?.status, 'ready');
+    assert.ok(!all.some((r) => r.filename === 'rotta.pdf'), 'the file that could not be read is gone');
+  });
+
+  it('keeps the owner\'s choice to hide an address through a reading in progress and a new file', async () => {
+    const deck = await addDeck('Pubblica.pdf', makeDeck([{ lines: ['Pagina pubblica', 'https://public.example.org/a'] }]));
+    const [l] = await linksOf(deck);
+    const gate = hold('https://public.example.org/a');
+    await t.req('POST', `/api/projects/${pid}/links/read`, { linkIds: [l.id] });
+    await gate.asked();
+    assert.equal((await t.req('PATCH', `/api/links/${l.id}`, { public: false })).body.public, false);
+    gate.open();
+    await linksIdle(pid);
+    const done = await link(l.id);
+    assert.deepEqual([done.state, done.public, done.publicUrl], ['read', false, null]);
+    await attach(l.id, 'pubblica.pdf', makePdf([['Copia salvata della pagina pubblica.']]));
+    const replaced = await link(l.id);
+    assert.deepEqual([replaced.readFrom, replaced.public], ['upload', false]);
+  });
+
+  it('after an address is repaired, a link the owner has not touched gets the tick of the new address; his own tick stays', async () => {
+    const deck = await addDeck('Video.pdf', makeDeck([
+      { lines: ['Video', 'h#ps://www.youtube.com/watch?v=abc123'] },
+      { lines: ['Altro video', 'h#ps://www.youtube.com/watch?v=def456'] },
+    ]));
+    const [first, second] = await linksOf(deck);
+    assert.deepEqual([first.state, first.ticked, second.ticked], ['unreadable', true, true]);
+    await t.req('PATCH', `/api/links/${second.id}`, { ticked: true });
+    repairLinksOnPage(t.ctx, deck, 0, 'Video\nhttps://www.youtube.com/watch?v=abc123');
+    repairLinksOnPage(t.ctx, deck, 1, 'Altro video\nhttps://www.youtube.com/watch?v=def456');
+    const [a, b] = await linksOf(deck);
+    assert.deepEqual([a.address, a.state, a.ticked], ['https://www.youtube.com/watch?v=abc123', 'found', false]);
+    assert.match(a.guess, /video site/);
+    assert.deepEqual([b.address, b.ticked], ['https://www.youtube.com/watch?v=def456', true]);
+  });
+
+  it('a garbled address that turns out to be another link of the slide is read through that link', async () => {
+    const deck = await addDeck('Unito.pdf', makeDeck([{ lines: ['Read more', 'h#ps://merge.example.org/x'], links: [{ line: 0, uri: 'https://merge.example.org/x' }] }]));
+    const all = await linksOf(deck);
+    const printed = all.find((l) => l.state === 'unreadable')!;
+    const annotation = all.find((l) => l.origin === 'annotation')!;
+    assert.equal(annotation.ticked, false);
+    t.ctx.db.run('UPDATE pages SET transcript = ? WHERE resource_id = ? AND idx = 0', 'Read more\nhttps://merge.example.org/x', deck);
+    await read([printed.id]);
+    const after = await linksOf(deck);
+    assert.deepEqual(after.map((l) => [l.id, l.state, l.ticked, !!l.childId]), [[annotation.id, 'read', true, true]]);
   });
 });

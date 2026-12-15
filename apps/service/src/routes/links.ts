@@ -33,7 +33,12 @@ export function registerLinkRoutes(app: FastifyInstance, ctx: AppContext) {
       if (link.state === 'reading') throw new HttpError(409, 'link_busy', 'The builder is reading this link right now.', 'Wait until it has finished, then try again.');
       dropLinkSource(ctx, link);
     }
-    link = updateLink(ctx, link.id, patch);
+    // What the owner sets here is his choice, which the builder's defaults after a read, an upload or a repair keep.
+    link = updateLink(ctx, link.id, {
+      ...patch,
+      ...(patch.ticked !== undefined ? { tickedByOwner: true } : {}),
+      ...(patch.public !== undefined ? { publicByOwner: true } : {}),
+    });
     return link;
   });
 

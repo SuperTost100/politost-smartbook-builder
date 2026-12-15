@@ -385,8 +385,11 @@ export const MIGRATIONS: string[] = [
   `,
   // 13: links found in a file's pages (annotations and printed addresses), one row per address and page. child_id is the
   // resource read from the link. details holds the archived copy of a dead link, the document a cover page offers and
-  // whether the address was repaired from the page image. The file's links go with it; its child resources are removed by
-  // deleteResource, which knows about the files on disk.
+  // whether the address was repaired from the page image. ticked_by_owner and public_by_owner record that the owner set
+  // ticked or public himself, so the builder's defaults no longer change them. The file's links go with it; its child
+  // resources are removed by deleteResource, which knows about the files on disk. resources.from_link marks a source that
+  // exists only because a link created it: it goes when no link uses it any more, and an upload or an address the owner
+  // adds with the same content clears it, so the source is his from then on.
   `
   CREATE TABLE resource_links (
     id TEXT PRIMARY KEY,
@@ -405,6 +408,8 @@ export const MIGRATIONS: string[] = [
     http_status INTEGER,
     needs_login INTEGER NOT NULL DEFAULT 0,
     public INTEGER NOT NULL DEFAULT 0,
+    ticked_by_owner INTEGER NOT NULL DEFAULT 0,
+    public_by_owner INTEGER NOT NULL DEFAULT 0,
     child_id TEXT REFERENCES resources(id) ON DELETE SET NULL,
     read_from TEXT,
     details TEXT NOT NULL DEFAULT '{}',
@@ -415,5 +420,6 @@ export const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX resource_links_key ON resource_links(resource_id, page, key);
   CREATE INDEX resource_links_project ON resource_links(project_id);
   CREATE INDEX resource_links_child ON resource_links(child_id);
+  ALTER TABLE resources ADD COLUMN from_link INTEGER NOT NULL DEFAULT 0;
   `,
 ];

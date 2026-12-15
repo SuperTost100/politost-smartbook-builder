@@ -2,7 +2,7 @@
 // inside it: a cover page that offers a document is the one exception, and the document waits for the author's choice.
 // Every outside request goes through safeFetch. Work runs in the background, one link at a time per book; the link's
 // state in the database is what the screens show, and a restart turns an unfinished reading into a failure to retry.
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LinkOffer, ResourceLink } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
@@ -10,14 +10,16 @@ import { transcribePage } from '../evidence/index.ts';
 import { ExtractError } from '../extract/errors.ts';
 import { extractResource } from '../extract/extract.ts';
 import { htmlToMarkdown } from '../extract/html.ts';
-import { coverOffer, isLoginPage, looksLikeLogin, namedParts } from '../extract/links.ts';
+import { coverOffer, isLoginPage, looksLikeLogin, namedParts, repairFromTranscript } from '../extract/links.ts';
 import { rangePages } from '../extract/excerpt.ts';
 import { selectInWorker, subsetInWorker } from '../extract/pdf-runner.ts';
 import { HttpStatusError, PDF_TYPES, safeFetch, type FetchedPage, type SafeFetchOptions } from '../extract/safe-fetch.ts';
 import { detectKind, isPdfBytes, MAX_LINKED_PDF_BYTES, storeResource, writeAtomic, type StoreInput } from '../extract/store.ts';
 import { HttpError } from '../server.ts';
-import { deleteResource } from '../repo/resources.ts';
-import { findLink, getLink, linkDetails, linkFilesDir, listLinks, repairLinksOnPage, updateLink } from '../repo/links.ts';
+import { releaseLinkSource } from '../repo/resources.ts';
+import {
+  findLink, getLink, linkDetails, linkFilesDir, linkWithAddress, listLinks, repairLinksOnPage, updateLink, type LinkDetails, type LinkPatch,
+} from '../repo/links.ts';
 import { computePriorities } from './prepare.ts';
 
 /** Collaborators that tests replace: the network and the vision model. */
@@ -48,7 +50,22 @@ export async function linksIdle(projectId: string): Promise<void> {
   while (chains.has(projectId)) await chains.get(projectId);
 }
 
-/** Marks the link as reading, then runs the job; any error the job throws becomes a failed state with its message. */
+/**
+ * True while the link is there and still reading. Work that awaited something checks it before it stores a result,
+ * because the owner can remove the file the link is in meanwhile.
+ */
+const alive = (ctx: AppContext, id: string) => findLink(ctx, id)?.state === 'reading';
+
+/** Stores the outcome of a reading, unless the link went or changed meanwhile. */
+function settle(ctx: AppContext, id: string, patch: LinkPatch): void {
+  if (alive(ctx, id)) updateLink(ctx, id, patch);
+}
+
+/**
+ * Marks the link as reading, then runs the job. An error the job throws becomes a failed state with its message; a link
+ * that kept its earlier source through the failure (a replacement that could not be read) keeps its earlier state, with
+ * the reason. A link removed while its job ran leaves no files behind.
+ */
 function start(ctx: AppContext, link: ResourceLink, job: (link: ResourceLink) => Promise<void>, onError?: (err: unknown) => void): ResourceLink {
   const marked = updateLink(ctx, link.id, { state: 'reading', reason: null });
   enqueue(link.projectId, async () => {
@@ -57,9 +74,13 @@ function start(ctx: AppContext, link: ResourceLink, job: (link: ResourceLink) =>
     try {
       await job(current);
     } catch (err) {
-      if (!findLink(ctx, link.id)) return;
+      if (!alive(ctx, link.id)) return;
       if (onError) onError(err);
-      else updateLink(ctx, link.id, { state: 'failed', reason: message(err) });
+      else if (link.childId && findLink(ctx, link.id)?.childId === link.childId) {
+        updateLink(ctx, link.id, { state: link.state, reason: `The new source could not be read, so the earlier one stays: ${message(err)}` });
+      } else updateLink(ctx, link.id, { state: 'failed', reason: message(err) });
+    } finally {
+      if (!findLink(ctx, link.id)) rmSync(join(linkFilesDir(ctx, link.projectId), link.id), { recursive: true, force: true });
     }
   });
   return marked;
@@ -71,43 +92,57 @@ function assertIdle(link: ResourceLink) {
 
 // ---------- the source read from a link ----------
 
-/** Removes the source a link created, unless another link uses it too. The link goes back to found. */
+/** Removes a source a link created once no link uses it, unless the owner added the same content himself. */
+function releaseSource(ctx: AppContext, projectId: string, id: string): void {
+  if (!releaseLinkSource(ctx, id)) return;
+  computePriorities(ctx, projectId);
+  ctx.events.emit('resource.state', { resourceId: id, deleted: true }, { projectId });
+}
+
+/** Unties the link from its source, which goes if the link created it and nothing else uses it. The link goes back to found. */
 export function dropLinkSource(ctx: AppContext, link: ResourceLink): void {
-  const child = link.childId;
-  if (child && linkDetails(ctx, link.id).createdChild && !ctx.db.get('SELECT 1 FROM resource_links WHERE child_id = ? AND id != ?', child, link.id)) {
-    deleteResource(ctx, child);
-    computePriorities(ctx, link.projectId);
-    ctx.events.emit('resource.state', { resourceId: child, deleted: true }, { projectId: link.projectId });
-  }
-  updateLink(ctx, link.id, { childId: null, state: 'found', reason: null, readFrom: null, public: false, details: { createdChild: false } });
+  updateLink(ctx, link.id, { childId: null, state: 'found', reason: null, readFrom: null, defaults: { public: false } });
+  if (link.childId) releaseSource(ctx, link.projectId, link.childId);
 }
 
 /**
- * Stores what was read from a link as a source tied to it, replacing the source an earlier reading made, and extracts it
- * on this computer (no model). The source is public when the builder read it itself, or when the author uploaded it for
- * an address that did not ask for a login.
+ * Stores what was read from a link as a source tied to it and extracts it on this computer (no model). A source the
+ * link had before is replaced only once the new one is ready: if the new one cannot be read, the link keeps the earlier
+ * source and the error goes to the caller. Unless the owner chose otherwise, the link is ticked, and the source is public
+ * when the builder read it itself, or when the owner uploaded it for an address that did not ask for a login.
  */
-async function storeLinkSource(ctx: AppContext, link: ResourceLink, input: StoreInput, readFrom: NonNullable<ResourceLink['readFrom']>, httpStatus: number | null): Promise<void> {
+async function storeLinkSource(
+  ctx: AppContext, link: ResourceLink, input: StoreInput, readFrom: NonNullable<ResourceLink['readFrom']>, httpStatus: number | null,
+  details?: Partial<LinkDetails>,
+): Promise<void> {
+  if (!alive(ctx, link.id)) return;
   const known = new Set(ctx.db.all<{ id: string }>('SELECT id FROM resources WHERE project_id = ?', link.projectId).map((r) => r.id));
   const childId = await storeResource(ctx, link.projectId, input);
-  if (link.childId && link.childId !== childId) dropLinkSource(ctx, link);
-  const created = !known.has(childId) || (link.childId === childId && !!linkDetails(ctx, link.id).createdChild);
+  if (!known.has(childId)) ctx.db.run('UPDATE resources SET from_link = 1 WHERE id = ?', childId);
+  if (!alive(ctx, link.id)) return releaseSource(ctx, link.projectId, childId);
+  const previous = getLink(ctx, link.id).childId;
   // Tied before extraction, so the extraction knows this is a linked source and does not look for links inside it.
-  updateLink(ctx, link.id, { childId, details: { createdChild: created } });
+  updateLink(ctx, link.id, { childId });
   const row = ctx.db.get<{ status: string }>('SELECT status FROM resources WHERE id = ?', childId);
   if (row?.status !== 'ready') {
     try {
       await extractResource(ctx, childId, new AbortController().signal);
     } catch (err) {
-      dropLinkSource(ctx, getLink(ctx, link.id));
+      if (findLink(ctx, link.id)) {
+        const kept = previous && ctx.db.get('SELECT 1 FROM resources WHERE id = ?', previous) ? previous : null;
+        updateLink(ctx, link.id, { childId: kept });
+      }
+      releaseSource(ctx, link.projectId, childId);
       throw err;
     }
   }
+  if (!alive(ctx, link.id)) return releaseSource(ctx, link.projectId, childId);
   ctx.events.emit('resource.state', { resourceId: childId, status: 'ready' }, { projectId: link.projectId });
   updateLink(ctx, link.id, {
-    state: 'read', reason: null, readFrom, httpStatus, ticked: true,
-    public: readFrom === 'upload' ? !link.needsLogin : true,
+    state: 'read', reason: null, readFrom, httpStatus, details,
+    defaults: { ticked: true, public: readFrom === 'upload' ? !link.needsLogin : true },
   });
+  if (previous && previous !== childId) releaseSource(ctx, link.projectId, previous);
 }
 
 // ---------- reading ----------
@@ -124,7 +159,8 @@ export function readLinks(ctx: AppContext, projectId: string, linkIds?: string[]
       return l;
     }).filter((l) => l.state !== 'reading' && l.state !== 'read')
     : listLinks(ctx, projectId).filter((l) => l.ticked && (l.state === 'found' || l.state === 'unreadable' || l.state === 'failed'));
-  return chosen.map((l) => start(ctx, updateLink(ctx, l.id, { ticked: true }), (current) => readOne(ctx, current)));
+  // Links the owner picks are ticked by his choice; the others are ticked already.
+  return chosen.map((l) => start(ctx, updateLink(ctx, l.id, linkIds ? { ticked: true, tickedByOwner: true } : {}), (current) => readOne(ctx, current)));
 }
 
 async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
@@ -135,7 +171,7 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
   }
   const address = link.address!;
   if (/^mailto:/i.test(address)) {
-    updateLink(ctx, link.id, { state: 'failed', reason: 'This is a mail address, not a page to read.' });
+    settle(ctx, link.id, { state: 'failed', reason: 'This is a mail address, not a page to read.' });
     return;
   }
   let page: FetchedPage;
@@ -145,9 +181,10 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
     await recordFailure(ctx, link, err);
     return;
   }
+  if (!alive(ctx, link.id)) return;
   if (isPdfBytes(page.body)) return storeLinkSource(ctx, link, { url: address, page, role: LINK_ROLE }, 'page', page.status);
   if (!/^text\//i.test(page.contentType)) {
-    updateLink(ctx, link.id, { state: 'failed', httpStatus: page.status, reason: 'The link leads to a file that is neither a web page nor a PDF. Download it and add the file to this link.' });
+    settle(ctx, link.id, { state: 'failed', httpStatus: page.status, reason: 'The link leads to a file that is neither a web page nor a PDF. Download it and add the file to this link.' });
     return;
   }
   const isHtml = /html/i.test(page.contentType);
@@ -156,14 +193,14 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
   // A cover page can carry the site's member login form too, so the document it offers comes before that form.
   const cover = isHtml && md.trim() && !looksLikeLogin(page.finalUrl) ? coverOffer(text, md, page.finalUrl) : null;
   if (!cover && isLoginPage(page.finalUrl, isHtml ? text : '', md)) {
-    updateLink(ctx, link.id, { state: 'blocked', needsLogin: true, httpStatus: page.status, reason: `The page asks for a login. ${SAVE_AS_PDF}` });
+    settle(ctx, link.id, { state: 'blocked', needsLogin: true, httpStatus: page.status, reason: `The page asks for a login. ${SAVE_AS_PDF}` });
     return;
   }
   if (!md.trim()) {
     const why = page.status === 202
       ? 'The site answered without a page (status 202), which is how some sites turn away automated readers.'
       : 'The page has no text the builder can read: the site builds it with scripts or turns away automated readers.';
-    updateLink(ctx, link.id, { state: 'blocked', httpStatus: page.status, reason: `${why} ${SAVE_AS_PDF}` });
+    settle(ctx, link.id, { state: 'blocked', httpStatus: page.status, reason: `${why} ${SAVE_AS_PDF}` });
     return;
   }
   if (cover) return offerDocument(ctx, link, page, cover);
@@ -181,9 +218,16 @@ async function repairAddress(ctx: AppContext, link: ResourceLink): Promise<Resou
   // transcribePage repairs the page's links itself once the transcript is stored.
   else await linkDeps.transcribePage(ctx, link.resourceId, link.page);
   const after = findLink(ctx, link.id);
-  if (!after) return null; // the repaired address was another link of the same page, which stays
+  if (!after) {
+    // The repaired address is another link of the same page, which took this row's place: the reading goes on there.
+    const transcript = page()?.transcript;
+    const address = transcript ? repairFromTranscript(link.printed, transcript) : null;
+    const twin = address ? linkWithAddress(ctx, link.resourceId, link.page, address) : null;
+    if (twin && twin.state !== 'reading' && twin.state !== 'read') start(ctx, updateLink(ctx, twin.id, { ticked: true }), (current) => readOne(ctx, current));
+    return null;
+  }
   if (after.address) return after;
-  updateLink(ctx, link.id, {
+  settle(ctx, link.id, {
     state: 'unreadable',
     reason: 'The address is garbled in the PDF text, and the slide image read by the AI model does not show it clearly either. Add the page by hand, or save it as PDF and add the file to this link.',
   });
@@ -196,23 +240,23 @@ async function recordFailure(ctx: AppContext, link: ResourceLink, err: unknown):
   const status = err instanceof HttpStatusError ? err.httpStatus : null;
   if (status === 404 || status === 410) {
     const archive = await lookupArchive(link.address!).catch(() => null);
-    updateLink(ctx, link.id, {
+    settle(ctx, link.id, {
       state: 'dead', httpStatus: status, details: { archive },
       reason: archive
         ? `The page no longer exists (error ${status}). The Internet Archive has a copy from ${DATE.format(new Date(archive.capturedAt))}, which the builder reads only if you accept it.`
         : `The page no longer exists (error ${status}), and the Internet Archive has no copy of it.`,
     });
   } else if (status === 401) {
-    updateLink(ctx, link.id, { state: 'blocked', httpStatus: status, needsLogin: true, reason: `The page asks for a login (error 401). ${SAVE_AS_PDF}` });
+    settle(ctx, link.id, { state: 'blocked', httpStatus: status, needsLogin: true, reason: `The page asks for a login (error 401). ${SAVE_AS_PDF}` });
   } else if (status === 403) {
-    updateLink(ctx, link.id, { state: 'blocked', httpStatus: status, reason: `The site refused the builder (error 403), which is how sites turn away automated readers. ${SAVE_AS_PDF}` });
+    settle(ctx, link.id, { state: 'blocked', httpStatus: status, reason: `The site refused the builder (error 403), which is how sites turn away automated readers. ${SAVE_AS_PDF}` });
   } else if (status === 429) {
-    updateLink(ctx, link.id, { state: 'failed', httpStatus: status, reason: 'The site asked the builder to slow down (error 429). Read the link again in a few minutes.' });
+    settle(ctx, link.id, { state: 'failed', httpStatus: status, reason: 'The site asked the builder to slow down (error 429). Read the link again in a few minutes.' });
   } else if (status) {
-    updateLink(ctx, link.id, { state: 'failed', httpStatus: status, reason: `The site answered with error ${status}. Read the link again later, or save the page as PDF and add the file to this link.` });
+    settle(ctx, link.id, { state: 'failed', httpStatus: status, reason: `The site answered with error ${status}. Read the link again later, or save the page as PDF and add the file to this link.` });
   } else {
     // Timeouts, unknown hosts, refused addresses, files too large: safeFetch's message says which.
-    updateLink(ctx, link.id, { state: 'failed', httpStatus: null, reason: message(err) });
+    settle(ctx, link.id, { state: 'failed', httpStatus: null, reason: message(err) });
   }
 }
 
@@ -274,7 +318,8 @@ async function offerDocument(ctx: AppContext, link: ResourceLink, page: FetchedP
   } catch (err) {
     offer.error = `The document could not be downloaded: ${message(err)}`;
   }
-  updateLink(ctx, link.id, {
+  // A link removed meanwhile has its folder removed by start.
+  settle(ctx, link.id, {
     state: 'offered', reason: null, httpStatus: page.status, readFrom: null,
     details: { offer, offset, cover: { finalUrl: page.finalUrl, contentType: page.contentType, status: page.status } },
   });
@@ -296,20 +341,21 @@ export function chooseDocument(ctx: AppContext, linkId: string, choice: 'named' 
   if (choice === 'named' && !offer.parts.length) throw new HttpError(409, 'no_parts', 'The slide names no part of this document.', 'Read the whole document, or only the cover page.');
   const dir = join(linkFilesDir(ctx, link.projectId), link.id);
   const cover = d.cover;
+  // Stored with the new source, so a choice that fails, or a link removed meanwhile, keeps the earlier choice.
+  const chosen = { offer: { ...offer, choice } };
   return start(ctx, link, async (current) => {
     if (choice === 'none') {
       const page: FetchedPage = { finalUrl: cover.finalUrl, status: cover.status, contentType: cover.contentType, body: readFileSync(join(dir, 'cover.html')), redirects: [] };
-      await storeLinkSource(ctx, current, { url: current.address!, page, role: LINK_ROLE }, 'cover', cover.status);
+      await storeLinkSource(ctx, current, { url: current.address!, page, role: LINK_ROLE }, 'cover', cover.status, chosen);
     } else if (choice === 'whole') {
-      await storeLinkSource(ctx, current, { filename: offer.fileName || 'document.pdf', bytes: readFileSync(join(dir, 'document.pdf')), role: LINK_ROLE }, 'document', current.httpStatus);
+      await storeLinkSource(ctx, current, { filename: offer.fileName || 'document.pdf', bytes: readFileSync(join(dir, 'document.pdf')), role: LINK_ROLE }, 'document', current.httpStatus, chosen);
     } else {
       const pages = rangePages(offer.parts);
       await subsetInWorker(join(dir, 'document.pdf'), pages, d.offset ?? 1, join(dir, 'named.pdf'));
       const base = (offer.fileName || 'document').replace(/\.pdf$/i, '');
       const filename = `${base}, ${offer.parts.map((p) => p.number).join(', ')}.pdf`;
-      await storeLinkSource(ctx, current, { filename, bytes: readFileSync(join(dir, 'named.pdf')), role: LINK_ROLE }, 'document', current.httpStatus);
+      await storeLinkSource(ctx, current, { filename, bytes: readFileSync(join(dir, 'named.pdf')), role: LINK_ROLE }, 'document', current.httpStatus, chosen);
     }
-    updateLink(ctx, linkId, { details: { offer: { ...offer, choice } } });
   }, (err) => updateLink(ctx, linkId, { state: link.state === 'read' ? 'read' : 'offered', reason: `The choice could not be applied: ${message(err)}` }));
 }
 
