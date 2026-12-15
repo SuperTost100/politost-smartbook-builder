@@ -7,8 +7,8 @@ import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { ContentFlow } from '../../reader/ContentFlow';
 import { formulaMap, prepareSnippet } from '../../reader/render';
 import { LinkRow } from './LinkRow';
-import { useModelLabel, useRouteLabel, useSourceActions } from './data';
-import { pageState, readingStarted, retryTime, unitOf } from './model';
+import { hasPages, useModelLabel, useRouteLabel, useSourceActions } from './data';
+import { inBook, pageState, readingStarted, retryTime, unitOf } from './model';
 import './sources.css';
 
 /** One slide (or page) of a file: what the builder got from it, its image and text, and the links on it. */
@@ -65,15 +65,22 @@ export default function SlidePage() {
   const st = light ? pageState(light) : null;
   const p = page.data;
   const read = () => actions.readPages.mutate({ rid, pages: [idx] });
+  const used = inBook(r);
   const readBtn = (label: string, primary = true) => (
     <div className="so-actions">
-      <button type="button" className={`ui-btn${primary ? ' ui-btn--accent' : ''}`} disabled={actions.readPages.isPending || !r.included} onClick={read}>{label}</button>
-      <span className="ui-muted">{r.included ? `Sends the image of ${unit} ${num} to ${vision ?? 'the vision model'}.` : 'The file is left out of the book, so nothing is sent.'}</span>
+      <button type="button" className={`ui-btn${primary ? ' ui-btn--accent' : ''}`} disabled={actions.readPages.isPending || !used} onClick={read}>{label}</button>
+      <span className="ui-muted">{used ? `Sends the image of ${unit} ${num} to ${vision ?? 'the vision model'}.` : 'The file is left out of the book, so nothing is sent.'}</span>
     </div>
   );
   let state: React.ReactNode = null;
   switch (st) {
-    case 'read': state = <><span className="so-tag so-tag--success">Read</span><p>The text comes from the PDF and reads correctly.</p></>; break;
+    case 'read': state = (
+      <>
+        <span className="so-tag so-tag--success">Read</span>
+        <p>The text comes from the PDF, and the builder found nothing wrong with it.</p>
+        {hasPages(r) && <><p>The check can miss a lost formula or a garbled word. If the text below has one, reading with AI takes the text from the {unit} image instead.</p>{readBtn(`Read this ${unit} with AI`, false)}</>}
+      </>
+    ); break;
     case 'garbled': state = <><span className="so-tag so-tag--danger">Text garbled</span><p>The PDF stores the letters of this {unit} wrongly, so the text below can't be used as it is. Reading with AI takes the text from the {unit} image instead.</p>{readBtn(`Read this ${unit} with AI`)}</>; break;
     case 'image': state = <><span className="so-tag so-tag--danger">Needs AI reading</span><p>The PDF has no text for this {unit}, as for an image, a table or a chart. Without AI reading the book can't use it.</p>{readBtn(`Read this ${unit} with AI`)}</>; break;
     case 'reading': state = <><span className="so-tag so-tag--info">Reading</span><p role="status">The builder is reading this {unit} with AI.</p><div className="so-bar" role="progressbar" aria-label={`Reading this ${unit}`} /></>; break;

@@ -8,8 +8,11 @@ const EVENT_TYPES: ServiceEvent['type'][] = [
   'issue.created', 'issue.updated', 'question.updated', 'asset.updated', 'enrichment.updated', 'outline.created', 'export.ready', 'log',
 ];
 
-/** Tasks that finish write questions, assets, enrichments and issues without every one of them having its own event. */
-const TASK_SUCCEEDED_KEYS = ['questions', 'assets', 'enrichments', 'issues'];
+/**
+ * Tasks that finish write questions, assets, enrichments, issues and topics without every one of them having its own
+ * event: Map topics can finish without any question changing.
+ */
+const TASK_SUCCEEDED_KEYS = ['questions', 'assets', 'enrichments', 'issues', 'topics'];
 
 /**
  * Query keys touched by each event type. A key is the first element of the query key. The figure dialog's details are not listed: their key holds
@@ -45,6 +48,21 @@ function taskSucceeded(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** The query keys an event refreshes. `name` is the SSE event name, `raw` its data. */
+export function eventKeys(name: string, raw: string): string[] {
+  let type: string | undefined;
+  try {
+    type = (JSON.parse(raw) as Partial<ServiceEvent>).type;
+  } catch {
+    /* the type may only be in the SSE event name */
+  }
+  type = type && type in INVALIDATE ? type : (name !== 'message' ? name : undefined);
+  const keys = type && INVALIDATE[type] ? [...INVALIDATE[type]] : [];
+  // Safety net: whatever a finished task wrote, the screens showing it refresh even if its own event is missing.
+  if (type === 'task.state' && taskSucceeded(raw)) keys.push(...TASK_SUCCEEDED_KEYS);
+  return keys;
 }
 
 export type StreamState = 'connecting' | 'live' | 'reconnecting';
@@ -91,16 +109,8 @@ export function useServiceEvents(projectId: string | undefined): StreamState {
       errTimer = window.setTimeout(() => setState('reconnecting'), 3000);
     };
     const onMessage = (e: MessageEvent<string>) => {
-      let type: string | undefined;
-      try {
-        type = (JSON.parse(e.data) as Partial<ServiceEvent>).type;
-      } catch {
-        /* the type may only be in the SSE event name */
-      }
-      type = type && type in INVALIDATE ? type : (e.type !== 'message' ? e.type : undefined);
-      if (type && INVALIDATE[type]) schedule(INVALIDATE[type]);
-      // Safety net: whatever a finished task wrote, the screens showing it refresh even if its own event is missing.
-      if (type === 'task.state' && taskSucceeded(e.data)) schedule(TASK_SUCCEEDED_KEYS);
+      const keys = eventKeys(e.type, e.data);
+      if (keys.length) schedule(keys);
     };
     es.onmessage = onMessage;
     for (const t of EVENT_TYPES) es.addEventListener(t, onMessage as EventListener);

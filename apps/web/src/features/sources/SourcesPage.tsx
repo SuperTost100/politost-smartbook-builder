@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { PageLight, Resource, ResourceLink, ResourceRole, RunSummary, Topic } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
-import { qk, useLinks, useResources, useRuns, useTopics } from '../../lib/queries';
+import { qk, useLinks, useProject, useResources, useRuns, useTopics } from '../../lib/queries';
 import { plural } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
@@ -11,7 +11,7 @@ import { Dialog, ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { FileCard } from './FileCard';
 import { ROLES, hasPages, useEvidenceMode, usePages, useRouteLabel, useSourceActions, type SourceActions } from './data';
-import { count, isRead, linkView, listAnd, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
+import { count, inBook, isRead, linkView, listAnd, ownedByLink, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
 import './sources.css';
 
 const ACCEPT = '.pdf,.docx,.pptx,.md,.markdown,application/pdf';
@@ -46,11 +46,13 @@ export default function SourcesPage() {
   const navigate = useNavigate();
 
   const list = useMemo(() => resources.data ?? [], [resources.data]);
-  // A page read from a link sits under its deck and slide, not in the list of files.
-  const files = list.filter((r) => !r.linkedFrom);
+  // A page only a link created sits under its deck and slide, not in the list of files. A file the author added keeps its
+  // own card even when a link reads the same content.
+  const files = list.filter((r) => !ownedByLink(r));
   const children = useMemo(() => new Map(list.filter((r) => r.linkedFrom).map((r) => [r.id, r])), [list]);
   const withPages = files.filter(hasPages);
-  const { pages } = usePages(withPages);
+  const pageLists = usePages(withPages);
+  const { pages } = pageLists;
   const linksOf = (id: string) => (links.data ?? []).filter((l) => l.resourceId === id);
 
   // Opened as /sources/<file>: bring that file into view.
@@ -88,7 +90,12 @@ export default function SourcesPage() {
         </ul>
       )}
 
-      {files.length > 0 && <EndBlock pid={pid} files={files} pages={pages} links={links.data ?? []} linked={children} actions={actions} />}
+      {files.length > 0 && (
+        <EndBlock
+          pid={pid} files={files} pages={pages} links={links.data ?? []} linked={children} actions={actions}
+          loading={pageLists.loading || links.isLoading} loadError={pageLists.error ?? links.error}
+        />
+      )}
 
       <AddLink open={linkOpen} onClose={() => setLinkOpen(false)} projectId={pid} defaultRole={role} onAdded={actions.refresh} />
       <ConfirmDialog
@@ -152,16 +159,21 @@ function Dropzone({ pid, first, role, setRole, onAddLink, onAdded }: { pid: stri
 }
 
 /** The block at the end of the screen: what the next button does, before the click, and where the book stands. */
-function EndBlock({ pid, files, pages, links, linked, actions }: { pid: string; files: Resource[]; pages: Map<string, PageLight[]>; links: ResourceLink[]; linked: Map<string, Resource>; actions: SourceActions }) {
+function EndBlock({ pid, files, pages, links, linked, actions, loading, loadError }: {
+  pid: string; files: Resource[]; pages: Map<string, PageLight[]>; links: ResourceLink[]; linked: Map<string, Resource>; actions: SourceActions;
+  /** The page or link lists are still loading, or one of them failed: the screen does not know yet what waits for reading. */
+  loading: boolean; loadError: unknown;
+}) {
   const toast = useToast();
   const qc = useQueryClient();
   const runs = useRuns(pid);
   const topics = useTopics(pid);
+  const outdated = useProject(pid).data?.topicsOutdated === true;
   const evidence = useEvidenceMode();
   const vision = useRouteLabel('vision');
   const editor = useRouteLabel('editor');
   const bulk = useRouteLabel('bulk');
-  const included = files.filter((r) => r.included);
+  const included = files.filter(inBook);
   const includedIds = new Set(included.map((r) => r.id));
   const fileLinks = links.filter((l) => includedIds.has(l.resourceId));
 
@@ -190,8 +202,11 @@ function EndBlock({ pid, files, pages, links, linked, actions }: { pid: string; 
   });
 
   const decks = included.filter((r) => r.slides).length;
-  const filesPhrase = listAnd([decks ? count(decks, 'deck') : '', included.length - decks ? count(included.length - decks, 'file') : '']);
-  const linkedRead = [...linked.values()].filter((c) => c.included && includedIds.has(c.linkedFrom!.resourceId)).length;
+  const fileParts = [decks ? count(decks, 'deck') : '', included.length - decks ? count(included.length - decks, 'file') : ''];
+  const filesPhrase = listAnd(fileParts);
+  // The linked pages Map topics sends, counted with the service's rule: a page of a deck left out stays out.
+  const linkedRead = [...linked.values()].filter((c) => ownedByLink(c) && inBook(c)).length;
+  const sentPhrase = listAnd([...fileParts, linkedRead ? count(linkedRead, 'linked page') : '']);
 
   let body: React.ReactNode;
   let buttons: React.ReactNode = null;
@@ -201,6 +216,10 @@ function EndBlock({ pid, files, pages, links, linked, actions }: { pid: string; 
     body = <p><b>Every file is left out of the book.</b> Include at least one to read it and map its topics.</p>;
   } else if (stillLocal.length) {
     body = <p role="status"><span className="ui-spinner" /> <b>Reading the text of {count(stillLocal.length, 'file')} on this computer.</b> The next step appears when it has finished.</p>;
+  } else if (loading) {
+    body = <p role="status"><span className="ui-spinner" /> <b>Checking which slides and links still need reading.</b></p>;
+  } else if (loadError) {
+    body = <p role="alert"><b>The screen could not check which slides and links still need reading.</b> {errorText(loadError)} Reload the page to see the next step.</p>;
   } else if (readingPages.length || readingLinks.length) {
     const what = listAnd([pagesPhrase(readingPages), readingLinks.length ? count(readingLinks.length, 'link') : '']);
     body = <><p role="status"><b>Reading {what}.</b> You can leave this page, and the reading goes on.</p><div className="so-bar" role="progressbar" aria-label="Reading" /></>;
@@ -222,7 +241,7 @@ function EndBlock({ pid, files, pages, links, linked, actions }: { pid: string; 
     );
     buttons = <button type="button" className="ui-btn ui-btn--accent" disabled={read.isPending} onClick={() => read.mutate()}>{read.isPending ? <><span className="ui-spinner" />Starting…</> : label}</button>;
   } else if (active) {
-    body = <><p role="status"><b>Map topics is running.</b> It reads {filesPhrase}{linkedRead ? ` and ${count(linkedRead, 'linked page')}` : ''}.</p><div className="so-bar" role="progressbar" aria-label="Map topics is running" /></>;
+    body = <><p role="status"><b>Map topics is running.</b> It reads {sentPhrase}.</p><div className="so-bar" role="progressbar" aria-label="Map topics is running" /></>;
     buttons = <><button type="button" className="ui-btn" disabled>Map topics is running</button><Link className="ui-btn ui-btn--link" to={`/books/${pid}/run`}>Open run</Link></>;
   } else {
     const open = openPoints(perFile.map((f) => f.states), fileLinks);
@@ -249,10 +268,20 @@ function EndBlock({ pid, files, pages, links, linked, actions }: { pid: string; 
     if (failed) {
       body = <><p><b>Map topics {last.status === 'failed' ? 'failed' : 'was cancelled'}.</b> The Run panel shows which step stopped and why.</p><p>{sum}</p><p>{sends}</p></>;
       buttons = <><button type="button" className="ui-btn ui-btn--accent" disabled={mapTopics.isPending} onClick={() => mapTopics.mutate()}>Map topics again</button><Link className="ui-btn" to={`/books/${pid}/run`}>Open run</Link></>;
+    } else if (mapped && outdated) {
+      body = (
+        <>
+          <p><b>The topics are out of date.</b> The sources changed after Map topics found these {count(topics.data!.length, 'topic')}.</p>
+          {sum && <p>{sum}</p>}
+          <p>Map topics again reads the sources as they are now. {sends}</p>
+        </>
+      );
+      buttons = <><button type="button" className="ui-btn ui-btn--accent" disabled={mapTopics.isPending} onClick={() => mapTopics.mutate()}>{mapTopics.isPending ? <><span className="ui-spinner" />Starting…</> : 'Map topics again'}</button><Link className="ui-btn" to={`/books/${pid}/outline`}>Go to Outline</Link></>;
+      extra = <TopicList topics={topics.data!} />;
     } else if (mapped) {
       body = (
         <>
-          <p><b>Map topics finished: {count(topics.data!.length, 'topic')} found in {filesPhrase}{linkedRead ? ` and ${count(linkedRead, 'linked page')}` : ''}.</b></p>
+          <p><b>Map topics finished: {count(topics.data!.length, 'topic')} found in {sentPhrase}.</b></p>
           {open > 0 && <p>{count(open, 'point is', 'points are')} still open above. Run Map topics again after you settle {open === 1 ? 'it' : 'them'}.</p>}
           <p>Next: the outline.</p>
         </>

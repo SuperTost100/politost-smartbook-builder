@@ -649,6 +649,94 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     await noOverflow(page);
   });
 
+  test('a slide whose PDF text was found readable can still be read with AI, with what is sent', async ({ page }) => {
+    await deckBook(page, slides(), []);
+    await page.route(/\/api\/resources\/rsDeck\/pages\/0$/, (route) => answer(route, { id: 'sp0', resourceId: 'rsDeck', idx: 0, label: '1', text: 'Il corso presenta i concetti principali.', quality: 'good', transcript: null, transcriptModel: null, reading: null }));
+    const posts: unknown[] = [];
+    await page.route(/\/api\/resources\/rsDeck\/pages\/read$/, (route) => { posts.push(route.request().postDataJSON()); return answer(route, slides()); });
+    await page.goto('/books/p1/sources/rsDeck/slides/1');
+    const state = page.getByRole('region', { name: 'State of slide 1' });
+    await expect(state).toContainText('Read');
+    await expect(state).toContainText('Sends the image of slide 1 to Codex (GPT-6 Sol).');
+    await state.getByRole('button', { name: 'Read this slide with AI' }).click();
+    await expect.poll(() => posts).toEqual([{ pages: [0] }]);
+  });
+
+  test('a garbled address the slide image did not show either is a link that could not be read, and Map topics is next', async ({ page }) => {
+    const reason = 'The address is garbled in the PDF text, and the slide image read by the AI model does not show it clearly either. Add the page by hand, or save it as PDF and add the file to this link.';
+    await deckBook(page, allRead, [link({ id: 'lg', origin: 'text', anchor: '', address: null, printed: 'h#ps://cultura.example.eu/it/se%ori', state: 'failed', reason })]);
+    await page.goto('/books/p1/sources');
+    const row = page.locator('.so-link').filter({ hasText: 'Printed on the slide' });
+    await expect(row.locator('p').filter({ hasText: /^Why:/ })).toContainText('does not show it clearly either.');
+    await expect(row.getByRole('button', { name: 'Add the saved PDF' })).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Leave it out' })).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Read this link again' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Map topics' })).toBeEnabled();
+    await expect(page.getByRole('region', { name: 'What happens next' })).toContainText('0 of 1 link read, 1 could not be read.');
+  });
+
+  test('the next step waits for the slide and link lists, and says so when one of them fails', async ({ page }) => {
+    await deckBook(page, slides(), [link({})]);
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    await page.route(/\/api\/resources\/rsDeck\/pages$/, async (route) => { await held; return answer(route, slides()); });
+    await page.goto('/books/p1/sources');
+    const end = page.getByRole('region', { name: 'What happens next' });
+    await expect(end).toContainText('Checking which slides and links still need reading.');
+    await expect(page.getByRole('button', { name: 'Map topics' })).toHaveCount(0);
+    release();
+    await expect(page.getByRole('button', { name: 'Read 2 slides and 1 link' })).toBeVisible();
+
+    await page.unrouteAll();
+    await deckBook(page, slides(), [link({})]);
+    await page.route(/\/api\/resources\/rsDeck\/pages$/, (route) => answer(route, { error: { code: 'down', message: 'The service is down.' } }, 500));
+    await page.goto('/books/p1/sources');
+    await expect(end).toContainText('The screen could not check which slides and links still need reading.');
+    await expect(page.getByRole('button', { name: /^(Map topics|Read )/ })).toHaveCount(0);
+  });
+
+  test('when the sources changed after Map topics, Map topics again is the next step and says what it sends', async ({ page }) => {
+    await deckBook(page, allRead, [], 'local');
+    await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [aiRun('completed')]));
+    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], topicsOutdated: true }));
+    await page.goto('/books/p1/sources');
+    const end = page.getByRole('region', { name: 'What happens next' });
+    await expect(end).toContainText(`The topics are out of date. The sources changed after Map topics found these ${mockData().topics.length} topics.`);
+    await expect(end).toContainText('Evidence is searched on this computer, so nothing goes to NotebookLM.');
+    await expect(end.getByRole('button', { name: 'Map topics again' })).toHaveClass(/ui-btn--accent/);
+    await expect(end.getByRole('link', { name: 'Go to Outline' })).not.toHaveClass(/ui-btn--accent/);
+
+    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], topicsOutdated: false }));
+    await page.reload();
+    await expect(end).toContainText(`Map topics finished: ${mockData().topics.length} topics found in 1 deck.`);
+    await expect(end.getByRole('link', { name: 'Go to Outline' })).toHaveClass(/ui-btn--accent/);
+  });
+
+  test('Map topics counts a linked page the way the service sends it: out with a deck left out, in while another included deck links it', async ({ page }) => {
+    const left = { ...deck, id: 'rsLeft', filename: 'lezione-2.pdf', included: false, inBook: false };
+    const child = (inBook: boolean) => resource({ id: 'rsLinked', kind: 'url', filename: 'Settori culturali', slides: false, pageCount: 1, linkedFrom: { linkId: 'lx', resourceId: 'rsLeft', page: 0 }, fromLink: true, included: true, inBook });
+    for (const [inBook, text] of [[false, 'It reads 1 deck.'], [true, 'It reads 1 deck and 1 linked page.']] as const) {
+      await page.unrouteAll();
+      await deckBook(page, allRead, []);
+      await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, [left, deck, child(inBook)]));
+      await page.route(/\/api\/resources\/rsLeft\/pages$/, (route) => answer(route, allRead));
+      await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [aiRun('running')]));
+      await page.goto('/books/p1/sources');
+      await expect(page.getByRole('region', { name: 'What happens next' })).toContainText(`Map topics is running. ${text}`);
+    }
+  });
+
+  test('a file the author added keeps its own card when a link reads the same content', async ({ page }) => {
+    const own = resource({ id: 'rsOwn', filename: 'dispensa.pdf', slides: false, pageCount: 3, linkedFrom: { linkId: 'l1', resourceId: 'rsDeck', page: 2 }, fromLink: false });
+    await deckBook(page, allRead, [link({ state: 'read', childId: 'rsOwn', readFrom: 'page' })]);
+    await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, [deck, own]));
+    await page.route(/\/api\/resources\/rsOwn\/pages$/, (route) => answer(route, allRead.slice(0, 3)));
+    await page.goto('/books/p1/sources');
+    const card = page.locator('.so-file').filter({ has: page.getByRole('heading', { name: 'dispensa.pdf' }) });
+    await expect(card).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Delete dispensa.pdf' })).toBeVisible();
+  });
+
   test('a garbled slide is read with AI from its own screen, and the arrow keys move between slides', async ({ page }) => {
     await deckBook(page, slides(), []);
     await page.route(/\/api\/resources\/rsDeck\/pages\/1$/, (route) => answer(route, { id: 'sp1', resourceId: 'rsDeck', idx: 1, label: '2', text: 'Il se%ore cultu- rale e crea.vo', quality: 'garbled', transcript: null, transcriptModel: null, reading: null }));

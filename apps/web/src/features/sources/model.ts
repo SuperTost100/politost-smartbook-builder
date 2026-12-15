@@ -20,6 +20,12 @@ export function pageState(p: Pick<PageLight, 'quality' | 'transcribed' | 'readin
 export const waitsForReading = (s: PageState) => s === 'garbled' || s === 'image';
 export const isRead = (s: PageState) => s === 'read' || s === 'ai';
 
+/** The runs use the source: the service's verdict, which also leaves out a linked page of a deck left out. */
+export const inBook = (r: Pick<Resource, 'included' | 'inBook'>) => r.inBook ?? r.included;
+
+/** A source only a link created: it shows under its link, not as a file of its own. */
+export const ownedByLink = (r: Pick<Resource, 'linkedFrom' | 'fromLink'>) => !!r.linkedFrom && r.fromLink === true;
+
 /** 1-based numbers as the shortest list a person reads: "1, 3 to 5, 9". Runs of three or more become a range. */
 export function numberRuns(nums: number[]): string {
   const sorted = [...new Set(nums)].sort((a, b) => a - b);
