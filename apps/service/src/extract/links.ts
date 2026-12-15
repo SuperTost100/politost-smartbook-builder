@@ -1,6 +1,7 @@
 // Links in a file's pages: the addresses found in link annotations and in the page text, the default tick, and the
 // helpers that read what a linked page offers. Pure functions: the PDF worker, the repo and the link reader use them.
 // Nothing here opens a network connection or calls a model.
+import { decodeEntities } from './html.ts';
 
 export type LinkOrigin = 'annotation' | 'text';
 
@@ -252,8 +253,9 @@ const DOWNLOAD_WORDS = /scarica|download|leggi|report|rapporto|documento|documen
 
 /**
  * The document a cover page offers: a PDF on the page's own site, linked from a page with little prose of its own. The
- * link whose text says download comes first. Null when the page is not a cover. The anchors are found with indexOf
- * scans, so a page with broken markup cannot make this slow.
+ * link whose text says download comes first. Null when the page is not a cover. The scan reads each character of the
+ * page a bounded number of times: a tag it has read is skipped, and the closing ">" is found once for any run of "<a"
+ * before it, so broken markup cannot make this slow.
  */
 export function coverOffer(html: string, markdown: string, pageUrl: string): { url: string; fileName: string; linkText: string; coverWords: number } | null {
   const words = proseWords(markdown);
@@ -262,20 +264,26 @@ export function coverOffer(html: string, markdown: string, pageUrl: string): { u
   const site = base.hostname.replace(/^www\./, '');
   const lower = html.toLowerCase();
   const found: { url: string; text: string }[] = [];
-  for (let at = lower.indexOf('<a'); at >= 0 && found.length < 200; at = lower.indexOf('<a', at + 2)) {
-    const close = lower.indexOf('>', at);
+  let close = -1;
+  for (let from = 0; found.length < 200;) {
+    const at = lower.indexOf('<a', from);
+    if (at < 0) break;
+    if (close < at) close = lower.indexOf('>', at);
     if (close < 0) break;
+    if (!/[\s>]/.test(lower[at + 2] ?? '')) { from = at + 2; continue; }
+    // An "<a" inside this tag is part of its attributes, so the next search starts after the tag.
+    from = close + 1;
     const tag = html.slice(at, close + 1);
-    if (!/^<a[\s>]/i.test(tag)) continue;
     const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
     if (!href) continue;
     let url: URL;
-    try { url = new URL(href[1] ?? href[2], base); } catch { continue; }
+    try { url = new URL(decodeEntities(href[1] ?? href[2]), base); } catch { continue; }
     if (!/\.pdf$/i.test(url.pathname) || !/^https?:$/.test(url.protocol)) continue;
     const host = url.hostname.replace(/^www\./, '');
     if (host !== site && !host.endsWith(`.${site}`) && !site.endsWith(`.${host}`)) continue;
-    const end = lower.indexOf('</a', close);
-    const inner = end < 0 ? '' : html.slice(close + 1, Math.min(end, close + 2000));
+    // Only the first 2000 characters after the tag can be the link text, so the search for "</a" stops there too.
+    const end = lower.slice(close + 1, close + 2004).indexOf('</a');
+    const inner = end < 0 ? '' : html.slice(close + 1, close + 1 + Math.min(end, 2000));
     url.hash = '';
     found.push({ url: url.href, text: inner.replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim() });
   }

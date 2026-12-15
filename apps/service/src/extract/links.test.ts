@@ -107,6 +107,21 @@ test('coverOffer: a page with little prose that links a PDF on its own site offe
   assert.equal(coverOffer('<a href="broken', md, 'https://reports.example.org/'), null, 'broken markup ends the scan');
 });
 
+test('coverOffer decodes the entities of an address, so a query with &amp; keeps its parameters', () => {
+  const offer = coverOffer('<a href="/download.pdf?a=1&amp;token=abc">Scarica</a>', 'Rapporto', 'https://reports.example.org/');
+  assert.equal(offer?.url, 'https://reports.example.org/download.pdf?a=1&token=abc');
+});
+
+test('coverOffer scans hostile markup in linear time: many unclosed or unfinished <a tags', () => {
+  const n = 500_000;
+  for (const body of [`<p>Study</p>${'<a'.repeat(n)}>`, `<p>Study</p>${'<a '.repeat(n)}>`, `<p>Study</p>${'<a href="x.pdf">'.repeat(n / 10)}`]) {
+    const started = performance.now();
+    coverOffer(body, 'Study', 'https://reports.example.org/');
+    const ms = performance.now() - started;
+    assert.ok(ms < 1000, `${body.slice(12, 30)}... took ${Math.round(ms)} ms`);
+  }
+});
+
 // ---------- named parts to pages ----------
 
 /** A report whose printed page number is idx + 10, with headings of parts 1.1 to 1.4 and a footnote that starts with a number. */
@@ -143,6 +158,13 @@ test('selectParts prefers the bookmarks, and guesses ten pages when no heading i
   const outline = [{ title: '1.2 Musica', level: 2, page: 12 }, { title: '1.2.1 Dettaglio', level: 3, page: 14 }, { title: '1.3 Teatro', level: 2, page: 17 }];
   assert.deepEqual(selectParts(report(), outline, [{ number: '1.2', printedPage: 22 }], false), [{ number: '1.2', printedPage: 22, from: 12, to: 16, found: 'outline' }]);
   assert.deepEqual(selectParts(report(), [], [{ number: '7.7', printedPage: 20 }], false), [{ number: '7.7', printedPage: 20, from: 10, to: 19, found: 'page' }]);
+});
+
+test('selectParts does not take the bookmark of a sub-part for the part, and accepts punctuation after the number', () => {
+  const onlyChild = [{ title: '1.2.1 Dettaglio', level: 3, page: 14 }, { title: '1.3 Teatro', level: 2, page: 17 }];
+  assert.deepEqual(selectParts(report(), onlyChild, [{ number: '1.2', printedPage: 22 }], false), [{ number: '1.2', printedPage: 22, from: 12, to: 18, found: 'heading' }]);
+  const punctuated = [{ title: '1.2: Musica', level: 2, page: 12 }, { title: '1.3) Teatro', level: 2, page: 17 }];
+  assert.deepEqual(selectParts(report(), punctuated, [{ number: '1.2', printedPage: 22 }], false), [{ number: '1.2', printedPage: 22, from: 12, to: 16, found: 'outline' }]);
 });
 
 test('isLoginPage: a login address or a password field on a page with little prose; a member login form beside real prose is not', () => {

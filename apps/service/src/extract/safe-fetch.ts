@@ -194,7 +194,9 @@ function requestOnce(url: URL, addrs: { address: string; family: number }[], sig
         const status = res.statusCode ?? 0;
         const location = typeof res.headers.location === 'string' ? res.headers.location : null;
         const contentType = String(res.headers['content-type'] ?? '');
-        if (status >= 300 && status < 400) {
+        // A redirect or an error answer is settled by its status alone, so its body is skipped and the size limits, which
+        // are for the page the caller reads, do not hide the status.
+        if (status < 200 || status >= 300) {
           res.resume();
           return resolve({ status, location, contentType, body: Buffer.alloc(0) });
         }

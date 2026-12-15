@@ -92,7 +92,15 @@ export type StoreInput =
   /** A page already fetched (a link read from a slide), stored under `url` without fetching it again. */
   | { url: string; page: FetchedPage; role: string };
 
-const isPdfBytes = (b: Buffer) => b.subarray(0, 1024).includes('%PDF-');
+/**
+ * True when fetched bytes are a PDF: the signature opens the body, after an optional UTF-8 byte order mark and
+ * whitespace. A web page that only mentions the signature in its text stays a page.
+ */
+export function isPdfBytes(b: Buffer): boolean {
+  let i = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
+  while (i < b.length && i < 1024 && (b[i] === 0x20 || (b[i] >= 0x09 && b[i] <= 0x0d))) i++;
+  return b.subarray(i, i + 5).toString('latin1') === '%PDF-';
+}
 
 /** File name for a PDF read from an address: the last part of its path, or the host. */
 function pdfName(finalUrl: string): string {

@@ -75,8 +75,10 @@ function headingAt(page: PageLines, numbers: string[]): number {
   return page.lines.findIndex((l) => numbers.some((n) => isHeading(l, n)));
 }
 
+/** The bookmark of a part: its whole number, then punctuation, a space or the end. "1.2.1" and "1.20" are not "1.2". */
 function outlineEntry(outline: OutlineFlat[], number: string): number {
-  return outline.findIndex((o) => new RegExp(`^${escapeRe(number)}(?:[.\\s]|$)`).test(o.title.trim()));
+  const re = new RegExp(`^${escapeRe(number)}(?!\\.?\\d)(?:[^\\p{L}\\p{N}]|$)`, 'u');
+  return outline.findIndex((o) => re.test(o.title.trim()));
 }
 
 /** The pages of every named part, in the order the slide names them. */

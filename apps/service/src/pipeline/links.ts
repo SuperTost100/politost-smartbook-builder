@@ -14,7 +14,7 @@ import { coverOffer, isLoginPage, looksLikeLogin, namedParts } from '../extract/
 import { rangePages } from '../extract/excerpt.ts';
 import { selectInWorker, subsetInWorker } from '../extract/pdf-runner.ts';
 import { HttpStatusError, PDF_TYPES, safeFetch, type FetchedPage, type SafeFetchOptions } from '../extract/safe-fetch.ts';
-import { detectKind, MAX_LINKED_PDF_BYTES, storeResource, writeAtomic, type StoreInput } from '../extract/store.ts';
+import { detectKind, isPdfBytes, MAX_LINKED_PDF_BYTES, storeResource, writeAtomic, type StoreInput } from '../extract/store.ts';
 import { HttpError } from '../server.ts';
 import { deleteResource } from '../repo/resources.ts';
 import { findLink, getLink, linkDetails, linkFilesDir, listLinks, repairLinksOnPage, updateLink } from '../repo/links.ts';
@@ -30,7 +30,6 @@ const LINK_ROLE = 'theory';
 const PAGE_OPTS: SafeFetchOptions = { types: PDF_TYPES, maxBytes: MAX_LINKED_PDF_BYTES };
 const SAVE_AS_PDF = 'Open the page in your browser, save it as PDF and add the file to this link.';
 
-const isPdf = (b: Buffer) => b.subarray(0, 1024).includes('%PDF-');
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 // ---------- background work ----------
@@ -146,7 +145,7 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
     await recordFailure(ctx, link, err);
     return;
   }
-  if (isPdf(page.body)) return storeLinkSource(ctx, link, { url: address, page, role: LINK_ROLE }, 'page', page.status);
+  if (isPdfBytes(page.body)) return storeLinkSource(ctx, link, { url: address, page, role: LINK_ROLE }, 'page', page.status);
   if (!/^text\//i.test(page.contentType)) {
     updateLink(ctx, link.id, { state: 'failed', httpStatus: page.status, reason: 'The link leads to a file that is neither a web page nor a PDF. Download it and add the file to this link.' });
     return;
@@ -240,7 +239,7 @@ export function acceptArchive(ctx: AppContext, linkId: string): ResourceLink {
   return start(ctx, link, async (current) => {
     // The id_ form serves the page as it was saved, without the archive's toolbar.
     const page = await linkDeps.fetch(`https://web.archive.org/web/${ts}id_/${current.address}`, PAGE_OPTS);
-    if (!isPdf(page.body) && !htmlToMarkdown(page.body.toString('utf8')).markdown.trim()) throw new ExtractError('The archived copy has no text the builder can read.');
+    if (!isPdfBytes(page.body) && !htmlToMarkdown(page.body.toString('utf8')).markdown.trim()) throw new ExtractError('The archived copy has no text the builder can read.');
     await storeLinkSource(ctx, current, { url: archive.url, page, role: LINK_ROLE }, 'archive', current.httpStatus);
   }, (err) => updateLink(ctx, linkId, { state: 'dead', reason: `The archived copy could not be read: ${message(err)}` }));
 }
@@ -265,7 +264,7 @@ async function offerDocument(ctx: AppContext, link: ResourceLink, page: FetchedP
   let offset = 1;
   try {
     const doc = await linkDeps.fetch(found.url, PAGE_OPTS);
-    if (!isPdf(doc.body)) throw new ExtractError('The document the page offers is not a PDF.');
+    if (!isPdfBytes(doc.body)) throw new ExtractError('The document the page offers is not a PDF.');
     writeAtomic(join(dir, 'document.pdf'), doc.body);
     const selection = await selectInWorker(join(dir, 'document.pdf'), namedParts(pageText(ctx, link)));
     offer.pageCount = selection.pageCount;
