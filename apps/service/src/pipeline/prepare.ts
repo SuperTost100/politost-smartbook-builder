@@ -9,8 +9,10 @@ import { runRole } from '../llm/index.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { classifyPrompt, classifySchema, inferIndexPrompt, inferredIndexSchema, topicsPrompt, topicsSchema } from './prompts.ts';
 import { COUNTED_QUESTION_SQL, chunk, loadProject, truncate } from './util.ts';
+import { topicSourceSet } from '../repo/projects.ts';
 import { questionsChanged } from '../repo/questions.ts';
 import { recordSplit, splitResult, storeAuthenticQuestions, summarizeSplit } from './examSplit.ts';
+import { inBookSql } from '../repo/util.ts';
 
 export async function resourceExtract(ctx: AppContext, t: TaskContext) {
   const resourceId = t.task.input.resourceId as string;
@@ -39,17 +41,17 @@ export async function resourceIndex(ctx: AppContext, t: TaskContext) {
   const resourceId = t.task.input.resourceId as string;
   const existing = ctx.db.get('SELECT origin FROM source_indexes WHERE resource_id = ?', resourceId);
   if (existing) return { origin: existing.origin, reused: true };
-  const res = ctx.db.get<{ filename: string; role: string; included: number }>('SELECT filename, role, included FROM resources WHERE id = ?', resourceId);
+  const res = ctx.db.get<{ filename: string; role: string; inBook: number }>(`SELECT r.filename, r.role, ${inBookSql('r')} AS inBook FROM resources r WHERE r.id = ?`, resourceId);
   if (!res) return { skipped: true };
   // The task was queued while the source was included. The author may have excluded it since, and its text must not go to a model then.
-  if (!res.included) return { skipped: 'excluded' };
+  if (!res.inBook) return { skipped: 'excluded' };
   const pages = ctx.db.all<{ idx: number; text: string; transcript: string | null }>('SELECT idx, text, transcript FROM pages WHERE resource_id = ? ORDER BY idx', resourceId);
   if (!pages.length) return { skipped: 'no pages' };
   const entries: { title: string; level: number; page: number }[] = [];
   // ~150 pages per call keeps the prompt small and the call fast.
   for (const group of chunk(pages, 150)) {
     // A long source takes several calls. Excluded between two of them, it sends no further pages.
-    if (!ctx.db.get<{ included: number }>('SELECT included FROM resources WHERE id = ?', resourceId)?.included) return { skipped: 'excluded' };
+    if (!ctx.db.get(`SELECT 1 FROM resources r WHERE r.id = ? AND ${inBookSql('r')}`, resourceId)) return { skipped: 'excluded' };
     const heads = group.map((p) => `page ${p.idx + 1}: ${firstLines(p.transcript || p.text)}`).join('\n');
     const { data } = await runRole(ctx, {
       role: 'bulk', ...inferIndexPrompt({ filename: res.filename, heads }), schema: inferredIndexSchema,
@@ -127,9 +129,10 @@ export function topicsMap(ctx: AppContext, t: TaskContext) {
 async function topicsMapLocked(ctx: AppContext, t: TaskContext) {
   const projectId = t.task.projectId;
   const project = loadProject(ctx, projectId);
-  const resources = ctx.db.all<{ id: string; filename: string; role: string; sha256: string }>(`SELECT id, filename, role, sha256 FROM resources WHERE project_id = ? AND included = 1 AND status = 'ready' ORDER BY created_at`, projectId);
+  const resources = ctx.db.all<{ id: string; filename: string; role: string; sha256: string }>(`SELECT r.id, r.filename, r.role, r.sha256 FROM resources r WHERE r.project_id = ? AND ${inBookSql('r')} AND r.status = 'ready' ORDER BY r.created_at`, projectId);
   // The sources that describe the subject (exams and exercise collections do not).
   const theory = resources.filter((r) => r.role !== 'exams' && r.role !== 'exercises');
+  const sourceSet = topicSourceSet(ctx, projectId);
   const { byLabel, labelOf } = labelResources(theory);
   const fingerprint = topicFingerprint(ctx, theory);
   const stored = ctx.db.get<{ topic_fingerprint: string | null }>('SELECT topic_fingerprint FROM projects WHERE id = ?', projectId)?.topic_fingerprint ?? null;
@@ -201,6 +204,8 @@ async function topicsMapLocked(ctx: AppContext, t: TaskContext) {
   }
   computePriorities(ctx, projectId);
   ctx.db.run(`UPDATE projects SET stage = 'outline', updated_at = ? WHERE id = ? AND stage IN ('sources', 'mapping')`, now(), projectId);
+  // The sources the map now stands for: the ones read at the start, so a change made while it ran still shows as one.
+  ctx.db.run('UPDATE projects SET topic_sources = ? WHERE id = ?', sourceSet, projectId);
   return { topics: topicCount, classified };
 }
 

@@ -52,6 +52,7 @@ const page = (body: Buffer, contentType = 'text/html; charset=utf-8', status = 2
 const SAVED = makePdf([['Copia salvata della pagina, testo del regolamento europeo.']]);
 const LOGIN_COPY = makePdf([['Materiali del corso salvati dal portale.']]);
 const GUIDE = makePdf([['Guida allo studio, capitolo unico.']]);
+const FIRST = makePdf([['Dispensa caricata dal docente prima della lezione.']]);
 
 const RESPONSES: Record<string, () => FetchedPage> = {
   'https://law.example.eu/doc?id=1': () => page(html('', '<script>challenge()</script>'), 'text/html', 202),
@@ -63,6 +64,7 @@ const RESPONSES: Record<string, () => FetchedPage> = {
   'https://web.archive.org/web/20230311120000id_/https://stats.example.eu/gone': () => page(html('ESSnet Cultura', prose('archivio'))),
   'https://shared.example.org/pagina': () => page(html('Pagina condivisa', prose('condivisa'))),
   'https://docs.example.org/guida.pdf': () => page(GUIDE, 'application/pdf'),
+  'https://docs.example.org/prima.pdf': () => page(FIRST, 'application/pdf'),
   'https://late.example.org/articolo': () => page(html('Articolo', prose('tardi'))),
   'https://latecover.example.org/rapporto/': () => page(html('Rapporto', '<h1>Rapporto</h1><p>In breve.</p><a href="/doc.pdf">Scarica il rapporto</a>')),
   'https://latecover.example.org/doc.pdf': () => page(REPORT, 'application/pdf'),
@@ -318,7 +320,7 @@ describe('links that share a source, late results and the owner\'s choices', () 
   }
   const linksOf = async (deck: string): Promise<ResourceLink[]> => (await t.req('GET', `/api/projects/${pid}/links`)).body.filter((l: ResourceLink) => l.resourceId === deck);
   const link = async (id: string): Promise<ResourceLink> => (await t.req('GET', `/api/projects/${pid}/links`)).body.find((l: ResourceLink) => l.id === id);
-  const sources = async (): Promise<{ id: string; status: string; filename: string; url: string | null; linkedFrom: unknown }[]> => (await t.req('GET', `/api/projects/${pid}/resources`)).body;
+  const sources = async (): Promise<{ id: string; status: string; filename: string; url: string | null; linkedFrom: unknown; fromLink: boolean }[]> => (await t.req('GET', `/api/projects/${pid}/resources`)).body;
   const hasSource = async (id: string) => (await sources()).some((r) => r.id === id);
   const read = async (ids: string[]) => { await t.req('POST', `/api/projects/${pid}/links/read`, { linkIds: ids }); await linksIdle(pid); };
   const untick = (id: string) => t.req('PATCH', `/api/links/${id}`, { ticked: false });
@@ -375,13 +377,26 @@ describe('links that share a source, late results and the owner\'s choices', () 
     const [l] = await linksOf(deck);
     await read([l.id]);
     const child = (await link(l.id)).childId!;
+    assert.equal((await sources()).find((r) => r.id === child)?.fromLink, true);
     const up = multipart({ role: 'theory' }, [{ name: 'file', filename: 'guida.pdf', type: 'application/pdf', data: GUIDE }]);
     const again = (await t.req('POST', `/api/projects/${pid}/resources`, up.payload, up.headers)).body[0];
     assert.deepEqual([again.id, again.duplicate], [child, true]);
+    assert.equal((await sources()).find((r) => r.id === child)?.fromLink, false, 'the owner\'s own source from then on');
     await untick(l.id);
     const kept = (await sources()).find((r) => r.id === child);
     assert.ok(kept, 'the owner\'s own upload stays');
     assert.equal(kept.linkedFrom, null);
+  });
+
+  it('a file the owner added before a link read the same content stays his: tied to the link, and not created by it', async () => {
+    const up = multipart({ role: 'theory' }, [{ name: 'file', filename: 'dispensa.pdf', type: 'application/pdf', data: FIRST }]);
+    const own = (await t.req('POST', `/api/projects/${pid}/resources`, up.payload, up.headers)).body[0].id;
+    const deck = await addDeck('Prima.pdf', makeDeck([{ lines: ['Dispensa', 'https://docs.example.org/prima.pdf'] }]));
+    const [l] = await linksOf(deck);
+    await read([l.id]);
+    assert.equal((await link(l.id)).childId, own, 'the link reads the file the owner added');
+    const r = (await sources()).find((x) => x.id === own)!;
+    assert.deepEqual([!!r.linkedFrom, r.fromLink], [true, false]);
   });
 
   it('drops what a reading brings back after the owner removed the deck, and leaves no files of the link', async () => {

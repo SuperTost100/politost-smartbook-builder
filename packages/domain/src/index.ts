@@ -150,6 +150,11 @@ export interface ProjectSummary extends Project {
   activeRun: RunSummary | null;
   /** Null until a chapter was reviewed. Optional so that fixtures written before it still type. The service always sets it. */
   review?: ReviewState | null;
+  /**
+   * The sources changed since the last topic map was made (one added, left out, put back or given another role), so its
+   * topics may be out of date. Optional so that fixtures written before it still type. The service always sets it.
+   */
+  topicsOutdated?: boolean;
 }
 
 // ---------- Resources and pages ----------
@@ -189,6 +194,16 @@ export interface Resource {
    * or address the author added. Optional so that fixtures written before it still type. The service always sets it.
    */
   linkedFrom?: { linkId: string; resourceId: string; page: number } | null;
+  /**
+   * The source exists only because a link created it, so it shows under its link. False for a file the author added,
+   * even when a link reads the same content. Optional like linkedFrom.
+   */
+  fromLink?: boolean;
+  /**
+   * The runs use this source: it is included, and a source that only a link created is tied to a link in an included
+   * file. Optional like linkedFrom; read it as `included` when missing.
+   */
+  inBook?: boolean;
   /** The pages are slides: a PowerPoint file, or a PDF whose pages are mostly wider than tall. Optional like linkedFrom. */
   slides?: boolean;
   createdAt: string;

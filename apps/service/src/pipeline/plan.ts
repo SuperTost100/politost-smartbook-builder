@@ -9,6 +9,7 @@ import { readyProgram } from '../repo/program.ts';
 import { appendExamGuides, chapterExamStats, chapterTopicIds, examFrequency, examLabel, examSessionTotal, examSymbols, frequencyWord, type ExamQuestionRef } from './exam.ts';
 import { sourceIndexesText } from './prepare.ts';
 import { loadOutline, loadProject, loadTopics, slugify, truncate } from './util.ts';
+import { inBookSql } from '../repo/util.ts';
 
 export async function outlinePlan(ctx: AppContext, t: TaskContext) {
   const projectId = t.task.projectId;
@@ -23,7 +24,7 @@ export async function outlinePlan(ctx: AppContext, t: TaskContext) {
   const sessions = examSessionTotal(ctx, projectId);
   const keyOf = (id: string) => id.slice(9);
   const topicText = topics.map((tp) => `${keyOf(tp.id)} | ${tp.name} | ${tp.examSessions} | ${tp.prerequisites.map(keyOf).join(', ') || '-'}`).join('\n');
-  const resources = ctx.db.all<{ id: string; filename: string }>(`SELECT id, filename FROM resources WHERE project_id = ? AND included = 1 AND role IN ('theory', 'mixed') ORDER BY created_at`, projectId);
+  const resources = ctx.db.all<{ id: string; filename: string }>(`SELECT r.id, r.filename FROM resources r WHERE r.project_id = ? AND ${inBookSql('r')} AND r.role IN ('theory', 'mixed') ORDER BY r.created_at`, projectId);
 
   const program = readyProgram(ctx, projectId);
   const { data, route } = await runRole(ctx, {

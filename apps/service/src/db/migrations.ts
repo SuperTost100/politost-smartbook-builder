@@ -430,4 +430,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE pages ADD COLUMN vision_error TEXT;
   ALTER TABLE pages ADD COLUMN vision_retry_at TEXT;
   `,
+  // 15: the sources the last topic map was made from (topicSourceSet), so the Sources screen can say when they changed since.
+  `
+  ALTER TABLE projects ADD COLUMN topic_sources TEXT;
+  `,
 ];

@@ -23,7 +23,7 @@ import { toProviderSchema } from '../llm/schema.ts';
 import { generateSpecs, startRun } from './runs.ts';
 import { registerHandlers } from './index.ts';
 import { computePriorities } from './prepare.ts';
-import { acceptProposal, effectiveOutline, getProjectSummary, rejectProposal, insertProposal, listEnrichments, listIssues, loadBookInput, repairQuestionText, saveHuman, sweepDue, updateEnrichmentPayload, updateQuestion } from '../repo/index.ts';
+import { acceptProposal, effectiveOutline, getProjectSummary, listResources, updateResource, rejectProposal, insertProposal, listEnrichments, listIssues, loadBookInput, repairQuestionText, saveHuman, sweepDue, updateEnrichmentPayload, updateQuestion } from '../repo/index.ts';
 
 let fake: FakeFunnel;
 let kit: ReturnType<typeof makeCtx>;
@@ -2729,6 +2729,48 @@ describe('12, 13. topic map: labels, fingerprint, mutex, classification; priorit
     const tp = ctx.db.get<{ sources: string }>('SELECT sources FROM topics')!;
     assert.equal(json<{ resourceId: string }[]>(tp.sources, [])[0].resourceId, 'theory1');
     assert.deepEqual([...labelResources([{ id: 'a' }, { id: 'b' }]).byLabel], [['R1', 'a'], ['R2', 'b']]);
+  });
+
+  test('the book says its topics are out of date once the sources change after Map topics', async () => {
+    seedResource(ctx, { projectId: P, id: 'theory1', role: 'theory' });
+    insertIndex('theory1');
+    fake.next(answer(topics()));
+    await topicsMap(ctx, startTask('topics.map', {}));
+    const outdated = () => getProjectSummary(ctx, P).topicsOutdated;
+    assert.equal(outdated(), false);
+    seedResource(ctx, { projectId: P, id: 'theory2', role: 'theory' });
+    assert.equal(outdated(), true, 'a source added after the map');
+    updateResource(ctx, 'theory2', { included: false });
+    assert.equal(outdated(), false, 'left out again, the sources are those of the map');
+    updateResource(ctx, 'theory1', { role: 'mixed' });
+    assert.equal(outdated(), true, 'a source with another role');
+  });
+
+  test('a page read from a link of a deck left out is not sent by Map topics, and the sources list says so', async () => {
+    seedResource(ctx, { projectId: P, id: 'deck', role: 'theory', included: 0 });
+    seedResource(ctx, { projectId: P, id: 'other', role: 'theory' });
+    seedResource(ctx, { projectId: P, id: 'linked', kind: 'url', role: 'theory' });
+    ctx.db.run('UPDATE resources SET from_link = 1 WHERE id = ?', 'linked');
+    ctx.db.insert('resource_links', { id: 'l1', project_id: P, resource_id: 'deck', page: 0, key: 'k', origin: 'text', address: 'https://example.org/a', ticked: 1, state: 'read', child_id: 'linked', created_at: now(), updated_at: now() });
+    const keys = () => {
+      const run = startRun(ctx, P, 'prepare');
+      // The queue is not started in tests; cancelling at once keeps its wake-up from running the tasks.
+      ctx.db.run(`UPDATE runs SET status = 'cancelled'`);
+      return ctx.db.all<{ key: string }>(`SELECT key FROM tasks WHERE run_id = ? AND kind = 'resource.extract'`, run.id).map((t) => t.key).sort();
+    };
+    const inBook = () => Object.fromEntries(listResources(ctx, P).map((r) => [r.id, r.inBook]));
+    assert.deepEqual(keys(), ['extract:other']);
+    assert.deepEqual(inBook(), { deck: false, other: true, linked: false });
+    updateResource(ctx, 'deck', { included: true });
+    assert.deepEqual(keys(), ['extract:deck', 'extract:linked', 'extract:other']);
+    assert.deepEqual(inBook(), { deck: true, other: true, linked: true });
+    // Lets the queue's wake-up see the cancelled runs before the database closes.
+    await new Promise((r) => setImmediate(r));
+  });
+
+  test('a PowerPoint file is slides even when it was read before the meta recorded it', () => {
+    seedResource(ctx, { projectId: P, id: 'ppt', kind: 'pptx' });
+    assert.equal(listResources(ctx, P)[0].slides, true);
   });
 
   test('a new theory source rebuilds the map and re-classifies exam questions; collection items lose their old topics and are not classified; unchanged sources do nothing', async () => {

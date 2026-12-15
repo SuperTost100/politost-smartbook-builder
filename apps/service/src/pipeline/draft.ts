@@ -17,6 +17,7 @@ import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetu
 import { loadChapterPlan } from './plan.ts';
 import { dropDecorative, figurePlaces } from './figureCheck.ts';
 import { chapterPlanText, COUNTED_QUESTION_SQL, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, outlineNodeIds, revisionForTask, truncate } from './util.ts';
+import { inBookSql } from '../repo/util.ts';
 
 const MAX_TRANSCRIBED_PAGES = 4;
 /** The writer gets the clean text of at most this many cited pages. The quotes already carry the rest. */
@@ -31,7 +32,7 @@ export async function sectionEvidence(ctx: AppContext, t: TaskContext) {
   const found = outline && findSection(outline.outline, nodeId);
   if (!found) return { skipped: 'section not in the approved outline' };
   const topics = loadTopics(ctx, projectId).filter((tp) => found.section.topicIds.includes(tp.id));
-  const theory = ctx.db.all<{ id: string }>(`SELECT id FROM resources WHERE project_id = ? AND included = 1 AND status = 'ready' AND role IN ('theory', 'mixed')`, projectId).map((r) => r.id);
+  const theory = ctx.db.all<{ id: string }>(`SELECT r.id FROM resources r WHERE r.project_id = ? AND ${inBookSql('r')} AND r.status = 'ready' AND r.role IN ('theory', 'mixed')`, projectId).map((r) => r.id);
   const it = project.language === 'it';
   const query = [
     it ? `Sezione del libro: "${found.section.title}" (capitolo "${found.chapter.title}").` : `Book section: "${found.section.title}" (chapter "${found.chapter.title}").`,
@@ -80,7 +81,7 @@ function latestPacket(ctx: AppContext, projectId: string, nodeId: string): Evide
 
 export function evidenceText(ctx: AppContext, packet: EvidencePacket | null, maxChars = 24_000) {
   if (!packet) return { notes: '', pages: '', summary: '' };
-  const sources = ctx.db.all<{ id: string; filename: string; included: number; created_at: string }>('SELECT id, filename, included, created_at FROM resources WHERE project_id = ?', packet.projectId);
+  const sources = ctx.db.all<{ id: string; filename: string; included: number; created_at: string }>(`SELECT r.id, r.filename, ${inBookSql('r')} AS included, r.created_at FROM resources r WHERE r.project_id = ?`, packet.projectId);
   const files = new Map(sources.map((r) => [r.id, r.filename]));
   // The packet was stored when its sources were included. One the author excluded since stays out of every later call: its
   // quotes and pages are dropped here, where the writer and the reviewer both read the packet. A note from the web has no source.

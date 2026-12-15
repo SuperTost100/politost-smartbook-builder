@@ -8,6 +8,7 @@ import { transcribePage } from '../evidence/index.ts';
 import { TaskError } from '../queue/queue.ts';
 import { HttpError } from '../server.ts';
 import { getResource, listPages } from '../repo/resources.ts';
+import { inBookSql } from '../repo/util.ts';
 
 /** Collaborator that tests replace: the vision model. */
 export const readingDeps = { transcribe: (ctx: AppContext, resourceId: string, idx: number) => transcribePage(ctx, resourceId, idx, { force: true }) };
@@ -45,7 +46,7 @@ export function pagesToRead(ctx: AppContext, resourceId: string): number[] {
 /** Queues the pages for reading and returns the page list with their new state. */
 export function readPages(ctx: AppContext, resourceId: string, pages?: number[]): PageLight[] {
   const r = getResource(ctx, resourceId);
-  if (!r.included) throw new HttpError(409, 'excluded', 'This file is left out of the book, so its pages are not sent to a model.', 'Include the file, then read its pages.');
+  if (!r.inBook) throw new HttpError(409, 'excluded', 'This file is left out of the book, so its pages are not sent to a model.', 'Include the file, then read its pages.');
   if (r.status !== 'ready') throw new HttpError(409, 'not_ready', 'This file has not been read yet.', 'Wait until its text is read, then try again.');
   const wanted = pages ?? pagesToRead(ctx, resourceId);
   const known = new Set(listPages(ctx, resourceId).map((p) => p.idx));
@@ -67,7 +68,7 @@ function queuePage(ctx: AppContext, projectId: string, resourceId: string, idx: 
 
 async function readOne(ctx: AppContext, projectId: string, resourceId: string, idx: number): Promise<void> {
   const row = ctx.db.get<{ vision_state: string | null; included: number }>(
-    'SELECT p.vision_state, r.included FROM pages p JOIN resources r ON r.id = p.resource_id WHERE p.resource_id = ? AND p.idx = ?', resourceId, idx,
+    `SELECT p.vision_state, ${inBookSql('r')} AS included FROM pages p JOIN resources r ON r.id = p.resource_id WHERE p.resource_id = ? AND p.idx = ?`, resourceId, idx,
   );
   // The file was deleted, read again or left out while the page waited.
   if (!row || row.vision_state !== 'queued') return;

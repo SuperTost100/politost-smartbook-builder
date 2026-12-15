@@ -8,7 +8,7 @@ import { notFound } from './errors.ts';
 import { issuesChanged } from './issues.ts';
 import { linkFilesDir, updateLink } from './links.ts';
 import { questionsChanged } from './questions.ts';
-import { bool, type Rec } from './util.ts';
+import { bool, inBookSql, type Rec } from './util.ts';
 
 // ---------- resources ----------
 
@@ -17,7 +17,8 @@ const RESOURCE_SQL = `
   SELECT r.*,
     (SELECT COUNT(*) FROM pages p WHERE p.resource_id = r.id AND p.quality IN ('garbled', 'empty')) AS vision_pages,
     (SELECT COUNT(*) FROM pages p WHERE p.resource_id = r.id AND p.transcript IS NOT NULL) AS transcribed_pages,
-    (SELECT json_object('linkId', l.id, 'resourceId', l.resource_id, 'page', l.page) FROM resource_links l WHERE l.child_id = r.id ORDER BY l.created_at LIMIT 1) AS linked_from
+    (SELECT json_object('linkId', l.id, 'resourceId', l.resource_id, 'page', l.page) FROM resource_links l WHERE l.child_id = r.id ORDER BY l.created_at LIMIT 1) AS linked_from,
+    ${inBookSql('r')} AS in_book
   FROM resources r`;
 
 /** What the last split of an exam file found, kept in the resource's meta by the pipeline. */
@@ -32,7 +33,9 @@ export function mapResource(r: Rec): Resource {
     sha256: r.sha256, size: Number(r.size), included: bool(r.included), status: r.status as ResourceStatus, error: r.error ?? null,
     pageCount: Number(r.page_count), pagesNeedingVision: Number(r.vision_pages ?? 0), pagesTranscribed: Number(r.transcribed_pages ?? 0),
     splitSessions: own ? own.sessions : null, splitQuestions: own ? own.questions : null, splitWarning: own && bool(r.included) ? own.warning : null,
-    linkedFrom: json<Resource['linkedFrom']>(r.linked_from, null), slides: json<{ slides?: boolean }>(r.meta, {}).slides === true, createdAt: r.created_at,
+    linkedFrom: json<Resource['linkedFrom']>(r.linked_from, null), fromLink: bool(r.from_link), inBook: bool(r.in_book),
+    // A PowerPoint file is slides even when it was read before the meta recorded it.
+    slides: r.kind === 'pptx' || json<{ slides?: boolean }>(r.meta, {}).slides === true, createdAt: r.created_at,
   };
 }
 

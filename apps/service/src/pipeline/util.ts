@@ -5,6 +5,7 @@ import { boxOpening } from '@smartbuilder/content/blocks';
 import { json } from '../db/db.ts';
 import { TaskError } from '../queue/queue.ts';
 import { effectiveOutline } from '../repo/outline.ts';
+import { inBookSql } from '../repo/util.ts';
 
 export function loadProject(ctx: AppContext, projectId: string): Project {
   const r = ctx.db.get('SELECT * FROM projects WHERE id = ?', projectId);
@@ -155,4 +156,4 @@ export const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(
  * questions. Generated questions have no source and always pass. Excluded or re-labelled sources stop counting for
  * classification, exam frequency and practice selection.
  */
-export const COUNTED_QUESTION_SQL = `(resource_id IS NULL OR resource_id IN (SELECT id FROM resources WHERE included = 1 AND role IN ('exams', 'exercises', 'mixed')))`;
+export const COUNTED_QUESTION_SQL = `(resource_id IS NULL OR resource_id IN (SELECT cq.id FROM resources cq WHERE ${inBookSql('cq')} AND cq.role IN ('exams', 'exercises', 'mixed')))`;

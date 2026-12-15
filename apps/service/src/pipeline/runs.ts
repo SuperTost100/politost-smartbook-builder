@@ -8,6 +8,7 @@ import type { TaskSpec } from '../queue/queue.ts';
 import { isFormatIssue } from './formatting.ts';
 import { headRevision, loadOutline, loadProject } from './util.ts';
 import { effectiveOutline } from '../repo/outline.ts';
+import { inBookSql } from '../repo/util.ts';
 
 export interface RunScope {
   chapterIds?: string[]; nodeIds?: string[]; missingOnly?: boolean; issueIds?: string[]; questionIds?: string[]; instruction?: string; selection?: string; reviewMode?: 'full' | 'recheck';
@@ -134,7 +135,7 @@ export function startRun(ctx: AppContext, projectId: string, kind: RunSummary['k
 }
 
 function prepareRun(ctx: AppContext, projectId: string, splitResourceId?: string) {
-  const resources = ctx.db.all<{ id: string; filename: string; role: string }>(`SELECT id, filename, role FROM resources WHERE project_id = ? AND included = 1 ORDER BY created_at`, projectId);
+  const resources = ctx.db.all<{ id: string; filename: string; role: string }>(`SELECT r.id, r.filename, r.role FROM resources r WHERE r.project_id = ? AND ${inBookSql('r')} ORDER BY r.created_at`, projectId);
   if (!resources.length) throw new HttpError(409, 'no_sources', 'This book has no sources yet.', 'Add sources first.');
   if (splitResourceId && !resources.some((r) => r.id === splitResourceId && r.role === 'exams')) throw new HttpError(409, 'not_an_exam', 'Only an included source marked as Exams can be split this way.', 'Mark the source as Exams and include it in the book, then try again.');
   // The topic map of a running Prepare keeps its key, so it would not wait for a split added now and could classify the old questions.

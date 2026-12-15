@@ -7,6 +7,7 @@ import { paths, resolveDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { addFileSource, createNotebook, deleteSource, failedSourceId, isSourceLimit, listSources, nlmFailure, NlmCallError, notebookCapacity, usageRetryAfter } from './nlm.ts';
+import { inBookSql } from '../repo/util.ts';
 
 interface ResourceRow { id: string; kind: string; filename: string; sha256: string; path: string }
 interface NotebookRow { id: string; remote_id: string; title: string }
@@ -44,7 +45,7 @@ async function syncLocked(ctx: AppContext, projectId: string, signal?: AbortSign
   const project = ctx.db.get<{ title: string }>('SELECT title FROM projects WHERE id = ?', projectId);
   if (!project) throw new TaskError(`Unknown project ${projectId}`, 'input');
   const resources = ctx.db.all<ResourceRow>(
-    `SELECT id, kind, filename, sha256, path FROM resources WHERE project_id = ? AND included = 1 AND status = 'ready' ORDER BY created_at, id`,
+    `SELECT r.id, r.kind, r.filename, r.sha256, r.path FROM resources r WHERE r.project_id = ? AND ${inBookSql('r')} AND r.status = 'ready' ORDER BY r.created_at, r.id`,
     projectId,
   );
 
