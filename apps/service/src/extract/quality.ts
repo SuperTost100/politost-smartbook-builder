@@ -147,8 +147,10 @@ function glyphSignals(tokens: string[], code: boolean): Pick<PageSignals, 'subst
   let substitutions = 0;
   let fragments = 0;
   // A font that turns a ligature into a capital uses the same capital every time, while "dimImf dimKerf" in a formula
-  // or camelCase names use different ones. Flips count as broken words only when one capital repeats on the page.
+  // or camelCase names use different ones. Flips count as broken words only when one capital repeats on the page in
+  // different words, because a name such as trainNetwork can be written twice.
   const flips: Record<string, number> = {};
+  const flipWords: Record<string, Set<string>> = {};
   const capitalFlips: Record<string, number> = {};
   const words: string[] = [];
   for (const token of tokens) {
@@ -159,7 +161,10 @@ function glyphSignals(tokens: string[], code: boolean): Pick<PageSignals, 'subst
     if (new RegExp(`^[${LOW}]{2,}$`, 'u').test(core)) words.push(core);
     const flip = code ? null : SUB_CASE.exec(core);
     const capitalFlip = code ? null : SUB_CASE_CAPITAL.exec(core);
-    if (flip) flips[flip[1]] = (flips[flip[1]] ?? 0) + 1;
+    if (flip) {
+      flips[flip[1]] = (flips[flip[1]] ?? 0) + 1;
+      (flipWords[flip[1]] ??= new Set()).add(core);
+    }
     else if (capitalFlip) capitalFlips[capitalFlip[1]] = (capitalFlips[capitalFlip[1]] ?? 0) + 1;
     else if (substitutedWord(core) || SUB_DOTS.test(core)) substitutions++;
     else {
@@ -167,7 +172,7 @@ function glyphSignals(tokens: string[], code: boolean): Pick<PageSignals, 'subst
       if ((f && !COMPOUND_TAIL.has(f[1])) || SUB_PAIR.test(core)) fragments++;
     }
   }
-  for (const n of Object.values(flips)) if (n >= 2) substitutions += n;
+  for (const [c, n] of Object.entries(flips)) if (flipWords[c].size >= 2) substitutions += n;
   const joined = words.join(' ');
   const letters = joined.length - Math.max(0, words.length - 1);
   const count = (re: RegExp) => (joined.match(re) ?? []).length;

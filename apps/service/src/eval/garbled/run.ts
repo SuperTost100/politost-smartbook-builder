@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { classifyPages } from '../../extract/quality.ts';
+import { tallyDocument, type Tally } from './score.ts';
 
 interface LabelledDoc { sha: string; kind: string; garbled: number[]; clean: number[] }
 type Verdict = (page: number) => boolean;
@@ -38,8 +39,9 @@ const labels = JSON.parse(readFileSync(new URL('./labels.json', import.meta.url)
 const db = new DatabaseSync(dbPath, { readOnly: true });
 
 const arms = ['stored', ...(baseline ? ['baseline'] : []), 'after'] as const;
-const totals = Object.fromEntries(arms.map((a) => [a, { caught: 0, missed: 0, flagged: 0, passed: 0 }]));
+const totals: Record<string, Tally> = Object.fromEntries(arms.map((a) => [a, { caught: 0, missed: 0, flagged: 0, passed: 0 }]));
 const misses: string[] = [];
+const absent: string[] = [];
 let missingDocs = 0;
 
 for (const doc of labels.documents) {
@@ -56,15 +58,11 @@ for (const doc of labels.documents) {
   if (baseline) verdicts.baseline = classified ? (n) => baseline(byPage.get(n)?.text ?? '').quality === 'garbled' : verdicts.stored;
 
   for (const arm of arms) {
-    const t = totals[arm];
-    for (const n of doc.garbled) {
-      if (verdicts[arm](n)) t.caught++;
-      else { t.missed++; if (arm === 'after') misses.push(`missed  ${doc.sha} p${n} (${doc.kind})`); }
-    }
-    for (const n of doc.clean) {
-      if (verdicts[arm](n)) { t.flagged++; if (arm === 'after') misses.push(`flagged ${doc.sha} p${n} (${doc.kind})`); }
-      else t.passed++;
-    }
+    const wrong = tallyDocument(totals[arm], doc, (n) => byPage.has(n), verdicts[arm]);
+    if (arm !== 'after') continue;
+    for (const n of wrong.missed) misses.push(`missed  ${doc.sha} p${n} (${doc.kind})`);
+    for (const n of wrong.flagged) misses.push(`flagged ${doc.sha} p${n} (${doc.kind})`);
+    for (const n of wrong.absent) absent.push(`${doc.sha} p${n} (${doc.kind})`);
   }
 }
 
@@ -77,4 +75,5 @@ for (const arm of arms) {
   const recall = t.caught + t.missed ? (100 * t.caught) / (t.caught + t.missed) : 0;
   console.log(`${arm.padEnd(10)} ${`${t.caught}/${t.caught + t.missed} (${recall.toFixed(1)}%)`.padEnd(19)} ${t.flagged}/${t.flagged + t.passed}`);
 }
+if (absent.length) console.log(`\nLabelled pages this database does not have, left out of the scores:\n${absent.join('\n')}`);
 if (misses.length) console.log(`\nErrors of the current check:\n${misses.join('\n')}`);

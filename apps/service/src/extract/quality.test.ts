@@ -45,6 +45,13 @@ test('code with camelCase names and digits inside names stays good', () => {
   assert.equal(classifyPages([page, page, page])[0].quality, 'good');
 });
 
+test('a function name written twice in prose stays good, and one capital in two different words is garbled', () => {
+  const named = `${PROSE}\nLa rete si allena con trainNetwork, che riceve i dati e le opzioni.\nAlla fine trainNetwork restituisce la rete allenata.`;
+  assert.equal(classifyPage(named).quality, 'good');
+  const broken = `${PROSE}\nLa conEgurazione resta la stessa.\nLa qualiEca dei lavoratori conta.`;
+  assert.equal(classifyPage(broken).quality, 'garbled');
+});
+
 test('a list with dashes on their own lines stays good', () => {
   const items = ['la domanda di beni culturali', 'le imprese creative del territorio', 'il ruolo delle istituzioni pubbliche', 'le politiche di sostegno', 'la formazione dei lavoratori', 'il turismo legato agli eventi'];
   const page = `I temi del corso sono questi:\n${items.map((i) => `-\n${i.charAt(0).toUpperCase()}${i.slice(1)}`).join('\n')}`;
