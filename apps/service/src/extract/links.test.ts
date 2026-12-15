@@ -175,3 +175,9 @@ test('isLoginPage: a login address or a password field on a page with little pro
   assert.equal(isLoginPage('https://site.example.org/articolo', '<p>testo</p>', 'Accedi'), false);
   assert.equal(isLoginPage('https://webeep.example.it/course/view.php', '<p>testo</p>', prose), true);
 });
+
+test('isLoginPage stays fast on a body of unclosed input tags', () => {
+  const started = performance.now();
+  assert.equal(isLoginPage('https://a.example.org/x', '<input '.repeat(60_000), ''), false);
+  assert.ok(performance.now() - started < 1500, 'the password-field search must not be quadratic');
+});

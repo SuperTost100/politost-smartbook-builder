@@ -29,10 +29,9 @@ export function registerLinkRoutes(app: FastifyInstance, ctx: AppContext) {
   app.patch('/api/links/:lid', async (req) => {
     const patch = parse(z.object({ ticked: z.boolean().optional(), public: z.boolean().optional() }), req.body);
     let link = getLink(ctx, idParam(req, 'lid'));
-    if (patch.ticked === false && link.childId) {
-      if (link.state === 'reading') throw new HttpError(409, 'link_busy', 'The builder is reading this link right now.', 'Wait until it has finished, then try again.');
-      dropLinkSource(ctx, link);
-    }
+    // An untick during a read would leave a link that is read and unticked, so it waits for the read to end.
+    if (patch.ticked === false && link.state === 'reading') throw new HttpError(409, 'link_busy', 'The builder is reading this link right now.', 'Wait until it has finished, then try again.');
+    if (patch.ticked === false && link.childId) dropLinkSource(ctx, link);
     // What the owner sets here is his choice, which the builder's defaults after a read, an upload or a repair keep.
     link = updateLink(ctx, link.id, {
       ...patch,

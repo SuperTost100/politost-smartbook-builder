@@ -243,7 +243,8 @@ export const LOGIN_MAX_WORDS = 100;
  */
 export function isLoginPage(finalUrl: string, html: string, markdown: string): boolean {
   if (looksLikeLogin(finalUrl)) return true;
-  return /<input\b[^>]*\btype\s*=\s*["']?password/i.test(html) && proseWords(markdown) < LOGIN_MAX_WORDS;
+  // The tag is read up to 300 characters, so a body of unclosed "<input" cannot make the search slow.
+  return proseWords(markdown) < LOGIN_MAX_WORDS && /<input\b[^>]{0,300}?\btype\s*=\s*["']?password/i.test(html);
 }
 
 /** Below this many words of prose a page that offers a document on its own site is a cover for that document. */
