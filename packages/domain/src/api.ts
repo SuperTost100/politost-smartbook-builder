@@ -119,9 +119,9 @@ export interface Api {
   'POST /api/projects/:id/archive': { res: Project };
   'DELETE /api/projects/:id': { res: { ok: true } };
 
-  /** multipart/form-data: file (repeatable), role. */
-  'POST /api/projects/:id/resources': { res: Resource[] };
-  'POST /api/projects/:id/resources/url': { body: { url: string; role: ResourceRole }; res: Resource };
+  /** multipart/form-data: file (repeatable), role. `duplicate` marks a file whose content the book already had: its existing row is returned. */
+  'POST /api/projects/:id/resources': { res: (Resource & { duplicate: boolean })[] };
+  'POST /api/projects/:id/resources/url': { body: { url: string; role: ResourceRole }; res: Resource & { duplicate: boolean } };
   'GET /api/projects/:id/resources': { res: Resource[] };
   'PATCH /api/resources/:rid': { body: { role?: ResourceRole; included?: boolean }; res: Resource };
   /** The questions read from the source are removed, except those the author edited or a chapter uses, which stay as the author's own. */

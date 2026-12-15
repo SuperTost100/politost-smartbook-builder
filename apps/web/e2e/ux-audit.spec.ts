@@ -25,3 +25,33 @@ test.describe('Practice on a phone with a long list', () => {
     expect(await heading.evaluate((h) => { const r = h.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })).toBe(true);
   });
 });
+
+test.describe('Sources: adding what the book already has', () => {
+  test.beforeEach(async ({ page }) => { await mockApi(page); });
+  const existing = () => ({ id: 'rs1', projectId: 'p1', kind: 'pdf', role: 'theory', filename: 'Dispense_Analisi_1_Capitoli_1-6.pdf', url: null, sha256: 'a'.repeat(64), size: 4_820_000, included: true, status: 'ready', error: null, pageCount: 142, pagesNeedingVision: 0, pagesTranscribed: 0, splitSessions: null, splitQuestions: null, splitWarning: null, createdAt: ago(9000) });
+
+  test('a file uploaded again says it is already in the book', async ({ page }) => {
+    await page.route(/\/api\/projects\/p1\/resources$/, (route) => (route.request().method() === 'POST' ? answer(route, [{ ...existing(), duplicate: true }]) : route.fallback()));
+    await page.goto('/books/p1/sources');
+    await page.getByTestId('source-file-input').setInputFiles({ name: 'copia.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
+    await expect(page.getByText('Already in the book: Dispense_Analisi_1_Capitoli_1-6.pdf')).toBeVisible();
+    await expect(page.getByText('Source added')).toHaveCount(0);
+  });
+
+  test('an upload with a new file and a duplicate names both', async ({ page }) => {
+    await page.route(/\/api\/projects\/p1\/resources$/, (route) => (route.request().method() === 'POST' ? answer(route, [{ ...existing(), duplicate: true }, { ...existing(), id: 'rs9', filename: 'nuovo.pdf', status: 'queued', duplicate: false }]) : route.fallback()));
+    await page.goto('/books/p1/sources');
+    await page.getByTestId('source-file-input').setInputFiles([{ name: 'a.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 a') }, { name: 'nuovo.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 b') }]);
+    await expect(page.getByText('Source added. Already in the book: Dispense_Analisi_1_Capitoli_1-6.pdf')).toBeVisible();
+  });
+
+  test('a link whose page is already stored says so', async ({ page }) => {
+    await page.route(/\/api\/projects\/p1\/resources\/url$/, (route) => answer(route, { ...existing(), kind: 'url', filename: 'Appunti di Analisi', url: 'https://example.com/appunti', duplicate: true }));
+    await page.goto('/books/p1/sources');
+    await page.getByRole('button', { name: 'Add link' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add link' });
+    await dialog.getByLabel('Address').fill('https://example.com/appunti');
+    await dialog.getByRole('button', { name: 'Add link' }).click();
+    await expect(page.getByText('Already in the book: Appunti di Analisi')).toBeVisible();
+  });
+});

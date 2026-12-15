@@ -154,6 +154,37 @@ describe('resources', () => {
     assert.equal((await t.req('GET', `/api/projects/${p.id}/resources`)).body.length, 1);
   });
 
+  it('marks a file the book already has as a duplicate and does not prepare it again', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('uploads-dup'));
+    const once = multipart({}, [{ name: 'file', filename: 'one.pdf', type: 'application/pdf', data: 'same bytes' }]);
+    const first = await t.req('POST', `/api/projects/${p.id}/resources`, once.payload, once.headers);
+    assert.equal(first.body[0].duplicate, false);
+    const before = fakes.calls.startRun.length;
+    const again = multipart({}, [{ name: 'file', filename: 'one copy.pdf', type: 'application/pdf', data: 'same bytes' }]);
+    const second = await t.req('POST', `/api/projects/${p.id}/resources`, again.payload, again.headers);
+    assert.equal(second.status, 200);
+    assert.deepEqual(second.body.map((r: { id: string; duplicate: boolean }) => [r.id, r.duplicate]), [[first.body[0].id, true]]);
+    assert.equal(fakes.calls.startRun.length, before, 'no prepare run for a pure duplicate');
+
+    // A new file next to a duplicate is prepared, and the duplicate is still marked.
+    const mixed = multipart({}, [
+      { name: 'file', filename: 'one.pdf', type: 'application/pdf', data: 'same bytes' },
+      { name: 'file', filename: 'two.pdf', type: 'application/pdf', data: 'other bytes' },
+    ]);
+    const third = await t.req('POST', `/api/projects/${p.id}/resources`, mixed.payload, mixed.headers);
+    assert.deepEqual(third.body.map((r: { duplicate: boolean }) => r.duplicate), [true, false]);
+    assert.equal(fakes.calls.startRun.length, before + 1);
+
+    // A link whose page content is already stored comes back the same way.
+    const restore = overrideDeps({ storeResource: async () => first.body[0].id });
+    try {
+      const link = await t.req('POST', `/api/projects/${p.id}/resources/url`, { url: 'https://example.com/notes' });
+      assert.equal(link.status, 200);
+      assert.deepEqual([link.body.id, link.body.duplicate], [first.body[0].id, true]);
+      assert.equal(fakes.calls.startRun.length, before + 1);
+    } finally { restore(); }
+  });
+
   it('prepares the files stored before one in the same upload was refused', async () => {
     const { body: p } = await t.req('POST', '/api/projects', projectBody('uploads-partial'));
     const store = deps.storeResource;

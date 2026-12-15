@@ -42,6 +42,14 @@ function deletedText(d: { removedQuestions: number; keptQuestions: number }) {
   return parts.length ? `Source deleted: ${parts.join(', ')}.` : 'Source deleted';
 }
 
+/** What the toast says after an upload. A file whose content the book already has comes back marked as a duplicate. */
+function addedText(r: { filename: string; duplicate: boolean }[]) {
+  const added = r.filter((x) => !x.duplicate).length;
+  const dups = r.filter((x) => x.duplicate).map((x) => x.filename);
+  const parts = [added && (added === 1 ? 'Source added' : `${added} sources added`), dups.length && `Already in the book: ${dups.join(', ')}`].filter(Boolean);
+  return parts.join('. ');
+}
+
 export default function SourcesPage() {
   useDocumentTitle('Sources');
   const pid = useBookId();
@@ -67,7 +75,7 @@ export default function SourcesPage() {
       for (const f of files) form.append('file', f, f.name);
       return api('POST /api/projects/:id/resources', { params: { id: pid }, form });
     },
-    onSuccess: (r) => { toast(r.length === 1 ? 'Source added' : `${r.length} sources added`); refresh(); },
+    onSuccess: (r) => { toast(addedText(r)); refresh(); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
   const patch = useMutation({
@@ -207,7 +215,7 @@ function AddLink({ open, onClose, projectId, defaultRole, onAdded }: { open: boo
   const [error, setError] = useState<string | null>(null);
   const add = useMutation({
     mutationFn: () => api('POST /api/projects/:id/resources/url', { params: { id: projectId }, body: { url: url.trim(), role } }),
-    onSuccess: () => { toast('Link added'); setUrl(''); setError(null); onAdded(); onClose(); },
+    onSuccess: (r) => { toast(r.duplicate ? `Already in the book: ${r.filename}` : 'Link added'); setUrl(''); setError(null); onAdded(); onClose(); },
     onError: (e) => setError(errorText(e)),
   });
   const valid = /^https?:\/\/\S+$/i.test(url.trim());

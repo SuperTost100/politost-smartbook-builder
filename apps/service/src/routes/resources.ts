@@ -17,6 +17,11 @@ const SUPPORTED = new Set(['.pdf', '.docx', '.pptx', '.md', '.markdown']);
 /** Files of one upload are held in memory until they are stored, so a request carries at most this much. */
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 
+/** storeResource returns the existing row for content the book already has, so the ids known before a store tell a duplicate apart. */
+function knownResourceIds(ctx: AppContext, projectId: string): Set<string> {
+  return new Set(ctx.db.all<{ id: string }>('SELECT id FROM resources WHERE project_id = ?', projectId).map((r) => r.id));
+}
+
 export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/projects/:id/resources', async (req) => listResources(ctx, projectOf(ctx, req)));
 
@@ -46,15 +51,16 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
       }
       if (!f.bytes.length) throw new HttpError(400, 'empty_file', `"${f.filename}" is empty.`, 'Check the file and upload it again.', f.filename);
     }
-    const stored: Resource[] = [];
+    const known = knownResourceIds(ctx, projectId);
+    const stored: (Resource & { duplicate: boolean })[] = [];
     try {
       for (const f of files) {
         const id = await deps.storeResource(ctx, projectId, { filename: f.filename, bytes: f.bytes, role });
-        stored.push(getResource(ctx, id));
+        if (!stored.some((r) => r.id === id)) stored.push({ ...getResource(ctx, id), duplicate: known.has(id) });
       }
     } finally {
-      // Files stored before one was refused are kept, so they are prepared like the others.
-      if (stored.length) deps.startRun(ctx, projectId, 'prepare');
+      // Files stored before one was refused are kept, so they are prepared like the others. A file already in the book is not prepared again.
+      if (stored.some((r) => !r.duplicate)) deps.startRun(ctx, projectId, 'prepare');
     }
     return stored;
   });
@@ -65,9 +71,11 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
       url: z.url().refine((u) => /^https?:\/\//i.test(u), 'Only http and https links are supported'),
       role: roleSchema.default('mixed'),
     }), req.body);
+    const known = knownResourceIds(ctx, projectId);
     const id = await deps.storeResource(ctx, projectId, { url: body.url, role: body.role });
-    deps.startRun(ctx, projectId, 'prepare');
-    return getResource(ctx, id);
+    const duplicate = known.has(id);
+    if (!duplicate) deps.startRun(ctx, projectId, 'prepare');
+    return { ...getResource(ctx, id), duplicate };
   });
 
   app.patch('/api/resources/:rid', async (req) => {
