@@ -20,6 +20,8 @@ let fakes: ReturnType<typeof installFakes>;
 const modelCalls: string[] = [];
 const transcribed: number[] = [];
 let failNext: Error | null = null;
+/** While set, the vision model answers only once it resolves. */
+let gate: Promise<void> | null = null;
 const realTranscribe = readingDeps.transcribe;
 
 before(async () => {
@@ -28,7 +30,7 @@ before(async () => {
   fakes = installFakes({ storeResource, extractFiles });
   setEvidenceDeps({
     renderPageImage: async () => Buffer.from('png'),
-    runRole: (async () => { modelCalls.push('vision'); return { text: 'Trascrizione della slide.', data: undefined, route: { provider: 'fake', model: 'vision' }, fallback: false, usage: { inputTokens: 1, outputTokens: 1 } }; }) as never,
+    runRole: (async () => { modelCalls.push('vision'); await gate; return { text: 'Trascrizione della slide.', data: undefined, route: { provider: 'fake', model: 'vision' }, fallback: false, usage: { inputTokens: 1, outputTokens: 1 } }; }) as never,
   });
   readingDeps.transcribe = async (ctx, rid, idx) => {
     if (failNext) { const e = failNext; failNext = null; throw e; }
@@ -124,6 +126,28 @@ describe('reading pages with AI', () => {
     const res = await t.req('POST', `/api/resources/${rid}/pages/read`, {});
     assert.equal(res.status, 409);
     assert.equal(res.body.error.code, 'excluded');
+  });
+
+  it('stores nothing when the file is deleted while the model reads one of its pages, not even on a page that took its row id', async () => {
+    const { projectId, rid } = await addDeck('read-deleted');
+    let open!: () => void;
+    gate = new Promise((r) => { open = r; });
+    const calls = modelCalls.length;
+    await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [2] });
+    while (modelCalls.length === calls) await new Promise((r) => setTimeout(r, 5));
+    const rowid = t.ctx.db.get<{ rowid: number }>('SELECT rowid FROM pages WHERE resource_id = ? AND idx = 2', rid)!.rowid;
+    assert.equal((await t.req('DELETE', `/api/resources/${rid}`)).status, 200);
+    // Another file read now can be given the row ids the deleted pages had.
+    const other = await addDeck('read-deleted-other');
+    open();
+    gate = null;
+    await readingIdle(projectId);
+    const fts = t.ctx.db.get<{ transcript: string }>('SELECT transcript FROM pages_fts WHERE rowid = ?', rowid);
+    const reused = t.ctx.db.get<{ resource_id: string }>('SELECT resource_id FROM pages WHERE rowid = ?', rowid);
+    if (reused) {
+      assert.equal(reused.resource_id, other.rid);
+      assert.equal(fts?.transcript, '', 'the page that took the row id keeps its own empty transcript');
+    } else assert.equal(fts, undefined, 'the deleted page has no search row');
   });
 
   it('turns a reading the builder did not finish before a restart into a failure to retry', async () => {

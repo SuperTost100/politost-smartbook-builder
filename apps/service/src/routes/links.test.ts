@@ -13,6 +13,7 @@ import { HttpStatusError, type FetchedPage } from '../extract/safe-fetch.ts';
 import { makePdf } from '../extract/testkit.ts';
 import { setEvidenceDeps } from '../evidence/index.ts';
 import { linkDeps, linksIdle } from '../pipeline/links.ts';
+import { readingIdle } from '../pipeline/pageReading.ts';
 import { failInterruptedReadings, linkFilesDir, repairLinksOnPage } from '../repo/links.ts';
 import { installFakes, multipart, projectWithOutline, startApp, type TestApp } from './testkit.ts';
 
@@ -74,6 +75,14 @@ const ERRORS: Record<string, number> = {
 /** Addresses whose answer waits until the test opens the gate. */
 const gates = new Map<string, Promise<void>>();
 
+/** The vision model's answer for a slide image. */
+const visionAnswer = (text: string) => ({ text, data: undefined, route: { provider: 'fake', model: 'vision' }, fallback: false, usage: { inputTokens: 1, outputTokens: 1 } });
+/** The vision model reads the garbled address correctly from the slide image. */
+const VISION = {
+  renderPageImage: async () => Buffer.from('png'),
+  runRole: (async () => visionAnswer('Settori culturali\n(https://cultura.example.eu/it/settori-creativi)')) as never,
+};
+
 let t: TestApp;
 let fakes: ReturnType<typeof installFakes>;
 const fetched: string[] = [];
@@ -93,11 +102,7 @@ before(async () => {
     if (!r) throw new Error(`unexpected fetch of ${url}`);
     return { ...r(), finalUrl: url };
   };
-  // The vision model reads the garbled address correctly from the slide image.
-  setEvidenceDeps({
-    renderPageImage: async () => Buffer.from('png'),
-    runRole: (async () => ({ text: 'Settori culturali\n(https://cultura.example.eu/it/settori-creativi)', data: undefined, route: { provider: 'fake', model: 'vision' }, fallback: false, usage: { inputTokens: 1, outputTokens: 1 } })) as never,
-  });
+  setEvidenceDeps(VISION);
   projectId = (await projectWithOutline(t, 'links')).projectId;
   const up = multipart({ role: 'theory' }, [{ name: 'file', filename: 'Lezione 2.pdf', type: 'application/pdf', data: DECK }]);
   deckId = (await t.req('POST', `/api/projects/${projectId}/resources`, up.payload, up.headers)).body[0].id;
@@ -463,5 +468,55 @@ describe('links that share a source, late results and the owner\'s choices', () 
     await read([printed.id]);
     const [after] = await linksOf(deck);
     assert.deepEqual([after.state, after.public, after.publicUrl], ['read', false, null]);
+  });
+});
+
+describe('the slide image of a garbled address', () => {
+  let pid: string;
+  let deck: string;
+  const garbled = async () => (await t.req('GET', `/api/projects/${pid}/links`)).body.find((l: ResourceLink) => l.page === 2) as ResourceLink;
+
+  before(async () => {
+    pid = (await projectWithOutline(t, 'links-3')).projectId;
+    const up = multipart({ role: 'theory' }, [{ name: 'file', filename: 'Lezione 3.pdf', type: 'application/pdf', data: DECK }]);
+    deck = (await t.req('POST', `/api/projects/${pid}/resources`, up.payload, up.headers)).body[0].id;
+    await extractResource(t.ctx, deck, new AbortController().signal);
+  });
+  after(() => setEvidenceDeps(VISION));
+
+  it('is sent to the vision model once when the author reads the slide and its garbled link together', async () => {
+    let calls = 0;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    setEvidenceDeps({ ...VISION, runRole: (async () => { calls++; await gate; return visionAnswer('Settori culturali\n(https://cultura.example.eu/it/settori-creativi)'); }) as never });
+    const link = await garbled();
+    assert.equal(link.state, 'unreadable');
+    await t.req('POST', `/api/resources/${deck}/pages/read`, { pages: [2] });
+    while (!calls) await new Promise((r) => setTimeout(r, 5));
+    await t.req('POST', `/api/projects/${pid}/links/read`, { linkIds: [link.id] });
+    // Time for the link reading to reach the slide image while the page reading still waits for the model.
+    await new Promise((r) => setTimeout(r, 100));
+    open();
+    await readingIdle(pid);
+    await linksIdle(pid);
+    assert.equal(calls, 1);
+    const done = await garbled();
+    assert.deepEqual([done.state, done.address], ['read', 'https://cultura.example.eu/it/settori-creativi']);
+  });
+
+  it('that does not show the address either leaves the link failed, with the reason, and a new reading does not call the model again', async () => {
+    let calls = 0;
+    setEvidenceDeps({ ...VISION, runRole: (async () => { calls++; return visionAnswer('Settori culturali\n[illeggibile]'); }) as never });
+    t.ctx.db.run('UPDATE pages SET transcript = NULL WHERE resource_id = ? AND idx = 2', deck);
+    t.ctx.db.run(`UPDATE resource_links SET state = 'unreadable', address = NULL, child_id = NULL WHERE resource_id = ? AND page = 2`, deck);
+    const link = await garbled();
+    await t.req('POST', `/api/projects/${pid}/links/read`, { linkIds: [link.id] });
+    await linksIdle(pid);
+    const failed = await garbled();
+    assert.deepEqual([failed.state, failed.address, calls], ['failed', null, 1]);
+    assert.match(failed.reason!, /does not show it clearly either/);
+    await t.req('POST', `/api/projects/${pid}/links/read`, { linkIds: [link.id] });
+    await linksIdle(pid);
+    assert.deepEqual([(await garbled()).state, calls], ['failed', 1]);
   });
 });

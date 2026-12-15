@@ -100,7 +100,8 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
           <Address l={l} />
           <p><b>Why:</b> {l.reason ?? 'The builder could not read it.'}</p>
           <div className="so-actions">
-            <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.readLinks.mutate([l.id])}>Read this link again</button>
+            {/* Without an address, reading again would only read the same slide image. */}
+            {l.address && <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.readLinks.mutate([l.id])}>Read this link again</button>}
             {addFile}{leaveOut}
           </div>
         </>

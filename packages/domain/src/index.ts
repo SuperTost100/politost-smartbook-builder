@@ -201,7 +201,7 @@ export interface Resource {
  * is opening it. read: its content is a source (childId). offered: the page is a cover for a document, which waits for the
  * author's choice. blocked: the site refuses automated readers or asks for a login, so the author can add the saved file.
  * dead: the page no longer exists (404 or 410), with an archived copy when the Internet Archive has one. failed: any other
- * problem, with the reason.
+ * problem, with the reason, a garbled address that the slide image did not show either included (its address stays null).
  */
 export type LinkState = 'found' | 'unreadable' | 'reading' | 'read' | 'offered' | 'blocked' | 'dead' | 'failed';
 
