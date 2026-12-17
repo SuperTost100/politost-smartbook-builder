@@ -362,10 +362,17 @@ export class Queue {
   }
 
   private fail(t: TaskRecord, err: unknown, aborted: boolean) {
-    // Only stop() and cancel() abort a task. The run's status can't tell them apart: Retry or Resume pressed while the
-    // run was cancelling has already set it back to running.
+    // Only stop() and cancel() abort a task, so an abort outside a shutdown comes from a cancel.
     if (aborted && !this.stopped) {
-      this.finish(t, 'cancelled', null, { message: 'Cancelled' });
+      const run = this.db.get<{ status: RunStatus }>('SELECT status FROM runs WHERE id = ?', t.run_id);
+      if (run?.status === 'cancelling' || run?.status === 'cancelled') {
+        this.finish(t, 'cancelled', null, { message: 'Cancelled' });
+        return;
+      }
+      // Retry or Resume was pressed while the run was still cancelling, so the author wants this work done: it goes back
+      // in the queue without using an attempt, as Retry does with a task already cancelled.
+      this.db.run(`UPDATE tasks SET state = 'queued', attempts = attempts - 1, lease_owner = NULL, lease_until = NULL WHERE id = ?`, t.id);
+      this.emitTask(t, 'queued');
       return;
     }
     if (aborted) {

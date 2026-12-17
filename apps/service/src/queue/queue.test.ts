@@ -376,14 +376,15 @@ test('a stopped queue does not tick again, so a wake-up scheduled before stop() 
   assert.deepEqual(late, []);
 });
 
-test('retry pressed while a run is still cancelling ends the aborted task as cancelled, so the run does not stay running', async () => {
+test('retry pressed while a run is still cancelling puts the aborted task back in the queue, so the run finishes', async () => {
   const { queue, projectId } = setup();
   let healthy = false;
+  let calls = 0;
   let release!: () => void;
   const unwound = new Promise<void>((r) => { release = r; });
   queue.register('flaky', async () => { if (!healthy) throw new TaskError('no', 'fatal'); return 'ok'; });
-  // Stops only some time after the abort, like a handler waiting for a child process to exit.
-  queue.register('hang', (t) => new Promise((_, reject) => t.signal.addEventListener('abort', () => void unwound.then(() => reject(new Error('aborted'))))));
+  // The first call stops only some time after the abort, like a handler waiting for a child process to exit.
+  queue.register('hang', (t) => (++calls > 1 ? Promise.resolve('ok') : new Promise((_, reject) => t.signal.addEventListener('abort', () => void unwound.then(() => reject(new Error('aborted')))))));
   queue.register('work', async () => 'ok');
   const runId = queue.createRun(projectId, 'generate', [
     { kind: 'flaky', key: 'f', label: 'f' },
@@ -401,11 +402,10 @@ test('retry pressed while a run is still cancelling ends the aborted task as can
     healthy = true;
     queue.retry(runId);
     release();
-    await until(() => queue.tasks(runId).find((t) => t.label === 'y')!.state !== 'running');
     await until(() => queue.runSummary(runId)!.status !== 'running');
   } finally {
     await queue.stop();
   }
-  assert.equal(queue.tasks(runId).find((t) => t.label === 'y')!.state, 'cancelled');
-  assert.equal(queue.runSummary(runId)!.status, 'failed');
+  assert.equal(queue.runSummary(runId)!.status, 'completed');
+  assert.deepEqual(queue.tasks(runId).map((t) => [t.label, t.state, t.attempts]), [['f', 'succeeded', 1], ['y', 'succeeded', 1], ['z', 'succeeded', 1]]);
 });
