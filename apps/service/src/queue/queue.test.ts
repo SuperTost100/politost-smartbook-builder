@@ -409,3 +409,67 @@ test('retry pressed while a run is still cancelling puts the aborted task back i
   assert.equal(queue.runSummary(runId)!.status, 'completed');
   assert.deepEqual(queue.tasks(runId).map((t) => [t.label, t.state, t.attempts]), [['f', 'succeeded', 1], ['y', 'succeeded', 1], ['z', 'succeeded', 1]]);
 });
+
+/** A run with a failed task f and a task y that stops only when `release` is called after its abort; z waits for y. */
+function stoppingRun() {
+  const { queue, projectId, db } = setup();
+  const control = { healthy: false, calls: 0, release: () => {} };
+  const unwound = new Promise<void>((r) => { control.release = r; });
+  queue.register('flaky', async () => { if (!control.healthy) throw new TaskError('no', 'fatal'); return 'ok'; });
+  queue.register('hang', (t) => (++control.calls > 1 ? Promise.resolve('ok') : new Promise((_, reject) => t.signal.addEventListener('abort', () => void unwound.then(() => reject(new Error('aborted')))))));
+  queue.register('work', async () => 'ok');
+  const runId = queue.createRun(projectId, 'generate', [
+    { kind: 'flaky', key: 'f', label: 'f' },
+    { kind: 'hang', key: 'y', label: 'y' },
+    { kind: 'work', key: 'z', label: 'z', deps: ['y'] },
+  ]);
+  const state = (label: string) => queue.tasks(runId).find((t) => t.label === label)!.state;
+  return { queue, db, runId, control, state, started: () => until(() => state('f') === 'failed' && state('y') === 'running') };
+}
+
+test('a retry of one task while another is still stopping after a cancel leaves the other cancelled', async () => {
+  const { queue, runId, control, state, started } = stoppingRun();
+  queue.start();
+  try {
+    await started();
+    queue.cancel(runId);
+    control.healthy = true;
+    queue.retry(runId, [queue.tasks(runId).find((t) => t.label === 'f')!.id]);
+    control.release();
+    await until(() => state('y') !== 'running');
+    await until(() => !['running', 'cancelling'].includes(queue.runSummary(runId)!.status));
+  } finally {
+    await queue.stop();
+  }
+  assert.equal(state('y'), 'cancelled');
+  assert.equal(control.calls, 1, 'the handler the author did not pick did not run again');
+});
+
+test('a task picked by Retry while it stops after a cancel gets a fresh attempt budget', async () => {
+  const { queue, db, runId, control, state, started } = stoppingRun();
+  queue.start();
+  try {
+    await started();
+    db.run(`UPDATE tasks SET attempts = max_attempts WHERE run_id = ? AND key = 'y'`, runId);
+    queue.cancel(runId);
+    queue.retry(runId);
+    control.release();
+    await until(() => state('y') !== 'running');
+  } finally {
+    await queue.stop();
+  }
+  const y = db.get<{ state: string; attempts: number }>(`SELECT state, attempts FROM tasks WHERE run_id = ? AND key = 'y'`, runId)!;
+  assert.ok(y.state === 'queued' || y.state === 'succeeded', y.state);
+  assert.ok(y.attempts <= 1, `attempts ${y.attempts}`);
+});
+
+test('a shutdown that overlaps a cancel keeps the task cancelled', async () => {
+  const { queue, runId, control, state, started } = stoppingRun();
+  queue.start();
+  await started();
+  queue.cancel(runId);
+  await queue.stop();
+  control.release();
+  await until(() => state('y') !== 'running');
+  assert.equal(state('y'), 'cancelled');
+});

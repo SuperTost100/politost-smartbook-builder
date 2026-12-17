@@ -88,6 +88,8 @@ export class Queue {
   private ticking = false;
   /** Set by stop(): a wake-up already scheduled must not run a tick on a database that is about to close. */
   private stopped = false;
+  /** Running tasks that a cancel aborted and that Retry or Resume then picked: they go back in the queue once they stop. */
+  private requeueOnAbort = new Set<string>();
 
   constructor(
     private db: Db,
@@ -163,6 +165,7 @@ export class Queue {
   }
 
   resume(runId: string) {
+    this.pickStopping(runId);
     this.db.run(`UPDATE tasks SET state = 'queued', retry_at = NULL WHERE run_id = ? AND state IN ('interrupted')`, runId);
     this.setRunStatus(runId, 'running');
     this.wake();
@@ -176,6 +179,7 @@ export class Queue {
 
   /** Requeue failed (or the given) tasks; succeeded work is kept. */
   retry(runId: string, taskIds?: string[]) {
+    this.pickStopping(runId, taskIds);
     this.db.tx(() => {
       const rows = taskIds?.length
         ? taskIds.map((id) => ({ id }))
@@ -188,6 +192,13 @@ export class Queue {
     });
     this.events.emit('run.state', { status: 'running' }, { runId, projectId: this.runProject(runId) });
     this.wake();
+  }
+
+  /** Marks this run's tasks that are still stopping after a cancel (all of them, or the given ones) to run again. */
+  private pickStopping(runId: string, taskIds?: string[]) {
+    for (const [id, r] of this.running) {
+      if (r.runId === runId && r.abort.signal.aborted && (!taskIds?.length || taskIds.includes(id))) this.requeueOnAbort.add(id);
+    }
   }
 
   /** Resolve a task waiting for the author. continue: gate passes or the task is retried. skip: mark skipped. */
@@ -357,27 +368,30 @@ export class Queue {
       this.fail(t, err, abort.signal.aborted);
     } finally {
       this.running.delete(t.id);
+      this.requeueOnAbort.delete(t.id);
       this.wake();
     }
   }
 
   private fail(t: TaskRecord, err: unknown, aborted: boolean) {
-    // Only stop() and cancel() abort a task, so an abort outside a shutdown comes from a cancel.
-    if (aborted && !this.stopped) {
+    if (aborted) {
       const run = this.db.get<{ status: RunStatus }>('SELECT status FROM runs WHERE id = ?', t.run_id);
-      if (run?.status === 'cancelling' || run?.status === 'cancelled') {
-        this.finish(t, 'cancelled', null, { message: 'Cancelled' });
+      // The book was deleted while the task stopped: there is nothing left to record.
+      if (!run) return;
+      if (this.requeueOnAbort.has(t.id)) {
+        // Retry or Resume picked it while a cancel was stopping it: it runs again with a fresh budget, as Retry gives a
+        // task that was already cancelled.
+        this.db.run(`UPDATE tasks SET state = 'queued', attempts = 0, error = NULL, retry_at = NULL, lease_owner = NULL, lease_until = NULL WHERE id = ?`, t.id);
+        this.emitTask(t, 'queued');
         return;
       }
-      // Retry or Resume was pressed while the run was still cancelling, so the author wants this work done: it goes back
-      // in the queue without using an attempt, as Retry does with a task already cancelled.
-      this.db.run(`UPDATE tasks SET state = 'queued', attempts = attempts - 1, lease_owner = NULL, lease_until = NULL WHERE id = ?`, t.id);
-      this.emitTask(t, 'queued');
-      return;
-    }
-    if (aborted) {
-      // Service shutdown: leave it for recovery.
-      this.db.run(`UPDATE tasks SET state = 'interrupted', lease_owner = NULL WHERE id = ?`, t.id);
+      // Only stop() and cancel() abort a task. A shutdown that overlaps a cancel keeps the cancel.
+      if (this.stopped && run.status !== 'cancelling' && run.status !== 'cancelled') {
+        // Service shutdown: leave it for recovery.
+        this.db.run(`UPDATE tasks SET state = 'interrupted', lease_owner = NULL WHERE id = ?`, t.id);
+        return;
+      }
+      this.finish(t, 'cancelled', null, { message: 'Cancelled' });
       return;
     }
     if (err instanceof WaitForUser) {
