@@ -8,7 +8,7 @@ import { newId } from '../db/db.ts';
 import { drawingSpec, redrawDrawing } from '../figures/drawing/edit.ts';
 import { announce, copyAsset, discardAsset, imageBlock, insertAfterBlock, showsFigure, swapSrc } from '../figures/author.ts';
 import { buildFigures, cleanCaption, commitFigures, discardUnstored, type FigureRequest } from '../figures/materialize.ts';
-import { currentHead, rewriteHead } from '../repo/content.ts';
+import { currentHead, getRevision, rewriteHead } from '../repo/content.ts';
 import { getAsset } from '../repo/assets.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { loadProject, revisionForTask } from './util.ts';
@@ -54,9 +54,13 @@ const unused = (why: string) => ({ skipped: why, warning: `The new drawing was n
 export async function figureRedraw(ctx: AppContext, t: TaskContext) {
   const { projectId } = t.task;
   const { nodeId, assetId, instruction, shows } = t.task.input as { nodeId: string; assetId: string; instruction: string; shows?: string };
-  // A task that runs again after its revision was committed (the service stopped before the queue noted it) must not draw again.
+  // A task that runs again after its revision was committed (the service stopped before the queue noted it) must not draw
+  // again. The service may also have stopped before the commit was linted and announced, so that is done here.
   const mine = revisionForTask(ctx, projectId, nodeId, t.task.id);
-  if (mine) return { revId: mine.id, reused: true };
+  if (mine) {
+    announce(ctx, projectId, nodeId, getRevision(ctx, projectId, mine.id));
+    return { revId: mine.id, reused: true };
+  }
   const old = getAsset(ctx, assetId);
   if (!drawingSpec(old)) throw new TaskError('This figure was not drawn from source code, so it cannot be redrawn.', 'input');
   if (!showsFigure(currentHead(ctx, projectId, nodeId)?.markdown ?? '', old.filename)) return unused('the figure is not in the text any more');

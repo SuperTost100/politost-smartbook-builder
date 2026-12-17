@@ -10,6 +10,7 @@ import { notebookStatus, queryNotebook } from './nlm.ts';
 import { syncNotebook } from './sync.ts';
 import { clipQuote, quoteInText } from './verify.ts';
 import type { EvidenceRequest } from './index.ts';
+import { holdSources } from '../repo/resources.ts';
 import { inBookSql } from '../repo/util.ts';
 
 const MAX_PAGES = 14;
@@ -23,6 +24,16 @@ export async function gatherEvidence(ctx: AppContext, req: EvidenceRequest, opts
     if (row) return toPacket(row);
   }
   const resourceIds = resolveResources(ctx, req);
+  // Deleting one of these sources waits until the packet is saved: an answer quoting a deleted source would stay in the section.
+  const release = holdSources(resourceIds);
+  try {
+    return await gatherFrom(ctx, req, resourceIds);
+  } finally {
+    release();
+  }
+}
+
+async function gatherFrom(ctx: AppContext, req: EvidenceRequest, resourceIds: string[]): Promise<EvidencePacket> {
   let built: Built | null = null;
   if (ctx.settings().evidenceMode === 'notebooklm') {
     const status = await notebookStatus();

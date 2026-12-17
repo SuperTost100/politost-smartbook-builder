@@ -108,17 +108,17 @@ export function deleteResource(ctx: AppContext, id: string): { removedQuestions:
   return { removedQuestions: gone.length, keptQuestions: kept.length };
 }
 
-/** Sources a NotebookLM upload has picked and is still working through, counted per upload, since two can overlap. */
-const heldByUpload = new Map<string, number>();
+/** Sources that a NotebookLM upload or an evidence search is still working through, counted per holder, since several can overlap. */
+const heldSources = new Map<string, number>();
 
-/** Marks the sources an upload picked, until the returned function is called. */
-export function holdForUpload(ids: string[]): () => void {
-  for (const id of ids) heldByUpload.set(id, (heldByUpload.get(id) ?? 0) + 1);
+/** Marks the sources a piece of work reads, until the returned function is called. */
+export function holdSources(ids: string[]): () => void {
+  for (const id of ids) heldSources.set(id, (heldSources.get(id) ?? 0) + 1);
   return () => {
     for (const id of ids) {
-      const n = (heldByUpload.get(id) ?? 1) - 1;
-      if (n > 0) heldByUpload.set(id, n);
-      else heldByUpload.delete(id);
+      const n = (heldSources.get(id) ?? 1) - 1;
+      if (n > 0) heldSources.set(id, n);
+      else heldSources.delete(id);
     }
   };
 }
@@ -126,7 +126,7 @@ export function holdForUpload(ids: string[]): () => void {
 /**
  * True while work in progress uses what deleting this source would remove: the source itself, or a source read from one of
  * its links that goes with it (one a link created and no other link uses). A running task counts when it names one of them
- * or a question read from one; a NotebookLM upload, from a run or from drafting, counts when it picked one of them.
+ * or a question read from one; a NotebookLM upload or an evidence search counts when it reads one of them.
  */
 export function sourceBusy(ctx: AppContext, id: string): boolean {
   const row = ctx.db.get<{ project_id: string }>('SELECT project_id FROM resources WHERE id = ?', id);
@@ -136,7 +136,7 @@ export function sourceBusy(ctx: AppContext, id: string): boolean {
      WHERE l.resource_id = ? AND c.from_link = 1 AND NOT EXISTS (SELECT 1 FROM resource_links o WHERE o.child_id = c.id AND o.resource_id != ?)`,
     id, id).map((r) => r.id);
   const ids = [id, ...children];
-  if (ids.some((x) => heldByUpload.has(x))) return true;
+  if (ids.some((x) => heldSources.has(x))) return true;
   const marks = ids.map(() => '?').join(',');
   return !!ctx.db.get(
     `SELECT 1 FROM tasks WHERE state = 'running' AND project_id = ? AND (json_extract(input, '$.resourceId') IN (${marks})

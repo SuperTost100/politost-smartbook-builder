@@ -311,6 +311,21 @@ describe('gatherEvidence (local reader)', () => {
     assert.equal(JSON.parse(stored.notes).length, 2);
   });
 
+  test('the sources a section reads cannot be deleted until its evidence is saved', async () => {
+    const reader = fakeRunRole({ notes: [{ page: 'P1', quote: '$\\int_0^1 x\\,dx = \\frac{1}{2}$', claim: 'Integrale' }], answer: 'ok' });
+    let busy = false;
+    setEvidenceDeps({
+      searchPages: () => [{ resourceId: 'ra', idx: 2, snippet: '', rank: 1 }],
+      runRole: (async (...args: Parameters<typeof reader>) => {
+        busy ||= sourceBusy(kit.ctx, 'ra');
+        return reader(...args);
+      }) as typeof reader,
+    });
+    await gatherEvidence(kit.ctx, { projectId: 'p1', nodeId: 'sec3', query: 'integrale', resourceIds: ['ra'] });
+    assert.ok(busy, 'busy while the evidence is gathered');
+    assert.equal(sourceBusy(kit.ctx, 'ra'), false, 'free once it is saved');
+  });
+
   test('verifies against the transcript when a page has one, and reuses the packet unless forced', async () => {
     kit.ctx.db.run(`UPDATE pages SET transcript = ? WHERE id = 'ra-p2'`, 'Formula trascritta: $\\int_0^1 x\\,dx = \\frac{1}{2}$ come richiesto.');
     const spy = { calls: [] as unknown[] };

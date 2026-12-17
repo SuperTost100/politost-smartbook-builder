@@ -1,7 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { assertSafeSvg, countUnresolvedBlockers, holdForUpload, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
+import { assertSafeSvg, countUnresolvedBlockers, holdSources, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
 import { newId, now } from '../db/db.ts';
 import { json } from '../db/db.ts';
 import { paths, resolveDataPath } from '../config.ts';
@@ -225,7 +225,7 @@ describe('resources', () => {
     }
     // An upload that picked the linked page holds it even if the author leaves it out meanwhile.
     t.ctx.db.run(`UPDATE resources SET included = 0 WHERE id = ?`, child.id);
-    const release = holdForUpload([child.id]);
+    const release = holdSources([child.id]);
     await refused('upload');
     release();
     assert.equal((await t.req('DELETE', `/api/resources/${deck.id}`)).status, 200);
@@ -242,7 +242,7 @@ describe('resources', () => {
     // The page the deck links to was also added by the author, so it stays when the deck goes: work on it does not block.
     t.ctx.db.insert('resource_links', { id: newId(), project_id: p.id, resource_id: deck.id, page: 0, key: 'k', origin: 'annotation', address: 'https://example.org/a.pdf', ticked: 1, state: 'read', child_id: page.id, created_at: now(), updated_at: now() });
     runningTask(p.id, { resourceId: page.id }, 'resource.index');
-    const release = holdForUpload([page.id, other.id]);
+    const release = holdSources([page.id, other.id]);
     try {
       assert.equal((await t.req('DELETE', `/api/resources/${deck.id}`)).status, 200);
     } finally {
@@ -1046,6 +1046,10 @@ describe('runs', () => {
     const stopping = await t.req('POST', `/api/runs/${runId}/resume`);
     assert.equal(stopping.status, 409);
     assert.equal(stopping.body.error.code, 'run_cancelling');
+    // Pause and then Resume would be the same way round, so Pause is refused too.
+    const paused = await t.req('POST', `/api/runs/${runId}/pause`);
+    assert.equal(paused.status, 409);
+    assert.equal(paused.body.error.code, 'run_cancelling');
     t.ctx.db.run(`UPDATE runs SET status = 'running' WHERE id = ?`, runId);
     assert.equal((await t.req('POST', `/api/runs/${runId}/cancel`)).body.status, 'cancelled');
     assert.equal((await t.req('POST', `/api/runs/${runId}/retry`, {})).body.status, 'running');

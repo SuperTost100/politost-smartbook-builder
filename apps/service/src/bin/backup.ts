@@ -26,42 +26,47 @@ if (command === 'backup') {
   mkdirSync(paths.tmp(config), { recursive: true });
   const snapshotDir = mkdtempSync(join(paths.tmp(config), 'backup-'));
   const snapshot = join(snapshotDir, 'backup-snapshot.sqlite');
+  // The archive is written under a name of this run's own and takes the final name only once it passed the checks.
+  const part = `${out}.${process.pid}.part`;
+  const pathsIn = (db: DatabaseSync) => PATH_COLUMNS.flatMap(([table, column]) => db.prepare(`SELECT ${column} AS p FROM ${table}`).all().map((r) => String(r.p))).filter((p) => !isAbsolute(p));
   try {
     const db = new DatabaseSync(paths.db(config));
+    // The files on disk just before the snapshot. One already missing then is not this backup's fault; one that goes later is.
+    let present: Set<string>;
     try {
+      present = new Set(pathsIn(db).filter((p) => existsSync(join(config.dataDir, p))));
       db.exec(`VACUUM INTO '${snapshot.replace(/'/g, "''")}'`);
     } finally {
       db.close();
     }
-    // The files the snapshot names that are there now. A file already missing before the backup is not this backup's fault.
     const named = new DatabaseSync(snapshot, { readOnly: true });
     let needed: string[];
     try {
-      needed = PATH_COLUMNS.flatMap(([table, column]) => named.prepare(`SELECT ${column} AS p FROM ${table}`).all().map((r) => String(r.p)))
-        .filter((p) => !isAbsolute(p) && existsSync(join(config.dataDir, p)));
+      needed = pathsIn(named).filter((p) => present.has(p));
     } finally {
       named.close();
     }
     const projects = existsSync(join(config.dataDir, 'projects')) ? ['-C', config.dataDir, 'projects'] : [];
+    let warned = false;
     try {
       // writeAtomic's temporary files are renamed away while tar runs, and they are never part of the data.
-      execFileSync('tar', ['--exclude=*.tmp', '-czf', out, '-C', snapshotDir, 'backup-snapshot.sqlite', ...projects], { stdio: ['ignore', 'inherit', 'pipe'], env: TAR_ENV });
-      console.log(`Backup written to ${out}`);
+      execFileSync('tar', ['--exclude=*.tmp', '-czf', part, '-C', snapshotDir, 'backup-snapshot.sqlite', ...projects], { stdio: ['ignore', 'inherit', 'pipe'], env: TAR_ENV });
     } catch (err) {
       const { status, stderr } = err as { status?: number; stderr?: Buffer };
       const lines = (stderr?.toString() ?? '').split('\n').map((l) => l.trim()).filter((l) => l && !/^tar: Exiting with failure status/.test(l));
       if (lines.length) console.error(lines.join('\n'));
       if (status !== 1 || !lines.length || !lines.every((l) => CHANGED.test(l))) throw err;
       // tar says only that a folder changed when a file in it was deleted after the snapshot, so the archive is checked.
-      const archived = new Set(execFileSync('tar', ['-tzf', out], { env: TAR_ENV, maxBuffer: 256 * 1024 * 1024 }).toString().split('\n').map((l) => l.replace(/^\.\//, '')));
+      const archived = new Set(execFileSync('tar', ['-tzf', part], { env: TAR_ENV, maxBuffer: 256 * 1024 * 1024 }).toString().split('\n').map((l) => l.replace(/^\.\//, '')));
       const missing = needed.filter((p) => !archived.has(p));
-      if (missing.length) {
-        rmSync(out, { force: true });
-        throw new Error(`The backup was not written: ${missing.length} file(s) the database needs were deleted while it ran, such as ${missing.slice(0, 3).join(', ')}. Run the backup again.`);
-      }
-      console.warn(`Backup written to ${out}. Some files changed while they were read, because the service was working: the archive has a copy from just before or after the change.`);
+      if (missing.length) throw new Error(`The backup was not written: ${missing.length} file(s) the database needs were deleted while it ran, such as ${missing.slice(0, 3).join(', ')}. Run the backup again.`);
+      warned = true;
     }
+    renameSync(part, out);
+    if (warned) console.warn(`Backup written to ${out}. Some files changed while they were read, because the service was working: the archive has a copy from just before or after the change.`);
+    else console.log(`Backup written to ${out}`);
   } finally {
+    rmSync(part, { force: true });
     rmSync(snapshotDir, { recursive: true, force: true });
   }
 } else if (command === 'restore') {
