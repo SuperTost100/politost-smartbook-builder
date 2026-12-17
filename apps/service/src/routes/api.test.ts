@@ -39,11 +39,11 @@ describe('security hooks', () => {
 });
 
 /** A task the queue is running for this book, as a prepare run has while it reads a source. */
-function runningTask(projectId: string, input: Record<string, unknown> = {}): string {
+function runningTask(projectId: string, input: Record<string, unknown> = {}, kind = 'resource.extract'): string {
   const runId = newId();
   t.ctx.db.insert('runs', { id: runId, project_id: projectId, kind: 'prepare', status: 'running', snapshot: {}, created_at: now() });
   const id = newId();
-  t.ctx.db.insert('tasks', { id, run_id: runId, project_id: projectId, kind: 'resource.extract', label: 'Read', key: `extract:${id}`, input, state: 'running', pool: 'local', attempts: 1, max_attempts: 3, created_at: now() });
+  t.ctx.db.insert('tasks', { id, run_id: runId, project_id: projectId, kind, label: 'Read', key: `${kind}:${id}`, input, state: 'running', pool: 'local', attempts: 1, max_attempts: 3, created_at: now() });
   return id;
 }
 
@@ -199,6 +199,27 @@ describe('resources', () => {
     assert.equal((await t.req('DELETE', `/api/resources/${idle.id}`)).status, 200);
     t.ctx.db.run(`UPDATE tasks SET state = 'cancelled' WHERE id = ?`, task);
     assert.equal((await t.req('DELETE', `/api/resources/${busy.id}`)).status, 200);
+  });
+
+  it('refuses to delete a source while a task works on a source read from its links, on one of its questions, or uploads the book to NotebookLM', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('busy-around'));
+    const up = multipart({ role: 'exams' }, [
+      { name: 'file', filename: 'deck.pdf', type: 'application/pdf', data: 'deck' },
+      { name: 'file', filename: 'page.pdf', type: 'application/pdf', data: 'page' },
+    ]);
+    const [deck, child] = (await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers)).body as { id: string }[];
+    t.ctx.db.insert('resource_links', { id: newId(), project_id: p.id, resource_id: deck.id, page: 0, key: 'k', origin: 'annotation', address: 'https://example.org/a.pdf', ticked: 1, state: 'read', child_id: child.id, created_at: now(), updated_at: now() });
+    const questionId = newId();
+    t.ctx.db.insert('questions', { id: questionId, project_id: p.id, kind: 'exam', origin: 'exam', resource_id: deck.id, created_at: now(), updated_at: now() });
+    const cases: [Record<string, unknown>, string][] = [[{ resourceId: child.id }, 'resource.index'], [{ questionId }, 'question.import'], [{}, 'notebook.sync']];
+    for (const [input, kind] of cases) {
+      const task = runningTask(p.id, input, kind);
+      const refused = await t.req('DELETE', `/api/resources/${deck.id}`);
+      assert.equal(refused.status, 409, kind);
+      assert.equal(refused.body.error.code, 'run_active', kind);
+      t.ctx.db.run(`UPDATE tasks SET state = 'cancelled' WHERE id = ?`, task);
+    }
+    assert.equal((await t.req('DELETE', `/api/resources/${deck.id}`)).status, 200);
   });
 
   it('marks a file the book already has as a duplicate and does not read it again', async () => {

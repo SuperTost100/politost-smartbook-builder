@@ -109,6 +109,22 @@ export function deleteResource(ctx: AppContext, id: string): { removedQuestions:
 }
 
 /**
+ * True while a running task works on what deleting this source would remove: the source, a source read from one of its links
+ * (which goes with it when no other link uses it; any of them counts here), or a question read from either. A NotebookLM upload
+ * counts too, because it reads every included source of the book without naming them.
+ */
+export function sourceBusy(ctx: AppContext, id: string): boolean {
+  const row = ctx.db.get<{ project_id: string }>('SELECT project_id FROM resources WHERE id = ?', id);
+  if (!row) return false;
+  const ids = [id, ...ctx.db.all<{ child_id: string }>('SELECT DISTINCT child_id FROM resource_links WHERE resource_id = ? AND child_id IS NOT NULL', id).map((r) => r.child_id)];
+  const marks = ids.map(() => '?').join(',');
+  return !!ctx.db.get(
+    `SELECT 1 FROM tasks WHERE state = 'running' AND project_id = ? AND (kind = 'notebook.sync' OR json_extract(input, '$.resourceId') IN (${marks})
+       OR json_extract(input, '$.questionId') IN (SELECT id FROM questions WHERE resource_id IN (${marks})))`,
+    row.project_id, ...ids, ...ids);
+}
+
+/**
  * Removes a source that exists only because a link created it, once no link uses it. A source the owner added himself,
  * or added again after a link created it, stays. Returns true when the source was removed.
  */
