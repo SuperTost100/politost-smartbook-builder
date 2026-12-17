@@ -89,10 +89,17 @@ test('a backup taken while the service writes keeps the archive when files only 
   });
   const snapshotGone = () => assert.deepEqual(existsSync(join(data, 'tmp')) ? readdirSync(join(data, 'tmp')) : [], [], 'the snapshot is removed');
   try {
+    // The archive holds every source and the database, so only its owner can read it, whatever the umask: here it replaces
+    // a private backup under a umask that leaves new files readable by everyone.
     const changed = join(root, 'changed.tar.gz');
-    backup(changed, 1, 'tar: projects/p1/pages/0.png: file changed as we read it');
-    assert.ok(existsSync(changed));
-    // The archive holds every source and the database, so only its owner can read it, whatever the umask.
+    writeFileSync(changed, 'an older backup', { mode: 0o600 });
+    const umask = process.umask(0o022);
+    try {
+      backup(changed, 1, 'tar: projects/p1/pages/0.png: file changed as we read it');
+    } finally {
+      process.umask(umask);
+    }
+    assert.notEqual(readFileSync(changed, 'utf8'), 'an older backup');
     assert.equal(statSync(changed).mode & 0o777, 0o600);
     snapshotGone();
     // bsdtar, the tar of macOS, exits 1 too when it cannot read a source file: that archive misses data the database needs.
