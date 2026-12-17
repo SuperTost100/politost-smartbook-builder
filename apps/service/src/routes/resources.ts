@@ -5,7 +5,7 @@ import type { Resource, ResourceRole } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  claimResource, deleteResource, getPage, getResource, getSourceIndex, listPages, listResources, updateResource,
+  claimResource, deleteResource, getPage, getResource, getSourceIndex, listPages, listResources, runActive, sourceBusy, updateResource,
 } from '../repo/index.ts';
 import { computePriorities } from '../pipeline/prepare.ts';
 import { workedOnQuestions } from '../pipeline/examSplit.ts';
@@ -103,6 +103,7 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.delete('/api/resources/:rid', async (req) => {
     const r = getResource(ctx, idParam(req, 'rid'));
+    if (sourceBusy(ctx, r.id)) throw runActive('source');
     const questions = deleteResource(ctx, r.id);
     computePriorities(ctx, r.projectId);
     ctx.events.emit('resource.state', { resourceId: r.id, deleted: true }, { projectId: r.projectId });
