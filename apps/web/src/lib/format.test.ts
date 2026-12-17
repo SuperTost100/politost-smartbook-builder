@@ -23,9 +23,11 @@ test('a run without a recorded scope keeps the name of its kind', () => {
 test('a failed or completed run offers Retry for its cancelled tasks; a run the author cancelled does not', () => {
   const counts = { succeeded: 2, cancelled: 2 };
   assert.equal(retryableCount({ status: 'failed', counts }), 2);
-  assert.equal(canRetryTask({ status: 'failed' }, 'cancelled'), true);
+  assert.equal(canRetryTask({ status: 'failed' }, { state: 'cancelled', error: null }), true);
+  // A task that never ran because an earlier one failed waits for that one: Retry on it alone would do nothing.
+  assert.equal(canRetryTask({ status: 'failed' }, { state: 'cancelled', error: { message: 'Not run: an earlier task failed.', blocked: true } }), false);
   assert.equal(retryableCount({ status: 'cancelled', counts }), 0);
-  assert.equal(canRetryTask({ status: 'cancelled' }, 'cancelled'), false);
+  assert.equal(canRetryTask({ status: 'cancelled' }, { state: 'cancelled', error: null }), false);
   assert.equal(retryableCount({ status: 'completed', counts: { failed: 1, interrupted: 1, succeeded: 3 } }), 2);
   // A Retry of one task while another was still stopping after a cancel can end the run completed with that other one cancelled.
   assert.equal(retryableCount({ status: 'completed', counts: { succeeded: 2, cancelled: 1 } }), 1);

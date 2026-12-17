@@ -947,6 +947,12 @@ describe('runs', () => {
 
     assert.equal((await t.req('POST', `/api/runs/${runId}/pause`)).body.status, 'paused');
     assert.equal((await t.req('POST', `/api/runs/${runId}/resume`)).body.status, 'running');
+    // Resume while the run is still stopping after a cancel would bring back only the task still stopping: Retry is the way.
+    t.ctx.db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, runId);
+    const stopping = await t.req('POST', `/api/runs/${runId}/resume`);
+    assert.equal(stopping.status, 409);
+    assert.equal(stopping.body.error.code, 'run_cancelling');
+    t.ctx.db.run(`UPDATE runs SET status = 'running' WHERE id = ?`, runId);
     assert.equal((await t.req('POST', `/api/runs/${runId}/cancel`)).body.status, 'cancelled');
     assert.equal((await t.req('POST', `/api/runs/${runId}/retry`, {})).body.status, 'running');
     assert.equal((await t.req('GET', '/api/runs/nope')).status, 404);

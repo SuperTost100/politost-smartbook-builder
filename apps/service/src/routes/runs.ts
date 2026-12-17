@@ -33,6 +33,8 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/runs/:runId/resume', async (req) => {
     const run = getRunSummary(ctx, idParam(req, 'runId'));
     if (['completed', 'cancelled'].includes(run.status)) throw new HttpError(409, 'run_finished', 'This run has already finished.', 'Start a new run if you want to continue.');
+    // Resume would bring back only the task still stopping, not the ones the cancel already ended.
+    if (run.status === 'cancelling') throw new HttpError(409, 'run_cancelling', 'This run is stopping after a cancel.', 'Use Retry to run its unfinished tasks again.');
     ctx.queue.resume(run.id);
     return getRunSummary(ctx, run.id);
   });

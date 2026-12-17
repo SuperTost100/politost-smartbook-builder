@@ -218,7 +218,7 @@ export function RunView({ projectId }: { projectId: string }) {
                       <span className="rn-task__error">{t.error.message}{t.error.action ? ` ${t.error.action}` : ''}</span>
                     )}
                   </div>
-                  {canRetryTask(run, t.state) && (
+                  {canRetryTask(run, t) && (
                     <button type="button" className="ui-btn ui-btn--sm" onClick={() => retryTask.mutate(t.id)} disabled={retryTask.isPending}>Retry</button>
                   )}
                 </li>
