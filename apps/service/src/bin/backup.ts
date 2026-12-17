@@ -1,7 +1,7 @@
 // Backup: npm run backup -- <out.tar.gz>     Restore: npm run restore -- <backup.tar.gz> --data-dir <empty folder>
 // The database snapshot uses VACUUM INTO, which is consistent even while the service runs.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs, paths } from '../config.ts';
@@ -20,15 +20,20 @@ const CHANGED = /: file changed as we read it$/;
 
 if (command === 'backup') {
   const out = resolve(target ?? `smartbuilder-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`);
-  const snapshot = join(config.dataDir, 'backup-snapshot.sqlite');
-  rmSync(snapshot, { force: true });
-  const db = new DatabaseSync(paths.db(config));
-  db.exec(`VACUUM INTO '${snapshot.replace(/'/g, "''")}'`);
-  db.close();
-  const entries = ['backup-snapshot.sqlite', ...(existsSync(join(config.dataDir, 'projects')) ? ['projects'] : [])];
+  // Each run has its own folder for the snapshot, so two backups at once never remove each other's.
+  mkdirSync(paths.tmp(config), { recursive: true });
+  const snapshotDir = mkdtempSync(join(paths.tmp(config), 'backup-'));
+  const snapshot = join(snapshotDir, 'backup-snapshot.sqlite');
   try {
+    const db = new DatabaseSync(paths.db(config));
+    try {
+      db.exec(`VACUUM INTO '${snapshot.replace(/'/g, "''")}'`);
+    } finally {
+      db.close();
+    }
+    const projects = existsSync(join(config.dataDir, 'projects')) ? ['-C', config.dataDir, 'projects'] : [];
     // writeAtomic's temporary files are renamed away while tar runs, and they are never part of the data.
-    execFileSync('tar', ['--exclude=*.tmp', '-czf', out, '-C', config.dataDir, ...entries], { stdio: ['ignore', 'inherit', 'pipe'] });
+    execFileSync('tar', ['--exclude=*.tmp', '-czf', out, '-C', snapshotDir, 'backup-snapshot.sqlite', ...projects], { stdio: ['ignore', 'inherit', 'pipe'] });
     console.log(`Backup written to ${out}`);
   } catch (err) {
     const { status, stderr } = err as { status?: number; stderr?: Buffer };
@@ -37,7 +42,7 @@ if (command === 'backup') {
     if (status !== 1 || !lines.length || !lines.every((l) => CHANGED.test(l))) throw err;
     console.warn(`Backup written to ${out}. Some files changed while they were read, because the service was working: the archive has a copy from just before or after the change.`);
   } finally {
-    rmSync(snapshot, { force: true });
+    rmSync(snapshotDir, { recursive: true, force: true });
   }
 } else if (command === 'restore') {
   if (!target) throw new Error('Give the backup file to restore.');

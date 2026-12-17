@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -70,15 +70,18 @@ test('a backup taken while the service writes keeps the archive when files only 
   const backup = (archive: string, status: number, message: string) => execFileSync(process.execPath, ['--import', 'tsx', SCRIPT, 'backup', archive, '--data-dir', data], {
     cwd: join(import.meta.dirname, '..', '..'), stdio: 'pipe', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_TAR_STATUS: String(status), FAKE_TAR_MESSAGE: message },
   });
-  const snapshotGone = () => assert.ok(!existsSync(join(data, 'backup-snapshot.sqlite')), 'the snapshot is removed');
+  const snapshotGone = () => assert.deepEqual(existsSync(join(data, 'tmp')) ? readdirSync(join(data, 'tmp')) : [], [], 'the snapshot is removed');
   try {
     const changed = join(root, 'changed.tar.gz');
     backup(changed, 1, 'tar: projects/p1/pages/0.png: file changed as we read it');
     assert.ok(existsSync(changed));
     snapshotGone();
     // bsdtar, the tar of macOS, exits 1 too when it cannot read a source file: that archive misses data the database needs.
+    // A file at the old fixed snapshot name, as another backup running at the same time would have it, is not this run's to remove.
+    writeFileSync(join(data, 'backup-snapshot.sqlite'), 'another run');
     assert.throws(() => backup(join(root, 'unreadable.tar.gz'), 1, 'tar: projects/p1/resources/a.pdf: Couldn\'t open: Permission denied'));
     snapshotGone();
+    assert.ok(existsSync(join(data, 'backup-snapshot.sqlite')), 'the other run keeps its snapshot');
     assert.throws(() => backup(join(root, 'broken.tar.gz'), 2, 'tar: Error is not recoverable: exiting now'));
     snapshotGone();
   } finally {
