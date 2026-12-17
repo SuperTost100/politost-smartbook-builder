@@ -4,16 +4,52 @@ import { abortError } from './pdf-runner.ts';
 
 const WORKER_URL = new URL('./html-worker.ts', import.meta.url);
 
-/** A 50 MB page converts in about 2 s; a crafted one could hold the thread for hours. Tests lower it. */
-export const htmlLimits = { timeoutMs: 10_000 };
+/**
+ * A 50 MB page converts in about 2 s; a crafted one could hold the thread for hours. A worker holds its own copy of the page,
+ * and a 43 MiB page took about 1.4 GiB, so only `concurrency` conversions run at once and the rest wait for a slot. The time
+ * limit starts when a conversion gets its slot. Tests lower both.
+ */
+export const htmlLimits = { timeoutMs: 10_000, concurrency: 2 };
+
+let active = 0;
+const waiting: (() => void)[] = [];
+
+function acquire(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(abortError());
+  if (active < htmlLimits.concurrency) {
+    active++;
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const take = () => { signal?.removeEventListener('abort', onAbort); resolve(); };
+    const onAbort = () => { waiting.splice(waiting.indexOf(take), 1); reject(abortError()); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    waiting.push(take);
+  });
+}
+
+/** Hands the slot to the next waiting conversion, or frees it. */
+function release() {
+  const next = waiting.shift();
+  if (next) next();
+  else active--;
+}
 
 /**
  * htmlToMarkdown in a fresh worker thread, stopped after `timeoutMs`, so a page with a tag that opens and never closes
  * cannot block the event loop. Every page from the network goes through here. Unlike the PDF worker, this one runs only
  * JavaScript, so terminating it in the middle is safe.
  */
-export function htmlToMarkdownInWorker(html: string, opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<{ title: string; markdown: string }> {
-  const { signal, timeoutMs = htmlLimits.timeoutMs } = opts;
+export async function htmlToMarkdownInWorker(html: string, opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<{ title: string; markdown: string }> {
+  await acquire(opts.signal);
+  try {
+    return await convert(html, opts.signal, opts.timeoutMs ?? htmlLimits.timeoutMs);
+  } finally {
+    release();
+  }
+}
+
+function convert(html: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<{ title: string; markdown: string }> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortError());
     const worker = new Worker(WORKER_URL, { workerData: { html } });

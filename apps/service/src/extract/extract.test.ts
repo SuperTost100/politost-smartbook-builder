@@ -193,6 +193,22 @@ test('a page with a tag that opens and never closes does not block the service: 
   assert.ok(ticks >= 5, `the event loop ran ${ticks} timer ticks`);
 });
 
+test('conversions beyond the concurrency limit wait for a slot, and their time limit starts when they get it', async () => {
+  const saved = { ...htmlLimits };
+  Object.assign(htmlLimits, { timeoutMs: 300, concurrency: 1 });
+  const start = Date.now();
+  const crafted = '<main>'.repeat(85_000);
+  try {
+    const ended = await Promise.all([0, 1, 2].map(() => htmlToMarkdownInWorker(crafted).then(
+      () => assert.fail('a crafted page converted'),
+      (e: ExtractError) => { assert.equal(e.code, 'url_slow'); return Date.now() - start; })));
+    ended.sort((a, b) => a - b);
+    assert.ok(ended[2] >= 800, `the third conversion ended after ${ended[2]} ms, so it did not wait for the other two`);
+  } finally {
+    Object.assign(htmlLimits, saved);
+  }
+});
+
 test('a book deleted while its page is converted gets no folder back, and a source the author added meanwhile stays theirs', async () => {
   const { ctx, projectId } = makeCtx();
   const page = { finalUrl: 'https://example.org/corso', status: 200, contentType: 'text/html', body: Buffer.from('<h1>Corso</h1><p>Testo.</p>'), redirects: [] };

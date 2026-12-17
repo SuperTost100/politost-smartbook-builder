@@ -60,7 +60,9 @@ async function readSource(row: CourseProgram, signal: AbortSignal): Promise<stri
     } catch (err) {
       if (!(err instanceof ExtractError)) throw err;
       const slow = err.code === 'url_timeout' || err.code === 'url_unreachable';
-      throw new TaskError(err.message, slow ? 'temporary' : 'input', err.action ?? 'Check the address, or paste the program text instead.');
+      // Uploading the page as PDF does not fill the program, so a page too slow to convert asks for the text instead.
+      const action = err.code === 'url_slow' ? 'Clear the address and paste the program text instead.' : err.action;
+      throw new TaskError(err.message, slow ? 'temporary' : 'input', action ?? 'Check the address, or paste the program text instead.');
     }
   }
   return truncate(parts.filter(Boolean).join('\n\n'), MAX_SOURCE_CHARS);
