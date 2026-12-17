@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { DEFAULT_ROUTES, ROLES, settingsSchema, type Role, type Settings } from '@smartbuilder/domain';
-import { type Config, paths, toDataPath } from './config.ts';
+import { type Config, PATH_COLUMNS, paths, toDataPath } from './config.ts';
 import { Db, json } from './db/db.ts';
 import { Events } from './events.ts';
 import { Queue } from './queue/queue.ts';
@@ -47,7 +47,6 @@ export function createContext(config: Config): AppContext {
 }
 
 const PATHS_KEY = 'paths_relative';
-const PATH_COLUMNS: [table: string, column: string][] = [['resources', 'path'], ['assets', 'path'], ['exports', 'path']];
 
 /**
  * One-time pass: stored file paths used to be absolute. Rows under the configured data directory become relative to

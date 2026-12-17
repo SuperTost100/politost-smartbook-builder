@@ -71,6 +71,9 @@ export const paths = {
   lock: (c: Pick<Config, 'dataDir'>) => join(c.dataDir, 'service.pid'),
 };
 
+/** The tables and columns that store a file path, relative to the data folder unless the file is outside it. */
+export const PATH_COLUMNS: [table: string, column: string][] = [['resources', 'path'], ['assets', 'path'], ['exports', 'path']];
+
 /**
  * Paths stored in the database (resources.path, assets.path, exports.path) are relative to the data directory,
  * with forward slashes, so a restored backup works in any folder.
