@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -52,6 +52,33 @@ test('a backup restored into another data directory serves its assets, pages and
     assert.equal(existsSync(f.path), false);
   } finally {
     ctxB.db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a backup taken while the service writes keeps the archive and removes the snapshot; a failed one removes it too', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sb-backup-'));
+  const data = join(root, 'data');
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  mkdirSync(data);
+  createContext(config(data)).db.close();
+  // GNU tar exits 1 when a file changed or went away while it was read, which happens when the service renames a .tmp file.
+  // This tar writes the archive, then answers the status the test asks for. Listing an archive works as usual.
+  const realTar = execFileSync('sh', ['-c', 'command -v tar']).toString().trim();
+  writeFileSync(join(bin, 'tar'), `#!/bin/sh\n"${realTar}" "$@" || exit $?\n[ "$1" = "-czf" ] && exit \${FAKE_TAR_STATUS:-0}\nexit 0\n`);
+  chmodSync(join(bin, 'tar'), 0o755);
+  const backup = (archive: string, status: number) => execFileSync(process.execPath, ['--import', 'tsx', SCRIPT, 'backup', archive, '--data-dir', data], {
+    cwd: join(import.meta.dirname, '..', '..'), stdio: 'pipe', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_TAR_STATUS: String(status) },
+  });
+  try {
+    const changed = join(root, 'changed.tar.gz');
+    backup(changed, 1);
+    assert.ok(existsSync(changed));
+    assert.ok(!existsSync(join(data, 'backup-snapshot.sqlite')), 'the snapshot is removed');
+    assert.throws(() => backup(join(root, 'broken.tar.gz'), 2));
+    assert.ok(!existsSync(join(data, 'backup-snapshot.sqlite')), 'the snapshot is removed after a failure too');
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
