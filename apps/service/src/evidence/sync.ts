@@ -7,7 +7,7 @@ import { paths, resolveDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { addFileSource, createNotebook, deleteSource, failedSourceId, isSourceLimit, listSources, nlmFailure, NlmCallError, notebookCapacity, usageRetryAfter } from './nlm.ts';
-import { holdForUpload } from '../repo/resources.ts';
+import { holdSources } from '../repo/resources.ts';
 import { inBookSql } from '../repo/util.ts';
 
 interface ResourceRow { id: string; kind: string; filename: string; sha256: string; path: string }
@@ -50,7 +50,7 @@ async function syncLocked(ctx: AppContext, projectId: string, signal?: AbortSign
     projectId,
   );
   // Deleting one of these sources waits until the upload is done with it: sourceBusy asks.
-  const release = holdForUpload(resources.map((r) => r.id));
+  const release = holdSources(resources.map((r) => r.id));
   try {
 
     let uploaded = 0;

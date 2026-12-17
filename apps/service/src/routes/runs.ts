@@ -6,6 +6,8 @@ import { getRunSummary, getTask, listRuns, usageForRun } from '../repo/index.ts'
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
 
+const cancelling = () => new HttpError(409, 'run_cancelling', 'This run is stopping after a cancel.', 'Use Retry to run its unfinished tasks again.');
+
 const kindSchema = z.enum(['prepare', 'plan', 'generate', 'review', 'export', 'regenerate', 'research', 'figures']);
 const ids = z.array(z.string().min(1)).max(2000);
 
@@ -26,6 +28,8 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/runs/:runId/pause', async (req) => {
     const run = getRunSummary(ctx, idParam(req, 'runId'));
     if (['completed', 'failed', 'cancelled'].includes(run.status)) throw new HttpError(409, 'run_finished', 'This run has already finished.', 'Start a new run if you want to continue.');
+    // A pause would hide the cancel, and Resume after it would bring back only the task still stopping.
+    if (run.status === 'cancelling') throw cancelling();
     ctx.queue.pause(run.id);
     return getRunSummary(ctx, run.id);
   });
@@ -34,7 +38,7 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext) {
     const run = getRunSummary(ctx, idParam(req, 'runId'));
     if (['completed', 'cancelled'].includes(run.status)) throw new HttpError(409, 'run_finished', 'This run has already finished.', 'Start a new run if you want to continue.');
     // Resume would bring back only the task still stopping, not the ones the cancel already ended.
-    if (run.status === 'cancelling') throw new HttpError(409, 'run_cancelling', 'This run is stopping after a cancel.', 'Use Retry to run its unfinished tasks again.');
+    if (run.status === 'cancelling') throw cancelling();
     ctx.queue.resume(run.id);
     return getRunSummary(ctx, run.id);
   });

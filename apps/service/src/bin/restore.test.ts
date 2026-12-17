@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -89,9 +89,18 @@ test('a backup taken while the service writes keeps the archive when files only 
   });
   const snapshotGone = () => assert.deepEqual(existsSync(join(data, 'tmp')) ? readdirSync(join(data, 'tmp')) : [], [], 'the snapshot is removed');
   try {
+    // The archive holds every source and the database, so only its owner can read it, whatever the umask: here it replaces
+    // a private backup under a umask that leaves new files readable by everyone.
     const changed = join(root, 'changed.tar.gz');
-    backup(changed, 1, 'tar: projects/p1/pages/0.png: file changed as we read it');
-    assert.ok(existsSync(changed));
+    writeFileSync(changed, 'an older backup', { mode: 0o600 });
+    const umask = process.umask(0o022);
+    try {
+      backup(changed, 1, 'tar: projects/p1/pages/0.png: file changed as we read it');
+    } finally {
+      process.umask(umask);
+    }
+    assert.notEqual(readFileSync(changed, 'utf8'), 'an older backup');
+    assert.equal(statSync(changed).mode & 0o777, 0o600);
     snapshotGone();
     // bsdtar, the tar of macOS, exits 1 too when it cannot read a source file: that archive misses data the database needs.
     // A file at the old fixed snapshot name, as another backup running at the same time would have it, is not this run's to remove.
@@ -102,9 +111,12 @@ test('a backup taken while the service writes keeps the archive when files only 
     assert.throws(() => backup(join(root, 'broken.tar.gz'), 2, 'tar: Error is not recoverable: exiting now'));
     snapshotGone();
     // A source deleted after the database snapshot: tar only says its folder changed, but the archive lacks a file the database names.
+    // The output name holds an archive another backup finished meanwhile: this run fails without touching it.
     const removed = join(root, 'removed.tar.gz');
+    writeFileSync(removed, 'the other backup');
     assert.throws(() => backup(removed, 1, 'tar: projects/p1/resources: file changed as we read it', pdf), /projects\/p1\/resources\/a\.pdf/);
-    assert.ok(!existsSync(removed), 'the incomplete archive is removed');
+    assert.equal(readFileSync(removed, 'utf8'), 'the other backup');
+    assert.deepEqual(readdirSync(root).filter((f) => f.startsWith('removed.tar.gz.')), [], 'the incomplete archive is removed');
     snapshotGone();
   } finally {
     rmSync(root, { recursive: true, force: true });
