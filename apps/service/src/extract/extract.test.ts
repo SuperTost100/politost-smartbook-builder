@@ -2,15 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { htmlLimits, htmlToMarkdownInWorker, htmlWorkers } from './html-runner.ts';
 import { detectKind, storeResource, extractResource, renderPageImage, findPassage, searchPages, segmentQuestions, ExtractError, isBlockedAddress, safeFetch, htmlToMarkdown, LIBREOFFICE_MISSING } from './index.ts';
 import { segmentExams, segmentNumberedQuiz } from './segment.ts';
 import { HttpStatusError } from './safe-fetch.ts';
 import { isPdfBytes } from './store.ts';
 import { seedPage, seedResource } from '../llm/testkit.ts';
 import { paths, resolveDataPath } from '../config.ts';
+import { claimResource } from '../repo/resources.ts';
 import { makeCtx, makePdf, makeZip, makeDocx } from './testkit.ts';
 
 const SRC = '/home/tost/politost-sources/Analisi';
@@ -165,6 +167,69 @@ test('htmlToMarkdown keeps title, h1-h3, paragraphs and list items; drops script
   );
   assert.equal(title, 'Corso & Appunti');
   assert.equal(markdown, '# Limiti\n\nIl limite di f è finito.\n\n## Esempi\n\n- uno\n- due\n\n### Nota\n\nfine');
+});
+
+test('htmlToMarkdownInWorker gives the same text as htmlToMarkdown', async () => {
+  const html = `<html><head><title>Corso</title></head><body><main><h2>Esempi</h2><p>Il limite &egrave; finito.</p><ol><li>uno</li></ol></main></body></html>`;
+  assert.deepEqual(await htmlToMarkdownInWorker(html), htmlToMarkdown(html));
+});
+
+test('a page with a tag that opens and never closes does not block the service: its conversion stops at the time limit', async () => {
+  const { ctx, projectId } = makeCtx();
+  const body = Buffer.from('<main>'.repeat(85_000));
+  const page = { finalUrl: 'https://example.org/corso', status: 200, contentType: 'text/html', body, redirects: [] };
+  const limit = htmlLimits.timeoutMs;
+  htmlLimits.timeoutMs = 500;
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 50);
+  const start = Date.now();
+  try {
+    await assert.rejects(storeResource(ctx, projectId, { url: page.finalUrl, page, role: 'theory' }), (e: ExtractError) => e instanceof ExtractError && e.code === 'url_slow');
+  } finally {
+    clearInterval(timer);
+    htmlLimits.timeoutMs = limit;
+  }
+  assert.ok(Date.now() - start < 3000, `took ${Date.now() - start} ms`);
+  assert.ok(ticks >= 5, `the event loop ran ${ticks} timer ticks`);
+});
+
+test('conversions beyond the concurrency limit wait for a slot, and their time limit starts when they get it', async () => {
+  const saved = { ...htmlLimits };
+  Object.assign(htmlLimits, { timeoutMs: 300, concurrency: 1 });
+  htmlWorkers.peak = 0;
+  const start = Date.now();
+  const crafted = '<main>'.repeat(85_000);
+  try {
+    const ended = await Promise.all([0, 1, 2].map(() => htmlToMarkdownInWorker(crafted).then(
+      () => assert.fail('a crafted page converted'),
+      (e: ExtractError) => { assert.equal(e.code, 'url_slow'); return Date.now() - start; })));
+    ended.sort((a, b) => a - b);
+    assert.ok(ended[2] >= 800, `the third conversion ended after ${ended[2]} ms, so it did not wait for the other two`);
+    // A stopped worker keeps its slot until it has exited, so the next page never runs beside it.
+    assert.equal(htmlWorkers.peak, 1);
+  } finally {
+    Object.assign(htmlLimits, saved);
+  }
+});
+
+test('a book deleted while its page is converted gets no folder back, and a source the author added meanwhile stays theirs', async () => {
+  const { ctx, projectId } = makeCtx();
+  const page = { finalUrl: 'https://example.org/corso', status: 200, contentType: 'text/html', body: Buffer.from('<h1>Corso</h1><p>Testo.</p>'), redirects: [] };
+  // The author adds the page while a link that reads the same page is still converting it.
+  const fromLink = storeResource(ctx, projectId, { url: page.finalUrl, page, role: 'theory' }, { fromLink: true });
+  // As the route does: the author's own add claims the source, whichever of the two calls created the row.
+  const own = await storeResource(ctx, projectId, { url: page.finalUrl, page, role: 'theory' });
+  claimResource(ctx, own);
+  assert.equal(await fromLink, own);
+  assert.equal(ctx.db.get<{ from_link: number }>('SELECT from_link FROM resources WHERE id = ?', own)!.from_link, 0);
+
+  const other = { ...page, body: Buffer.from('<h1>Altro</h1><p>Testo.</p>') };
+  const pending = storeResource(ctx, projectId, { url: other.finalUrl, page: other, role: 'theory' }, { fromLink: true });
+  ctx.db.run('DELETE FROM resources WHERE project_id = ?', projectId);
+  ctx.db.run('DELETE FROM projects WHERE id = ?', projectId);
+  rmSync(paths.project(ctx.config, projectId), { recursive: true, force: true });
+  await assert.rejects(pending, (e: ExtractError) => e instanceof ExtractError && e.status === 404);
+  assert.ok(!existsSync(paths.project(ctx.config, projectId)));
 });
 
 test('URL storage refuses loopback, private, link-local, file and DNS-resolved private targets', async () => {

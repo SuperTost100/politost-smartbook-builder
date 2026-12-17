@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
 import { ExtractError } from '../extract/errors.ts';
-import { htmlToMarkdown } from '../extract/html.ts';
+import { htmlToMarkdownInWorker } from '../extract/html-runner.ts';
 import { safeFetch } from '../extract/safe-fetch.ts';
 import { runRole } from '../llm/index.ts';
 import { getProgram, saveProgramItems, setProgramStatus } from '../repo/program.ts';
@@ -20,7 +20,7 @@ export const programDeps = {
   fetchGuide: async (url: string, signal?: AbortSignal): Promise<string> => {
     const page = await safeFetch(url, { signal });
     const body = page.body.toString('utf8');
-    return /html/i.test(page.contentType) ? htmlToMarkdown(body).markdown : body.trim();
+    return /html/i.test(page.contentType) ? (await htmlToMarkdownInWorker(body, { signal })).markdown : body.trim();
   },
 };
 
@@ -60,7 +60,9 @@ async function readSource(row: CourseProgram, signal: AbortSignal): Promise<stri
     } catch (err) {
       if (!(err instanceof ExtractError)) throw err;
       const slow = err.code === 'url_timeout' || err.code === 'url_unreachable';
-      throw new TaskError(err.message, slow ? 'temporary' : 'input', err.action ?? 'Check the address, or paste the program text instead.');
+      // Uploading the page as PDF does not fill the program, so a page too slow to convert asks for the text instead.
+      const action = err.code === 'url_slow' ? 'Clear the address and paste the program text instead.' : err.action;
+      throw new TaskError(err.message, slow ? 'temporary' : 'input', action ?? 'Check the address, or paste the program text instead.');
     }
   }
   return truncate(parts.filter(Boolean).join('\n\n'), MAX_SOURCE_CHARS);

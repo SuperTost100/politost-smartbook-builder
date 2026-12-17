@@ -9,7 +9,7 @@ import type { AppContext } from '../context.ts';
 import { transcribePage } from '../evidence/index.ts';
 import { ExtractError } from '../extract/errors.ts';
 import { extractResource } from '../extract/extract.ts';
-import { htmlToMarkdown } from '../extract/html.ts';
+import { htmlToMarkdownInWorker } from '../extract/html-runner.ts';
 import { coverOffer, isLoginPage, looksLikeLogin, namedParts, repairFromTranscript } from '../extract/links.ts';
 import { rangePages } from '../extract/excerpt.ts';
 import { selectInWorker, subsetInWorker } from '../extract/pdf-runner.ts';
@@ -116,9 +116,9 @@ async function storeLinkSource(
   details?: Partial<LinkDetails>,
 ): Promise<void> {
   if (!alive(ctx, link.id)) return;
-  const known = new Set(ctx.db.all<{ id: string }>('SELECT id FROM resources WHERE project_id = ?', link.projectId).map((r) => r.id));
-  const childId = await storeResource(ctx, link.projectId, input);
-  if (!known.has(childId)) ctx.db.run('UPDATE resources SET from_link = 1 WHERE id = ?', childId);
+  // Marked when the row is created, not from a list taken before: the page is converted in between, and a copy the
+  // author adds meanwhile must stay theirs.
+  const childId = await storeResource(ctx, link.projectId, input, { fromLink: true });
   if (!alive(ctx, link.id)) return releaseSource(ctx, link.projectId, childId);
   const previous = getLink(ctx, link.id).childId;
   // Tied before extraction, so the extraction knows this is a linked source and does not look for links inside it.
@@ -189,7 +189,9 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
   }
   const isHtml = /html/i.test(page.contentType);
   const text = page.body.toString('utf8');
-  const md = isHtml ? htmlToMarkdown(text).markdown : text.trim();
+  const md = isHtml ? (await htmlToMarkdownInWorker(text)).markdown : text.trim();
+  // The conversion waits for a worker, and the book or the link may have been deleted meanwhile.
+  if (!alive(ctx, link.id)) return;
   // A cover page can carry the site's member login form too, so the document it offers comes before that form.
   const cover = isHtml && md.trim() && !looksLikeLogin(page.finalUrl) ? coverOffer(text, md, page.finalUrl) : null;
   if (!cover && isLoginPage(page.finalUrl, isHtml ? text : '', md)) {
@@ -285,7 +287,7 @@ export function acceptArchive(ctx: AppContext, linkId: string): ResourceLink {
   return start(ctx, link, async (current) => {
     // The id_ form serves the page as it was saved, without the archive's toolbar.
     const page = await linkDeps.fetch(`https://web.archive.org/web/${ts}id_/${current.address}`, PAGE_OPTS);
-    if (!isPdfBytes(page.body) && !htmlToMarkdown(page.body.toString('utf8')).markdown.trim()) throw new ExtractError('The archived copy has no text the builder can read.');
+    if (!isPdfBytes(page.body) && !(await htmlToMarkdownInWorker(page.body.toString('utf8'))).markdown.trim()) throw new ExtractError('The archived copy has no text the builder can read.');
     await storeLinkSource(ctx, current, { url: archive.url, page, role: LINK_ROLE }, 'archive', current.httpStatus);
   }, (err) => updateLink(ctx, linkId, { state: 'dead', reason: `The archived copy could not be read: ${message(err)}` }));
 }
