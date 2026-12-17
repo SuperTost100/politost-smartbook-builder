@@ -569,6 +569,7 @@ export async function chapterIntro(ctx: AppContext, t: TaskContext) {
   });
   const { markdown } = extractCitations(data.markdown, splitBlocks);
   const committed = commitAiRevision(ctx, { projectId, nodeId: chapterId, kind: 'chapter-intro', markdown, baseRevId: head?.id ?? null, model: route.model, runId: t.task.runId, taskId: t.task.id });
-  recordLintIssues(ctx, projectId, chapterId, committed.revId, lintSection(committed.markdown, { sectionId: chapterId, language: project.language }));
+  // A proposal leaves the issues of the current text alone.
+  if (committed.status === 'current') recordLintIssues(ctx, projectId, chapterId, committed.revId, lintSection(committed.markdown, { sectionId: chapterId, language: project.language }));
   return { revId: committed.revId };
 }

@@ -1,7 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { assertSafeSvg, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
+import { assertSafeSvg, countUnresolvedBlockers, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
 import { newId, now } from '../db/db.ts';
 import { json } from '../db/db.ts';
 import { paths, resolveDataPath } from '../config.ts';
@@ -487,6 +487,16 @@ describe('questions and issues', () => {
     assert.deepEqual(fakes.calls.startRun.at(-1), { projectId: p.id, kind: 'review', scope: { questionIds: [q.id] } });
 
     assert.equal((await t.req('DELETE', `/api/questions/${q.id}`)).body.ok, true);
+  });
+
+  it('deleting a question removes its review issues, so a blocker on it no longer stops the export', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('question-issues'));
+    const q = (await t.req('POST', `/api/projects/${p.id}/questions`, { statement: 'Calcola il limite', kind: 'exercise' })).body;
+    t.ctx.db.insert('review_issues', { id: newId(), project_id: p.id, node_id: 'ch1', question_id: q.id, source: 'review', severity: 'blocker', category: 'math', message: 'La soluzione è sbagliata', created_at: now() });
+    assert.equal(countUnresolvedBlockers(t.ctx, p.id), 1);
+    assert.equal((await t.req('DELETE', `/api/questions/${q.id}`)).body.ok, true);
+    assert.equal(countUnresolvedBlockers(t.ctx, p.id), 0);
+    assert.equal(t.ctx.db.all('SELECT 1 FROM review_issues WHERE question_id = ?', q.id).length, 0);
   });
 
   it('updates issues and starts fix runs', async () => {

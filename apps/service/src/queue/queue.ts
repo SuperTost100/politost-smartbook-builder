@@ -362,8 +362,9 @@ export class Queue {
   }
 
   private fail(t: TaskRecord, err: unknown, aborted: boolean) {
-    const run = this.db.get<{ status: RunStatus }>('SELECT status FROM runs WHERE id = ?', t.run_id);
-    if (aborted && (run?.status === 'cancelling' || run?.status === 'cancelled')) {
+    // Only stop() and cancel() abort a task. The run's status can't tell them apart: Retry or Resume pressed while the
+    // run was cancelling has already set it back to running.
+    if (aborted && !this.stopped) {
       this.finish(t, 'cancelled', null, { message: 'Cancelled' });
       return;
     }

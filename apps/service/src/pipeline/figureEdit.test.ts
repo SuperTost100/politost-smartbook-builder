@@ -80,6 +80,18 @@ describe('redraw task', () => {
     assert.match(fake.calls[0].prompt, /asks for this change: Use a rectangle\./);
   });
 
+  test('a redraw that runs again after its revision was committed returns that revision, with no warning, and draws nothing', async () => {
+    const { assetId } = await sectionWithDrawing();
+    fake.next(say(GOOD_2), say('OK'));
+    const t = task('figure.redraw', { nodeId: N, assetId, instruction: 'Use a rectangle.' });
+    const first = await figureRedraw(ctx(), t) as { revId: string };
+    fake.calls.length = 0;
+    const again = await figureRedraw(ctx(), t) as { revId: string; warning?: string };
+    assert.equal(again.warning, undefined);
+    assert.equal(again.revId, first.revId);
+    assert.equal(fake.calls.length, 0);
+  });
+
   test('a redraw of a figure the author rendered gets the rendered source, not the one the figure was first drawn with, and is told to keep the rest', async () => {
     const { assetId } = await sectionWithDrawing();
     // The author renders an edit in the figure dialog: a copy with the new source, and the text points at it (routes/figures.ts).
