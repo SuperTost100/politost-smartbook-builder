@@ -11,6 +11,9 @@ const WORKER_URL = new URL('./html-worker.ts', import.meta.url);
  */
 export const htmlLimits = { timeoutMs: 10_000, concurrency: 2 };
 
+/** Worker threads alive now, and the most at once since a test last reset it. */
+export const htmlWorkers = { live: 0, peak: 0 };
+
 let active = 0;
 const waiting: (() => void)[] = [];
 
@@ -42,24 +45,32 @@ function release() {
  */
 export async function htmlToMarkdownInWorker(html: string, opts: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<{ title: string; markdown: string }> {
   await acquire(opts.signal);
-  try {
-    return await convert(html, opts.signal, opts.timeoutMs ?? htmlLimits.timeoutMs);
-  } finally {
-    release();
-  }
+  return convert(html, opts.signal, opts.timeoutMs ?? htmlLimits.timeoutMs);
 }
 
+/** Holds the slot until the worker has exited, not only until the caller has its answer: a stopped worker still has the page in memory. */
 function convert(html: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<{ title: string; markdown: string }> {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(abortError());
-    const worker = new Worker(WORKER_URL, { workerData: { html } });
+    if (signal?.aborted) {
+      release();
+      return reject(abortError());
+    }
+    let worker: Worker;
+    try {
+      worker = new Worker(WORKER_URL, { workerData: { html } });
+    } catch (err) {
+      release();
+      return reject(err);
+    }
+    htmlWorkers.peak = Math.max(htmlWorkers.peak, ++htmlWorkers.live);
+    worker.once('exit', () => htmlWorkers.live--);
     let done = false;
     const finish = (fn: () => void) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
-      void worker.terminate();
+      void worker.terminate().then(release, release);
       fn();
     };
     const timer = setTimeout(() => finish(() => reject(new ExtractError(

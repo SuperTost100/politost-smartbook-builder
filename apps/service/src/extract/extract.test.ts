@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { htmlLimits, htmlToMarkdownInWorker } from './html-runner.ts';
+import { htmlLimits, htmlToMarkdownInWorker, htmlWorkers } from './html-runner.ts';
 import { detectKind, storeResource, extractResource, renderPageImage, findPassage, searchPages, segmentQuestions, ExtractError, isBlockedAddress, safeFetch, htmlToMarkdown, LIBREOFFICE_MISSING } from './index.ts';
 import { segmentExams, segmentNumberedQuiz } from './segment.ts';
 import { HttpStatusError } from './safe-fetch.ts';
@@ -196,6 +196,7 @@ test('a page with a tag that opens and never closes does not block the service: 
 test('conversions beyond the concurrency limit wait for a slot, and their time limit starts when they get it', async () => {
   const saved = { ...htmlLimits };
   Object.assign(htmlLimits, { timeoutMs: 300, concurrency: 1 });
+  htmlWorkers.peak = 0;
   const start = Date.now();
   const crafted = '<main>'.repeat(85_000);
   try {
@@ -204,6 +205,8 @@ test('conversions beyond the concurrency limit wait for a slot, and their time l
       (e: ExtractError) => { assert.equal(e.code, 'url_slow'); return Date.now() - start; })));
     ended.sort((a, b) => a - b);
     assert.ok(ended[2] >= 800, `the third conversion ended after ${ended[2]} ms, so it did not wait for the other two`);
+    // A stopped worker keeps its slot until it has exited, so the next page never runs beside it.
+    assert.equal(htmlWorkers.peak, 1);
   } finally {
     Object.assign(htmlLimits, saved);
   }
