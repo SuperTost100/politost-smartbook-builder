@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -52,6 +52,61 @@ test('a backup restored into another data directory serves its assets, pages and
     assert.equal(existsSync(f.path), false);
   } finally {
     ctxB.db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a backup taken while the service writes keeps the archive when files only changed, and fails when one could not be read; the snapshot always goes', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sb-backup-'));
+  const data = join(root, 'data');
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  mkdirSync(data);
+  const ctx = createContext(config(data));
+  ctx.db.run(`INSERT INTO projects (id, slug, title, subject, language, created_at, updated_at) VALUES ('p1', 'p1', 'T', 'S', 'it', ?, ?)`, now(), now());
+  ctx.db.run(`INSERT INTO resources (id, project_id, kind, role, filename, sha256, path, created_at) VALUES ('r1', 'p1', 'pdf', 'theory', 'a.pdf', 's1', 'projects/p1/resources/a.pdf', ?)`, now());
+  ctx.db.close();
+  const pdf = join(data, 'projects', 'p1', 'resources', 'a.pdf');
+  mkdirSync(join(data, 'projects', 'p1', 'resources'), { recursive: true });
+  writeFileSync(pdf, 'pdf');
+  // When it writes the archive, this tar can first delete a file, as the service would while it runs. Then it writes the real
+  // archive and prints the message with the status the test asks for, in Italian unless the backup asked for the C locale.
+  const realTar = execFileSync('sh', ['-c', 'command -v tar']).toString().trim();
+  writeFileSync(join(bin, 'tar'), [
+    '#!/bin/sh',
+    `case " $* " in *" -czf "*) ;; *) exec "${realTar}" "$@" ;; esac`,
+    '[ -n "$FAKE_TAR_REMOVE" ] && rm -f "$FAKE_TAR_REMOVE"',
+    `"${realTar}" "$@" || exit $?`,
+    '[ "$LC_ALL" = C ] || FAKE_TAR_MESSAGE="tar: messaggio tradotto"',
+    '[ -n "$FAKE_TAR_MESSAGE" ] && echo "$FAKE_TAR_MESSAGE" >&2',
+    'exit ${FAKE_TAR_STATUS:-0}',
+    '',
+  ].join('\n'));
+  chmodSync(join(bin, 'tar'), 0o755);
+  const backup = (archive: string, status: number, message: string, remove = '') => execFileSync(process.execPath, ['--import', 'tsx', SCRIPT, 'backup', archive, '--data-dir', data], {
+    cwd: join(import.meta.dirname, '..', '..'), stdio: 'pipe',
+    env: { ...process.env, LANG: 'it_IT.UTF-8', LC_ALL: 'it_IT.UTF-8', PATH: `${bin}:${process.env.PATH}`, FAKE_TAR_STATUS: String(status), FAKE_TAR_MESSAGE: message, FAKE_TAR_REMOVE: remove },
+  });
+  const snapshotGone = () => assert.deepEqual(existsSync(join(data, 'tmp')) ? readdirSync(join(data, 'tmp')) : [], [], 'the snapshot is removed');
+  try {
+    const changed = join(root, 'changed.tar.gz');
+    backup(changed, 1, 'tar: projects/p1/pages/0.png: file changed as we read it');
+    assert.ok(existsSync(changed));
+    snapshotGone();
+    // bsdtar, the tar of macOS, exits 1 too when it cannot read a source file: that archive misses data the database needs.
+    // A file at the old fixed snapshot name, as another backup running at the same time would have it, is not this run's to remove.
+    writeFileSync(join(data, 'backup-snapshot.sqlite'), 'another run');
+    assert.throws(() => backup(join(root, 'unreadable.tar.gz'), 1, 'tar: projects/p1/resources/a.pdf: Couldn\'t open: Permission denied'));
+    snapshotGone();
+    assert.ok(existsSync(join(data, 'backup-snapshot.sqlite')), 'the other run keeps its snapshot');
+    assert.throws(() => backup(join(root, 'broken.tar.gz'), 2, 'tar: Error is not recoverable: exiting now'));
+    snapshotGone();
+    // A source deleted after the database snapshot: tar only says its folder changed, but the archive lacks a file the database names.
+    const removed = join(root, 'removed.tar.gz');
+    assert.throws(() => backup(removed, 1, 'tar: projects/p1/resources: file changed as we read it', pdf), /projects\/p1\/resources\/a\.pdf/);
+    assert.ok(!existsSync(removed), 'the incomplete archive is removed');
+    snapshotGone();
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
