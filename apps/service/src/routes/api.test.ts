@@ -209,6 +209,7 @@ describe('resources', () => {
     ]);
     const [deck, child] = (await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers)).body as { id: string }[];
     t.ctx.db.insert('resource_links', { id: newId(), project_id: p.id, resource_id: deck.id, page: 0, key: 'k', origin: 'annotation', address: 'https://example.org/a.pdf', ticked: 1, state: 'read', child_id: child.id, created_at: now(), updated_at: now() });
+    t.ctx.db.run(`UPDATE resources SET status = 'ready' WHERE id IN (?, ?)`, deck.id, child.id);
     const questionId = newId();
     t.ctx.db.insert('questions', { id: questionId, project_id: p.id, kind: 'exam', origin: 'exam', resource_id: deck.id, created_at: now(), updated_at: now() });
     const cases: [Record<string, unknown>, string][] = [[{ resourceId: child.id }, 'resource.index'], [{ questionId }, 'question.import'], [{}, 'notebook.sync']];
@@ -220,6 +221,20 @@ describe('resources', () => {
       t.ctx.db.run(`UPDATE tasks SET state = 'cancelled' WHERE id = ?`, task);
     }
     assert.equal((await t.req('DELETE', `/api/resources/${deck.id}`)).status, 200);
+  });
+
+  it('lets the author delete a source that a running NotebookLM upload does not hold', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('sync-other'));
+    const up = multipart({ role: 'theory' }, [
+      { name: 'file', filename: 'out.pdf', type: 'application/pdf', data: 'out' },
+      { name: 'file', filename: 'unread.pdf', type: 'application/pdf', data: 'unread' },
+    ]);
+    const [out, unread] = (await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers)).body as { id: string }[];
+    // The upload takes only sources in the book that have been read: one left out, and one not read yet, are not in it.
+    t.ctx.db.run(`UPDATE resources SET status = 'ready', included = 0 WHERE id = ?`, out.id);
+    runningTask(p.id, {}, 'notebook.sync');
+    assert.equal((await t.req('DELETE', `/api/resources/${out.id}`)).status, 200);
+    assert.equal((await t.req('DELETE', `/api/resources/${unread.id}`)).status, 200);
   });
 
   it('marks a file the book already has as a duplicate and does not read it again', async () => {

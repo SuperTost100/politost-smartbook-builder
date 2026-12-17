@@ -111,7 +111,7 @@ export function deleteResource(ctx: AppContext, id: string): { removedQuestions:
 /**
  * True while a running task works on what deleting this source would remove: the source, a source read from one of its links
  * (which goes with it when no other link uses it; any of them counts here), or a question read from either. A NotebookLM upload
- * counts too, because it reads every included source of the book without naming them.
+ * counts when one of them is in it: the upload takes every source in the book that has been read, without naming them.
  */
 export function sourceBusy(ctx: AppContext, id: string): boolean {
   const row = ctx.db.get<{ project_id: string }>('SELECT project_id FROM resources WHERE id = ?', id);
@@ -119,9 +119,10 @@ export function sourceBusy(ctx: AppContext, id: string): boolean {
   const ids = [id, ...ctx.db.all<{ child_id: string }>('SELECT DISTINCT child_id FROM resource_links WHERE resource_id = ? AND child_id IS NOT NULL', id).map((r) => r.child_id)];
   const marks = ids.map(() => '?').join(',');
   return !!ctx.db.get(
-    `SELECT 1 FROM tasks WHERE state = 'running' AND project_id = ? AND (kind = 'notebook.sync' OR json_extract(input, '$.resourceId') IN (${marks})
+    `SELECT 1 FROM tasks WHERE state = 'running' AND project_id = ? AND ((kind = 'notebook.sync' AND EXISTS (SELECT 1 FROM resources r WHERE r.id IN (${marks}) AND ${inBookSql('r')} AND r.status = 'ready'))
+       OR json_extract(input, '$.resourceId') IN (${marks})
        OR json_extract(input, '$.questionId') IN (SELECT id FROM questions WHERE resource_id IN (${marks})))`,
-    row.project_id, ...ids, ...ids);
+    row.project_id, ...ids, ...ids, ...ids);
 }
 
 /**
