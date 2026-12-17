@@ -2,6 +2,7 @@ import type { Question } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { conflict, notFound } from './errors.ts';
+import { issuesChanged } from './issues.ts';
 import type { Rec } from './util.ts';
 
 export function mapQuestion(r: Rec): Question {
@@ -125,6 +126,13 @@ export function repairQuestionText(ctx: AppContext, id: string, fix: (text: stri
 
 export function deleteQuestion(ctx: AppContext, id: string): void {
   const q = getQuestion(ctx, id);
-  ctx.db.run('DELETE FROM questions WHERE id = ?', id);
+  // review_issues.question_id has no foreign key, so the issues about this question go by hand, as in deleteResource.
+  const issues = ctx.db.tx(() => {
+    const ids = ctx.db.all<{ id: string }>('SELECT id FROM review_issues WHERE question_id = ?', id).map((r) => r.id);
+    ctx.db.run('DELETE FROM review_issues WHERE question_id = ?', id);
+    ctx.db.run('DELETE FROM questions WHERE id = ?', id);
+    return ids;
+  });
+  issuesChanged(ctx, q.projectId, issues);
   questionsChanged(ctx, q.projectId, [id]);
 }

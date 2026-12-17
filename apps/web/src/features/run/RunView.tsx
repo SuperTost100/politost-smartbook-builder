@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import type { RunSummary, TaskRow, TaskState } from '@smartbuilder/domain';
 import { api, describeError } from '../../lib/api';
 import { qk, useProject, useRun, useRuns } from '../../lib/queries';
-import { RUN_KIND_LABEL, TASK_STATE_LABEL, runTitle, TERMINAL_RUN, dateTime, plural, runCounts, timeAgo, tokenCount } from '../../lib/format';
+import { RUN_KIND_LABEL, TASK_STATE_LABEL, runTitle, TERMINAL_RUN, dateTime, plural, runCounts, timeAgo, tokenCount, canRetryTask, retryableCount } from '../../lib/format';
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
@@ -132,6 +132,7 @@ export function RunView({ projectId }: { projectId: string }) {
   const pct = c.total ? Math.round((c.done / c.total) * 100) : 0;
   const runningNow = run.counts.running ?? 0;
   const failedTasks = (run.counts.failed ?? 0) + (run.counts.interrupted ?? 0);
+  const retryable = retryableCount(run);
   const waiting = run.waiting;
 
   return (
@@ -155,7 +156,7 @@ export function RunView({ projectId }: { projectId: string }) {
           {run.status === 'paused' && <button type="button" className="ui-btn ui-btn--accent" onClick={() => control.mutate('resume')} disabled={control.isPending}><Icon name="play" />Resume</button>}
           {run.status === 'cancelling' && <button type="button" className="ui-btn" disabled><span className="ui-spinner" />Cancelling…</button>}
           {live && run.status !== 'cancelling' && <button type="button" className="ui-btn ui-btn--danger" onClick={() => setConfirmCancel(true)}>Cancel</button>}
-          {failedTasks > 0 && <button type="button" className="ui-btn" onClick={() => control.mutate('retry')} disabled={control.isPending}><Icon name="refresh" />Retry failed</button>}
+          {retryable > 0 && <button type="button" className="ui-btn" onClick={() => control.mutate('retry')} disabled={control.isPending}><Icon name="refresh" />Retry failed</button>}
           {!live && canGenerate && undrafted > 0 && <button type="button" className="ui-btn ui-btn--accent" onClick={() => start.mutate('generate')}>{`Draft ${plural(undrafted, 'remaining section')}`}</button>}
         </div>
         {run.status === 'pausing' && <p className="rn-note" aria-live="polite">Pausing: {runningNow} running {runningNow === 1 ? 'task is' : 'tasks are'} finishing. Nothing new starts, and the run shows Paused when they are done.</p>}
@@ -217,7 +218,7 @@ export function RunView({ projectId }: { projectId: string }) {
                       <span className="rn-task__error">{t.error.message}{t.error.action ? ` ${t.error.action}` : ''}</span>
                     )}
                   </div>
-                  {(t.state === 'failed' || t.state === 'interrupted') && (
+                  {canRetryTask(run, t) && (
                     <button type="button" className="ui-btn ui-btn--sm" onClick={() => retryTask.mutate(t.id)} disabled={retryTask.isPending}>Retry</button>
                   )}
                 </li>
