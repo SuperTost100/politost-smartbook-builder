@@ -190,6 +190,8 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
   const isHtml = /html/i.test(page.contentType);
   const text = page.body.toString('utf8');
   const md = isHtml ? (await htmlToMarkdownInWorker(text)).markdown : text.trim();
+  // The conversion waits for a worker, and the book or the link may have been deleted meanwhile.
+  if (!alive(ctx, link.id)) return;
   // A cover page can carry the site's member login form too, so the document it offers comes before that form.
   const cover = isHtml && md.trim() && !looksLikeLogin(page.finalUrl) ? coverOffer(text, md, page.finalUrl) : null;
   if (!cover && isLoginPage(page.finalUrl, isHtml ? text : '', md)) {
