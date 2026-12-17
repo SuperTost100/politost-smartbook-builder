@@ -3,7 +3,7 @@ import { bookOptionsSchema, type BookOptionsPatch, type Project, type ProjectInp
 import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
-import { conflict, notFound } from './errors.ts';
+import { conflict, notFound, runActive } from './errors.ts';
 import { reviewState } from './issues.ts';
 import { inBookSql, placeholders, type Rec } from './util.ts';
 
@@ -147,6 +147,7 @@ export function archiveProject(ctx: AppContext, id: string): Project {
 /** Deletes rows and the project folder. The NotebookLM notebook, if any, stays: it lives on Google's side. */
 export function deleteProject(ctx: AppContext, id: string): { remoteNotebookKept: boolean } {
   getProject(ctx, id);
+  if (ctx.db.get(`SELECT 1 FROM tasks WHERE project_id = ? AND state = 'running'`, id)) throw runActive('book');
   const remoteNotebookKept = !!ctx.db.get('SELECT 1 FROM notebooks WHERE project_id = ?', id);
   for (const run of ctx.db.all<Rec>(`SELECT id FROM runs WHERE project_id = ? AND status NOT IN ('completed', 'failed', 'cancelled')`, id)) ctx.queue.cancel(run.id);
   ctx.db.tx(() => {

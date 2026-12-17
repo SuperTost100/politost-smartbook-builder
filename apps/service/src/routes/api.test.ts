@@ -38,6 +38,15 @@ describe('security hooks', () => {
   });
 });
 
+/** A task the queue is running for this book, as a prepare run has while it reads a source. */
+function runningTask(projectId: string, input: Record<string, unknown> = {}): string {
+  const runId = newId();
+  t.ctx.db.insert('runs', { id: runId, project_id: projectId, kind: 'prepare', status: 'running', snapshot: {}, created_at: now() });
+  const id = newId();
+  t.ctx.db.insert('tasks', { id, run_id: runId, project_id: projectId, kind: 'resource.extract', label: 'Read', key: `extract:${id}`, input, state: 'running', pool: 'local', attempts: 1, max_attempts: 3, created_at: now() });
+  return id;
+}
+
 describe('projects', () => {
   it('creates, lists with counts, patches options by merge, archives and rejects a duplicate slug', async () => {
     const created = await t.req('POST', '/api/projects', projectBody('crud'));
@@ -132,6 +141,22 @@ describe('projects', () => {
     assert.equal((await t.req('GET', `/api/projects/${p.id}`)).status, 404);
     assert.equal(t.ctx.db.get('SELECT 1 FROM resources WHERE project_id = ?', p.id), undefined);
   });
+
+  it('refuses to delete a book while a task of it is running, and deletes it once the run is cancelled', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('busy-book'));
+    const up = multipart({ role: 'theory' }, [{ name: 'file', filename: 'a.pdf', type: 'application/pdf', data: 'pdf bytes' }]);
+    await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers);
+    const task = runningTask(p.id);
+    const refused = await t.req('DELETE', `/api/projects/${p.id}`);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.error.code, 'run_active');
+    assert.match(refused.body.error.action, /Cancel the run/);
+    assert.ok(existsSync(paths.project(t.ctx.config, p.id)), 'nothing was deleted');
+    assert.equal((await t.req('GET', `/api/projects/${p.id}`)).status, 200);
+    t.ctx.db.run(`UPDATE tasks SET state = 'cancelled' WHERE id = ?`, task);
+    assert.equal((await t.req('DELETE', `/api/projects/${p.id}`)).status, 200);
+    assert.ok(!existsSync(paths.project(t.ctx.config, p.id)));
+  });
 });
 
 describe('resources', () => {
@@ -157,6 +182,23 @@ describe('resources', () => {
     await t.req('DELETE', `/api/resources/${res.body[0].id}`);
     assert.ok(!existsSync(path));
     assert.equal((await t.req('GET', `/api/projects/${p.id}/resources`)).body.length, 1);
+  });
+
+  it('refuses to delete a source while a task reads it; another source of the book can go', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('busy-source'));
+    const up = multipart({ role: 'theory' }, [
+      { name: 'file', filename: 'one.pdf', type: 'application/pdf', data: 'one' },
+      { name: 'file', filename: 'two.pdf', type: 'application/pdf', data: 'two' },
+    ]);
+    const [busy, idle] = (await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers)).body as { id: string }[];
+    const task = runningTask(p.id, { resourceId: busy.id });
+    const refused = await t.req('DELETE', `/api/resources/${busy.id}`);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.error.code, 'run_active');
+    assert.ok(t.ctx.db.get('SELECT 1 FROM resources WHERE id = ?', busy.id), 'the source is still there');
+    assert.equal((await t.req('DELETE', `/api/resources/${idle.id}`)).status, 200);
+    t.ctx.db.run(`UPDATE tasks SET state = 'cancelled' WHERE id = ?`, task);
+    assert.equal((await t.req('DELETE', `/api/resources/${busy.id}`)).status, 200);
   });
 
   it('marks a file the book already has as a duplicate and does not read it again', async () => {
