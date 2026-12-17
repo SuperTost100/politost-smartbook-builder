@@ -458,7 +458,7 @@ async function callOnce<T>(ctx: AppContext, funnel: FunnelLike, opts: RunRoleOpt
         access: opts.web ? 'supervised' : 'none',
       },
       ...(opts.web ? { onApproval: webOnly } : {}),
-      ...(opts.web && route.provider === 'claude' ? { providerOptions: { claude: { disallowedTools: NON_WEB_TOOLS } } } : {}),
+      ...(opts.web && route.provider === 'claude' ? { providerOptions: { claude: { disallowedTools: [...NON_WEB_TOOLS, ALL_MCP] } } } : {}),
       ...(env ? { env } : {}),
       system: opts.system,
       prompt: turn.prompt,
@@ -537,7 +537,7 @@ function webFolder(ctx: AppContext) {
   const dir = join(paths.scratch(ctx.config), 'web');
   mkdirSync(join(dir, '.claude'), { recursive: true });
   writeFileSync(join(dir, '.claude', 'settings.json'), JSON.stringify({
-    permissions: { allow: ['WebSearch', 'WebFetch'], deny: ['Bash', 'Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'LS', 'Task', 'Agent', 'mcp__*'] },
+    permissions: { allow: ['WebSearch', 'WebFetch'], deny: ['Bash', 'Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'LS', 'Task', 'Agent', ALL_MCP] },
   }, null, 2));
   return dir;
 }
@@ -554,6 +554,15 @@ const NON_WEB_TOOLS = [
   'SendMessage', 'ListAgents', 'Workflow', 'Artifact', 'ArtifactComments', 'ArtifactData', 'ArtifactCheck', 'DesignSync', 'ReportFindings',
   'SendToProject', 'SendToProjectContext', 'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool',
 ];
+
+/**
+ * Every MCP tool. With a keychain login (no .credentials.json, the usual case on a Mac) a web call runs in the owner's own
+ * Claude folder, so their MCP servers load and their permissions.allow rules could approve one of those tools without asking
+ * webOnly. A deny wins over any allow. Claude Code 2.1.339 drops every MCP tool from the offered list for this pattern (tried
+ * with a probe server on 2026-12-17), from the command line as from the web folder's settings, and this one does not depend
+ * on that file being read. The servers themselves still start: cli-funnel 1.0.0 passes --strict-mcp-config only at access none.
+ */
+const ALL_MCP = 'mcp__*';
 
 /** Approval policy for web runs: searching and reading pages, nothing that touches this machine. */
 const WEB_TOOLS = /^(WebSearch|WebFetch|web_search|web_fetch)$/;
