@@ -114,8 +114,11 @@ export async function storeResource(
   ctx: AppContext,
   projectId: string,
   input: StoreInput,
-  /** `fetch` is for tests (local fixture servers); routes never pass it. */
-  opts: { fetch?: Pick<SafeFetchOptions, 'allowPrivate' | 'signal' | 'maxBytes' | 'timeoutMs'> } = {},
+  /**
+   * `fetch` is for tests (local fixture servers); routes never pass it. `fromLink` marks a source this call creates as read
+   * from a link. A source that already exists keeps its mark, so one the author added meanwhile stays theirs.
+   */
+  opts: { fetch?: Pick<SafeFetchOptions, 'allowPrivate' | 'signal' | 'maxBytes' | 'timeoutMs'>; fromLink?: boolean } = {},
 ): Promise<string> {
   if (!ROLES.includes(input.role)) throw new ExtractError(`Unknown source role "${input.role}". Use theory, exercises, exams or mixed.`);
   if (!ctx.db.get('SELECT 1 FROM projects WHERE id = ?', projectId)) throw new ExtractError('That book was not found.', 404, 'not_found');
@@ -152,6 +155,8 @@ export async function storeResource(
     filename = cleanName(input.filename);
     kind = detectKind(filename, bytes);
   }
+  // Fetching and converting a page wait, and the book may have been deleted meanwhile: its folder must not come back.
+  if (!ctx.db.get('SELECT 1 FROM projects WHERE id = ?', projectId)) throw new ExtractError('That book was not found.', 404, 'not_found');
 
   const hash = sha256(bytes);
   const existing = ctx.db.get<{ id: string }>('SELECT id FROM resources WHERE project_id = ? AND sha256 = ?', projectId, hash);
@@ -171,7 +176,7 @@ export async function storeResource(
   try {
     ctx.db.insert('resources', {
       id, project_id: projectId, kind, role: input.role, filename, url, sha256: hash, size: bytes.length, path: toDataPath(ctx.config, file),
-      included: 1, status: 'queued', error: null, page_count: 0, meta, created_at: now(),
+      included: 1, status: 'queued', error: null, page_count: 0, meta, from_link: opts.fromLink ? 1 : 0, created_at: now(),
     });
   } catch (err) {
     // Lost a race with a concurrent upload of the same bytes.

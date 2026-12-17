@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { htmlLimits, htmlToMarkdownInWorker } from './html-runner.ts';
@@ -12,6 +12,7 @@ import { HttpStatusError } from './safe-fetch.ts';
 import { isPdfBytes } from './store.ts';
 import { seedPage, seedResource } from '../llm/testkit.ts';
 import { paths, resolveDataPath } from '../config.ts';
+import { claimResource } from '../repo/resources.ts';
 import { makeCtx, makePdf, makeZip, makeDocx } from './testkit.ts';
 
 const SRC = '/home/tost/politost-sources/Analisi';
@@ -190,6 +191,26 @@ test('a page with a tag that opens and never closes does not block the service: 
   }
   assert.ok(Date.now() - start < 3000, `took ${Date.now() - start} ms`);
   assert.ok(ticks >= 5, `the event loop ran ${ticks} timer ticks`);
+});
+
+test('a book deleted while its page is converted gets no folder back, and a source the author added meanwhile stays theirs', async () => {
+  const { ctx, projectId } = makeCtx();
+  const page = { finalUrl: 'https://example.org/corso', status: 200, contentType: 'text/html', body: Buffer.from('<h1>Corso</h1><p>Testo.</p>'), redirects: [] };
+  // The author adds the page while a link that reads the same page is still converting it.
+  const fromLink = storeResource(ctx, projectId, { url: page.finalUrl, page, role: 'theory' }, { fromLink: true });
+  // As the route does: the author's own add claims the source, whichever of the two calls created the row.
+  const own = await storeResource(ctx, projectId, { url: page.finalUrl, page, role: 'theory' });
+  claimResource(ctx, own);
+  assert.equal(await fromLink, own);
+  assert.equal(ctx.db.get<{ from_link: number }>('SELECT from_link FROM resources WHERE id = ?', own)!.from_link, 0);
+
+  const other = { ...page, body: Buffer.from('<h1>Altro</h1><p>Testo.</p>') };
+  const pending = storeResource(ctx, projectId, { url: other.finalUrl, page: other, role: 'theory' }, { fromLink: true });
+  ctx.db.run('DELETE FROM resources WHERE project_id = ?', projectId);
+  ctx.db.run('DELETE FROM projects WHERE id = ?', projectId);
+  rmSync(paths.project(ctx.config, projectId), { recursive: true, force: true });
+  await assert.rejects(pending, (e: ExtractError) => e instanceof ExtractError && e.status === 404);
+  assert.ok(!existsSync(paths.project(ctx.config, projectId)));
 });
 
 test('URL storage refuses loopback, private, link-local, file and DNS-resolved private targets', async () => {

@@ -116,9 +116,9 @@ async function storeLinkSource(
   details?: Partial<LinkDetails>,
 ): Promise<void> {
   if (!alive(ctx, link.id)) return;
-  const known = new Set(ctx.db.all<{ id: string }>('SELECT id FROM resources WHERE project_id = ?', link.projectId).map((r) => r.id));
-  const childId = await storeResource(ctx, link.projectId, input);
-  if (!known.has(childId)) ctx.db.run('UPDATE resources SET from_link = 1 WHERE id = ?', childId);
+  // Marked when the row is created, not from a list taken before: the page is converted in between, and a copy the
+  // author adds meanwhile must stay theirs.
+  const childId = await storeResource(ctx, link.projectId, input, { fromLink: true });
   if (!alive(ctx, link.id)) return releaseSource(ctx, link.projectId, childId);
   const previous = getLink(ctx, link.id).childId;
   // Tied before extraction, so the extraction knows this is a linked source and does not look for links inside it.
