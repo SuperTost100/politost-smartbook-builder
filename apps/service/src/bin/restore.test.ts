@@ -56,28 +56,31 @@ test('a backup restored into another data directory serves its assets, pages and
   }
 });
 
-test('a backup taken while the service writes keeps the archive and removes the snapshot; a failed one removes it too', () => {
+test('a backup taken while the service writes keeps the archive when files only changed, and fails when one could not be read; the snapshot always goes', () => {
   const root = mkdtempSync(join(tmpdir(), 'sb-backup-'));
   const data = join(root, 'data');
   const bin = join(root, 'bin');
   mkdirSync(bin);
   mkdirSync(data);
   createContext(config(data)).db.close();
-  // GNU tar exits 1 when a file changed or went away while it was read, which happens when the service renames a .tmp file.
-  // This tar writes the archive, then answers the status the test asks for. Listing an archive works as usual.
+  // This tar writes the real archive, then prints the message and exits with the status the test asks for.
   const realTar = execFileSync('sh', ['-c', 'command -v tar']).toString().trim();
-  writeFileSync(join(bin, 'tar'), `#!/bin/sh\n"${realTar}" "$@" || exit $?\n[ "$1" = "-czf" ] && exit \${FAKE_TAR_STATUS:-0}\nexit 0\n`);
+  writeFileSync(join(bin, 'tar'), `#!/bin/sh\n"${realTar}" "$@" || exit $?\n[ -n "$FAKE_TAR_MESSAGE" ] && echo "$FAKE_TAR_MESSAGE" >&2\nexit \${FAKE_TAR_STATUS:-0}\n`);
   chmodSync(join(bin, 'tar'), 0o755);
-  const backup = (archive: string, status: number) => execFileSync(process.execPath, ['--import', 'tsx', SCRIPT, 'backup', archive, '--data-dir', data], {
-    cwd: join(import.meta.dirname, '..', '..'), stdio: 'pipe', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_TAR_STATUS: String(status) },
+  const backup = (archive: string, status: number, message: string) => execFileSync(process.execPath, ['--import', 'tsx', SCRIPT, 'backup', archive, '--data-dir', data], {
+    cwd: join(import.meta.dirname, '..', '..'), stdio: 'pipe', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_TAR_STATUS: String(status), FAKE_TAR_MESSAGE: message },
   });
+  const snapshotGone = () => assert.ok(!existsSync(join(data, 'backup-snapshot.sqlite')), 'the snapshot is removed');
   try {
     const changed = join(root, 'changed.tar.gz');
-    backup(changed, 1);
+    backup(changed, 1, 'tar: projects/p1/pages/0.png: file changed as we read it');
     assert.ok(existsSync(changed));
-    assert.ok(!existsSync(join(data, 'backup-snapshot.sqlite')), 'the snapshot is removed');
-    assert.throws(() => backup(join(root, 'broken.tar.gz'), 2));
-    assert.ok(!existsSync(join(data, 'backup-snapshot.sqlite')), 'the snapshot is removed after a failure too');
+    snapshotGone();
+    // bsdtar, the tar of macOS, exits 1 too when it cannot read a source file: that archive misses data the database needs.
+    assert.throws(() => backup(join(root, 'unreadable.tar.gz'), 1, 'tar: projects/p1/resources/a.pdf: Couldn\'t open: Permission denied'));
+    snapshotGone();
+    assert.throws(() => backup(join(root, 'broken.tar.gz'), 2, 'tar: Error is not recoverable: exiting now'));
+    snapshotGone();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

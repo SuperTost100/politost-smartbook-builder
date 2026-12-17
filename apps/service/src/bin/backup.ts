@@ -11,13 +11,12 @@ const command = args[0];
 const target = args[1] && !args[1].startsWith('--') ? args[1] : undefined;
 const config = parseArgs(args.slice(target ? 2 : 1));
 
-function archiveHasDatabase(file: string): boolean {
-  try {
-    return execFileSync('tar', ['-tzf', file], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).split('\n').includes('backup-snapshot.sqlite');
-  } catch {
-    return false;
-  }
-}
+/**
+ * GNU tar exits 1 when a file changed while it was read, which happens to page images and files the service rewrites during
+ * a run: the archive has a copy from just before or after. Any other message with status 1 (a file it could not read, a file
+ * removed before it was read) means a file the database needs may be missing, so only this one is a warning.
+ */
+const CHANGED = /: file changed as we read it$/;
 
 if (command === 'backup') {
   const out = resolve(target ?? `smartbuilder-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`);
@@ -28,13 +27,15 @@ if (command === 'backup') {
   db.close();
   const entries = ['backup-snapshot.sqlite', ...(existsSync(join(config.dataDir, 'projects')) ? ['projects'] : [])];
   try {
-    execFileSync('tar', ['-czf', out, '-C', config.dataDir, ...entries], { stdio: 'inherit' });
+    // writeAtomic's temporary files are renamed away while tar runs, and they are never part of the data.
+    execFileSync('tar', ['--exclude=*.tmp', '-czf', out, '-C', config.dataDir, ...entries], { stdio: ['ignore', 'inherit', 'pipe'] });
     console.log(`Backup written to ${out}`);
   } catch (err) {
-    // GNU tar exits 1 when a file changed or went away while it was read: the service renames .tmp files and renders page
-    // images during runs. The archive is complete apart from those files, so it is kept once it lists the database.
-    if ((err as { status?: number }).status !== 1 || !archiveHasDatabase(out)) throw err;
-    console.warn(`Backup written to ${out}. Some files changed while they were read, because the service was working: their copies may be older or missing, and the database is complete.`);
+    const { status, stderr } = err as { status?: number; stderr?: Buffer };
+    const lines = (stderr?.toString() ?? '').split('\n').map((l) => l.trim()).filter((l) => l && !/^tar: Exiting with failure status/.test(l));
+    if (lines.length) console.error(lines.join('\n'));
+    if (status !== 1 || !lines.length || !lines.every((l) => CHANGED.test(l))) throw err;
+    console.warn(`Backup written to ${out}. Some files changed while they were read, because the service was working: the archive has a copy from just before or after the change.`);
   } finally {
     rmSync(snapshot, { force: true });
   }
