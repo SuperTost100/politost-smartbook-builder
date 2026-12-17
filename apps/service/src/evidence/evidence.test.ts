@@ -9,6 +9,7 @@ import { claimsByCitation, shiftCitations } from './citations.ts';
 import { setEvidenceDeps, type EvidenceDeps } from './deps.ts';
 import { gatherEvidence, localEvidenceMeta, notebookStatus, syncNotebook, transcribePage } from './index.ts';
 import { resetNlmCache, setNlmRunner } from './nlm.ts';
+import { sourceBusy } from '../repo/resources.ts';
 import { resetSyncState } from './sync.ts';
 import { FakeNlm } from './testnlm.ts';
 import { clipQuote, normalizeForMatch, quoteInText } from './verify.ts';
@@ -127,6 +128,19 @@ function seedFiles() {
 }
 
 describe('syncNotebook', () => {
+  test('a source the upload picked cannot be deleted until the upload is done with it', async () => {
+    seedFiles();
+    const inner = nlm.runner;
+    let busy = false;
+    setNlmRunner(async (args) => {
+      busy ||= sourceBusy(kit.ctx, 'rm');
+      return inner(args);
+    });
+    await syncNotebook(kit.ctx, 'p1');
+    assert.ok(busy, 'busy while the upload runs');
+    assert.equal(sourceBusy(kit.ctx, 'rm'), false, 'free once it is done');
+  });
+
   test('creates one notebook, uploads each resource once with a sha-tagged title, then skips', async () => {
     seedFiles();
     const first = await syncNotebook(kit.ctx, 'p1');

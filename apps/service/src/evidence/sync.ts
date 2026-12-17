@@ -7,6 +7,7 @@ import { paths, resolveDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { addFileSource, createNotebook, deleteSource, failedSourceId, isSourceLimit, listSources, nlmFailure, NlmCallError, notebookCapacity, usageRetryAfter } from './nlm.ts';
+import { holdForUpload } from '../repo/resources.ts';
 import { inBookSql } from '../repo/util.ts';
 
 interface ResourceRow { id: string; kind: string; filename: string; sha256: string; path: string }
@@ -48,48 +49,54 @@ async function syncLocked(ctx: AppContext, projectId: string, signal?: AbortSign
     `SELECT r.id, r.kind, r.filename, r.sha256, r.path FROM resources r WHERE r.project_id = ? AND ${inBookSql('r')} AND r.status = 'ready' ORDER BY r.created_at, r.id`,
     projectId,
   );
+  // Deleting one of these sources waits until the upload is done with it: sourceBusy asks.
+  const release = holdForUpload(resources.map((r) => r.id));
+  try {
 
-  let uploaded = 0;
-  let skipped = 0;
-  const failed: string[] = [];
-  for (const r of resources) {
-    signal?.throwIfAborted();
-    const row = ctx.db.get<SourceRow>('SELECT * FROM notebook_sources WHERE resource_id = ?', r.id);
-    if (row && row.sha256 === r.sha256 && row.status === 'ready' && row.remote_source_id) {
-      skipped++;
-      continue;
-    }
-    // NotebookLM already refused this exact file. Uploading it again only adds another failed source.
-    if (row && row.sha256 === r.sha256 && row.status === 'failed') {
-      failed.push(r.filename);
-      continue;
-    }
-    const title = sourceTitle(r);
-
-    // A previous attempt may have died after the remote call. Look for the source before uploading again.
-    if (row && row.sha256 === r.sha256 && row.status === 'uploading') {
-      const nb = ctx.db.get<NotebookRow>('SELECT * FROM notebooks WHERE id = ?', row.notebook_id);
-      const found = nb ? await findRemote(nb.remote_id, title, r.filename, ctx, signal) : null;
-      if (found) {
-        ctx.db.run(`UPDATE notebook_sources SET status = 'ready', remote_source_id = ? WHERE resource_id = ?`, found, r.id);
+    let uploaded = 0;
+    let skipped = 0;
+    const failed: string[] = [];
+    for (const r of resources) {
+      signal?.throwIfAborted();
+      const row = ctx.db.get<SourceRow>('SELECT * FROM notebook_sources WHERE resource_id = ?', r.id);
+      if (row && row.sha256 === r.sha256 && row.status === 'ready' && row.remote_source_id) {
         skipped++;
         continue;
       }
+      // NotebookLM already refused this exact file. Uploading it again only adds another failed source.
+      if (row && row.sha256 === r.sha256 && row.status === 'failed') {
+        failed.push(r.filename);
+        continue;
+      }
+      const title = sourceTitle(r);
+
+      // A previous attempt may have died after the remote call. Look for the source before uploading again.
+      if (row && row.sha256 === r.sha256 && row.status === 'uploading') {
+        const nb = ctx.db.get<NotebookRow>('SELECT * FROM notebooks WHERE id = ?', row.notebook_id);
+        const found = nb ? await findRemote(nb.remote_id, title, r.filename, ctx, signal) : null;
+        if (found) {
+          ctx.db.run(`UPDATE notebook_sources SET status = 'ready', remote_source_id = ? WHERE resource_id = ?`, found, r.id);
+          skipped++;
+          continue;
+        }
+      }
+
+      const staleRemote = row && row.sha256 !== r.sha256 ? row.remote_source_id : null;
+      if (await uploadResource(ctx, project.title, projectId, r, title, signal)) {
+        uploaded++;
+      } else {
+        failed.push(r.filename);
+        ctx.events.emit('log', { message: `NotebookLM could not process ${r.filename}; evidence for this book will come from the other sources.` }, { projectId });
+      }
+      if (staleRemote) await deleteSource(staleRemote, signal).catch(() => undefined);
     }
 
-    const staleRemote = row && row.sha256 !== r.sha256 ? row.remote_source_id : null;
-    if (await uploadResource(ctx, project.title, projectId, r, title, signal)) {
-      uploaded++;
-    } else {
-      failed.push(r.filename);
-      ctx.events.emit('log', { message: `NotebookLM could not process ${r.filename}; evidence for this book will come from the other sources.` }, { projectId });
-    }
-    if (staleRemote) await deleteSource(staleRemote, signal).catch(() => undefined);
+    const first = ctx.db.get<NotebookRow>('SELECT * FROM notebooks WHERE project_id = ? ORDER BY created_at, id LIMIT 1', projectId)
+      ?? (await createProjectNotebook(ctx, project.title, projectId, signal));
+    return { notebookId: first.remote_id, uploaded, skipped, failed };
+  } finally {
+    release();
   }
-
-  const first = ctx.db.get<NotebookRow>('SELECT * FROM notebooks WHERE project_id = ? ORDER BY created_at, id LIMIT 1', projectId)
-    ?? (await createProjectNotebook(ctx, project.title, projectId, signal));
-  return { notebookId: first.remote_id, uploaded, skipped, failed };
 }
 
 /** Matches by the exact "<filename> [sha8]" title. Falls back to an unclaimed source still carrying the bare filename (died before the rename) and renames nothing: the title is fixed on the next full sync. */

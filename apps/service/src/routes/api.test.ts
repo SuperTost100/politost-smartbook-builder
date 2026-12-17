@@ -1,7 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { assertSafeSvg, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
+import { assertSafeSvg, holdForUpload, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
 import { newId, now } from '../db/db.ts';
 import { json } from '../db/db.ts';
 import { paths, resolveDataPath } from '../config.ts';
@@ -201,40 +201,56 @@ describe('resources', () => {
     assert.equal((await t.req('DELETE', `/api/resources/${busy.id}`)).status, 200);
   });
 
-  it('refuses to delete a source while a task works on a source read from its links, on one of its questions, or uploads the book to NotebookLM', async () => {
+  it('refuses to delete a source while a task works on a source read from its links, on one of its questions, or an upload holds it', async () => {
     const { body: p } = await t.req('POST', '/api/projects', projectBody('busy-around'));
     const up = multipart({ role: 'exams' }, [
       { name: 'file', filename: 'deck.pdf', type: 'application/pdf', data: 'deck' },
       { name: 'file', filename: 'page.pdf', type: 'application/pdf', data: 'page' },
     ]);
     const [deck, child] = (await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers)).body as { id: string }[];
+    // The page was read from the deck's link: it goes with the deck.
+    t.ctx.db.run(`UPDATE resources SET from_link = 1 WHERE id = ?`, child.id);
     t.ctx.db.insert('resource_links', { id: newId(), project_id: p.id, resource_id: deck.id, page: 0, key: 'k', origin: 'annotation', address: 'https://example.org/a.pdf', ticked: 1, state: 'read', child_id: child.id, created_at: now(), updated_at: now() });
-    t.ctx.db.run(`UPDATE resources SET status = 'ready' WHERE id IN (?, ?)`, deck.id, child.id);
     const questionId = newId();
     t.ctx.db.insert('questions', { id: questionId, project_id: p.id, kind: 'exam', origin: 'exam', resource_id: deck.id, created_at: now(), updated_at: now() });
-    const cases: [Record<string, unknown>, string][] = [[{ resourceId: child.id }, 'resource.index'], [{ questionId }, 'question.import'], [{}, 'notebook.sync']];
-    for (const [input, kind] of cases) {
+    const refused = async (label: string) => {
+      const r = await t.req('DELETE', `/api/resources/${deck.id}`);
+      assert.equal(r.status, 409, label);
+      assert.equal(r.body.error.code, 'run_active', label);
+    };
+    for (const [input, kind] of [[{ resourceId: child.id }, 'resource.index'], [{ questionId }, 'question.import']] as const) {
       const task = runningTask(p.id, input, kind);
-      const refused = await t.req('DELETE', `/api/resources/${deck.id}`);
-      assert.equal(refused.status, 409, kind);
-      assert.equal(refused.body.error.code, 'run_active', kind);
+      await refused(kind);
       t.ctx.db.run(`UPDATE tasks SET state = 'cancelled' WHERE id = ?`, task);
     }
+    // An upload that picked the linked page holds it even if the author leaves it out meanwhile.
+    t.ctx.db.run(`UPDATE resources SET included = 0 WHERE id = ?`, child.id);
+    const release = holdForUpload([child.id]);
+    await refused('upload');
+    release();
     assert.equal((await t.req('DELETE', `/api/resources/${deck.id}`)).status, 200);
   });
 
-  it('lets the author delete a source that a running NotebookLM upload does not hold', async () => {
-    const { body: p } = await t.req('POST', '/api/projects', projectBody('sync-other'));
+  it('lets the author delete a source that no work in progress needs', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('busy-other'));
     const up = multipart({ role: 'theory' }, [
-      { name: 'file', filename: 'out.pdf', type: 'application/pdf', data: 'out' },
-      { name: 'file', filename: 'unread.pdf', type: 'application/pdf', data: 'unread' },
+      { name: 'file', filename: 'deck.pdf', type: 'application/pdf', data: 'deck' },
+      { name: 'file', filename: 'page.pdf', type: 'application/pdf', data: 'page' },
+      { name: 'file', filename: 'other.pdf', type: 'application/pdf', data: 'other' },
     ]);
-    const [out, unread] = (await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers)).body as { id: string }[];
-    // The upload takes only sources in the book that have been read: one left out, and one not read yet, are not in it.
-    t.ctx.db.run(`UPDATE resources SET status = 'ready', included = 0 WHERE id = ?`, out.id);
+    const [deck, page, other] = (await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers)).body as { id: string }[];
+    // The page the deck links to was also added by the author, so it stays when the deck goes: work on it does not block.
+    t.ctx.db.insert('resource_links', { id: newId(), project_id: p.id, resource_id: deck.id, page: 0, key: 'k', origin: 'annotation', address: 'https://example.org/a.pdf', ticked: 1, state: 'read', child_id: page.id, created_at: now(), updated_at: now() });
+    runningTask(p.id, { resourceId: page.id }, 'resource.index');
+    const release = holdForUpload([page.id, other.id]);
+    try {
+      assert.equal((await t.req('DELETE', `/api/resources/${deck.id}`)).status, 200);
+    } finally {
+      release();
+    }
+    // A NotebookLM run that did not pick this source does not hold it.
     runningTask(p.id, {}, 'notebook.sync');
-    assert.equal((await t.req('DELETE', `/api/resources/${out.id}`)).status, 200);
-    assert.equal((await t.req('DELETE', `/api/resources/${unread.id}`)).status, 200);
+    assert.equal((await t.req('DELETE', `/api/resources/${other.id}`)).status, 200);
   });
 
   it('marks a file the book already has as a duplicate and does not read it again', async () => {

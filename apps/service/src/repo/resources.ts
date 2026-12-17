@@ -108,21 +108,40 @@ export function deleteResource(ctx: AppContext, id: string): { removedQuestions:
   return { removedQuestions: gone.length, keptQuestions: kept.length };
 }
 
+/** Sources a NotebookLM upload has picked and is still working through, counted per upload, since two can overlap. */
+const heldByUpload = new Map<string, number>();
+
+/** Marks the sources an upload picked, until the returned function is called. */
+export function holdForUpload(ids: string[]): () => void {
+  for (const id of ids) heldByUpload.set(id, (heldByUpload.get(id) ?? 0) + 1);
+  return () => {
+    for (const id of ids) {
+      const n = (heldByUpload.get(id) ?? 1) - 1;
+      if (n > 0) heldByUpload.set(id, n);
+      else heldByUpload.delete(id);
+    }
+  };
+}
+
 /**
- * True while a running task works on what deleting this source would remove: the source, a source read from one of its links
- * (which goes with it when no other link uses it; any of them counts here), or a question read from either. A NotebookLM upload
- * counts when one of them is in it: the upload takes every source in the book that has been read, without naming them.
+ * True while work in progress uses what deleting this source would remove: the source itself, or a source read from one of
+ * its links that goes with it (one a link created and no other link uses). A running task counts when it names one of them
+ * or a question read from one; a NotebookLM upload, from a run or from drafting, counts when it picked one of them.
  */
 export function sourceBusy(ctx: AppContext, id: string): boolean {
   const row = ctx.db.get<{ project_id: string }>('SELECT project_id FROM resources WHERE id = ?', id);
   if (!row) return false;
-  const ids = [id, ...ctx.db.all<{ child_id: string }>('SELECT DISTINCT child_id FROM resource_links WHERE resource_id = ? AND child_id IS NOT NULL', id).map((r) => r.child_id)];
+  const children = ctx.db.all<{ id: string }>(
+    `SELECT DISTINCT c.id FROM resource_links l JOIN resources c ON c.id = l.child_id
+     WHERE l.resource_id = ? AND c.from_link = 1 AND NOT EXISTS (SELECT 1 FROM resource_links o WHERE o.child_id = c.id AND o.resource_id != ?)`,
+    id, id).map((r) => r.id);
+  const ids = [id, ...children];
+  if (ids.some((x) => heldByUpload.has(x))) return true;
   const marks = ids.map(() => '?').join(',');
   return !!ctx.db.get(
-    `SELECT 1 FROM tasks WHERE state = 'running' AND project_id = ? AND ((kind = 'notebook.sync' AND EXISTS (SELECT 1 FROM resources r WHERE r.id IN (${marks}) AND ${inBookSql('r')} AND r.status = 'ready'))
-       OR json_extract(input, '$.resourceId') IN (${marks})
+    `SELECT 1 FROM tasks WHERE state = 'running' AND project_id = ? AND (json_extract(input, '$.resourceId') IN (${marks})
        OR json_extract(input, '$.questionId') IN (SELECT id FROM questions WHERE resource_id IN (${marks})))`,
-    row.project_id, ...ids, ...ids, ...ids);
+    row.project_id, ...ids, ...ids);
 }
 
 /**
