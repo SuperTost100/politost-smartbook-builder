@@ -654,7 +654,8 @@ export interface TaskRow {
   state: TaskState;
   attempts: number;
   provider: string | null;
-  error: { message: string; action?: string } | null;
+  /** blocked: the task never ran because a task it depends on failed or was cancelled. */
+  error: { message: string; action?: string; blocked?: boolean } | null;
   waitReason: string | null;
   /** The source the task works on, for the tasks that name one. */
   resourceId: string | null;

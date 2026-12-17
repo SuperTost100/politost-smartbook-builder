@@ -9,6 +9,7 @@ import { resetConnectionsCache, resetLlmState, setFunnel } from '../llm/index.ts
 import { FakeFunnel, makeCtx, patchAnswer, seedProject, usageOf, written } from '../llm/testkit.ts';
 import type { TaskContext } from '../queue/queue.ts';
 import type { AppContext } from '../context.ts';
+import { saveHuman } from '../repo/content.ts';
 import { chapterIntro, commitAiRevision, sectionDraft } from './draft.ts';
 import { questionRevise } from './practice.ts';
 import { sectionRevise } from './review.ts';
@@ -111,6 +112,21 @@ describe('the lint findings stored with a draft are about the stored text', () =
     assert.equal(stored, 'Il capitolo.\n\n### Perché serve\n\nVale $a$ e\n\n$$\nb = 1\n$$\n\nsempre.');
     assert.deepEqual(lintIssues('c1'), []);
     assert.ok(r.revId);
+  });
+
+  test('a chapter introduction that becomes a proposal leaves the lint issues of the author\'s text alone', async () => {
+    seedOutline();
+    const first = saveHuman(ctx, P, 'c1', 'Introduzione.', null, 'chapter-intro');
+    const authors = addIssue({ nodeId: 'c1', revId: first.id, category: 'heading-level' });
+    // The author edits the introduction while the editor call of a forced regenerate runs.
+    fake.next(() => {
+      saveHuman(ctx, P, 'c1', 'Introduzione riscritta.', first.id, 'chapter-intro');
+      return { structured: { markdown: 'Il capitolo.\n\n#### Perché serve\n\nTesto.' } as never, text: '{}', usage: usageOf(1, 1) };
+    });
+    await chapterIntro(ctx, startTask('chapter.intro', { chapterId: 'c1', force: true }));
+    assert.equal(head('c1').markdown, 'Introduzione riscritta.', 'the AI text is a proposal');
+    assert.equal(issue(authors)?.status, 'open');
+    assert.deepEqual(lintIssues('c1'), ['heading-level'], 'only the author\'s issue');
   });
 
   test('commitAiRevision formats by default and leaves the text alone for the author\'s own text (figures, research)', () => {

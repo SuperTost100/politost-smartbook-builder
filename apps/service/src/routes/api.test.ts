@@ -1,7 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { assertSafeSvg, holdForUpload, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
+import { assertSafeSvg, countUnresolvedBlockers, holdForUpload, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
 import { newId, now } from '../db/db.ts';
 import { json } from '../db/db.ts';
 import { paths, resolveDataPath } from '../config.ts';
@@ -583,6 +583,16 @@ describe('questions and issues', () => {
     assert.equal((await t.req('DELETE', `/api/questions/${q.id}`)).body.ok, true);
   });
 
+  it('deleting a question removes its review issues, so a blocker on it no longer stops the export', async () => {
+    const { body: p } = await t.req('POST', '/api/projects', projectBody('question-issues'));
+    const q = (await t.req('POST', `/api/projects/${p.id}/questions`, { statement: 'Calcola il limite', kind: 'exercise' })).body;
+    t.ctx.db.insert('review_issues', { id: newId(), project_id: p.id, node_id: 'ch1', question_id: q.id, source: 'review', severity: 'blocker', category: 'math', message: 'La soluzione è sbagliata', created_at: now() });
+    assert.equal(countUnresolvedBlockers(t.ctx, p.id), 1);
+    assert.equal((await t.req('DELETE', `/api/questions/${q.id}`)).body.ok, true);
+    assert.equal(countUnresolvedBlockers(t.ctx, p.id), 0);
+    assert.equal(t.ctx.db.all('SELECT 1 FROM review_issues WHERE question_id = ?', q.id).length, 0);
+  });
+
   it('updates issues and starts fix runs', async () => {
     const { body: p } = await t.req('POST', '/api/projects', projectBody('issues'));
     const id = newId();
@@ -1031,6 +1041,12 @@ describe('runs', () => {
 
     assert.equal((await t.req('POST', `/api/runs/${runId}/pause`)).body.status, 'paused');
     assert.equal((await t.req('POST', `/api/runs/${runId}/resume`)).body.status, 'running');
+    // Resume while the run is still stopping after a cancel would bring back only the task still stopping: Retry is the way.
+    t.ctx.db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, runId);
+    const stopping = await t.req('POST', `/api/runs/${runId}/resume`);
+    assert.equal(stopping.status, 409);
+    assert.equal(stopping.body.error.code, 'run_cancelling');
+    t.ctx.db.run(`UPDATE runs SET status = 'running' WHERE id = ?`, runId);
     assert.equal((await t.req('POST', `/api/runs/${runId}/cancel`)).body.status, 'cancelled');
     assert.equal((await t.req('POST', `/api/runs/${runId}/retry`, {})).body.status, 'running');
     assert.equal((await t.req('GET', '/api/runs/nope')).status, 404);

@@ -54,6 +54,9 @@ const unused = (why: string) => ({ skipped: why, warning: `The new drawing was n
 export async function figureRedraw(ctx: AppContext, t: TaskContext) {
   const { projectId } = t.task;
   const { nodeId, assetId, instruction, shows } = t.task.input as { nodeId: string; assetId: string; instruction: string; shows?: string };
+  // A task that runs again after its revision was committed (the service stopped before the queue noted it) must not draw again.
+  const mine = revisionForTask(ctx, projectId, nodeId, t.task.id);
+  if (mine) return { revId: mine.id, reused: true };
   const old = getAsset(ctx, assetId);
   if (!drawingSpec(old)) throw new TaskError('This figure was not drawn from source code, so it cannot be redrawn.', 'input');
   if (!showsFigure(currentHead(ctx, projectId, nodeId)?.markdown ?? '', old.filename)) return unused('the figure is not in the text any more');

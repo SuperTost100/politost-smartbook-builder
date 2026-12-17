@@ -1,4 +1,4 @@
-import type { RunSummary, TaskState } from '@smartbuilder/domain';
+import type { RunSummary, TaskRow, TaskState } from '@smartbuilder/domain';
 
 const rtf = typeof Intl !== 'undefined' ? new Intl.RelativeTimeFormat('en', { numeric: 'auto' }) : null;
 
@@ -102,6 +102,22 @@ export function runCounts(run: RunSummary): { done: number; total: number; runni
   const sum = (...k: TaskState[]) => k.reduce((a, s) => a + (c[s] ?? 0), 0);
   const total = sum('queued', 'running', 'succeeded', 'retry_wait', 'waiting_for_user', 'failed', 'interrupted', 'cancelled', 'skipped');
   return { done: sum('succeeded', 'skipped'), total, running: sum('running'), failed: sum('failed', 'interrupted') };
+}
+
+/**
+ * Whether Retry on this task alone can run it again: failed or interrupted work, and the cancelled tasks of a run that ended
+ * without the author cancelling it (failed, or completed after a Retry of one task while another was still stopping). A task
+ * blocked by an earlier failure is left out: it runs again once that one is retried.
+ */
+export function canRetryTask(run: Pick<RunSummary, 'status'>, t: Pick<TaskRow, 'state' | 'error'>): boolean {
+  if (t.state === 'failed' || t.state === 'interrupted') return true;
+  return (run.status === 'failed' || run.status === 'completed') && t.state === 'cancelled' && !t.error?.blocked;
+}
+
+/** How many of the run's tasks Retry would put back. */
+export function retryableCount(run: Pick<RunSummary, 'status' | 'counts'>): number {
+  // The run-level Retry also puts back the tasks blocked behind a failure, so every cancelled task counts here.
+  return (Object.entries(run.counts) as [TaskState, number][]).reduce((a, [s, n]) => a + (canRetryTask(run, { state: s, error: null }) ? n ?? 0 : 0), 0);
 }
 
 /** Text and tone for the Run pill. */
