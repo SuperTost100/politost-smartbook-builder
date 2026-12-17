@@ -7,7 +7,7 @@ import { newId, now } from '../db/db.ts';
 import { paths, toDataPath } from '../config.ts';
 import { ExtractError } from './errors.ts';
 import { PDF_TYPES, safeFetch, type FetchedPage, type SafeFetchOptions } from './safe-fetch.ts';
-import { htmlToMarkdown } from './html.ts';
+import { htmlToMarkdownInWorker } from './html-runner.ts';
 
 const ROLES = ['theory', 'exercises', 'exams', 'mixed'];
 
@@ -141,7 +141,7 @@ export async function storeResource(
       kind = 'url';
       const isHtml = /html/i.test(page.contentType);
       const text = bytes.toString('utf8');
-      const conv = isHtml ? htmlToMarkdown(text) : { title: '', markdown: text.trim() };
+      const conv = isHtml ? await htmlToMarkdownInWorker(text, { signal: opts.fetch?.signal }) : { title: '', markdown: text.trim() };
       if (!conv.markdown.trim()) throw new ExtractError('That page has no readable text.', 400, 'url_empty', 'Open it in a browser. If it needs a login, save it as PDF and upload that.');
       derived = conv.markdown;
       filename = cleanName(conv.title || new URL(page.finalUrl).hostname);

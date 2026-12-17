@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
 import { ExtractError } from '../extract/errors.ts';
-import { htmlToMarkdown } from '../extract/html.ts';
+import { htmlToMarkdownInWorker } from '../extract/html-runner.ts';
 import { safeFetch } from '../extract/safe-fetch.ts';
 import { runRole } from '../llm/index.ts';
 import { getProgram, saveProgramItems, setProgramStatus } from '../repo/program.ts';
@@ -20,7 +20,7 @@ export const programDeps = {
   fetchGuide: async (url: string, signal?: AbortSignal): Promise<string> => {
     const page = await safeFetch(url, { signal });
     const body = page.body.toString('utf8');
-    return /html/i.test(page.contentType) ? htmlToMarkdown(body).markdown : body.trim();
+    return /html/i.test(page.contentType) ? (await htmlToMarkdownInWorker(body, { signal })).markdown : body.trim();
   },
 };
 

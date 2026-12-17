@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { htmlLimits, htmlToMarkdownInWorker } from './html-runner.ts';
 import { detectKind, storeResource, extractResource, renderPageImage, findPassage, searchPages, segmentQuestions, ExtractError, isBlockedAddress, safeFetch, htmlToMarkdown, LIBREOFFICE_MISSING } from './index.ts';
 import { segmentExams, segmentNumberedQuiz } from './segment.ts';
 import { HttpStatusError } from './safe-fetch.ts';
@@ -165,6 +166,30 @@ test('htmlToMarkdown keeps title, h1-h3, paragraphs and list items; drops script
   );
   assert.equal(title, 'Corso & Appunti');
   assert.equal(markdown, '# Limiti\n\nIl limite di f è finito.\n\n## Esempi\n\n- uno\n- due\n\n### Nota\n\nfine');
+});
+
+test('htmlToMarkdownInWorker gives the same text as htmlToMarkdown', async () => {
+  const html = `<html><head><title>Corso</title></head><body><main><h2>Esempi</h2><p>Il limite &egrave; finito.</p><ol><li>uno</li></ol></main></body></html>`;
+  assert.deepEqual(await htmlToMarkdownInWorker(html), htmlToMarkdown(html));
+});
+
+test('a page with a tag that opens and never closes does not block the service: its conversion stops at the time limit', async () => {
+  const { ctx, projectId } = makeCtx();
+  const body = Buffer.from('<main>'.repeat(85_000));
+  const page = { finalUrl: 'https://example.org/corso', status: 200, contentType: 'text/html', body, redirects: [] };
+  const limit = htmlLimits.timeoutMs;
+  htmlLimits.timeoutMs = 500;
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 50);
+  const start = Date.now();
+  try {
+    await assert.rejects(storeResource(ctx, projectId, { url: page.finalUrl, page, role: 'theory' }), (e: ExtractError) => e instanceof ExtractError && e.code === 'url_slow');
+  } finally {
+    clearInterval(timer);
+    htmlLimits.timeoutMs = limit;
+  }
+  assert.ok(Date.now() - start < 3000, `took ${Date.now() - start} ms`);
+  assert.ok(ticks >= 5, `the event loop ran ${ticks} timer ticks`);
 });
 
 test('URL storage refuses loopback, private, link-local, file and DNS-resolved private targets', async () => {
