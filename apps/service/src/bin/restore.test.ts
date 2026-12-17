@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -92,6 +92,8 @@ test('a backup taken while the service writes keeps the archive when files only 
     const changed = join(root, 'changed.tar.gz');
     backup(changed, 1, 'tar: projects/p1/pages/0.png: file changed as we read it');
     assert.ok(existsSync(changed));
+    // The archive holds every source and the database, so only its owner can read it, whatever the umask.
+    assert.equal(statSync(changed).mode & 0o777, 0o600);
     snapshotGone();
     // bsdtar, the tar of macOS, exits 1 too when it cannot read a source file: that archive misses data the database needs.
     // A file at the old fixed snapshot name, as another backup running at the same time would have it, is not this run's to remove.

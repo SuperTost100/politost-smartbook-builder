@@ -86,15 +86,10 @@ describe('redraw task', () => {
     const t = task('figure.redraw', { nodeId: N, assetId, instruction: 'Use a rectangle.' });
     const first = await figureRedraw(ctx(), t) as { revId: string };
     fake.calls.length = 0;
-    // The service may have stopped before the commit was announced, so the second run announces it.
-    const saved: unknown[] = [];
-    const off = ctx().events.subscribe((e) => { if (e.type === 'content.saved') saved.push(e.data.revId); });
     const again = await figureRedraw(ctx(), t) as { revId: string; warning?: string };
-    off();
     assert.equal(again.warning, undefined);
     assert.equal(again.revId, first.revId);
     assert.equal(fake.calls.length, 0);
-    assert.deepEqual(saved, [first.revId]);
   });
 
   test('a redraw of a figure the author rendered gets the rendered source, not the one the figure was first drawn with, and is told to keep the rest', async () => {

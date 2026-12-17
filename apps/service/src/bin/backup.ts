@@ -1,7 +1,7 @@
 // Backup: npm run backup -- <out.tar.gz>     Restore: npm run restore -- <backup.tar.gz> --data-dir <empty folder>
 // The database snapshot uses VACUUM INTO, which is consistent even while the service runs.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PATH_COLUMNS, parseArgs, paths } from '../config.ts';
@@ -31,10 +31,11 @@ if (command === 'backup') {
   const pathsIn = (db: DatabaseSync) => PATH_COLUMNS.flatMap(([table, column]) => db.prepare(`SELECT ${column} AS p FROM ${table}`).all().map((r) => String(r.p))).filter((p) => !isAbsolute(p));
   try {
     const db = new DatabaseSync(paths.db(config));
-    // The files on disk just before the snapshot. One already missing then is not this backup's fault; one that goes later is.
-    let present: Set<string>;
+    // The files already missing just before the snapshot are not this backup's fault. Every other file the snapshot names,
+    // including one added while it was taken, must be in the archive.
+    let missingBefore: Set<string>;
     try {
-      present = new Set(pathsIn(db).filter((p) => existsSync(join(config.dataDir, p))));
+      missingBefore = new Set(pathsIn(db).filter((p) => !existsSync(join(config.dataDir, p))));
       db.exec(`VACUUM INTO '${snapshot.replace(/'/g, "''")}'`);
     } finally {
       db.close();
@@ -42,12 +43,15 @@ if (command === 'backup') {
     const named = new DatabaseSync(snapshot, { readOnly: true });
     let needed: string[];
     try {
-      needed = pathsIn(named).filter((p) => present.has(p));
+      needed = pathsIn(named).filter((p) => !missingBefore.has(p));
     } finally {
       named.close();
     }
     const projects = existsSync(join(config.dataDir, 'projects')) ? ['-C', config.dataDir, 'projects'] : [];
     let warned = false;
+    // The archive holds every source and the database: only its owner can read it. tar keeps the mode of a file it overwrites.
+    rmSync(part, { force: true });
+    writeFileSync(part, '', { mode: 0o600, flag: 'wx' });
     try {
       // writeAtomic's temporary files are renamed away while tar runs, and they are never part of the data.
       execFileSync('tar', ['--exclude=*.tmp', '-czf', part, '-C', snapshotDir, 'backup-snapshot.sqlite', ...projects], { stdio: ['ignore', 'inherit', 'pipe'], env: TAR_ENV });
