@@ -20,11 +20,13 @@ test('a run without a recorded scope keeps the name of its kind', () => {
   assert.equal(runTitle({ kind: 'regenerate' }), 'Regenerating');
 });
 
-test('a failed run offers Retry for its cancelled tasks; a run the author cancelled does not', () => {
+test('a failed or completed run offers Retry for its cancelled tasks; a run the author cancelled does not', () => {
   const counts = { succeeded: 2, cancelled: 2 };
   assert.equal(retryableCount({ status: 'failed', counts }), 2);
   assert.equal(canRetryTask({ status: 'failed' }, 'cancelled'), true);
   assert.equal(retryableCount({ status: 'cancelled', counts }), 0);
   assert.equal(canRetryTask({ status: 'cancelled' }, 'cancelled'), false);
   assert.equal(retryableCount({ status: 'completed', counts: { failed: 1, interrupted: 1, succeeded: 3 } }), 2);
+  // A Retry of one task while another was still stopping after a cancel can end the run completed with that other one cancelled.
+  assert.equal(retryableCount({ status: 'completed', counts: { succeeded: 2, cancelled: 1 } }), 1);
 });
