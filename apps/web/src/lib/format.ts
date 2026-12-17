@@ -104,6 +104,16 @@ export function runCounts(run: RunSummary): { done: number; total: number; runni
   return { done: sum('succeeded', 'skipped'), total, running: sum('running'), failed: sum('failed', 'interrupted') };
 }
 
+/** Whether Retry can put this task back: failed or interrupted work, and in a failed run also the cancelled tasks, which are unfinished work too. */
+export function canRetryTask(run: Pick<RunSummary, 'status'>, state: TaskState): boolean {
+  return state === 'failed' || state === 'interrupted' || (run.status === 'failed' && state === 'cancelled');
+}
+
+/** How many of the run's tasks Retry would put back. */
+export function retryableCount(run: Pick<RunSummary, 'status' | 'counts'>): number {
+  return (Object.entries(run.counts) as [TaskState, number][]).reduce((a, [s, n]) => a + (canRetryTask(run, s) ? n ?? 0 : 0), 0);
+}
+
 /** Text and tone for the Run pill. */
 export function runPill(run: RunSummary | null): { text: string; tone: 'idle' | 'running' | 'waiting' | 'paused' | 'failed' } {
   if (!run || TERMINAL_RUN.has(run.status)) {

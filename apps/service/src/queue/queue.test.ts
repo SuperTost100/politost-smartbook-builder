@@ -473,3 +473,21 @@ test('a shutdown that overlaps a cancel keeps the task cancelled', async () => {
   await until(() => state('y') !== 'running');
   assert.equal(state('y'), 'cancelled');
 });
+
+test('a second cancel after a retry keeps the stopping task cancelled', async () => {
+  const { queue, runId, control, state, started } = stoppingRun();
+  queue.start();
+  try {
+    await started();
+    queue.cancel(runId);
+    queue.retry(runId);
+    queue.cancel(runId);
+    control.release();
+    await until(() => state('y') !== 'running');
+    await until(() => !['running', 'cancelling'].includes(queue.runSummary(runId)!.status));
+  } finally {
+    await queue.stop();
+  }
+  assert.equal(state('y'), 'cancelled');
+  assert.equal(queue.runSummary(runId)!.status, 'cancelled');
+});

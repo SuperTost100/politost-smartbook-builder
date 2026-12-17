@@ -173,7 +173,12 @@ export class Queue {
 
   cancel(runId: string) {
     this.db.run(`UPDATE tasks SET state = 'cancelled', finished_at = ? WHERE run_id = ? AND state IN ('queued', 'retry_wait', 'waiting_for_user', 'interrupted')`, now(), runId);
-    for (const [taskId, r] of this.running) if (r.runId === runId) r.abort.abort(new Error('cancelled'));
+    for (const [taskId, r] of this.running) {
+      if (r.runId !== runId) continue;
+      // A later cancel wins over a Retry or Resume pressed while the task was still stopping.
+      this.requeueOnAbort.delete(taskId);
+      r.abort.abort(new Error('cancelled'));
+    }
     this.setRunStatus(runId, this.countRunning(runId) ? 'cancelling' : 'cancelled');
   }
 
