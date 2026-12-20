@@ -241,6 +241,79 @@ export function lostStructure(before: string, after: string): string | null {
   return null;
 }
 
+// ---------- section length budget ----------
+
+/** The word range the writer gets for each depth. The upper figure is a limit, counted with budgetWords. */
+export const DEPTH_WORDS = { brief: [400, 800], standard: [800, 1500], deep: [1200, 2200] } as const;
+export type SectionDepth = keyof typeof DEPTH_WORDS;
+/** A section more than this share over the upper limit of its depth gets one tightening call. */
+export const BUDGET_SLACK = 0.1;
+/** The upper limit of a depth; an unknown depth counts as standard. */
+export const budgetLimit = (depth: string) => (DEPTH_WORDS[depth as SectionDepth] ?? DEPTH_WORDS.standard)[1];
+export const overBudget = (words: number, depth: string) => words > budgetLimit(depth) * (1 + BUDGET_SLACK);
+
+/**
+ * Words of prose in section source text: the one count the length budget uses. Maths ($…$ and $$…$$), the opening and
+ * closing lines of ::: blocks (so box titles and the alt text and caption of a figure), formula references, [[n…]]
+ * markers, link targets and code fences do not count. A word is a run of letters or digits, and a decimal number is one
+ * word. The quality harness's countWords splits words the same way but also counts each formula as a word.
+ */
+export function budgetWords(markdown: string): number {
+  const prose = markdown
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\$\$[\s\S]*?\$\$/g, ' ')
+    .replace(/\$[^$\n]*\$/g, ' ')
+    .replace(/^[ \t]*:::.*$/gm, ' ')
+    .replace(/\{\{formula:[^}]*\}\}/g, ' ')
+    .replace(/\[\[[^\]]*\]\]/g, ' ')
+    .replace(/\]\([^)\s]*\)/g, ' ');
+  return prose.match(/[\p{L}\p{N}]+(?:[.,]\p{N}+)*/gu)?.length ?? 0;
+}
+
+/** The :::definition and :::theorem boxes of a text without markers, each as its whole text with white space collapsed. */
+function statementBoxes(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let box: string[] | null = null;
+  for (const line of s.split('\n')) {
+    const opens = /^\s*:::\s*[A-Za-z]/.test(line);
+    const closes = /^\s*:::\s*$/.test(line);
+    if (depth === 0 && /^\s*:::\s*(?:definition|theorem)\b/.test(line)) box = [];
+    if (box) box.push(line);
+    if (opens) depth++;
+    else if (closes) depth = Math.max(0, depth - 1);
+    if (box && depth === 0) {
+      out.push(box.join('\n').replace(/\s+/g, ' ').trim());
+      box = null;
+    }
+  }
+  return out;
+}
+
+const markerIds = (s: string) => [...s.matchAll(/\[\[([^\]]*)\]\]/g)].flatMap((m) => m[1].split(',').map((x) => x.trim()).filter(Boolean));
+
+/**
+ * Why a tightened section must not replace the text before it, or null when it may. Tightening may cut examples,
+ * mistake boxes, proofs and prose, but it must keep every definition and theorem box word for word, every formula key,
+ * every image and every [[n…]] marker (anywhere in the text), and it must have fewer words by budgetWords.
+ */
+export function tighteningLoss(before: string, after: string): string | null {
+  const kept = new Set(markerIds(after));
+  const marker = markerIds(before).find((id) => !kept.has(id));
+  if (marker) return `it drops the marker [[${marker}]]`;
+  // A marker may follow the closing ::: of a box, so the fences are read without markers.
+  [before, after] = [before, after].map((s) => s.replace(/[ \t]*\[\[[^\]]*\]\]/g, ''));
+  const statement = firstLost(statementBoxes(before), statementBoxes(after));
+  if (statement) return `it changes or drops the statement "${statement.slice(0, 60)}"`;
+  const key = firstLost(formulaKeys(before), formulaKeys(after));
+  if (key) return `it drops the formula "${key}"`;
+  const image = firstLost(imageSources(before), imageSources(after));
+  if (image) return `it drops the image "${image}"`;
+  if (fenceBalance(after) !== 0) return 'it leaves a ::: fence open';
+  if (budgetWords(after) >= budgetWords(before)) return 'it is not shorter';
+  return null;
+}
+
 /** Prose only: display and inline math and the opening line of a ::: block hold LaTeX commands and attributes, which are no vocabulary. */
 const withoutMath = (s: string) => s.replace(/\$\$[\s\S]*?\$\$/g, ' ').replace(/\$[^$\n]*\$/g, ' ').replace(/^[ \t]*:::.*$/gm, ' ');
 export const paragraphWords = (s: string | undefined) => withoutMath(s ?? '').toLowerCase().match(/\p{L}{3,}/gu) ?? [];

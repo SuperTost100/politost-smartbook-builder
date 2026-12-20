@@ -223,7 +223,7 @@ describe('the draft prompt goes from what every section shares to what only this
     const at = ['Notation to follow', 'Section ids you may link to', 'CHAPTER:', 'Known formula keys', 'Already written earlier', 'Topics and how often', 'EVIDENCE NOTES', 'SOURCE PAGES', 'Write the section "Sezione 1.1"'].map((h) => a.prompt.indexOf(h));
     assert.ok(at.every((n) => n >= 0), String(at));
     assert.deepEqual([...at].sort((x, y) => x - y), at);
-    assert.match(a.prompt, /Write the section "Sezione 1\.1" \(section id s1\)\.\nObjectives:\n- Obiettivo 1\.1\n[\s\S]*Depth: standard \(about 800-1500 words\)\nAnswer in the format of the instructions: the section, a line holding only <<<META>>>, then the JSON object\.$/);
+    assert.match(a.prompt, /Write the section "Sezione 1\.1" \(section id s1\)\.\nObjectives:\n- Obiettivo 1\.1\n[\s\S]*Depth: standard \(800-1500 words of prose; 1500 is a limit, not a target\)\nAnswer in the format of the instructions: the section, a line holding only <<<META>>>, then the JSON object\.$/);
   });
 
   test('section 2 reads the summary and the formula keys of section 1', async () => {
@@ -496,7 +496,7 @@ describe('teaching plan per chapter and its use in drafting', () => {
     assert.match(call.prompt, /Chapter notation[\s\S]*- f'\(x_0\): derivata di \$f\$ in \$x_0\$/);
     assert.match(call.prompt, /TEACHING PLAN FOR THIS SECTION[\s\S]*Opening[\s\S]*pendenza istantanea/);
     assert.match(call.prompt, /EXAM EXAMPLE TO SOLVE IN FULL[\s\S]*Esame del 12 febbraio 2024, esercizio 1[\s\S]*Stored solution/);
-    assert.match(call.prompt, /Depth: standard \(about 1050-1950 words\)/, 'method section with exam example grows word range by ~30%');
+    assert.match(call.prompt, /Depth: standard \(800-1500 words of prose; 1500 is a limit, not a target\)/, 'an exam example no longer widens the word range');
   });
 
   test('a stored plan that misses a section of the chapter is not reused: the chapter is planned again', async () => {
@@ -783,8 +783,8 @@ describe('no padding, and examples only where they teach', () => {
     assert.equal(draftPrompt({ ...input('brief', 'en'), outside: true, section: { id: 'x', title: 'Y', objectives: ['p'], depth: 'brief', subsections: '' } }).system.match(rule)?.length, 1, 'the same text for every section and book');
   });
 
-  test('the length ranges are the same as before', () => {
-    for (const [depth, range] of [['brief', '400-800'], ['standard', '800-1500'], ['deep', '1200-2200']]) assert.match(draftPrompt(input(depth)).prompt, new RegExp(`Depth: ${depth} \\(about ${range} words\\)`));
+  test('the length ranges are the same as before, and the upper figure is a limit', () => {
+    for (const [depth, range, high] of [['brief', '400-800', '800'], ['standard', '800-1500', '1500'], ['deep', '1200-2200', '2200']]) assert.match(draftPrompt(input(depth)).prompt, new RegExp(`Depth: ${depth} \\(${range} words of prose; ${high} is a limit, not a target\\)`));
   });
 });
 
@@ -923,4 +923,59 @@ test('citation markers of a box stay inside it, and a marker a model writes afte
   const fig = extractCitations('Testo. [[n1]]\n\n:::image{src="assets/a.svg" alt="A"}\n::: [[n2]]', splitBlocks);
   assert.equal(fig.markdown, 'Testo.\n\n:::image{src="assets/a.svg" alt="A"}\n:::');
   assert.deepEqual(fig.citations, { 0: ['n1'], 1: ['n2'] });
+});
+
+describe('the length budget is enforced after the student pass', () => {
+  const ohm = ':::formula{key="legge-ohm" label="Legge di Ohm"}\n$$V = R\\,i$$\n:::';
+  const definition = ':::definition{title="resistenza"}\nLa **resistenza** di un bipolo è il rapporto tra la tensione ai suoi capi e la corrente che lo attraversa.\n:::';
+  // 100 words of prose; a standard section may have 1500, and is tightened above 1650.
+  const words = (n: number) => Array.from({ length: n }, (_, i) => `parola${i}`).join(' ');
+  const example = (k: number, n: number) => `:::example{title="caso ${k}"}\n${words(n)}.\n:::`;
+  const long = `Quanto vale la tensione ai capi di una resistenza? [[n1]]\n\n${definition}\n\n${ohm}\n\n${example(1, 600)}\n\n${example(2, 600)}\n\n${example(3, 600)} [[n2]]\n\n**In breve.**\n\n- La legge di Ohm lega tensione e corrente.`;
+  const short = long.replace(`\n\n${example(3, 600)} [[n2]]`, ' [[n2]]');
+  const live = (id: string, answer: () => { text: string; usage: ReturnType<typeof usageOf> }) => () => { fake.live.add(id); return { ...answer(), sessionId: id }; };
+  const draftWith = (first: string, tightened?: string) => {
+    seedOutline([['c1', ['s1']]]);
+    options({ selfCheck: false, studentCheck: false });
+    fake.next(live('w1', written({ markdown: first, summary: 'Ohm.' })), ...(tightened === undefined ? [] : [written({ markdown: tightened, summary: 'Ohm.' })]));
+    return sectionDraft(ctx, startTask('section.draft', { nodeId: 's1', force: true }));
+  };
+
+  test('a section more than 10% over its limit gets one tightening call, and a shorter answer that keeps the statements replaces it', async () => {
+    const r = await draftWith(long, short);
+    assert.equal(fake.calls.length, 2, JSON.stringify(r.tightening));
+    assert.equal(fake.calls[1].sessionId, 'w1', 'the tightening goes to the writer conversation');
+    assert.match(fake.calls[1].prompt, /it has 1\d{3} words of prose[\s\S]*the limit for its depth is 1500[\s\S]*1\. Worked examples[\s\S]*THE SECTION TO SHORTEN[\s\S]*caso 3/);
+    assert.equal(r.tightening?.ran, true);
+    assert.equal(r.tightening?.kept, true, r.tightening?.note);
+    assert.equal(r.tightening?.limit, 1500);
+    assert.ok(r.tightening!.before > 1650 && r.tightening!.after! < 1500, JSON.stringify(r.tightening));
+    assert.equal(r.tightening?.stillOver, false);
+    assert.equal(current('s1'), short.replace(' [[n1]]', '').replace(' [[n2]]', ''));
+  });
+
+  test('a tightened answer that changes a definition, drops a formula key or a marker, or is not shorter is refused', async () => {
+    const worse: [string, RegExp][] = [
+      [short.replace('il rapporto tra', 'il quoziente di'), /changes or drops the statement/],
+      [short.replace('key="legge-ohm"', 'key="ohm"'), /drops the formula "legge-ohm"/],
+      [short.replace(' [[n2]]', ''), /drops the marker \[\[n2\]\]/],
+      [long.replace('parola599.', 'parola599 parola600.'), /is not shorter/],
+    ];
+    for (const [answer, why] of worse) {
+      ctx.db.run('DELETE FROM content_revisions');
+      fake.calls.length = 0;
+      const r = await draftWith(long, answer);
+      assert.equal(r.tightening?.kept, false);
+      assert.match(String(r.tightening?.note), why);
+      assert.equal(r.tightening?.stillOver, true, 'still over the limit: reported, not tightened again');
+      assert.equal(fake.calls.length, 2, 'one tightening call at most');
+      assert.equal(current('s1'), long.replace(' [[n1]]', '').replace(' [[n2]]', ''));
+    }
+  });
+
+  test('a section within its limit plus 10% gets no tightening call', async () => {
+    const r = await draftWith(short);
+    assert.equal(fake.calls.length, 1);
+    assert.deepEqual(r.tightening, { limit: 1500, before: r.tightening!.before, ran: false, stillOver: false });
+  });
 });

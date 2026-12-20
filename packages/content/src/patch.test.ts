@@ -1,7 +1,7 @@
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lintSection, UNICODE_MATH } from './lint.ts';
-import { MATH_SYMBOLS, addsCommentary, applyGuardedChanges, changedWords, dropReferences, guardRules, lostStructure, MAX_DELETED_BLOCKS, MIN_KEPT_SHARE, parsePatchAnswer, quoteInBlock, repairSectionRefs, sameQuote, unwrapFormulaKeys } from './patch.ts';
+import { MATH_SYMBOLS, addsCommentary, applyGuardedChanges, budgetLimit, budgetWords, changedWords, dropReferences, guardRules, lostStructure, MAX_DELETED_BLOCKS, MIN_KEPT_SHARE, parsePatchAnswer, quoteInBlock, overBudget, repairSectionRefs, sameQuote, tighteningLoss, unwrapFormulaKeys } from './patch.ts';
 
 const lint = (md: string) => lintSection(md, { sectionId: 's1', language: 'it' });
 const F = ':::formula{key="k1" label="L"}\n$$x=1$$\n:::';
@@ -410,4 +410,43 @@ test('a rewrite that starts with a copy of the label line above it loses the cop
   // A block whose first line only starts with the label still loses the copied label line.
   const inline = applyGuardedChanges(['**Metodo.**', '**Metodo.** Si usa $x$.'], [{ block: 1, text: '**Metodo.**\n\n**Metodo.** Si usa $y$.' }], () => []);
   assert.deepEqual(inline.blocks, ['**Metodo.**', '**Metodo.** Si usa $y$.']);
+});
+
+describe('the length budget', () => {
+  test('budgetWords counts prose words only: no maths, ::: lines, formula references, markers or link targets', () => {
+    const md = [
+      '### Il caso $x = 0$',
+      'La funzione $f(x) = x^2$ vale 2,5 in un punto, come in [Limiti](ref:section/abc-123) e {{formula:@limite-notevole}}. [[n1,n2]]',
+      ':::definition{title="palla aperta di raggio r"}',
+      "L'insieme dei punti",
+      '$$B_r(x_0) = \\{x : |x - x_0| < r\\}$$',
+      ':::',
+      ':::image{src="assets/a.svg" alt="Una palla nel piano" caption="La palla aperta"}',
+      ':::',
+    ].join('\n');
+    // Il caso | La funzione vale 2,5 in un punto come in Limiti e | L insieme dei punti
+    assert.equal(budgetWords(md), 2 + 11 + 4);
+  });
+
+  test('overBudget fires only beyond 10% over the upper limit of the depth', () => {
+    assert.equal(budgetLimit('deep'), 2200);
+    assert.equal(budgetLimit('unknown'), 1500, 'an unknown depth counts as standard');
+    assert.equal(overBudget(2420, 'deep'), false);
+    assert.equal(overBudget(2421, 'deep'), true);
+    assert.equal(overBudget(880, 'brief'), false);
+    assert.equal(overBudget(881, 'brief'), true);
+  });
+
+  test('tighteningLoss allows cutting examples and prose, never a statement, formula key, image or marker, and wants fewer words', () => {
+    const theorem = ':::theorem{title="di Rolle"}\nSia $f$ continua su $[a, b]$ e derivabile in $(a, b)$ con $f(a) = f(b)$. [[n2]]\n\n$$f\'(c) = 0$$\n:::\n\n:::formula{key="rolle" label="Rolle"}\n$$f\'(c) = 0$$\n:::';
+    const before = `Apertura con una domanda. [[n1]]\n\n${theorem}\n\n:::example\nPrimo esempio con molte parole inutili.\n:::\n\n:::example\nSecondo esempio. [[n3]]\n:::\n\n:::image{src="assets/r.svg" alt="Rolle"}\n:::`;
+    const cut = before.replace(':::example\nPrimo esempio con molte parole inutili.\n:::\n\n', '');
+    assert.equal(tighteningLoss(before, cut), null);
+    assert.equal(tighteningLoss(before, cut.replace(' [[n2]]', '').replace('domanda. [[n1]]', 'domanda. [[n1,n2]]')), null, 'a marker may move, as long as it stays in the text');
+    assert.match(tighteningLoss(before, cut.replace('derivabile in', 'derivabile su'))!, /changes or drops the statement/);
+    assert.match(tighteningLoss(before, cut.replace(' [[n2]]', '').replace(' [[n3]]', ''))!, /\[\[n2\]\]/);
+    assert.match(tighteningLoss(before, cut.replace('key="rolle"', 'key="r"'))!, /drops the formula "rolle"/);
+    assert.match(tighteningLoss(before, cut.replace(':::image{src="assets/r.svg" alt="Rolle"}\n:::', ''))!, /drops the image/);
+    assert.match(tighteningLoss(before, `${before}\n\nUna frase in più.`)!, /is not shorter/);
+  });
 });

@@ -11,7 +11,7 @@ import { type Config, defaultDataDir, lockDataDir, parseArgs, paths, platformDat
 import { createContext, type AppContext } from '../context.ts';
 import { newId, now } from '../db/db.ts';
 import type { TaskContext } from '../queue/queue.ts';
-import { bookFormulaKeys, sectionDraft, type SelfCheck, type StudentCheck } from '../pipeline/draft.ts';
+import { bookFormulaKeys, sectionDraft, type SelfCheck, type StudentCheck, type Tightening } from '../pipeline/draft.ts';
 import { chapterPlan, loadChapterPlan } from '../pipeline/plan.ts';
 import type { StudentStuckPoint } from '../pipeline/prompts.ts';
 import { findSection, formulaKeyLabels, headRevision, loadOutline, loadProject } from '../pipeline/util.ts';
@@ -45,6 +45,7 @@ export interface RedraftSectionReport {
   studentCheck?: StudentCheck;
   studentCheckNote?: string;
   studentStuckPoints?: StudentStuckPoint[];
+  tightening?: Tightening;
   lintFindings?: LintFinding[];
   figures?: number;
   figureProblems?: string[];
@@ -52,6 +53,10 @@ export interface RedraftSectionReport {
   chapterPlanCalls?: RedraftCallSummary[];
   chapterPlanResult?: unknown;
 }
+
+/** The length budget of a section in one phrase for the console: words, limit, and what the tightening call did. */
+const tightLine = (x: Tightening | undefined) => (!x ? 'words=?'
+  : `words=${x.before}/${x.limit}${x.ran ? ` tightened=${x.kept ? `kept(${x.after})` : `refused(${x.note})`}` : ''}${x.stillOver ? ' STILL OVER' : ''}`);
 
 export interface RedraftSummary {
   projectId: string;
@@ -240,6 +245,7 @@ export async function redraftSections(
         ...('summary' in draftResult && draftResult.summary !== undefined ? { summary: draftResult.summary } : {}),
         ...('selfCheck' in draftResult ? { selfCheck: draftResult.selfCheck, selfCheckNote: draftResult.selfCheckNote } : {}),
         ...('studentCheck' in draftResult ? { studentCheck: draftResult.studentCheck, studentCheckNote: draftResult.studentCheckNote, studentStuckPoints: draftResult.studentStuckPoints } : {}),
+        ...('tightening' in draftResult && draftResult.tightening ? { tightening: draftResult.tightening } : {}),
         ...('figures' in draftResult ? { figures: draftResult.figures, figureProblems: draftResult.figureProblems } : {}),
         lintFindings,
         calls,
@@ -337,7 +343,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         console.log(`Skipped ${s.nodeId} ("${s.title}"): ${s.skipped}`);
       } else {
         const calls = (s.calls ?? []).map((c) => `${c.role}:${c.calls}`).join(', ') || '0';
-        console.log(`Drafted ${s.nodeId} ("${s.title}"): model=${s.model ?? '?'} selfCheck=${s.selfCheck ?? '?'} studentCheck=${s.studentCheck ?? '?'} (stuck=${s.studentStuckPoints?.length ?? 0}) lint=${s.lintFindings?.length ?? 0} calls=[${calls}]`);
+        console.log(`Drafted ${s.nodeId} ("${s.title}"): model=${s.model ?? '?'} selfCheck=${s.selfCheck ?? '?'} studentCheck=${s.studentCheck ?? '?'} (stuck=${s.studentStuckPoints?.length ?? 0}) ${tightLine(s.tightening)} lint=${s.lintFindings?.length ?? 0} calls=[${calls}]`);
       }
     }
     if (outDir) console.log(`Output written to ${outDir}`);
