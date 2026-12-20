@@ -13,6 +13,14 @@ export interface Config {
   version: string;
 }
 
+/** The Node versions jsdom supports, as in the root package.json's engines: ^22.22.2, ^24.15.0 or 26 and newer. */
+export function supportedNode(version: string): boolean {
+  const [major, minor, patch] = version.split('.').map(Number);
+  if (major === 22) return minor > 22 || (minor === 22 && patch >= 2);
+  if (major === 24) return minor >= 15;
+  return major >= 26;
+}
+
 export function defaultDataDir(): string {
   if (process.env.SMARTBUILDER_DATA_DIR) return resolve(process.env.SMARTBUILDER_DATA_DIR);
   return platformDataDir();

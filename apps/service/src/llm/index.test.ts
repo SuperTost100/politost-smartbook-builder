@@ -635,6 +635,7 @@ describe('lean homes for the CLIs', () => {
     for (const tool of ['Bash', 'Read', 'Edit', 'Write', 'Agent', 'Skill']) assert.ok(denied.includes(tool), tool);
     for (const tool of ['WebSearch', 'WebFetch']) assert.ok(!denied.includes(tool), tool);
     assert.equal(call.selection.access, 'supervised');
+    assert.equal(call.providerOptions?.claude?.strictMcp, true, 'none of the owner\'s MCP servers start');
   });
 
   test('a web call with a keychain login runs in the owner\'s Claude folder and is still refused every MCP tool by flag', async () => {
@@ -653,6 +654,7 @@ describe('lean homes for the CLIs', () => {
     // The owner's settings load here, and their permissions.allow rules would approve an MCP tool without asking webOnly. A deny
     // on the command line wins over any allow rule and does not depend on the web folder's settings file being read.
     assert.ok((call.providerOptions?.claude?.disallowedTools ?? []).includes('mcp__*'));
+    assert.equal(call.providerOptions?.claude?.strictMcp, true, 'the owner\'s MCP servers do not start either');
   });
 });
 

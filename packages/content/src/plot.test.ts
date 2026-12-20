@@ -277,3 +277,10 @@ test('renderPlotSvg: a log y axis breaks the curve where y is not positive', () 
 test('renderPlotSvg: a linear plot is unchanged by the scale options', () => {
   assert.equal(renderPlotSvg({ ...BASIC, xScale: 'linear', yScale: 'linear' }), renderPlotSvg(BASIC));
 });
+
+test('a title with a backslash, as in LaTeX, keeps the plot within the book format\'s SVG rules', async () => {
+  const { svgAssetErrors } = await import('./index.ts');
+  const svg = renderPlotSvg({ ...BASIC, title: 'Andamento di \\alpha(t)' });
+  assert.deepEqual(svgAssetErrors('plot.svg', new TextEncoder().encode(svg)), []);
+  assert.match(svg, /<title>Andamento di \\alpha\(t\)<\/title>/, 'the accessible name stays in <title>');
+});

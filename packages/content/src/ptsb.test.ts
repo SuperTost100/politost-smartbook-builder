@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readPtsb, readPtsbManifest } from '@politost/content-core';
 import { strFromU8, unzipSync } from 'fflate';
-import { compileBook } from './compile.ts';
+import { compileBook, MAX_SVG_DEPTH, svgDepth } from './compile.ts';
 import { fixtureBook } from './fixtures.ts';
 import { packPtsb, readBackPtsb } from './ptsb.ts';
 
@@ -71,4 +71,33 @@ test('readBackPtsb fails cleanly on an invalid package', () => {
   assert.ok(bad.findings.some((f) => f.severity === 'blocker' && f.rule === 'content-core'), 'content-core error is a blocker');
   const rb = readBackPtsb(packPtsb(bad), bad);
   assert.equal(rb.ok, false);
+});
+
+const deepSvg = (levels: number) => new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg">${'<g>'.repeat(levels)}${'</g>'.repeat(levels)}</svg>`);
+
+test('svgDepth counts XML nesting: comments, CDATA, instructions and quoted attributes do not hide it', () => {
+  const nest = (n: number) => '<g>'.repeat(n) + '</g>'.repeat(n);
+  assert.equal(svgDepth(`<svg>${nest(3)}<rect x="1"/></svg>`), 4);
+  assert.equal(svgDepth(`<svg><!--${'</g>'.repeat(500)}-->${nest(300)}</svg>`), 301, 'closing tags in a comment');
+  assert.equal(svgDepth(`<svg><style><![CDATA[${'</g>'.repeat(500)}]]></style>${nest(300)}</svg>`), 301, 'closing tags in CDATA');
+  assert.equal(svgDepth(`<svg><?x ${'</g>'.repeat(500)}?>${nest(300)}</svg>`), 301, 'closing tags in an instruction');
+  assert.equal(svgDepth(`<svg><style><![CDATA[<!--]]></style>${nest(300)}</svg>`), 301, 'a comment opener inside CDATA is text');
+  assert.equal(svgDepth(`<svg><!--<![CDATA[-->${nest(300)}</svg>`), 301, 'a CDATA opener inside a comment is text');
+  assert.equal(svgDepth(`<svg><?x <!-- ?>${nest(300)}</svg>`), 301, 'a comment opener inside an instruction is text');
+  assert.equal(svgDepth(`<svg>${'<g a="/>">'.repeat(300)}${'</g>'.repeat(300)}</svg>`), 301, 'a quoted "/>" does not self-close');
+  assert.equal(svgDepth(`<svg>${'<g a=">">'.repeat(5)}${'</g>'.repeat(5)}</svg>`), 6, 'a quoted ">" does not end the tag');
+});
+
+test('a figure nested deeper than MAX_SVG_DEPTH blocks the export and the read-back without being parsed', () => {
+  const input = fixtureBook();
+  input.assets = [{ ...input.assets[0], bytes: deepSvg(MAX_SVG_DEPTH) }];
+  const book = compileBook(input);
+  assert.ok(book.findings.some((f) => f.severity === 'blocker' && /fig-vel\.svg nests elements more than 200 levels/.test(f.message)));
+  const back = readBackPtsb(packPtsb(book, { createdAt: CREATED }), book);
+  assert.equal(back.ok, false);
+  assert.match(back.errors.join('\n'), /fig-vel\.svg nests elements more than 200 levels/);
+
+  const ok = fixtureBook();
+  ok.assets = [{ ...ok.assets[0], bytes: deepSvg(MAX_SVG_DEPTH - 1) }];
+  assert.ok(!compileBook(ok).findings.some((f) => /levels deep/.test(f.message)), '200 levels, the svg element included, pass');
 });

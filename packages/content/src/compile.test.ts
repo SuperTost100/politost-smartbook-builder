@@ -809,7 +809,7 @@ test('a book with boxes declares specVersion 1.3, and the reader parses and vali
   assert.ok(parsed.formulas.some((f) => f.id === "1.2" && f.label === "Velocità media"));
   assert.deepEqual(validateChapter(ch, 1).boxes.map((b) => [b.name, b.id]), [['definition', '1.1'], ['theorem', '1.1'], ['proof', undefined]]);
   const chapters = Object.fromEntries(Object.entries(book.files).filter(([k]) => k.startsWith('chapters/')).map(([k, v]) => [k.slice(9), v as string]));
-  const v = validateBundle(JSON.parse(text(book, 'smartbook.json')), chapters, { 'assets/fig-vel.svg': new Uint8Array() }, {});
+  const v = validateBundle(JSON.parse(text(book, 'smartbook.json')), chapters, { 'assets/fig-vel.svg': book.files['assets/fig-vel.svg'] as Uint8Array }, {});
   assert.deepEqual(v.errors, []);
   assert.deepEqual(v.warnings.filter((w) => /:::|specVersion/.test(w)), []);
 });

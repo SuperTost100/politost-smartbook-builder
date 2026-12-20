@@ -171,7 +171,8 @@ export function renderPlotSvg(spec: PlotSpec): string {
   const py = (y: number) => Y1 - ((ty(y) - ty(ymin)) / (ty(ymax) - ty(ymin))) * (Y1 - Y0);
 
   const out: string[] = [];
-  out.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(s.title ?? 'Plot')}" font-family="${FONT}" ${INK_MARKER}>`);
+  out.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" font-family="${FONT}" ${INK_MARKER}>`);
+  // The accessible name is the <title> only: an aria-label attribute with a backslash (LaTeX, a SMILES stereo bond) breaks the book format's SVG rules.
   out.push(`<title>${esc(s.title ?? 'Plot')}</title>`);
   out.push(`<defs><clipPath id="plot-area"><rect x="${X0}" y="${Y0}" width="${X1 - X0}" height="${Y1 - Y0}"/></clipPath></defs>`);
 

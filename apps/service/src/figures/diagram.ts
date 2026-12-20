@@ -282,7 +282,8 @@ const fitFs = (text: string, fs: number, max: number, min = 9): number => Math.m
 
 function svgOpen(w: number, h: number, label: string): string[] {
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${esc(label)}" font-family="${FONT}" ${INK_MARKER}>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" font-family="${FONT}" ${INK_MARKER}>`,
+    // The name is in <title> only, because the book format's SVG rules refuse a backslash in an attribute.
     `<title>${esc(label)}</title>`,
   ];
 }

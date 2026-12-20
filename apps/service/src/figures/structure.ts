@@ -642,7 +642,8 @@ export function renderStructureSvg(spec: StructureSpec): string {
   const label = title || `Structure of ${spec.smiles.trim()}`;
 
   const svg: string[] = [];
-  svg.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(label)}" font-family="${FONT}" ${INK_MARKER}>`);
+  svg.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" font-family="${FONT}" ${INK_MARKER}>`);
+  // The name is in <title> only: a SMILES stereo bond (F/C=C\F) in an aria-label attribute breaks the book format's SVG rules.
   svg.push(`<title>${esc(label)}</title>`);
   svg.push(`<g transform="translate(${f2(ox)} ${f2(oy)})">`);
   svg.push(...out);
