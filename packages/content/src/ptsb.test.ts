@@ -81,6 +81,9 @@ test('svgDepth counts XML nesting: comments, CDATA, instructions and quoted attr
   assert.equal(svgDepth(`<svg><!--${'</g>'.repeat(500)}-->${nest(300)}</svg>`), 301, 'closing tags in a comment');
   assert.equal(svgDepth(`<svg><style><![CDATA[${'</g>'.repeat(500)}]]></style>${nest(300)}</svg>`), 301, 'closing tags in CDATA');
   assert.equal(svgDepth(`<svg><?x ${'</g>'.repeat(500)}?>${nest(300)}</svg>`), 301, 'closing tags in an instruction');
+  assert.equal(svgDepth(`<svg><style><![CDATA[<!--]]></style>${nest(300)}</svg>`), 301, 'a comment opener inside CDATA is text');
+  assert.equal(svgDepth(`<svg><!--<![CDATA[-->${nest(300)}</svg>`), 301, 'a CDATA opener inside a comment is text');
+  assert.equal(svgDepth(`<svg><?x <!-- ?>${nest(300)}</svg>`), 301, 'a comment opener inside an instruction is text');
   assert.equal(svgDepth(`<svg>${'<g a="/>">'.repeat(300)}${'</g>'.repeat(300)}</svg>`), 301, 'a quoted "/>" does not self-close');
   assert.equal(svgDepth(`<svg>${'<g a=">">'.repeat(5)}${'</g>'.repeat(5)}</svg>`), 6, 'a quoted ">" does not end the tag');
 });

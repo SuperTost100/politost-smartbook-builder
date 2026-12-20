@@ -914,7 +914,8 @@ export const MAX_SVG_DEPTH = 200;
  * "<" and the scan stays linear. Text that is not well-formed XML may count deeper than it is, which only refuses more.
  */
 export function svgDepth(svg: string): number {
-  const body = svg.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, '').replace(/<\?[\s\S]*?(?:\?>|$)/g, '');
+  // One pass, so whichever of the three opens first wins, as in XML: "<!--" inside CDATA is text, and "]]>" inside a comment too.
+  const body = svg.replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)/g, '');
   let depth = 0;
   let max = 0;
   for (const m of body.matchAll(/<(\/?)[A-Za-z_:][^\s<>/]*(?:"[^"<]*"|'[^'<]*'|[^"'<>])*?(\/?)>/g)) {
