@@ -902,6 +902,36 @@ const COVERED_BY_LINT: { re: RegExp; rule: string }[] = [
   { re: /^Riga \d+: (?:apertura "|:::[a-z]+)/, rule: 'box' },
 ];
 
+/**
+ * jsdom parses an SVG in time that grows with the square of its nesting depth (10,000 levels take seconds and block the service),
+ * and content-core parses every SVG asset. Real figures reach a depth of 21, so 200 refuses only files made to be deep.
+ */
+export const MAX_SVG_DEPTH = 200;
+
+/**
+ * The deepest element nesting of an SVG, read without parsing it. Comments, CDATA sections and processing instructions are
+ * skipped, and a quoted attribute value may hold ">" or "/>". XML allows no "<" inside a tag, so every match stops at the next
+ * "<" and the scan stays linear. Text that is not well-formed XML may count deeper than it is, which only refuses more.
+ */
+export function svgDepth(svg: string): number {
+  const body = svg.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g, '').replace(/<\?[\s\S]*?(?:\?>|$)/g, '');
+  let depth = 0;
+  let max = 0;
+  for (const m of body.matchAll(/<(\/?)[A-Za-z_:][^\s<>/]*(?:"[^"<]*"|'[^'<]*'|[^"'<>])*?(\/?)>/g)) {
+    if (m[1]) depth = Math.max(0, depth - 1);
+    else if (!m[2]) max = Math.max(max, ++depth);
+  }
+  return max;
+}
+
+/** The SVG files among `files` nested deeper than MAX_SVG_DEPTH, which must not reach a parser. */
+export function tooDeepSvgs(files: Record<string, string | Uint8Array>): string[] {
+  const dec = new TextDecoder();
+  return Object.entries(files)
+    .filter(([p, v]) => p.toLowerCase().endsWith('.svg') && svgDepth(typeof v === 'string' ? v : dec.decode(v)) > MAX_SVG_DEPTH)
+    .map(([p]) => p);
+}
+
 function runContentCore(config: Record<string, unknown>, files: Record<string, string | Uint8Array>, assetNames: Set<string>, haveRules: Set<string>): LintFinding[] {
   const text = (p: string) => (typeof files[p] === 'string' ? (files[p] as string) : undefined);
   const chapterFiles: Record<string, string> = {};
@@ -910,6 +940,9 @@ function runContentCore(config: Record<string, unknown>, files: Record<string, s
   }
   const assets: Record<string, Uint8Array> = {};
   for (const p of assetNames) assets[p] = files[p] as Uint8Array;
+  // Checked before content-core parses the assets. A stored figure older than the intake check could be this deep.
+  const deep = tooDeepSvgs(assets);
+  if (deep.length) return deep.map((p) => finding('content-core', 'blocker', 'smartbook.json', `${p} nests elements more than ${MAX_SVG_DEPTH} levels deep: replace the figure.`));
 
   let result;
   const warn = console.warn;

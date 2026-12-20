@@ -662,6 +662,7 @@ describe('assets', () => {
       svg('<a href="#r"><rect id="r" width="1" height="1"/></a>'),
       // Deep nesting would hold the parser for seconds: refused before it runs.
       svg('<g>'.repeat(10_000) + '</g>'.repeat(10_000)),
+      svg(`<!--${'</g>'.repeat(10_000)}-->` + '<g>'.repeat(10_000) + '</g>'.repeat(10_000)),
     ];
     for (const s of bad) assert.throws(() => assertSafeSvg(s), (e: { status?: number }) => e.status === 400, s);
     assert.doesNotThrow(() => assertSafeSvg(svg('<g>'.repeat(199) + '<rect width="1" height="1"/>' + '</g>'.repeat(199))), '200 levels, the svg element included, pass');

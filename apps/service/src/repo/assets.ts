@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join, basename } from 'node:path';
 import type { Asset } from '@smartbuilder/domain';
-import { svgAssetErrors } from '@smartbuilder/content';
+import { MAX_SVG_DEPTH, svgAssetErrors, svgDepth } from '@smartbuilder/content';
 import { paths, resolveDataPath, toDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
@@ -29,8 +29,6 @@ export function safeFilename(name: string): string {
  * Rejects SVG that could run code or load anything from outside the file: scripts, event-handler attributes,
  * javascript: URLs, links to anything but "#fragment", foreignObject, and embedded documents.
  */
-const MAX_SVG_DEPTH = 200;
-
 export function assertSafeSvg(svg: string): void {
   const reject = (why: string) => badInput(`This SVG was refused because it ${why}.`, 'Export a plain drawing without scripts or external links and upload it again.');
   if (!/<svg[\s>]/i.test(svg)) throw badInput('This file is not a valid SVG image.', 'Export the drawing as SVG again.');
@@ -63,13 +61,8 @@ export function assertSafeSvg(svg: string): void {
     if (/@import|url\(\s*['"]?(?!#)/i.test(m[1])) throw reject('loads something from outside the file');
   }
   // The book format's own rules, which export applies: refused here too, so the author learns it now and not at export.
-  // jsdom's parse time grows with the square of the nesting depth (10,000 levels take seconds and block the service). Real figures
-  // reach a depth of 21, so 200 refuses only files made to be deep. Comments may add to the count, which can only refuse more.
-  let depth = 0;
-  for (const m of svg.matchAll(/<(\/?)[a-zA-Z_:][^>]*?(\/?)>/g)) {
-    if (m[1]) depth--;
-    else if (!m[2] && ++depth > MAX_SVG_DEPTH) throw reject(`nests elements more than ${MAX_SVG_DEPTH} levels deep`);
-  }
+  // Before the parser below, whose time grows with the square of the depth (see MAX_SVG_DEPTH).
+  if (svgDepth(svg) > MAX_SVG_DEPTH) throw reject(`nests elements more than ${MAX_SVG_DEPTH} levels deep`);
   // Its messages are in Italian, the language of the reader's checks, and start with the path given here.
   const [formatError] = svgAssetErrors('', Buffer.from(svg, 'utf8'));
   if (formatError) throw badInput(`The book format refuses this SVG ("${formatError.trim()}").`, 'Export a plain SVG drawing, without a DOCTYPE, links or embedded content, and upload it again.');
