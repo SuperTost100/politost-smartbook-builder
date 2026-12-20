@@ -1,3 +1,4 @@
+import './nodeDom.ts';
 import { captionToPlain, latexToPlain } from './plaintext.ts';
 import { isValidAssetPath, validateBundle, withChapterFrontmatter } from '@politost/content-core';
 import type { Question } from '@smartbuilder/domain';

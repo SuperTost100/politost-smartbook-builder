@@ -458,7 +458,8 @@ async function callOnce<T>(ctx: AppContext, funnel: FunnelLike, opts: RunRoleOpt
         access: opts.web ? 'supervised' : 'none',
       },
       ...(opts.web ? { onApproval: webOnly } : {}),
-      ...(opts.web && route.provider === 'claude' ? { providerOptions: { claude: { disallowedTools: [...NON_WEB_TOOLS, ALL_MCP] } } } : {}),
+      // strictMcp starts none of the owner's MCP servers (access 'none' already does that); the deny refuses their tools too.
+      ...(opts.web && route.provider === 'claude' ? { providerOptions: { claude: { strictMcp: true, disallowedTools: [...NON_WEB_TOOLS, ALL_MCP] } } } : {}),
       ...(env ? { env } : {}),
       system: opts.system,
       prompt: turn.prompt,

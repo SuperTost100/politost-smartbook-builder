@@ -1,3 +1,4 @@
+import './nodeDom.ts';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { readPtsb } from '@politost/content-core';
 import type { CompiledBook } from './types.ts';
