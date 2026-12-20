@@ -4,7 +4,7 @@ import { readPtsb } from '@politost/content-core';
 import type { CompiledBook } from './types.ts';
 import { MAX_SVG_DEPTH, tooDeepSvgs } from './compile.ts';
 
-export const PTSB_PRODUCER = 'politost-smart-builder/0.7.1-alpha';
+export const PTSB_PRODUCER = 'politost-smart-builder/0.8.0-alpha';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
