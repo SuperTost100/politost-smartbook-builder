@@ -11,7 +11,7 @@ import { Dialog, ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { FileCard } from './FileCard';
 import { ROLES, hasPages, useEvidenceMode, usePages, useRouteLabel, useSourceActions, type SourceActions } from './data';
-import { count, inBook, isRead, linkView, listAnd, mapTopicsState, modelsPhrase, ownedByLink, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
+import { count, goesWithFile, inBook, isRead, linkView, listAnd, mapTopicsState, modelsPhrase, ownedByLink, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
 import './sources.css';
 
 const ACCEPT = '.pdf,.docx,.pptx,.md,.markdown,application/pdf';
@@ -54,6 +54,7 @@ export default function SourcesPage() {
   const pageLists = usePages(withPages);
   const { pages } = pageLists;
   const linksOf = (id: string) => (links.data ?? []).filter((l) => l.resourceId === id);
+  const going = toDelete ? goesWithFile(toDelete.id, links.data ?? [], list) : [];
 
   // Opened as /sources/<file>: bring that file into view.
   const target = !!rid && files.some((r) => r.id === rid);
@@ -101,7 +102,7 @@ export default function SourcesPage() {
       <ConfirmDialog
         open={!!toDelete}
         title="Delete source"
-        message={<>Delete <strong className="ui-wrap">{toDelete?.filename}</strong>? Evidence drawn from it will no longer be available in the book.{' Any questions read from it are removed too, except those whose text you edited or that a chapter already uses: they stay as your own. A changed difficulty or topic alone does not keep a question.'}</>}
+        message={<>Delete <strong className="ui-wrap">{toDelete?.filename}</strong>? Evidence drawn from it will no longer be available in the book.{' Any questions read from it are removed too, except those whose text you edited or that a chapter already uses: they stay as your own. A changed difficulty or topic alone does not keep a question.'}{going.length > 0 && <> The {going.length === 1 ? 'source' : `${going.length} sources`} read from its links {going.length === 1 ? 'goes' : 'go'} too, including any file you added to a link: <strong className="ui-wrap">{listAnd(going.map((r) => r.filename))}</strong>.</>}</>}
         confirmLabel="Delete source"
         danger
         busy={remove.isPending}

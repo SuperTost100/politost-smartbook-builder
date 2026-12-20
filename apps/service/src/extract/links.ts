@@ -141,6 +141,18 @@ const PERSON_PATH = /^\/(~[^/]+|people|persone|docenti|docente|staff|personale|r
 
 const hostIs = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
 
+const VIDEO = ['youtube.com', 'youtu.be', 'vimeo.com', 'tiktok.com'];
+
+/** True when an address leads to a video site, whose page holds a player and the site's own menus, not what the video says. */
+export function isVideoSite(address: string): boolean {
+  try {
+    const host = new URL(address).hostname.replace(/^www\./, '');
+    return VIDEO.some((d) => hostIs(host, d));
+  } catch {
+    return false;
+  }
+}
+
 /** True when an address leads to a login form or a course platform that needs one. */
 export function looksLikeLogin(address: string): boolean {
   try {

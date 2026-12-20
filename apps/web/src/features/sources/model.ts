@@ -26,6 +26,16 @@ export const inBook = (r: Pick<Resource, 'included' | 'inBook'>) => r.inBook ?? 
 /** A source only a link created: it shows under its link, not as a file of its own. */
 export const ownedByLink = (r: Pick<Resource, 'linkedFrom' | 'fromLink'>) => !!r.linkedFrom && r.fromLink === true;
 
+/**
+ * The sources read from a file's links that go when the file is deleted, as the service decides it: each one a link
+ * created and no link of another file still uses. A file the author added himself stays.
+ */
+export function goesWithFile<R extends Pick<Resource, 'id' | 'fromLink'>>(fileId: string, links: Pick<ResourceLink, 'resourceId' | 'childId'>[], resources: R[]): R[] {
+  const mine = new Set(links.filter((l) => l.resourceId === fileId && l.childId).map((l) => l.childId!));
+  const elsewhere = new Set(links.filter((l) => l.resourceId !== fileId && l.childId).map((l) => l.childId!));
+  return resources.filter((r) => mine.has(r.id) && !elsewhere.has(r.id) && r.fromLink === true);
+}
+
 /** 1-based numbers as the shortest list a person reads: "1, 3 to 5, 9". Runs of three or more become a range. */
 export function numberRuns(nums: number[]): string {
   const sorted = [...new Set(nums)].sort((a, b) => a - b);

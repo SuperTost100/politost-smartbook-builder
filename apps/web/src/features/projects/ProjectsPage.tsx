@@ -80,6 +80,11 @@ function ProjectCard({ p, lead }: { p: ProjectSummary; lead: boolean }) {
     onSuccess: () => { toast('Book archived'); refresh(); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
+  const unarchive = useMutation({
+    mutationFn: () => api('POST /api/projects/:id/unarchive', { params: { id: p.id } }),
+    onSuccess: () => { toast('Book restored'); refresh(); },
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+  });
   const remove = useMutation({
     mutationFn: () => api('DELETE /api/projects/:id', { params: { id: p.id } }),
     onSuccess: () => { toast('Book deleted'); setConfirmDelete(false); refresh(); },
@@ -129,6 +134,7 @@ function ProjectCard({ p, lead }: { p: ProjectSummary; lead: boolean }) {
         <div className="ui-row pj-secondary">
           <Link className="ui-btn ui-btn--ghost ui-btn--sm" to={`/books/${p.id}/settings`}>Setup</Link>
           {!p.archivedAt && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => archive.mutate()} disabled={archive.isPending}>Archive</button>}
+          {p.archivedAt && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => unarchive.mutate()} disabled={unarchive.isPending}>Restore</button>}
           {p.archivedAt && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--danger" onClick={() => setConfirmDelete(true)}>Delete</button>}
         </div>
       </div>

@@ -144,6 +144,12 @@ export function archiveProject(ctx: AppContext, id: string): Project {
   return getProject(ctx, id);
 }
 
+export function unarchiveProject(ctx: AppContext, id: string): Project {
+  getProject(ctx, id);
+  ctx.db.update('projects', id, { archived_at: null, updated_at: now() });
+  return getProject(ctx, id);
+}
+
 /** Deletes rows and the project folder. The NotebookLM notebook, if any, stays: it lives on Google's side. */
 export function deleteProject(ctx: AppContext, id: string): { remoteNotebookKept: boolean } {
   getProject(ctx, id);

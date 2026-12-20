@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ResourceLink, RunSummary } from '@smartbuilder/domain';
-import { causeOf, linkPlace, linkView, mapTopicsState, modelsPhrase, numberRuns, pagesPhrase, pageState, readingStarted } from './model.ts';
+import { causeOf, goesWithFile, linkPlace, linkView, mapTopicsState, modelsPhrase, numberRuns, pagesPhrase, pageState, readingStarted } from './model.ts';
 
 test('a page shows what happened to it, a reading first', () => {
   assert.equal(pageState({ quality: 'good', transcribed: false, reading: null }), 'read');
@@ -63,4 +63,17 @@ test('Sources says what an unfinished Map topics run is doing, and why it waits'
   assert.deepEqual(mapTopicsState(run('waiting', author)), { title: 'Map topics is waiting for you.', detail: 'Antigravity CLI is not installed. Install the CLI or pick another model in Settings, then press Continue.', moving: false });
   assert.deepEqual(mapTopicsState(run('paused')), { title: 'Map topics is paused.', moving: false });
   assert.deepEqual(mapTopicsState(run('cancelling')), { title: 'Map topics is stopping.', moving: false });
+});
+
+test('deleting a file names the sources read from its links that go with it', () => {
+  const links = [
+    { resourceId: 'deck', childId: 'wiki' }, { resourceId: 'deck', childId: 'saved' }, { resourceId: 'deck', childId: null },
+    { resourceId: 'deck', childId: 'shared' }, { resourceId: 'other', childId: 'shared' }, { resourceId: 'deck', childId: 'mine' },
+  ];
+  const resources = [
+    { id: 'wiki', fromLink: true }, { id: 'saved', fromLink: true }, { id: 'shared', fromLink: true }, { id: 'mine', fromLink: false }, { id: 'deck', fromLink: false },
+  ];
+  // Another file's link still uses "shared", and the author added "mine" himself: both stay.
+  assert.deepEqual(goesWithFile('deck', links, resources).map((r) => r.id), ['wiki', 'saved']);
+  assert.deepEqual(goesWithFile('other', links, resources), []);
 });

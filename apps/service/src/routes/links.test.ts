@@ -206,6 +206,19 @@ describe('links found in a deck', () => {
     assert.deepEqual([login.state, login.needsLogin], ['blocked', true]);
   });
 
+  it('does not read a video the author picks: its page has a player and the site\'s menus, not what the video says', async () => {
+    const id = newId();
+    t.ctx.db.insert('resource_links', { id, project_id: projectId, resource_id: deckId, page: 0, key: 'video', origin: 'annotation', address: 'https://www.youtube.com/watch?v=abc', ticked: 0, state: 'found', created_at: now(), updated_at: now() });
+    const before = fetched.length;
+    await t.req('POST', `/api/projects/${projectId}/links/read`, { linkIds: [id] });
+    await linksIdle(projectId);
+    const video = (await links()).find((l) => l.id === id)!;
+    assert.deepEqual([video.state, video.childId], ['failed', null]);
+    assert.match(video.reason!, /a video, and the builder reads only text/);
+    assert.equal(fetched.length, before, 'nothing was fetched');
+    t.ctx.db.run('DELETE FROM resource_links WHERE id = ?', id);
+  });
+
   it('reads an archived copy only once the author accepts it, and the references show the archive address', async () => {
     const dead = await byAddress('stats.example.eu');
     assert.equal((await t.req('POST', `/api/links/${dead.id}/archive`)).body.state, 'reading');

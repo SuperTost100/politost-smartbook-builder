@@ -117,6 +117,7 @@ export interface Api {
   'GET /api/projects/:id': { res: ProjectSummary };
   'PATCH /api/projects/:id': { body: Partial<Omit<ProjectInput, 'options'>> & { options?: BookOptionsPatch }; res: Project };
   'POST /api/projects/:id/archive': { res: Project };
+  'POST /api/projects/:id/unarchive': { res: Project };
   'DELETE /api/projects/:id': { res: { ok: true } };
 
   /** multipart/form-data: file (repeatable), role. `duplicate` marks a file whose content the book already had: its existing row is returned. */

@@ -1,7 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { assertSafeSvg, countUnresolvedBlockers, holdSources, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
+import { assertSafeSvg, svgFormatReason, countUnresolvedBlockers, holdSources, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
 import { newId, now } from '../db/db.ts';
 import { json } from '../db/db.ts';
 import { paths, resolveDataPath } from '../config.ts';
@@ -109,6 +109,9 @@ describe('projects', () => {
 
     const archived = await t.req('POST', `/api/projects/${id}/archive`);
     assert.ok(archived.body.archivedAt);
+    const back = await t.req('POST', `/api/projects/${id}/unarchive`);
+    assert.equal(back.body.archivedAt, null);
+    assert.equal((await t.req('GET', `/api/projects/${id}`)).body.archivedAt, null);
 
     const bad = await t.req('POST', '/api/projects', { title: '', subject: 'x', slug: 'Bad Slug' });
     assert.equal(bad.status, 400);
@@ -667,6 +670,24 @@ describe('assets', () => {
     for (const s of bad) assert.throws(() => assertSafeSvg(s), (e: { status?: number }) => e.status === 400, s);
     assert.doesNotThrow(() => assertSafeSvg(svg('<g>'.repeat(199) + '<rect width="1" height="1"/>' + '</g>'.repeat(199))), '200 levels, the svg element included, pass');
     assert.doesNotThrow(() => assertSafeSvg(svg('<defs><linearGradient id="g"/></defs><rect fill="url(#g)"/><use href="#g"/><text>depends on x=1</text>')));
+  });
+
+  it('gives the book format\'s refusals in English, whole', () => {
+    const reason = (s: string) => { try { assertSafeSvg(s); } catch (e) { return (e as Error).message; } return 'accepted'; };
+    const cases: [string, RegExp][] = [
+      ['<!DOCTYPE svg>' + svg('<rect/>'), /because it has a DOCTYPE\.$/],
+      ['<?xml-stylesheet href="#s"?>' + svg('<rect/>'), /instruction other than the XML declaration\.$/],
+      [svg('<rect>'), /is not well-formed XML\.$/],
+      [svg('<a href="#r"><rect id="r"/></a>'), /has a <a> element, which a book image cannot contain\.$/],
+      [svg('<set attributeName="x" to="1"/>'), /has a <set> element/],
+      [svg('<rect fill="a\\62 "/>'), /has a CSS escape \(\\\) in fill=\.$/],
+    ];
+    for (const [s, re] of cases) {
+      const m = reason(s);
+      assert.match(m, re, s);
+      assert.doesNotMatch(m, /\b(ha|un|senza|elemento)\b/, `no Italian left: ${m}`);
+    }
+    assert.equal(svgFormatReason('una regola nuova'), 'breaks a rule of the book format ("una regola nuova")');
   });
 });
 
