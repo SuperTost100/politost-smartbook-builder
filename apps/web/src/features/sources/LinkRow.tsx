@@ -1,13 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import type { Resource, ResourceLink, ResourceRole } from '@smartbuilder/domain';
-import { causeOf, count, linkView, longDate, shortAddress } from './model';
+import { causeOf, count, linkPlace, linkView, longDate, shortAddress } from './model';
 import { ROLES, type SourceActions } from './data';
-
-/** Where the link sits on its slide, as the row names it. */
-function where(l: ResourceLink, unit: string): string {
-  if (l.anchor) return `Behind the words "${l.anchor}"`;
-  return l.origin === 'text' ? `Printed on the ${unit}` : `A link on the ${unit}`;
-}
 
 /** The address as the row prints it: the repaired one once read, the garbled print while it can't be opened. */
 function Address({ l }: { l: ResourceLink }) {
@@ -37,7 +31,7 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
       <li className="so-link">
         <div className="so-link__top so-link__top--check">
           <input id={tickId} type="checkbox" checked={l.ticked} disabled={busy} onChange={(e) => actions.tick.mutate({ id: l.id, ticked: e.target.checked })} />
-          <label htmlFor={tickId} className="so-link__name">{where(l, unit)}</label>
+          <label htmlFor={tickId} className="so-link__name">{linkPlace(l, unit)}</label>
         </div>
         <div className="so-link__body is-indented">
           <Address l={l} />
@@ -114,7 +108,7 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
   }
   return (
     <li className="so-link">
-      <div className="so-link__top"><span className={`so-tag so-tag--${tag.tone}`}>{tag.text}</span><span className="so-link__name">{where(l, unit)}</span></div>
+      <div className="so-link__top"><span className={`so-tag so-tag--${tag.tone}`}>{tag.text}</span><span className="so-link__name">{linkPlace(l, unit)}</span></div>
       <div className="so-link__body">{body}</div>
     </li>
   );
@@ -158,7 +152,7 @@ function OfferChoice({ l, unit, actions, busy, onDone }: { l: ResourceLink; unit
 function OfferRow({ l, unit, actions, busy }: { l: ResourceLink; unit: string; actions: SourceActions; busy: boolean }) {
   return (
     <li className="so-link">
-      <div className="so-link__top"><span className="so-tag so-tag--warning">Waits for your choice</span><span className="so-link__name ui-wrap">{l.offer?.linkText || where(l, unit)}</span></div>
+      <div className="so-link__top"><span className="so-tag so-tag--warning">Waits for your choice</span><span className="so-link__name ui-wrap">{l.offer?.linkText || linkPlace(l, unit)}</span></div>
       <div className="so-link__body"><Address l={l} />{l.offer && <OfferChoice l={l} unit={unit} actions={actions} busy={busy} />}</div>
     </li>
   );
@@ -174,7 +168,7 @@ function ReadRow({ l, child, unit, actions, busy }: { l: ResourceLink; child?: R
   else if (l.readFrom === 'document' && offer) {
     from = <p>{offer.choice === 'named' ? `Read from the document: ${offer.parts.map((p) => p.number).join(', ')}, ${offer.namedPages} of ${offer.pageCount ?? '?'} pages.` : `Read from the document: the whole of it, ${count(offer.pageCount ?? 0, 'page')}.`} <button type="button" className="ui-btn ui-btn--link" onClick={() => setChanging(true)}>Change</button></p>;
   } else if (l.readFrom === 'cover') from = <p>The document it offers was left out. <button type="button" className="ui-btn ui-btn--link" onClick={() => setChanging(true)}>Choose again</button></p>;
-  const title = child?.filename ?? l.offer?.linkText ?? where(l, unit);
+  const title = child?.filename ?? l.offer?.linkText ?? linkPlace(l, unit);
   return (
     <li className="so-link">
       <div className="so-link__top">

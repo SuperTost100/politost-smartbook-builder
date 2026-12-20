@@ -8,7 +8,7 @@ import { ContentFlow } from '../../reader/ContentFlow';
 import { formulaMap, prepareSnippet } from '../../reader/render';
 import { LinkRow } from './LinkRow';
 import { hasPages, useModelLabel, useRouteLabel, useSourceActions } from './data';
-import { inBook, pageState, readingStarted, retryTime, unitOf } from './model';
+import { inBook, modelsPhrase, pageState, readingStarted, retryTime, unitOf } from './model';
 import './sources.css';
 
 /** One slide (or page) of a file: what the builder got from it, its image and text, and the links on it. */
@@ -69,7 +69,7 @@ export default function SlidePage() {
   const readBtn = (label: string, primary = true) => (
     <div className="so-actions">
       <button type="button" className={`ui-btn${primary ? ' ui-btn--accent' : ''}`} disabled={actions.readPages.isPending || !used} onClick={read}>{label}</button>
-      <span className="ui-muted">{used ? `Sends the image of ${unit} ${num} to ${vision ?? 'the vision model'}.` : 'The file is left out of the book, so nothing is sent.'}</span>
+      <span className="ui-muted">{used ? `Sends the image of ${unit} ${num} to ${modelsPhrase([vision]) || 'the vision model'}.` : 'The file is left out of the book, so nothing is sent.'}</span>
     </div>
   );
   let state: React.ReactNode = null;

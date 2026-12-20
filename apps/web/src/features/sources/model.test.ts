@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ResourceLink } from '@smartbuilder/domain';
-import { causeOf, linkView, numberRuns, pagesPhrase, pageState, readingStarted } from './model.ts';
+import type { ResourceLink, RunSummary } from '@smartbuilder/domain';
+import { causeOf, linkPlace, linkView, mapTopicsState, modelsPhrase, numberRuns, pagesPhrase, pageState, readingStarted } from './model.ts';
 
 test('a page shows what happened to it, a reading first', () => {
   assert.equal(pageState({ quality: 'good', transcribed: false, reading: null }), 'read');
@@ -38,4 +38,29 @@ test('the cause of a link problem leaves out the advice after it', () => {
     'The site answered without a page (status 202), which is how some sites turn away automated readers.');
   assert.equal(causeOf('The page no longer exists (error 404). The Internet Archive has a copy from 11 February 2023, which the builder reads only if you accept it.'), 'The page no longer exists (error 404).');
   assert.equal(causeOf('No sentence end'), 'No sentence end');
+});
+
+test('a link whose words are its own address reads as printed, not as hidden behind words', () => {
+  const l = (anchor: string | null, origin: ResourceLink['origin']) => ({ anchor, origin }) as ResourceLink;
+  assert.equal(linkPlace(l('https://it.wikipedia.org/wiki/Circuito_RC', 'annotation'), 'slide'), 'Printed on the slide');
+  assert.equal(linkPlace(l(' www.example.com/notes ', 'annotation'), 'page'), 'Printed on the page');
+  assert.equal(linkPlace(l('vedi la pagina', 'annotation'), 'slide'), 'Behind the words "vedi la pagina"');
+  assert.equal(linkPlace(l(null, 'text'), 'slide'), 'Printed on the slide');
+  assert.equal(linkPlace(l(null, 'annotation'), 'slide'), 'A link on the slide');
+});
+
+test('the models a button sends to include the fallback that answers when the first model cannot', () => {
+  assert.equal(modelsPhrase([{ primary: 'Codex (GPT-6-Luna)', fallback: 'Antigravity (Gemini 3.8 Flash)' }]), 'Codex (GPT-6-Luna), or Antigravity (Gemini 3.8 Flash) when it cannot answer');
+  assert.equal(modelsPhrase([{ primary: 'Codex (A)', fallback: 'Claude (C)' }, { primary: 'Codex (B)', fallback: 'Claude (C)' }]), 'Codex (A) and Codex (B), or Claude (C) when they cannot answer');
+  assert.equal(modelsPhrase([{ primary: 'Codex (A)', fallback: null }, { primary: 'Codex (A)', fallback: 'Codex (A)' }]), 'Codex (A)', 'no fallback, or one that is already named');
+  assert.equal(modelsPhrase([{ primary: null, fallback: null }]), '');
+});
+
+test('Sources says what an unfinished Map topics run is doing, and why it waits', () => {
+  const run = (status: RunSummary['status'], waiting: RunSummary['waiting'] = null) => ({ status, waiting }) as RunSummary;
+  assert.deepEqual(mapTopicsState(run('running')), { title: 'Map topics is running.', moving: true });
+  const author = { taskId: 't', kind: 'author', reason: 'Antigravity CLI is not installed.', action: 'Install the CLI or pick another model in Settings, then press Continue.', retryAt: null } as const;
+  assert.deepEqual(mapTopicsState(run('waiting', author)), { title: 'Map topics is waiting for you.', detail: 'Antigravity CLI is not installed. Install the CLI or pick another model in Settings, then press Continue.', moving: false });
+  assert.deepEqual(mapTopicsState(run('paused')), { title: 'Map topics is paused.', moving: false });
+  assert.deepEqual(mapTopicsState(run('cancelling')), { title: 'Map topics is stopping.', moving: false });
 });

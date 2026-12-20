@@ -23,9 +23,10 @@ export function usePages(files: Resource[]): { pages: Map<string, PageLight[]>; 
  * The model a role runs on, as the person reads it: "Codex (GPT-6 Luna)". Falls back to the ids while Connections
  * loads. Null while the settings load.
  */
-export function useRouteLabel(role: Role): string | null {
-  const route = useSettings().data?.routes[role]?.primary;
-  return useModelLabel(route ? `${route.provider}/${route.model}` : null);
+export function useRouteLabel(role: Role): { primary: string | null; fallback: string | null } {
+  const routes = useSettings().data?.routes[role];
+  const id = (r: { provider: string; model: string } | undefined) => (r ? `${r.provider}/${r.model}` : null);
+  return { primary: useModelLabel(id(routes?.primary)), fallback: useModelLabel(id(routes?.fallback)) };
 }
 
 /** "Codex (GPT-6-Luna)" for "codex/gpt-6-luna", the way a run records the model it used; the ids until the connections are known. */

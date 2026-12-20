@@ -11,7 +11,7 @@ import { Dialog, ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { FileCard } from './FileCard';
 import { ROLES, hasPages, useEvidenceMode, usePages, useRouteLabel, useSourceActions, type SourceActions } from './data';
-import { count, inBook, isRead, linkView, listAnd, ownedByLink, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
+import { count, inBook, isRead, linkView, listAnd, mapTopicsState, modelsPhrase, ownedByLink, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
 import './sources.css';
 
 const ACCEPT = '.pdf,.docx,.pptx,.md,.markdown,application/pdf';
@@ -228,7 +228,7 @@ function EndBlock({ pid, files, pages, links, linked, actions, loading, loadErro
     const pagesText = pagesPhrase(todo.map((f) => ({ slides: f.slides, n: f.idx.length })));
     const label = `Read ${listAnd([pagesText, toOpen.length ? count(toOpen.length, 'link') : ''])}`;
     const sends = listAnd([
-      todo.length ? `sends the images of ${pagesText} to ${vision ?? 'the vision model'}` : '',
+      todo.length ? `sends the images of ${pagesText} to ${modelsPhrase([vision]) || 'the vision model'}` : '',
       toOpen.length ? `opens the ${count(toOpen.length, 'ticked link')}` : '',
     ]);
     const garbledAddress = toOpen.some((l) => l.state === 'unreadable') ? ` A garbled address is read from its slide image by the same model.` : '';
@@ -241,8 +241,11 @@ function EndBlock({ pid, files, pages, links, linked, actions, loading, loadErro
     );
     buttons = <button type="button" className="ui-btn ui-btn--accent" disabled={read.isPending} onClick={() => read.mutate()}>{read.isPending ? <><span className="ui-spinner" />Starting…</> : label}</button>;
   } else if (active) {
-    body = <><p role="status"><b>Map topics is running.</b> It reads {sentPhrase}.</p><div className="so-bar" role="progressbar" aria-label="Map topics is running" /></>;
-    buttons = <><button type="button" className="ui-btn" disabled>Map topics is running</button><Link className="ui-btn ui-btn--link" to={`/books/${pid}/run`}>Open run</Link></>;
+    const state = mapTopicsState(active);
+    body = state.moving
+      ? <><p role="status"><b>{state.title}</b> It reads {sentPhrase}.</p><div className="so-bar" role="progressbar" aria-label={state.title} /></>
+      : <p role="status"><b>{state.title}</b> {state.detail ?? `It reads ${sentPhrase}.`}</p>;
+    buttons = <><button type="button" className="ui-btn" disabled>{state.title.slice(0, -1)}</button><Link className="ui-btn ui-btn--link" to={`/books/${pid}/run`}>Open run</Link></>;
   } else {
     const open = openPoints(perFile.map((f) => f.states), fileLinks);
     const allPages = perFile.reduce((s, f) => s + f.states.length, 0);
@@ -257,7 +260,7 @@ function EndBlock({ pid, files, pages, links, linked, actions, loading, loadErro
       fileLinks.length ? `${readLinks} of ${count(fileLinks.length, 'link')} read${failedLinks ? `, ${failedLinks} could not be read` : ''}${notChosen ? `, ${notChosen} not chosen` : ''}.` : '',
       waiting ? `${count(waiting, 'document waits', 'documents wait')} for your choice.` : '',
     ].filter(Boolean).join(' ');
-    const models = listAnd([...new Set([editor, bulk].filter((x): x is string => !!x))]);
+    const models = modelsPhrase([editor, bulk]);
     const sends = evidence === 'notebooklm'
       ? `It sends their text to ${models || 'the AI models'} and uploads the files to NotebookLM.`
       : evidence === 'local'

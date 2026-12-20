@@ -1,5 +1,5 @@
 // What the Sources screen shows about each page and link, worked out from what the service returns.
-import type { PageLight, Resource, ResourceLink } from '@smartbuilder/domain';
+import type { PageLight, Resource, ResourceLink, RunSummary } from '@smartbuilder/domain';
 
 /**
  * read: the text of the file is usable. ai: read with AI. garbled: the text layer stores the letters wrongly.
@@ -63,6 +63,32 @@ export function pagesPhrase(groups: { slides?: boolean; n: number }[]): string {
 export type LinkView = 'choose' | 'not-chosen' | 'left-out' | 'reading' | 'read' | 'offered' | 'blocked' | 'dead' | 'failed';
 
 /** Links of a file were read once any of them left the found state. */
+/** Where the link sits on its slide, as the row names it. Words that are themselves an address were printed, not hidden. */
+export function linkPlace(l: ResourceLink, unit: string): string {
+  const anchor = l.anchor?.trim();
+  if (anchor && !/^(?:https?:\/\/|www\.)\S+$/i.test(anchor)) return `Behind the words "${anchor}"`;
+  return l.origin === 'text' || anchor ? `Printed on the ${unit}` : `A link on the ${unit}`;
+}
+
+/** The models a button sends to: each role's first model, then the fallbacks a run moves to when those cannot answer. */
+export function modelsPhrase(routes: { primary: string | null; fallback: string | null }[]): string {
+  const primaries = [...new Set(routes.map((r) => r.primary).filter((x): x is string => !!x))];
+  const fallbacks = [...new Set(routes.map((r) => r.fallback).filter((x): x is string => !!x && !primaries.includes(x)))];
+  if (!fallbacks.length) return listAnd(primaries);
+  return `${listAnd(primaries)}, or ${listAnd(fallbacks)} when ${primaries.length > 1 ? 'they' : 'it'} cannot answer`;
+}
+
+/** What an unfinished Map topics run is doing, as Sources says it: only a running one moves, and a waiting one says why. */
+export function mapTopicsState(run: Pick<RunSummary, 'status' | 'waiting'>): { title: string; detail?: string; moving: boolean } {
+  if (run.status === 'waiting') {
+    const detail = [run.waiting?.reason, run.waiting?.action].filter(Boolean).join(' ');
+    return detail ? { title: 'Map topics is waiting for you.', detail, moving: false } : { title: 'Map topics is waiting for you.', moving: false };
+  }
+  if (run.status === 'paused' || run.status === 'pausing') return { title: 'Map topics is paused.', moving: false };
+  if (run.status === 'cancelling') return { title: 'Map topics is stopping.', moving: false };
+  return { title: 'Map topics is running.', moving: true };
+}
+
 export const readingStarted = (links: ResourceLink[]) => links.some((l) => l.state !== 'found' && l.state !== 'unreadable');
 
 export function linkView(l: ResourceLink, started: boolean): LinkView {
