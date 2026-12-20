@@ -491,11 +491,11 @@ export interface LengthPassInputs extends RegisterPassInputs {
   meanWords: { cand: number; other: number; items: number } | null;
 }
 
-/** Amendment 6, bar 1: the mean words per section may be at most this many times `current`'s. */
-export const MEAN_WORDS_FACTOR = 1.2;
+/** Amendment 6, bar 1, as amendment 7 sets it: the mean words per section may be at most this many times `current`'s (1.2 before). */
+export const MEAN_WORDS_FACTOR = 1.35;
 
 /**
- * The pass bar of amendment 6, for a length round (`new-r4`): length, the register jury (against round 3 too), the teaching
+ * The pass bar of amendment 6 as amended by 7, for a length round (`new-r4`): length, the register jury (against round 3 too), the teaching
  * jury, the novice reader, the small students, correctness and the sentence shape. Gulpease and the teaching jury against
  * round 3 are information. Claude is never in the pooled numbers.
  */

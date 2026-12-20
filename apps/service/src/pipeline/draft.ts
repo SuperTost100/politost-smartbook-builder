@@ -589,8 +589,9 @@ export async function tightenToBudget(
     ?? (base.figures.some((f) => !keys.has(f.key)) ? 'it drops a figure' : null)
     ?? (addsCommentary(base.markdown, tight.data.markdown) ? 'it opens or closes with a note about the change' : null);
   if (reason) return done(base, { ran: true, after, kept: false, note: reason });
-  // The figure specs stay those of the text before: the call was asked to shorten prose, not to change a figure.
-  return done({ ...tight.data, figures: base.figures, noFigureReason: base.noFigureReason }, { ran: true, after, kept: true });
+  // Only the text changes: the figure specs and the summary later sections read stay those of the text before, which the
+  // call was not asked to change and the guard does not check.
+  return done({ ...base, markdown: tight.data.markdown }, { ran: true, after, kept: true });
 }
 
 /** Puts [[nX]] citation markers back after their blocks (inverse of extractCitations). */

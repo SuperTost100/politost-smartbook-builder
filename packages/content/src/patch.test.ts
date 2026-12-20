@@ -437,7 +437,7 @@ describe('the length budget', () => {
     assert.equal(overBudget(881, 'brief'), true);
   });
 
-  test('tighteningLoss allows cutting examples and prose, never a statement, formula key, image or marker, and wants fewer words', () => {
+  test('tighteningLoss allows cutting examples and prose, never a statement, formula, image or marker, and wants fewer words', () => {
     const theorem = ':::theorem{title="di Rolle"}\nSia $f$ continua su $[a, b]$ e derivabile in $(a, b)$ con $f(a) = f(b)$. [[n2]]\n\n$$f\'(c) = 0$$\n:::\n\n:::formula{key="rolle" label="Rolle"}\n$$f\'(c) = 0$$\n:::';
     const before = `Apertura con una domanda. [[n1]]\n\n${theorem}\n\n:::example\nPrimo esempio con molte parole inutili.\n:::\n\n:::example\nSecondo esempio. [[n3]]\n:::\n\n:::image{src="assets/r.svg" alt="Rolle"}\n:::`;
     const cut = before.replace(':::example\nPrimo esempio con molte parole inutili.\n:::\n\n', '');
@@ -447,6 +447,7 @@ describe('the length budget', () => {
     assert.match(tighteningLoss(before, cut.replace('derivabile in', 'derivabile su'))!, /changes or drops the statement/);
     assert.match(tighteningLoss(before, cut.replace(' [[n2]]', '').replace(' [[n3]]', ''))!, /\[\[n2\]\]/);
     assert.match(tighteningLoss(before, cut.replace('key="rolle"', 'key="r"'))!, /drops the formula "rolle"/);
+    assert.match(tighteningLoss(before, cut.replace(':::formula{key="rolle" label="Rolle"}\n$$f\'(c) = 0$$', ':::formula{key="rolle" label="Rolle"}\n$$f\'(c) = 1$$'))!, /changes or drops the formula "rolle"/, 'a changed formula body is refused');
     assert.match(tighteningLoss(before, cut.replace(':::image{src="assets/r.svg" alt="Rolle"}\n:::', ''))!, /drops the image/);
     assert.match(tighteningLoss(before, `${before}\n\nUna frase in più.`)!, /is not shorter/);
   });

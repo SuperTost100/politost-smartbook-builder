@@ -666,7 +666,7 @@ function renderMarkdown(r: Report): string {
   const registerRound = r.rounds.some((x) => REGISTER_ROUNDS.includes(x.candidate));
   if (two) out.push(registerRound ? `${r.rounds.map((x) => roundLabel(x.candidate)).join(' and ')} side by side, each against the same baselines.` : 'Round 1 and round 2 side by side, each against the same baselines.', '');
   if (registerRound) out.push('A round of the academic register (amendment 5) has the bars of amendment 5: the register jury, the teaching jury, the sentence shape, the novice reader, the small students and correctness. Gulpease and long sentences are information and decide nothing.', '');
-  if (r.rounds.some((x) => LENGTH_ROUNDS.includes(x.candidate))) out.push('A length round (amendment 6) has the bars of amendment 6: length, the register jury (against round 3 too), the teaching jury, the novice reader, the small students, correctness and the sentence shape. Gulpease and the teaching jury against round 3 are information and decide nothing.', '');
+  if (r.rounds.some((x) => LENGTH_ROUNDS.includes(x.candidate))) out.push('A length round (amendment 6) has the bars of amendment 6 as amended by 7: length, the register jury (against round 3 too), the teaching jury, the novice reader, the small students, correctness and the sentence shape. Amendment 7 raises the cap on the mean length to 1.35 times current; the register line against round 3 is reported as measured. Gulpease and the teaching jury against round 3 are information and decide nothing.', '');
   passBarTable(out, r.rounds);
   out.push('', 'Novice and Gulpease lines compare the two arms on the items both have.', '');
   if (r.errors.length) out.push('## Failed calls', '', ...r.errors.map((e) => `- ${e}`), '');

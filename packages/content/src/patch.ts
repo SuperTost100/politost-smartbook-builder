@@ -290,11 +290,24 @@ function statementBoxes(s: string): string[] {
   return out;
 }
 
+/** Each :::formula block as its key and its body with white space collapsed, so a changed body or two swapped bodies show. */
+function formulaBlocks(s: string): string[] {
+  const out: string[] = [];
+  let block: string[] | null = null;
+  for (const line of s.split('\n')) {
+    const open = line.match(/^\s*:::formula\{[^}]*\bkey="([^"]+)"/);
+    if (!block && open) { block = [open[1]]; continue; }
+    if (block && /^\s*:::\s*$/.test(line)) { out.push(`${block[0]}\u0000${block.slice(1).join(' ').replace(/\s+/g, ' ').trim()}`); block = null; continue; }
+    if (block) block.push(line);
+  }
+  return out;
+}
+
 const markerIds = (s: string) => [...s.matchAll(/\[\[([^\]]*)\]\]/g)].flatMap((m) => m[1].split(/[,\s]+/).filter(Boolean));
 
 /**
  * Why a tightened section must not replace the text before it, or null when it may. Tightening may cut examples,
- * mistake boxes, proofs and prose, but it must keep every definition and theorem box word for word, every formula key,
+ * mistake boxes, proofs and prose, but it must keep every definition and theorem box word for word, every formula block,
  * every image and every [[n…]] marker (anywhere in the text), and it must have fewer words by budgetWords.
  */
 export function tighteningLoss(before: string, after: string): string | null {
@@ -305,8 +318,8 @@ export function tighteningLoss(before: string, after: string): string | null {
   [before, after] = [before, after].map((s) => s.replace(/[ \t]*\[\[[^\]]*\]\]/g, ''));
   const statement = firstLost(statementBoxes(before), statementBoxes(after));
   if (statement) return `it changes or drops the statement "${statement.slice(0, 60)}"`;
-  const key = firstLost(formulaKeys(before), formulaKeys(after));
-  if (key) return `it drops the formula "${key}"`;
+  const formula = firstLost(formulaBlocks(before), formulaBlocks(after));
+  if (formula) return `it changes or drops the formula "${formula.split('\u0000')[0]}"`;
   const image = firstLost(imageSources(before), imageSources(after));
   if (image) return `it drops the image "${image}"`;
   if (fenceBalance(after) !== 0) return 'it leaves a ::: fence open';

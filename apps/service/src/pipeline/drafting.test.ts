@@ -223,7 +223,7 @@ describe('the draft prompt goes from what every section shares to what only this
     const at = ['Notation to follow', 'Section ids you may link to', 'CHAPTER:', 'Known formula keys', 'Already written earlier', 'Topics and how often', 'EVIDENCE NOTES', 'SOURCE PAGES', 'Write the section "Sezione 1.1"'].map((h) => a.prompt.indexOf(h));
     assert.ok(at.every((n) => n >= 0), String(at));
     assert.deepEqual([...at].sort((x, y) => x - y), at);
-    assert.match(a.prompt, /Write the section "Sezione 1\.1" \(section id s1\)\.\nObjectives:\n- Obiettivo 1\.1\n[\s\S]*Depth: standard \(800-1500 words of prose; 1500 is a limit, not a target\)\nAnswer in the format of the instructions: the section, a line holding only <<<META>>>, then the JSON object\.$/);
+    assert.match(a.prompt, /Write the section "Sezione 1\.1" \(section id s1\)\.\nObjectives:\n- Obiettivo 1\.1\n[\s\S]*Depth: standard \(800-1500 words of prose; 1500 is a limit\)\nAnswer in the format of the instructions: the section, a line holding only <<<META>>>, then the JSON object\.$/);
   });
 
   test('section 2 reads the summary and the formula keys of section 1', async () => {
@@ -496,7 +496,7 @@ describe('teaching plan per chapter and its use in drafting', () => {
     assert.match(call.prompt, /Chapter notation[\s\S]*- f'\(x_0\): derivata di \$f\$ in \$x_0\$/);
     assert.match(call.prompt, /TEACHING PLAN FOR THIS SECTION[\s\S]*Opening[\s\S]*pendenza istantanea/);
     assert.match(call.prompt, /EXAM EXAMPLE TO SOLVE IN FULL[\s\S]*Esame del 12 febbraio 2024, esercizio 1[\s\S]*Stored solution/);
-    assert.match(call.prompt, /Depth: standard \(800-1500 words of prose; 1500 is a limit, not a target\)/, 'an exam example no longer widens the word range');
+    assert.match(call.prompt, /Depth: standard \(800-1500 words of prose; 1500 is a limit\)/, 'an exam example no longer widens the word range');
   });
 
   test('a stored plan that misses a section of the chapter is not reused: the chapter is planned again', async () => {
@@ -784,7 +784,15 @@ describe('no padding, and examples only where they teach', () => {
   });
 
   test('the length ranges are the same as before, and the upper figure is a limit', () => {
-    for (const [depth, range, high] of [['brief', '400-800', '800'], ['standard', '800-1500', '1500'], ['deep', '1200-2200', '2200']]) assert.match(draftPrompt(input(depth)).prompt, new RegExp(`Depth: ${depth} \\(${range} words of prose; ${high} is a limit, not a target\\)`));
+    for (const [depth, range, high] of [['brief', '400-800', '800'], ['standard', '800-1500', '1500'], ['deep', '1200-2200', '2200']]) assert.match(draftPrompt(input(depth)).prompt, new RegExp(`Depth: ${depth} \\(${range} words of prose; ${high} is a limit\\)`));
+  });
+
+  test('the writer aims for the upper part of the range when the topic has the material, never pads, and cuts only when it does not fit', () => {
+    const { system } = draftPrompt(input('deep'));
+    assert.match(system, /aim for the upper part of the range: a third worked example that shows a different case/);
+    assert.match(system, /never add a sentence, an example or a proof to reach a number/);
+    assert.match(system, /Only when the material does not fit within the upper figure, save words in this order: no worked example beyond the anchor example and the exam example/);
+    assert.doesNotMatch(system, /at most two/, 'no fixed cap on examples or mistake boxes');
   });
 });
 
@@ -937,7 +945,7 @@ describe('the length budget is enforced after the student pass', () => {
   const draftWith = (first: string, tightened?: string) => {
     seedOutline([['c1', ['s1']]]);
     options({ selfCheck: false, studentCheck: false });
-    fake.next(live('w1', written({ markdown: first, summary: 'Ohm.' })), ...(tightened === undefined ? [] : [written({ markdown: tightened, summary: 'Ohm.' })]));
+    fake.next(live('w1', written({ markdown: first, summary: 'Ohm.' })), ...(tightened === undefined ? [] : [written({ markdown: tightened, summary: 'Altro.' })]));
     return sectionDraft(ctx, startTask('section.draft', { nodeId: 's1', force: true }));
   };
 
@@ -952,12 +960,14 @@ describe('the length budget is enforced after the student pass', () => {
     assert.ok(r.tightening!.before > 1650 && r.tightening!.after! < 1500, JSON.stringify(r.tightening));
     assert.equal(r.tightening?.stillOver, false);
     assert.equal(current('s1'), short.replace(' [[n1]]', '').replace(' [[n2]]', ''));
+    assert.equal(r.summary, 'Ohm.', 'the summary later sections read is the one of the text before');
   });
 
-  test('a tightened answer that changes a definition, drops a formula key or a marker, or is not shorter is refused', async () => {
+  test('a tightened answer that changes a definition or a formula, drops a marker, or is not shorter is refused', async () => {
     const worse: [string, RegExp][] = [
       [short.replace('il rapporto tra', 'il quoziente di'), /changes or drops the statement/],
       [short.replace('key="legge-ohm"', 'key="ohm"'), /drops the formula "legge-ohm"/],
+      [short.replace('$$V = R\\,i$$', '$$V = R\\,i^2$$'), /changes or drops the formula "legge-ohm"/],
       [short.replace(' [[n2]]', ''), /drops the marker \[\[n2\]\]/],
       [long.replace('parola599.', 'parola599 parola600.'), /is not shorter/],
     ];
