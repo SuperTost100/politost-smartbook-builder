@@ -957,7 +957,11 @@ test.describe('Review: minor notes', () => {
     await page.unroute(/\/api\/projects\/p1$/);
     await page.route(/\/api\/projects\/p1$/, (route) => answer(route, book({ review: { clean: true, openSerious: 0, reviewedAt: ago(30) }, activeRun: { id: 'r9', projectId: 'p1', kind: 'review', status: 'running', createdAt: ago(1), finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] } })));
     await page.reload();
-    await expect(page.getByRole('button', { name: 'Reviewing…' })).toBeVisible();
+    // The header and the empty state each have the button: neither may start a second review.
+    const reviewing = page.getByRole('button', { name: 'Reviewing…' });
+    await expect(reviewing).toHaveCount(2);
+    for (const b of await reviewing.all()) await expect(b).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Run review' })).toHaveCount(0);
     await expect(page.getByText('The book is ready to export.')).toHaveCount(0);
   });
 

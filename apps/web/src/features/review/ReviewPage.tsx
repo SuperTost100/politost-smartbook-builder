@@ -208,7 +208,7 @@ export default function ReviewPage() {
 
       {issuesQ.isLoading && <div className="ui-skeleton" style={{ height: 160 }} />}
       {issuesQ.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(issuesQ.error)}</div>}
-      {issuesQ.data && all.length === 0 && <div className="ui-empty"><p className="ui-empty__text">Nothing to review yet. Run a review after drafting and the issues land here.</p><button type="button" className="ui-btn ui-btn--accent" onClick={runReview} disabled={review.isPending}>Run review</button></div>}
+      {issuesQ.data && all.length === 0 && <div className="ui-empty"><p className="ui-empty__text">Nothing to review yet. Run a review after drafting and the issues land here.</p><button type="button" className="ui-btn ui-btn--accent" onClick={runReview} disabled={review.isPending || runActive}>{runActive ? <><span className="ui-spinner" />Reviewing…</> : 'Run review'}</button></div>}
       {all.length > 0 && shown.length === 0 && <p className="ui-muted">No issues match these filters.</p>}
 
       {main.length > 0 && <ul className="rv-list" aria-label="Blockers and major issues">{main.map((i) => card(i))}</ul>}
