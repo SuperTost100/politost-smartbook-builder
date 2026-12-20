@@ -487,6 +487,8 @@ export interface BudgetSection { item: string; depth: SectionDepth | null; words
 export interface LengthPassInputs extends RegisterPassInputs {
   /** The candidate's sections, counted the way the builder counts its budget. */
   budget: BudgetSection[];
+  /** Items of the run; a section the candidate has no text for fails both length bars. */
+  total: number;
   /** Mean words per section (the harness count, countWords) of the candidate and of `current`, on the items both have. */
   meanWords: { cand: number; other: number; items: number } | null;
 }
@@ -507,10 +509,10 @@ export function passBarLength(p: LengthPassInputs): PassLine[] {
   const sectionsBar = `1. Length: every section at most ${pct(BUDGET_SLACK)} over the limit of its depth (deep ${limitOf('deep')}, standard ${limitOf('standard')}, brief ${limitOf('brief')} words, the builder's count)`;
   lines.push(!counted.length
     ? { bar: sectionsBar, status: 'n/a', detail: 'no section with a depth' }
-    : { bar: sectionsBar, status: over.length || counted.length < p.budget.length ? 'MISS' : 'PASS', detail: `${counted.length - over.length} of ${p.budget.length} within${over.length ? `; over: ${over.map((b) => `${b.item} ${b.words} (${b.depth}, ${limitOf(b.depth!)})`).join(', ')}` : ''}${counted.length < p.budget.length ? `; ${p.budget.length - counted.length} without a depth in the manifest` : ''}` });
+    : { bar: sectionsBar, status: over.length || counted.length < p.total ? 'MISS' : 'PASS', detail: `${counted.length - over.length} of ${p.total} within${over.length ? `; over: ${over.map((b) => `${b.item} ${b.words} (${b.depth}, ${limitOf(b.depth!)})`).join(', ')}` : ''}${counted.length < p.budget.length ? `; ${p.budget.length - counted.length} without a depth in the manifest` : ''}${p.budget.length < p.total ? `; ${p.total - p.budget.length} without a text` : ''}` });
   const meanBar = `1. Length: mean words per section at most ${MEAN_WORDS_FACTOR} times current (harness count)`;
   const m = p.meanWords;
-  lines.push(m ? { bar: meanBar, status: m.cand <= MEAN_WORDS_FACTOR * m.other + EPS ? 'PASS' : 'MISS', detail: `${Math.round(m.cand)} against ${Math.round(m.other)} (${(m.cand / m.other).toFixed(2)} times), ${m.items} items` } : { bar: meanBar, status: 'n/a', detail: 'not measured' });
+  lines.push(m ? { bar: meanBar, status: m.items === p.total && m.cand <= MEAN_WORDS_FACTOR * m.other + EPS ? 'PASS' : 'MISS', detail: `${Math.round(m.cand)} against ${Math.round(m.other)} (${(m.cand / m.other).toFixed(2)} times), ${m.items} of ${p.total} items` } : { bar: meanBar, status: 'n/a', detail: 'not measured' });
   for (const [other, threshold] of [['new-r3', 0.4], ['current', 0.5], ['human-it', 0.5], ['textbook', 0.5]] as [Arm, number][]) {
     lines.push(registerLine(p, other, threshold, `2. Register jury pooled: ${other === 'new-r3' ? 'against round 3 (new-r3)' : `against ${other}`} ≥ ${pct(threshold)}`));
   }

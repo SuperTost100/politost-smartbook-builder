@@ -403,9 +403,9 @@ test('round 4: --candidate new-r4 reads its dev run, counts each section against
   assert.match(readFileSync(join(q, 'report-dev-new-r4.md'), 'utf8'), /## Length budget\n[\s\S]*\| b \| deep \| 2420 \| 2421 \(over\) \|/);
 });
 
-test('amendment 6, bar 1: a section without a depth fails the length bar (none with one: not measured), and the mean may reach 1.35 times current (amendment 7)', () => {
+test('amendment 6, bar 1: a section without a depth or without a text fails the length bar (none with a depth: not measured), and the mean may reach 1.35 times current (amendment 7)', () => {
   const base = { candidate: 'new-r4' as const, families: [], comparisons: [], register: [], textbookFull: null, novice: new Map(), gulpease: new Map(), students: new Map(), correctness: null, metrics: [] };
-  const lines = (budget: { item: string; depth: 'deep' | 'brief' | null; words: number }[], cand: number) => passBarLength({ ...base, budget, meanWords: { cand, other: 1000, items: 2 } });
+  const lines = (budget: { item: string; depth: 'deep' | 'brief' | null; words: number }[], cand: number, total = budget.length) => passBarLength({ ...base, budget, total, meanWords: { cand, other: 1000, items: budget.length } });
   const status = (ls: ReturnType<typeof lines>, start: string) => ls.find((l) => l.bar.startsWith(start))!.status;
   assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 880 }], 1350), '1. Length: every section'), 'PASS');
   assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 880 }], 1350), '1. Length: mean'), 'PASS');
@@ -413,4 +413,6 @@ test('amendment 6, bar 1: a section without a depth fails the length bar (none w
   assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 881 }], 1000), '1. Length: every section'), 'MISS');
   assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 10 }, { item: 'b', depth: null, words: 10 }], 1000), '1. Length: every section'), 'MISS');
   assert.equal(status(lines([{ item: 'a', depth: null, words: 10 }], 1000), '1. Length: every section'), 'n/a');
+  assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 10 }], 1000, 2), '1. Length: every section'), 'MISS', 'an item without a text of the candidate fails the bar');
+  assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 10 }], 1000, 2), '1. Length: mean'), 'MISS', 'and so does the mean taken on fewer items');
 });

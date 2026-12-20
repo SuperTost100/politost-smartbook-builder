@@ -399,7 +399,7 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
     const meanOf = (arm: Arm) => withCurrent.reduce((a, id) => a + words(id, arm), 0) / withCurrent.length;
     const registerInputs = { ...inputs, register, metrics: metricsByArm(metrics, [candidate, ...baselines], own) };
     const bar = LENGTH_ROUNDS.includes(candidate)
-      ? passBarLength({ ...registerInputs, budget, meanWords: withCurrent.length ? { cand: meanOf(candidate), other: meanOf('current'), items: withCurrent.length } : null })
+      ? passBarLength({ ...registerInputs, budget, total: items.length, meanWords: withCurrent.length ? { cand: meanOf(candidate), other: meanOf('current'), items: withCurrent.length } : null })
       : REGISTER_ROUNDS.includes(candidate)
         ? passBarRegister(registerInputs)
         : passBar(inputs);
