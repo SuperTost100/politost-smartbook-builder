@@ -135,7 +135,7 @@ test('example figures render as safe SVG (and are written out for review when DI
     assert.equal(checked.ok, true, `${name}: ${checked.ok ? '' : checked.errors.join('; ')}`);
     const svg = render(kind, spec, lang);
     assertSafeSvg(svg);
-    assert.match(svg, /^<svg [^>]*role="img" aria-label="[^"]+"[^>]*font-family="system-ui/);
+    assert.match(svg, /^<svg [^>]*role="img"[^>]*font-family="system-ui/);
     assert.match(svg, /<title>[^<]+<\/title>\n/);
     assert.ok(isInkDrawing(svg), `${name}: marked as dark ink`);
     assert.doesNotMatch(svg, /<rect width="\d+" height="\d+" fill=/, `${name}: no background rectangle`);

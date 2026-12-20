@@ -660,8 +660,11 @@ describe('assets', () => {
       '<?xml-stylesheet href="#s"?>' + svg('<rect width="1" height="1"/>'),
       svg('<rect width="1" height="1">'),
       svg('<a href="#r"><rect id="r" width="1" height="1"/></a>'),
+      // Deep nesting would hold the parser for seconds: refused before it runs.
+      svg('<g>'.repeat(10_000) + '</g>'.repeat(10_000)),
     ];
     for (const s of bad) assert.throws(() => assertSafeSvg(s), (e: { status?: number }) => e.status === 400, s);
+    assert.doesNotThrow(() => assertSafeSvg(svg('<g>'.repeat(199) + '<rect width="1" height="1"/>' + '</g>'.repeat(199))), '200 levels, the svg element included, pass');
     assert.doesNotThrow(() => assertSafeSvg(svg('<defs><linearGradient id="g"/></defs><rect fill="url(#g)"/><use href="#g"/><text>depends on x=1</text>')));
   });
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isInkDrawing } from '@smartbuilder/content';
+import { isInkDrawing, svgAssetErrors } from '@smartbuilder/content';
 import { assertSafeSvg } from '../repo/assets.ts';
 import { formulaMatches, nonbondingElectrons, renderStructureSvg, smilesComposition, validateStructureSpec, type StructureSpec } from './structure.ts';
 
@@ -189,4 +189,11 @@ test('a branched molecule whose hydrogens would crowd is drawn with condensed la
   const svg = renderStructureSvg(lewis('CC(C)C'));
   assert.equal(atomsAt(svg).filter((a) => a.el === 'H').length, 0, 'no separate hydrogen atoms');
   assert.equal((svg.match(/>H<tspan[^>]*>3<\/tspan>/g) ?? []).length, 3, 'three CH3 groups');
+});
+
+test('a SMILES with stereo bonds (a backslash) keeps the figure within the book format\'s SVG rules', () => {
+  const svg = renderStructureSvg(skeletal('F/C=C\\F'));
+  assert.deepEqual(svgAssetErrors('s.svg', Buffer.from(svg)), []);
+  assert.doesNotThrow(() => assertSafeSvg(svg));
+  assert.match(svg, /<title>Structure of F\/C=C\\F<\/title>/, 'the accessible name stays in <title>');
 });
