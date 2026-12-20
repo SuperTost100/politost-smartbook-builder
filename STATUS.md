@@ -235,7 +235,7 @@ The figure renderers have a snapshot test, and every code block in the drawing c
 
 | What | Version |
 |---|---|
-| Node | 24 (`.nvmrc`), 22.13 or newer works |
+| Node | 24 (`.nvmrc`), 24.15 or newer, or 22.22.2 or a newer 22 (jsdom needs them) |
 | TypeScript | 7.1 |
 | Fastify | 5.12 |
 | React, Vite | 19.3 and 8.4 |
