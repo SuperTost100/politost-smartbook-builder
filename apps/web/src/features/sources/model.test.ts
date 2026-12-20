@@ -62,6 +62,7 @@ test('Sources says what an unfinished Map topics run is doing, and why it waits'
   const author = { taskId: 't', kind: 'author', reason: 'Antigravity CLI is not installed.', action: 'Install the CLI or pick another model in Settings, then press Continue.', retryAt: null } as const;
   assert.deepEqual(mapTopicsState(run('waiting', author)), { title: 'Map topics is waiting for you.', detail: 'Antigravity CLI is not installed. Install the CLI or pick another model in Settings, then press Continue.', moving: false });
   assert.deepEqual(mapTopicsState(run('paused')), { title: 'Map topics is paused.', moving: false });
+  assert.deepEqual(mapTopicsState(run('pausing')), { title: 'Map topics is pausing.', detail: 'The tasks under way finish first.', moving: true });
   assert.deepEqual(mapTopicsState(run('cancelling')), { title: 'Map topics is stopping.', moving: false });
 });
 

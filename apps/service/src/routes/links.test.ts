@@ -70,6 +70,8 @@ const RESPONSES: Record<string, () => FetchedPage> = {
   'https://latecover.example.org/doc.pdf': () => page(REPORT, 'application/pdf'),
   'https://public.example.org/a': () => page(html('Pagina pubblica', prose('pubblica'))),
   'https://merge.example.org/x': () => page(html('Approfondimento', prose('unito'))),
+  // A short address that redirects to a video.
+  'https://short.example.org/v': () => ({ ...page(html('Video - YouTube', prose('menu'))), finalUrl: 'https://www.youtube.com/watch?v=abc' }),
 };
 const ERRORS: Record<string, number> = {
   'https://stats.example.eu/gone': 404, 'https://portal.example.edu/login': 401, 'https://slow.example.org/articolo': 429, 'https://blocked.example.org/p': 403,
@@ -102,7 +104,8 @@ before(async () => {
     if (ERRORS[url]) throw new HttpStatusError(ERRORS[url]);
     const r = RESPONSES[url];
     if (!r) throw new Error(`unexpected fetch of ${url}`);
-    return { ...r(), finalUrl: url };
+    const answer = r();
+    return { ...answer, finalUrl: answer.finalUrl || url };
   };
   setEvidenceDeps(VISION);
   projectId = (await projectWithOutline(t, 'links')).projectId;
@@ -217,6 +220,15 @@ describe('links found in a deck', () => {
     assert.match(video.reason!, /a video, and the builder reads only text/);
     assert.equal(fetched.length, before, 'nothing was fetched');
     t.ctx.db.run('DELETE FROM resource_links WHERE id = ?', id);
+
+    const short = newId();
+    t.ctx.db.insert('resource_links', { id: short, project_id: projectId, resource_id: deckId, page: 0, key: 'short', origin: 'annotation', address: 'https://short.example.org/v', ticked: 0, state: 'found', created_at: now(), updated_at: now() });
+    await t.req('POST', `/api/projects/${projectId}/links/read`, { linkIds: [short] });
+    await linksIdle(projectId);
+    const redirected = (await links()).find((l) => l.id === short)!;
+    assert.deepEqual([redirected.state, redirected.childId], ['failed', null], 'a redirect to a video is not read either');
+    assert.match(redirected.reason!, /a video/);
+    t.ctx.db.run('DELETE FROM resource_links WHERE id = ?', short);
   });
 
   it('reads an archived copy only once the author accepts it, and the references show the archive address', async () => {

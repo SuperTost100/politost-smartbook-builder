@@ -187,7 +187,7 @@ Slide decks often link to material that is also part of the exam. Sources follow
 - **A read link is a source.** It becomes a theory source tied to its deck and slide, so Prepare, evidence and the writer use it like any other file. A cover page that offers a PDF offers the document, and the owner picks the pages the slide names, the whole document or neither. A dead link offers its copy at the Internet Archive, a blocked site accepts the owner's saved PDF, and a failed link can be read again.
 - **Adding a file no longer starts a run.** The file is stored, its text read and its links found on this computer. AI work starts only from a button that says first what goes to which model: "Read N slides and M links" and "Map topics", the one name for the step that turns sources into topics.
 - **What was read, slide by slide.** Each file is a card with a grid of its slides or pages: read, text garbled, image only, reading, could not be read, read with AI. A slide opens on its own screen with its image, text and links. Text broken by substituted glyphs is now detected, and `npm run eval:garbled` measures that check on a labelled set.
-- **References** show the address of a linked page only when the page is public.
+- **References** show the address of a read link when the link is marked public. A page read from the web is marked public unless the builder found a login wall, and the owner can clear the mark for each link.
 
 ### Fixes
 
@@ -207,7 +207,7 @@ Slide decks often link to material that is also part of the exam. Sources follow
 
 ### Dependencies and checks (#195)
 
-- **content-core 0.8.0** (content format 1.4, no new syntax) checks every SVG figure. The builder runs the same check when a figure is uploaded or drawn, so the author learns it then and not at export, and it refuses an SVG nested more than 200 levels deep before any parser reads it. Figures keep their name in `<title>` only, because a backslash in an attribute (a SMILES stereo bond, a LaTeX plot title) is refused. All 372 SVG files in the owner's data pass the new check.
+- **content-core 0.8.0** (content format 1.4, no new syntax) checks every SVG figure. The builder runs the same check when a figure is uploaded or drawn, so the author learns it then and not at export, and it refuses an uploaded SVG nested more than 200 levels deep before that check parses it. Figures keep their name in `<title>` only, because a backslash in an attribute (a SMILES stereo bond, a LaTeX plot title) is refused. All 372 SVG files in the owner's data pass the new check.
 - **cli-funnel 1.1.0.** Web research starts none of the owner's MCP servers (`strictMcp`), on top of refusing their tools.
 - **Node.** jsdom, which content-core needs in Node, supports 24.15 or a newer 24, 22.22.2 or a newer 22, or 26 and up. `npm run doctor` checks the version before it loads anything else.
 

@@ -174,8 +174,9 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
     settle(ctx, link.id, { state: 'failed', reason: 'This is a mail address, not a page to read.' });
     return;
   }
+  const VIDEO = 'This is a video, and the builder reads only text. If the video matters, add its transcript or your notes on it as a new source.';
   if (isVideoSite(address)) {
-    settle(ctx, link.id, { state: 'failed', reason: 'This is a video, and the builder reads only text. If the video matters, add its transcript or your notes on it as a file.' });
+    settle(ctx, link.id, { state: 'failed', reason: VIDEO });
     return;
   }
   let page: FetchedPage;
@@ -186,6 +187,11 @@ async function readOne(ctx: AppContext, link: ResourceLink): Promise<void> {
     return;
   }
   if (!alive(ctx, link.id)) return;
+  // A short or institutional address can lead to a video site.
+  if (isVideoSite(page.finalUrl)) {
+    settle(ctx, link.id, { state: 'failed', httpStatus: page.status, reason: VIDEO });
+    return;
+  }
   if (isPdfBytes(page.body)) return storeLinkSource(ctx, link, { url: address, page, role: LINK_ROLE }, 'page', page.status);
   if (!/^text\//i.test(page.contentType)) {
     settle(ctx, link.id, { state: 'failed', httpStatus: page.status, reason: 'The link leads to a file that is neither a web page nor a PDF. Download it and add the file to this link.' });

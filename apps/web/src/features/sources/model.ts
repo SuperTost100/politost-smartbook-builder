@@ -94,7 +94,8 @@ export function mapTopicsState(run: Pick<RunSummary, 'status' | 'waiting'>): { t
     const detail = [run.waiting?.reason, run.waiting?.action].filter(Boolean).join(' ');
     return detail ? { title: 'Map topics is waiting for you.', detail, moving: false } : { title: 'Map topics is waiting for you.', moving: false };
   }
-  if (run.status === 'paused' || run.status === 'pausing') return { title: 'Map topics is paused.', moving: false };
+  if (run.status === 'pausing') return { title: 'Map topics is pausing.', detail: 'The tasks under way finish first.', moving: true };
+  if (run.status === 'paused') return { title: 'Map topics is paused.', moving: false };
   if (run.status === 'cancelling') return { title: 'Map topics is stopping.', moving: false };
   return { title: 'Map topics is running.', moving: true };
 }
