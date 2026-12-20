@@ -678,7 +678,7 @@ describe('assets', () => {
       ['<!DOCTYPE svg>' + svg('<rect/>'), /because it has a DOCTYPE\.$/],
       ['<?xml-stylesheet href="#s"?>' + svg('<rect/>'), /instruction other than the XML declaration\.$/],
       [svg('<rect>'), /is not well-formed XML\.$/],
-      [svg('<a href="#r"><rect id="r"/></a>'), /has a <a> element, which a book image cannot contain\.$/],
+      [svg('<a href="#r"><rect id="r"/></a>'), /has an <a> element, which a book image cannot contain\.$/],
       [svg('<set attributeName="x" to="1"/>'), /has a <set> element/],
       [svg('<rect fill="a\\62 "/>'), /has a CSS escape \(\\\) in fill=\.$/],
     ];
