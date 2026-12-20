@@ -290,7 +290,7 @@ function statementBoxes(s: string): string[] {
   return out;
 }
 
-const markerIds = (s: string) => [...s.matchAll(/\[\[([^\]]*)\]\]/g)].flatMap((m) => m[1].split(',').map((x) => x.trim()).filter(Boolean));
+const markerIds = (s: string) => [...s.matchAll(/\[\[([^\]]*)\]\]/g)].flatMap((m) => m[1].split(/[,\s]+/).filter(Boolean));
 
 /**
  * Why a tightened section must not replace the text before it, or null when it may. Tightening may cut examples,

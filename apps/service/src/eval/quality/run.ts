@@ -632,11 +632,13 @@ function renderMarkdown(r: Report): string {
     out.push(`## Length budget${two ? `, ${roundLabel(round.candidate)}` : ''}`, '');
     out.push(`Amendment 6, bar 1. Budget words: the builder's count (\`budgetWords\`: prose words of the source text, no maths, no ::: lines, no markers). Limit: the upper figure of the depth plus ${Math.round(BUDGET_SLACK * 100)}%. Harness words: the count of the other tables (one per formula). The other arms are shown for comparison and have no limit.`, '');
     const others = r.baselines.filter((a) => a === 'new-r3' || a === 'current');
-    out.push(`| Item | Depth | Limit | ${round.candidate} budget words | ${round.candidate} harness words | ${others.map((a) => `${a} harness words`).join(' | ')} |`, `|---|---|---|---|---|${others.map(() => '---').join('|')}${others.length ? '|' : ''}`);
+    const row = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`;
+    const head = ['Item', 'Depth', 'Limit', `${round.candidate} budget words`, `${round.candidate} harness words`, ...others.map((a) => `${a} harness words`)];
+    out.push(row(head), row(head.map(() => '---')));
     for (const b of round.budget!) {
       const per = r.metricsPerItem[b.item] ?? {};
       const limit = b.depth ? Math.round(budgetLimit(b.depth) * (1 + BUDGET_SLACK)) : null;
-      out.push(`| ${b.item} | ${b.depth ?? '–'} | ${limit ?? '–'} | ${b.words}${b.depth && overBudget(b.words, b.depth) ? ' (over)' : ''} | ${per[round.candidate]?.words ?? '–'} | ${others.map((a) => per[a]?.words ?? '–').join(' | ')} |`);
+      out.push(row([b.item, b.depth ?? '–', limit ?? '–', `${b.words}${b.depth && overBudget(b.words, b.depth) ? ' (over)' : ''}`, per[round.candidate]?.words ?? '–', ...others.map((a) => per[a]?.words ?? '–')]));
     }
     out.push('');
   }

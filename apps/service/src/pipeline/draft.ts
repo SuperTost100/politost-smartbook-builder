@@ -374,7 +374,7 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   discardUnstored(built, stored);
   for (const old of replaced) rmSync(resolveDataPath(ctx.config, old), { force: true });
   if (stored.length || replaced.length) ctx.events.emit('asset.updated', { nodeId, assetIds: stored }, { projectId });
-  return { revId: committed.revId, nodeId, status: committed.status, summary: data.summary, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, tightening, figures: stored.length, figureProblems: figureNotes, noFigureReason: data.noFigureReason ?? undefined, findings: findings.length, model: route.model };
+  return { revId: committed.revId, nodeId, status: committed.status, summary: data.summary, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, tightening: tightening && { ...tightening, stillOver: overBudget(budgetWords(committed.markdown), section.depth) }, figures: stored.length, figureProblems: figureNotes, noFigureReason: data.noFigureReason ?? undefined, findings: findings.length, model: route.model };
 }
 
 export type SelfCheck = 'ok' | 'corrected' | 'kept' | 'skipped';
@@ -589,7 +589,8 @@ export async function tightenToBudget(
     ?? (base.figures.some((f) => !keys.has(f.key)) ? 'it drops a figure' : null)
     ?? (addsCommentary(base.markdown, tight.data.markdown) ? 'it opens or closes with a note about the change' : null);
   if (reason) return done(base, { ran: true, after, kept: false, note: reason });
-  return done(tight.data, { ran: true, after, kept: true });
+  // The figure specs stay those of the text before: the call was asked to shorten prose, not to change a figure.
+  return done({ ...tight.data, figures: base.figures, noFigureReason: base.noFigureReason }, { ran: true, after, kept: true });
 }
 
 /** Puts [[nX]] citation markers back after their blocks (inverse of extractCitations). */

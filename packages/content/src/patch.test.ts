@@ -443,6 +443,7 @@ describe('the length budget', () => {
     const cut = before.replace(':::example\nPrimo esempio con molte parole inutili.\n:::\n\n', '');
     assert.equal(tighteningLoss(before, cut), null);
     assert.equal(tighteningLoss(before, cut.replace(' [[n2]]', '').replace('domanda. [[n1]]', 'domanda. [[n1,n2]]')), null, 'a marker may move, as long as it stays in the text');
+    assert.equal(tighteningLoss(before, cut.replace(' [[n2]]', '').replace('domanda. [[n1]]', 'domanda. [[n1 n2]]')), null, 'a space separates marker ids as a comma does');
     assert.match(tighteningLoss(before, cut.replace('derivabile in', 'derivabile su'))!, /changes or drops the statement/);
     assert.match(tighteningLoss(before, cut.replace(' [[n2]]', '').replace(' [[n3]]', ''))!, /\[\[n2\]\]/);
     assert.match(tighteningLoss(before, cut.replace('key="rolle"', 'key="r"'))!, /drops the formula "rolle"/);
