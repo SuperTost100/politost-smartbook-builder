@@ -1,13 +1,20 @@
 // Prints what the builder can use on this computer and how to fix what is missing.
 import { ensureFigurePackages, missingFigurePackages } from '../../../../scripts/fetch-figure-packages.mjs';
 import { parseArgs, supportedNode } from '../config.ts';
-import { createContext } from '../context.ts';
-import { getConnections } from '../llm/index.ts';
+
+const mark = (ok: boolean | null) => (ok ? 'ok ' : ok === null ? ' ? ' : 'no ');
+const nodeOk = supportedNode(process.versions.node);
+console.log(`[${mark(nodeOk)}] Node ${process.versions.node} (needs 24.15 or a newer 24, 22.22.2 or a newer 22, or 26 and up)`);
+// The service modules load jsdom, which crashes on an older Node before it could say why, so they are imported only after the check.
+if (!nodeOk) {
+  console.log('Install a supported Node version (24 is pinned in .nvmrc) and run npm ci again.');
+  process.exit(1);
+}
+const { createContext } = await import('../context.ts');
+const { getConnections } = await import('../llm/index.ts');
 
 const ctx = createContext(parseArgs(process.argv.slice(2)));
 const c = await getConnections(ctx);
-const mark = (ok: boolean | null) => (ok ? 'ok ' : ok === null ? ' ? ' : 'no ');
-console.log(`[${mark(supportedNode(process.versions.node))}] Node ${process.versions.node} (needs 24.15 or a newer 24, 22.22.2 or a newer 22, or 26 and up)`);
 console.log(`[ok ] Data folder ${c.dataDir}`);
 for (const p of c.providers) {
   const state = !p.installed ? 'not installed' : p.signedIn === false ? 'installed, not signed in' : `installed${p.version ? ` (${p.version})` : ''}, ${p.models.length} models`;

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, join, basename } from 'node:path';
 import type { Asset } from '@smartbuilder/domain';
+import { svgAssetErrors } from '@smartbuilder/content';
 import { paths, resolveDataPath, toDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
@@ -59,6 +60,10 @@ export function assertSafeSvg(svg: string): void {
   for (const m of svg.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)) {
     if (/@import|url\(\s*['"]?(?!#)/i.test(m[1])) throw reject('loads something from outside the file');
   }
+  // The book format's own rules, which export applies: refused here too, so the author learns it now and not at export.
+  // Its messages are in Italian, the language of the reader's checks, and start with the path given here.
+  const [formatError] = svgAssetErrors('', Buffer.from(svg, 'utf8'));
+  if (formatError) throw badInput(`The book format refuses this SVG ("${formatError.trim()}").`, 'Export a plain SVG drawing, without a DOCTYPE, links or embedded content, and upload it again.');
 }
 
 export function assetPath(ctx: AppContext, r: { path: string; project_id: string }): string {
