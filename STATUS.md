@@ -236,13 +236,13 @@ The figure renderers have a snapshot test, and every code block in the drawing c
 | What | Version |
 |---|---|
 | Node | 24 (`.nvmrc`), 22.13 or newer works |
-| TypeScript | 7.0 |
+| TypeScript | 7.1 |
 | Fastify | 5.12 |
-| React, Vite | 19.3 and 8.3 |
-| content-core | 0.7.2 |
+| React, Vite | 19.3 and 8.4 |
+| content-core | 0.8.0 (content format 1.4), which checks SVG assets with jsdom's DOMParser in Node |
 | KaTeX | 0.19 |
-| cli-funnel | 1.0.0 |
-| numbl | 0.4.22 (the reader pins the same version) |
+| cli-funnel | 1.1.0 |
+| numbl | 0.4.24 (the reader pins the same version) |
 | MuPDF | 1.28 |
 | Pyodide | 314.0 |
 | Typst compiler (`typst-ts-node-compiler`) | 0.7.0, which bundles Typst 0.14.2 |
