@@ -10,7 +10,7 @@ import { HttpError } from '../server.ts';
 import { extractResource, renderPageImage, storeResource } from '../extract/index.ts';
 import { compileBook } from '@smartbuilder/content';
 import { regenerateSpecs } from '../pipeline/runs.ts';
-import { cleanBook, installFakes, multipart, projectBody, projectWithOutline, startApp, type TestApp } from './testkit.ts';
+import { cleanBook, installFakes, multipart, projectBody, projectWithOutline, sampleOutline, startApp, type TestApp } from './testkit.ts';
 
 let t: TestApp;
 let fakes: ReturnType<typeof installFakes>;
@@ -503,6 +503,16 @@ describe('filing a finding from outside', () => {
     await t.req('POST', `/api/projects/${projectId}/issues/fix`, { issueIds: [filed.body.id] });
     assert.deepEqual(fakes.calls.startRun.at(-1), { projectId, kind: 'regenerate', scope: { issueIds: [filed.body.id] } });
     assert.equal((await t.req('PATCH', `/api/issues/${minor.body.id}`, { status: 'dismissed' })).body.status, 'dismissed');
+  });
+
+  it('takes a finding on a section of an outline that is not approved, as the Manuscript shows it', async () => {
+    // Release check of 0.8.0-alpha: "Report a problem" said "This section is not in this book" when the outline was not approved.
+    const p = (await t.req('POST', '/api/projects', projectBody('filed-issue-unapproved'))).body;
+    await t.req('PUT', `/api/projects/${p.id}/outline`, { outline: sampleOutline, baseRevId: null });
+    saveHuman(t.ctx, p.id, 's1', 'Ogni successione convergente è limitata.', null);
+    const filed = await t.req('POST', `/api/projects/${p.id}/issues`, { nodeId: 's1', quote: 'Ogni successione convergente è limitata.', message: 'm' });
+    assert.equal(filed.status, 201);
+    assert.equal((await t.req('POST', `/api/projects/${p.id}/issues`, { nodeId: 'nope', quote: 'Ogni successione convergente è limitata.', message: 'm' })).status, 404);
   });
 
   it('refuses a node of another book, a quote that is not in the section, and a category the review does not use', async () => {

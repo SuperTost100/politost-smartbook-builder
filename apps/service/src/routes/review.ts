@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { placeQuote, sameQuote, splitBlocks, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
 import { GRAPH_NOTE_CATEGORIES, isGraphNote, type ExportRow, type ReportFile, type ValidationReport } from '@smartbuilder/domain';
 import { newId, now } from '../db/db.ts';
-import { loadOutline } from '../pipeline/util.ts';
+import { effectiveOutline } from '../repo/outline.ts';
 import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
@@ -33,7 +33,8 @@ export function buildReport(compiled: CompiledBook): ValidationReport {
  * written by anyone (the package, a chapter's generated exam page) have no target.
  */
 function locateFiles(ctx: AppContext, projectId: string, files: string[]): Record<string, ReportFile> {
-  const chapters = loadOutline(ctx, projectId)?.outline.chapters ?? [];
+  // The outline the compiler used: the approved one, else the latest, so a book whose outline was saved again still names its sections.
+  const chapters = effectiveOutline(ctx, projectId)?.revision.outline.chapters ?? [];
   const out: Record<string, ReportFile> = {};
   for (const file of new Set(files)) {
     if (file.startsWith('question:')) {
@@ -250,7 +251,8 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
       severity: z.enum(['blocker', 'major', 'minor']).optional(),
       category: z.enum(FILED_CATEGORIES).optional(),
     }), req.body);
-    const chapters = loadOutline(ctx, projectId)?.outline.chapters ?? [];
+    // The outline the Manuscript shows: saving the outline again drops its approval, and the sections are still there.
+    const chapters = effectiveOutline(ctx, projectId)?.revision.outline.chapters ?? [];
     if (!chapters.some((c) => c.id === body.nodeId || c.sections.some((s) => s.id === body.nodeId))) {
       throw new HttpError(404, 'not_found', 'This section is not in this book.', 'Use the id of a section or chapter introduction of this book.', 'nodeId');
     }
