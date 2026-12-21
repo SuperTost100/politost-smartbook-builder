@@ -298,7 +298,7 @@ function formulaBlocks(s: string): string[] {
   const out: string[] = [];
   let block: string[] | null = null;
   for (const line of s.split('\n')) {
-    const open = line.match(/^\s*:::formula\{([^}]*\bkey="([^"]+)"[^}]*)\}/);
+    const open = line.match(/^\s*:::formula\{([^}]*\bkey="([^"]+)"[^}]*)\}?/);
     if (!block && open) { block = [`${open[2]}\u0000${open[1].trim()}`]; continue; }
     if (block && /^\s*:::\s*$/.test(line)) { out.push(`${block[0]}\u0000${block.slice(1).join(' ').replace(/\s+/g, ' ').trim()}`); block = null; continue; }
     if (block) block.push(line);
@@ -320,11 +320,12 @@ export function tighteningLoss(before: string, after: string): string | null {
   if (marker) return `it drops the marker [[${marker}]]`;
   // A marker may follow the closing ::: of a box, so the fences are read without markers.
   [before, after] = [before, after].map((s) => s.replace(/[ \t]*\[\[[^\]]*\]\]/g, ''));
+  // The boxes of a text with a ::: fence open cannot be read reliably, so nothing in it may be cut.
+  if (fenceBalance(before) !== 0) return 'the text before has a ::: fence open';
   const statement = firstLost(statementBoxes(before), statementBoxes(after));
   if (statement) return `it changes or drops the statement "${statement.slice(0, 60)}"`;
-  // The keys too: a formula whose closing ::: is missing is no block, and its deletion must still show.
-  const formula = firstLost(formulaKeys(before), formulaKeys(after)) ?? firstLost(formulaBlocks(before), formulaBlocks(after))?.split('\u0000')[0];
-  if (formula) return `it changes or drops the formula "${formula}"`;
+  const formula = firstLost(formulaBlocks(before), formulaBlocks(after));
+  if (formula) return `it changes or drops the formula "${formula.split('\u0000')[0]}"`;
   const image = firstLost(imageSources(before), imageSources(after));
   if (image) return `it drops the image "${image}"`;
   if (fenceBalance(after) !== 0) return 'it leaves a ::: fence open';
