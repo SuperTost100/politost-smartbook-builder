@@ -58,7 +58,14 @@ export async function sectionEvidence(ctx: AppContext, t: TaskContext) {
     );
     if (q && q.inBook && q.quality !== 'good' && !q.transcript) {
       t.progress(`Reading page ${p.idx + 1} with the vision model`);
-      await transcribePage(ctx, p.resourceId, p.idx, { signal: t.signal, runId: t.task.runId, taskId: t.task.id });
+      try {
+        await transcribePage(ctx, p.resourceId, p.idx, { signal: t.signal, runId: t.task.runId, taskId: t.task.id });
+      } catch (err) {
+        // The author left the file out while its page rendered: the page is skipped, as when it was out before. Any other
+        // failure, a cancellation included, still ends the task.
+        const stillIn = ctx.db.get<{ inBook: number }>(`SELECT ${inBookSql('r')} AS inBook FROM resources r WHERE r.id = ?`, p.resourceId)?.inBook;
+        if (t.signal.aborted || stillIn || !(err instanceof TaskError && err.kind === 'input')) throw err;
+      }
     }
   }
   return { packetId: packet.id, notes: packet.notes.length, verified: packet.notes.filter((n) => n.verified).length, provider: packet.provider };

@@ -6,7 +6,7 @@ The steps are Sources, Course program, Outline, Drafting, Figures, Review, Align
 
 ## 1. Sources
 
-Add notes, textbooks, exercise collections and past exams, and mark each as Theory, Exercises, Exams or Mixed. Adding a file only reads it on this computer: the builder splits it into pages, marks the pages whose text layer is garbled or empty (math in LaTeX-made PDFs, handwriting, scans, fonts that store letters as other glyphs) and finds the links it holds. Nothing goes to an AI model or to NotebookLM until you click one of these buttons:
+Add notes, textbooks, exercise collections and past exams, and mark each as Theory, Exercises, Exams or Mixed. Adding a file only reads it on this computer: the builder splits it into pages, marks the pages whose text layer is garbled or empty (math in LaTeX-made PDFs, handwriting, scans, fonts that store letters as other glyphs) and finds the links it holds. Nothing goes to an AI model or to NotebookLM until you click one of these buttons, or until a later step such as drafting a section reads the sources, as the paragraph after the list says:
 
 - the read button, named after what it reads (**Read 15 slides and 3 links**), sends the images of the garbled and empty pages to the model of the vision role and opens the links you ticked. Each page and link then shows whether it was read, or why it could not be, and a page stopped by a usage limit is tried again by itself at the time the provider gives;
 - **Map topics** is the step below. A linked page read after it is used by the next Map topics, never by a run that starts by itself.

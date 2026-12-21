@@ -9,8 +9,10 @@ import { useToast } from '../../components/Toast';
 /** Files whose pages the screen shows: read, and of a kind that has page images. */
 export const hasPages = (r: Resource) => r.status === 'ready' && (r.kind === 'pdf' || r.kind === 'docx' || r.kind === 'pptx');
 
-/** The page lists of these files, by file id. A file still loading is missing from the map. */
-/** The page lists of these files, and whether the lists of the files `of` keeps are still loading or failed. */
+/**
+ * The page lists of these files, by file id (a file still loading is missing from the map), and whether the lists of the
+ * files `of` keeps are still loading or failed.
+ */
 export function usePages(files: Resource[], of: (r: Resource) => boolean): { pages: Map<string, PageLight[]>; loading: boolean; error: unknown } {
   const results = useQueries({
     queries: files.map((r) => ({ queryKey: qk.pages(r.id), queryFn: () => api('GET /api/resources/:rid/pages', { params: { rid: r.id } }) })),

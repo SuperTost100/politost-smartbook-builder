@@ -44,7 +44,7 @@ export function FileCard(p: {
       )}
       {r.status === 'failed' && (
         <div className="ui-banner ui-banner--danger" role="alert">
-          <Icon name="alert" /><div><b>This file could not be read.</b> {r.error ?? ''} Delete it, or add the file again as PDF.</div>
+          <Icon name="alert" /><div><b>This file could not be read.</b> {r.error ?? ''} Delete it, then add the file again. A Word or PowerPoint file can go in as PDF instead.</div>
         </div>
       )}
       <SplitFound r={r} />

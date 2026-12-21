@@ -15,5 +15,5 @@ export const conflict = (message: string, action = 'Reload to see the latest ver
  * whose reading failed again by itself, so the author is told to replace it.
  */
 export const notReady = (status: string, what: string) => status === 'failed'
-  ? new HttpError(409, 'not_ready', `This file could not be read, so ${what}.`, 'Delete it, or add the file again as PDF.')
+  ? new HttpError(409, 'not_ready', `This file could not be read, so ${what}.`, 'Delete it, then add the file again. A Word or PowerPoint file can go in as PDF instead.')
   : new HttpError(409, 'not_ready', `This file has not been read yet, so ${what}.`, 'Wait until its text is read, then try again.');
