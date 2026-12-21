@@ -655,8 +655,17 @@ describe('assets', () => {
       svg('<rect style="fill:url(http://example.com/a)"/>'),
       svg('<style>@import url(http://example.com/a.css);</style>'),
       'not svg at all',
+      // The book format's own check (content-core 0.8), which export runs: refused here too, so the author learns it at upload.
+      '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + svg('<rect width="1" height="1"/>'),
+      '<?xml-stylesheet href="#s"?>' + svg('<rect width="1" height="1"/>'),
+      svg('<rect width="1" height="1">'),
+      svg('<a href="#r"><rect id="r" width="1" height="1"/></a>'),
+      // Deep nesting would hold the parser for seconds: refused before it runs.
+      svg('<g>'.repeat(10_000) + '</g>'.repeat(10_000)),
+      svg(`<!--${'</g>'.repeat(10_000)}-->` + '<g>'.repeat(10_000) + '</g>'.repeat(10_000)),
     ];
     for (const s of bad) assert.throws(() => assertSafeSvg(s), (e: { status?: number }) => e.status === 400, s);
+    assert.doesNotThrow(() => assertSafeSvg(svg('<g>'.repeat(199) + '<rect width="1" height="1"/>' + '</g>'.repeat(199))), '200 levels, the svg element included, pass');
     assert.doesNotThrow(() => assertSafeSvg(svg('<defs><linearGradient id="g"/></defs><rect fill="url(#g)"/><use href="#g"/><text>depends on x=1</text>')));
   });
 });

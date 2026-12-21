@@ -1,6 +1,8 @@
+import './nodeDom.ts';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { readPtsb } from '@politost/content-core';
 import type { CompiledBook } from './types.ts';
+import { MAX_SVG_DEPTH, tooDeepSvgs } from './compile.ts';
 
 export const PTSB_PRODUCER = 'politost-smart-builder/0.7.1-alpha';
 
@@ -43,6 +45,9 @@ export function readBackPtsb(bytes: Uint8Array, book: CompiledBook): { ok: boole
   const errors: string[] = [];
   let warnings: string[] = [];
   let bundle;
+  // readPtsb parses every SVG; the compiled book holds the same files, so a figure too deep to parse is refused before it.
+  const deep = tooDeepSvgs(book.files);
+  if (deep.length) return { ok: false, errors: deep.map((p) => `${p} nests elements more than ${MAX_SVG_DEPTH} levels deep`), warnings };
   try {
     bundle = readPtsb(bytes);
   } catch (e) {

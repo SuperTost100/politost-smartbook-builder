@@ -6,7 +6,7 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "workspaces": [
     "packages/*",
@@ -37,6 +37,6 @@
   "devDependencies": {
     "@types/node": "^24.19.1",
     "tsx": "^4.23.15",
-    "typescript": "~7.0"
+    "typescript": "~7.1"
   }
 }

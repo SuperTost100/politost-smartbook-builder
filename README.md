@@ -70,7 +70,7 @@ Your edits are never overwritten. AI output that arrives after you changed a sec
 
 You need:
 
-- Node.js 22.13 or newer. 24 is recommended and pinned in `.nvmrc`.
+- Node.js 24.15 or a newer 24, 22.22.2 or a newer 22, or 26 and up (the versions jsdom supports, so not 23 or 25). 24 is recommended and pinned in `.nvmrc`.
 - At least one signed-in AI command-line tool: [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), Cursor Agent or Antigravity.
 - Optional: [`nlm`](https://github.com/jacob-bd/gemini-notebook-mcp-cli) for NotebookLM evidence, and LibreOffice for Word and PowerPoint files.
 

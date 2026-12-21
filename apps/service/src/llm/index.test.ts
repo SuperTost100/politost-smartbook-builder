@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readlinkSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { readFileSync, readlinkSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { FunnelError } from 'cli-funnel';
@@ -9,6 +9,7 @@ import { TaskError } from '../queue/queue.ts';
 import { setNlmRunner } from '../evidence/nlm.ts';
 import { callTimeoutMs, classifyError, FollowUpError, getConnections, llmTuning, openRole, parseRetryAfter, probeRole, resetConnectionsCache, resetLlmState, runRole, SessionEndedError, setFunnel, withRole } from './index.ts';
 import { FakeFunnel, makeCtx, seedProject, usageOf } from './testkit.ts';
+import { resetHomeWarnings } from './homes.ts';
 
 const schema = z.object({ kind: z.enum(['a', 'b']), note: z.string().optional() });
 let fake: FakeFunnel;
@@ -634,6 +635,26 @@ describe('lean homes for the CLIs', () => {
     for (const tool of ['Bash', 'Read', 'Edit', 'Write', 'Agent', 'Skill']) assert.ok(denied.includes(tool), tool);
     for (const tool of ['WebSearch', 'WebFetch']) assert.ok(!denied.includes(tool), tool);
     assert.equal(call.selection.access, 'supervised');
+    assert.equal(call.providerOptions?.claude?.strictMcp, true, 'none of the owner\'s MCP servers start');
+  });
+
+  test('a web call with a keychain login runs in the owner\'s Claude folder and is still refused every MCP tool by flag', async () => {
+    setRoutes({ research: { primary: route('claude') } });
+    const real = join(process.env.CLAUDE_CONFIG_DIR!, '.credentials.json');
+    renameSync(real, `${real}.away`);
+    resetHomeWarnings();
+    try {
+      fake.next((input) => ({ text: JSON.stringify({ kind: 'a' }), usage: usageOf(3, 1), structured: input && { kind: 'a' } }));
+      await runRole(kit.ctx, { ...base, role: 'research', web: true, schema });
+    } finally {
+      renameSync(`${real}.away`, real);
+    }
+    const call = fake.calls[0];
+    assert.equal(call.env, undefined, 'no private home without a login file');
+    // The owner's settings load here, and their permissions.allow rules would approve an MCP tool without asking webOnly. A deny
+    // on the command line wins over any allow rule and does not depend on the web folder's settings file being read.
+    assert.ok((call.providerOptions?.claude?.disallowedTools ?? []).includes('mcp__*'));
+    assert.equal(call.providerOptions?.claude?.strictMcp, true, 'the owner\'s MCP servers do not start either');
   });
 });
 
