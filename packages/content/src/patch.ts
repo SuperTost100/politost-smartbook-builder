@@ -306,6 +306,16 @@ function formulaBlocks(s: string): string[] {
   return out;
 }
 
+/** True when every ::: fence that opens a box is closed and no closing ::: comes without one open. */
+function fencesPaired(s: string): boolean {
+  let depth = 0;
+  for (const line of s.split('\n')) {
+    if (/^\s*:::\s*[A-Za-z]/.test(line)) depth++;
+    else if (/^\s*:::\s*$/.test(line) && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
 const markerIds = (s: string) => [...s.matchAll(/\[\[([^\]]*)\]\]/g)].flatMap((m) => m[1].split(/[,\s]+/).filter(Boolean));
 
 /**
@@ -320,13 +330,12 @@ export function tighteningLoss(before: string, after: string): string | null {
   if (marker) return `it drops the marker [[${marker}]]`;
   // A marker may follow the closing ::: of a box, so the fences are read without markers.
   [before, after] = [before, after].map((s) => s.replace(/[ \t]*\[\[[^\]]*\]\]/g, ''));
-  // The boxes of a text with a ::: fence open cannot be read reliably, so nothing in it may be cut.
-  if (fenceBalance(before) !== 0) return 'the text before has a ::: fence open';
+  // The boxes of a text whose ::: fences do not pair up cannot be read reliably, so nothing in it may be cut.
+  if (!fencesPaired(before)) return 'the text before has a ::: fence open';
   const statement = firstLost(statementBoxes(before), statementBoxes(after));
   if (statement) return `it changes or drops the statement "${statement.slice(0, 60)}"`;
-  // The keys on their own too: a stray closing ::: can hide an unclosed formula from both checks above.
-  const formula = firstLost(formulaKeys(before), formulaKeys(after)) ?? firstLost(formulaBlocks(before), formulaBlocks(after))?.split('\u0000')[0];
-  if (formula) return `it changes or drops the formula "${formula}"`;
+  const formula = firstLost(formulaBlocks(before), formulaBlocks(after));
+  if (formula) return `it changes or drops the formula "${formula.split('\u0000')[0]}"`;
   const image = firstLost(imageSources(before), imageSources(after));
   if (image) return `it drops the image "${image}"`;
   if (fenceBalance(after) !== 0) return 'it leaves a ::: fence open';
