@@ -75,6 +75,8 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
   useEffect(() => {
     tabs.current?.querySelector('.sh-tab.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   }, [pathname, bookId]);
+  // A link inside the Run drawer (Go to Sources, a section) leads to another screen, which the drawer must not cover.
+  useEffect(() => setRunOpen(false), [pathname]);
   useScrollMore(tabs, `${pathname}|${bookId}|${openIssues}`);
 
   return (

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ResourceLink, RunSummary } from '@smartbuilder/domain';
-import { causeOf, goesWithFile, linkPlace, linkView, mapTopicsState, modelsPhrase, numberRuns, pagesPhrase, pageState, readingStarted } from './model.ts';
+import { causeOf, goesWithFile, hasText, linkPlace, linkView, mapTopicsState, modelsPhrase, numberRuns, pagesPhrase, pageState, readingStarted } from './model.ts';
 
 test('a page shows what happened to it, a reading first', () => {
   assert.equal(pageState({ quality: 'good', transcribed: false, reading: null }), 'read');
@@ -10,6 +10,15 @@ test('a page shows what happened to it, a reading first', () => {
   assert.equal(pageState({ quality: 'empty', transcribed: true, reading: null }), 'ai');
   assert.equal(pageState({ quality: 'garbled', transcribed: false, reading: { state: 'queued', error: null, retryAt: null } }), 'reading');
   assert.equal(pageState({ quality: 'garbled', transcribed: true, reading: { state: 'failed', error: 'x', retryAt: null } }), 'failed');
+});
+
+test('a page whose reading with AI failed keeps the text it had', () => {
+  const failed = { state: 'failed' as const, error: 'x', retryAt: null };
+  assert.equal(hasText({ quality: 'good', transcribed: false }), true, 'its text layer');
+  assert.equal(pageState({ quality: 'good', transcribed: false, reading: failed }), 'failed', 'and it still shows the failure');
+  assert.equal(hasText({ quality: 'garbled', transcribed: true }), true, 'an earlier transcript');
+  assert.equal(hasText({ quality: 'garbled', transcribed: false }), false);
+  assert.equal(hasText({ quality: 'empty', transcribed: false }), false);
 });
 
 test('page numbers read as ranges from three in a row', () => {

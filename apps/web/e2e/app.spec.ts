@@ -221,6 +221,16 @@ test('the Run pill opens the run panel', async ({ page }) => {
   await expect(dialog).toBeHidden();
 });
 
+test('a link in the run panel closes the panel', async ({ page }) => {
+  await page.route(`**/api/projects/${bookId}/runs`, (route) => route.request().method() === 'GET' ? route.fulfill({ json: [] }) : route.fallback());
+  await page.goto(`/books/${bookId}/outline`);
+  await page.getByRole('button', { name: /Idle|Drafting|Paused|Waiting|Preparing|Planning/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Run' });
+  await dialog.getByRole('link', { name: 'Go to Sources' }).click();
+  await expect(page).toHaveURL(new RegExp(`/books/${bookId}/sources$`));
+  await expect(dialog).toBeHidden();
+});
+
 test('outline rail moves with the arrow keys', async ({ page }) => {
   await page.goto(`/books/${bookId}/manuscript/s1`);
   const rail = page.getByRole('navigation', { name: 'Manuscript outline' });

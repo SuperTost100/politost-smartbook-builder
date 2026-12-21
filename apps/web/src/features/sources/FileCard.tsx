@@ -9,7 +9,7 @@ import { Icon } from '../../components/Icon';
 import { ExamSplit, SplitFound } from './ExamSplit';
 import { LinkRow } from './LinkRow';
 import { ROLES, type SourceActions } from './data';
-import { count, isRead, numberRuns, pageState, readingStarted, retryTime, unitOf, type PageState } from './model';
+import { count, hasText, isRead, numberRuns, pageState, readingStarted, retryTime, unitOf, type PageState } from './model';
 
 const KIND: Record<Resource['kind'], string> = { pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint', md: 'Markdown', url: 'Web page' };
 const STATE_LABEL: Record<PageState, string> = { read: 'read', ai: 'read with AI', garbled: 'text garbled', image: 'needs AI reading', reading: 'reading with AI', failed: 'could not be read' };
@@ -60,7 +60,7 @@ export function FileCard(p: {
 function PagesSection({ pid, r, pages, unit, actions }: { pid: string; r: Resource; pages: PageLight[]; unit: string; actions: SourceActions }) {
   const states = pages.map(pageState);
   const nums = (s: PageState) => states.flatMap((x, i) => (x === s ? [i + 1] : []));
-  const read = states.filter(isRead).length;
+  const read = pages.filter(hasText).length;
   const reading = nums('reading');
   const image = nums('image');
   const garbled = nums('garbled');
@@ -71,7 +71,7 @@ function PagesSection({ pid, r, pages, unit, actions }: { pid: string; r: Resour
   else if (read === pages.length) line = `All ${count(pages.length, unit)} read.`;
   else line = `${read} of ${count(pages.length, unit)} read. ${count(pages.length - read, unit)} can't be used yet.`;
   const legend = (['read', 'garbled', 'image', 'reading', 'failed'] as const)
-    .map((s) => ({ s, n: s === 'read' ? read : nums(s).length }))
+    .map((s) => ({ s, n: s === 'read' ? states.filter(isRead).length : nums(s).length }))
     .filter((x) => x.n > 0);
   const legendText: Record<string, string> = { read: 'Read', garbled: 'Text garbled', image: 'Image, needs AI reading', reading: 'Reading with AI', failed: 'Could not be read' };
   return (

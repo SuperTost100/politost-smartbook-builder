@@ -36,11 +36,13 @@ export default function SlidePage() {
 
   const back = `/books/${pid}/sources/${rid}`;
   const to = (k: number) => `/books/${pid}/sources/${rid}/${unit}s/${k}`;
-  // Arrow keys move between slides when no field has the focus.
+  // Arrow keys move between slides when no field has the focus. An element made focusable with tabindex, such as a display
+  // formula wide enough to scroll, uses the arrows to scroll itself.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable) return;
+      if (el.closest?.('[tabindex]:not([tabindex="-1"])')) return;
       if (e.key === 'ArrowLeft' && num > 1) navigate(to(num - 1));
       if (e.key === 'ArrowRight' && num < total) navigate(to(num + 1));
     };
@@ -136,7 +138,7 @@ export default function SlidePage() {
             {p && !transcript && st !== 'garbled' && (
               <>
                 <h2 className="ui-meta">Text the builder uses</h2>
-                {st === 'read' && p.text.trim() ? <pre className="so-textbox">{p.text}</pre> : <div className="so-textbox"><p className="ui-muted">No text yet.</p></div>}
+                {light.quality === 'good' && p.text.trim() ? <pre className="so-textbox">{p.text}</pre> : <div className="so-textbox"><p className="ui-muted">No text yet.</p></div>}
               </>
             )}
           </div>
