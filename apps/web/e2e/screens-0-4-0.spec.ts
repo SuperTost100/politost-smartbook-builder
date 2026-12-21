@@ -744,12 +744,16 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     await page.goto('/books/p1/sources');
     const card = page.locator('.so-file').filter({ has: page.getByRole('heading', { name: 'lezione-3.pdf' }) });
     await expect(card).toContainText('All 6 slides read.');
-    await expect(card).toContainText('Slide 1 could not be read: The model answered with nothing.');
+    // The page has text, so only the reading with AI failed: nothing on the card says the slide could not be read.
+    await expect(card).toContainText('Slide 1: reading with AI failed. The model answered with nothing.');
+    await expect(card).toContainText('Reading with AI failed: 1');
+    await expect(card).not.toContainText('could not be read', { ignoreCase: true });
     await expect(card.getByRole('button', { name: 'Read it again' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'What happens next' })).toContainText('6 of 6 slides read.');
     await page.goto('/books/p1/sources/rsDeck/slides/1');
     await expect(page.locator('.so-slide__text')).toContainText('Il corso presenta i concetti principali.');
     await expect(page.getByText('No text yet.')).toHaveCount(0);
+    await expect(page.getByText('Reading with AI failed', { exact: true })).toBeVisible();
   });
 
   test('the arrow keys scroll a focused formula instead of moving to another slide', async ({ page }) => {

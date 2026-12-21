@@ -12,7 +12,7 @@ import { ROLES, type SourceActions } from './data';
 import { count, hasText, isRead, numberRuns, pageState, readingStarted, retryTime, unitOf, type PageState } from './model';
 
 const KIND: Record<Resource['kind'], string> = { pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint', md: 'Markdown', url: 'Web page' };
-const STATE_LABEL: Record<PageState, string> = { read: 'read', ai: 'read with AI', garbled: 'text garbled', image: 'needs AI reading', reading: 'reading with AI', failed: 'could not be read' };
+const STATE_LABEL: Record<PageState, string> = { read: 'read', ai: 'read with AI', garbled: 'text garbled', image: 'needs AI reading', reading: 'reading with AI', failed: 'reading with AI failed' };
 
 export function FileCard(p: {
   pid: string; r: Resource; pages?: PageLight[]; links: ResourceLink[]; linked: Map<string, Resource>;
@@ -73,7 +73,7 @@ function PagesSection({ pid, r, pages, unit, actions }: { pid: string; r: Resour
   const legend = (['read', 'garbled', 'image', 'reading', 'failed'] as const)
     .map((s) => ({ s, n: s === 'read' ? states.filter(isRead).length : nums(s).length }))
     .filter((x) => x.n > 0);
-  const legendText: Record<string, string> = { read: 'Read', garbled: 'Text garbled', image: 'Image, needs AI reading', reading: 'Reading with AI', failed: 'Could not be read' };
+  const legendText: Record<string, string> = { read: 'Read', garbled: 'Text garbled', image: 'Image, needs AI reading', reading: 'Reading with AI', failed: 'Reading with AI failed' };
   return (
     <section className="so-sub" aria-label={`${Unit}s of ${r.filename}`}>
       <h3 className="so-sub__title">{Unit}s</h3>
@@ -92,7 +92,7 @@ function PagesSection({ pid, r, pages, unit, actions }: { pid: string; r: Resour
           {garbled.length > 0 && <li><b>{count(garbled.length, `${unit} has`, `${unit}s have`)} garbled text</b> ({numberRuns(garbled)}). The PDF stores the letters wrongly, so the text can't be used as it is.</li>}
           {failed.map((pg) => (
             <li key={pg.idx}>
-              <b>{Unit} {pg.label} could not be read:</b> {pg.reading?.error}{pg.reading?.retryAt ? ` The builder retries by itself at ${retryTime(pg.reading.retryAt)}.` : ''}
+              <b>{Unit} {pg.label}: reading with AI failed.</b> {pg.reading?.error}{pg.reading?.retryAt ? ` The builder retries by itself at ${retryTime(pg.reading.retryAt)}.` : ''}
               <div className="so-actions">
                 <button type="button" className="ui-btn ui-btn--sm" disabled={actions.readPages.isPending} onClick={() => actions.readPages.mutate({ rid: r.id, pages: [pg.idx] })}>{pg.reading?.retryAt ? 'Retry now' : 'Read it again'}</button>
                 <Link className="ui-btn ui-btn--link" to={`/books/${pid}/sources/${r.id}/${unit}s/${pg.idx + 1}`}>Open {unit} {pg.label}</Link>

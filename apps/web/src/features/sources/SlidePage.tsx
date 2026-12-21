@@ -86,7 +86,7 @@ export default function SlidePage() {
     case 'garbled': state = <><span className="so-tag so-tag--danger">Text garbled</span><p>The PDF stores the letters of this {unit} wrongly, so the text below can't be used as it is. Reading with AI takes the text from the {unit} image instead.</p>{readBtn(`Read this ${unit} with AI`)}</>; break;
     case 'image': state = <><span className="so-tag so-tag--danger">Needs AI reading</span><p>The PDF has no text for this {unit}, as for an image, a table or a chart. Without AI reading the book can't use it.</p>{readBtn(`Read this ${unit} with AI`)}</>; break;
     case 'reading': state = <><span className="so-tag so-tag--info">Reading</span><p role="status">The builder is reading this {unit} with AI.</p><div className="so-bar" role="progressbar" aria-label={`Reading this ${unit}`} /></>; break;
-    case 'failed': state = <><span className="so-tag so-tag--danger">Could not be read</span><p><b>Why:</b> {light!.reading?.error}{light!.reading?.retryAt ? ` The builder retries by itself at ${retryTime(light!.reading.retryAt)}.` : ''}</p>{readBtn('Retry now')}</>; break;
+    case 'failed': state = <><span className="so-tag so-tag--danger">Reading with AI failed</span><p><b>Why:</b> {light!.reading?.error}{light!.reading?.retryAt ? ` The builder retries by itself at ${retryTime(light!.reading.retryAt)}.` : ''}</p>{readBtn('Retry now')}</>; break;
     case 'ai': state = <><span className="so-tag so-tag--success">Read with AI</span><p>The text comes from the {unit} image{readBy ? `, read by ${readBy}` : ''}.{light!.quality !== 'good' ? ' The PDF text is not used.' : ''}</p>{readBtn(`Read this ${unit} again with AI`, false)}</>; break;
   }
   const transcript = p?.transcript ? prepareSnippet(p.transcript) : null;
