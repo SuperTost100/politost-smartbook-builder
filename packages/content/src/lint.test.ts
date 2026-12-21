@@ -832,6 +832,13 @@ test('a :::solution that is empty or not last in its example is a blocker, named
   assert.deepEqual(box(':::example\n\n:::solution\nVale $x = 1$.\n:::\n:::'), [[1, 'blocker', 'This example opens straight with its :::solution block. State the problem first, with every given value and the question, between the :::example line and :::solution.']]);
 });
 
+test('a :::solution outside any example is a blocker, and one inside its example is not', () => {
+  const box = (md: string) => lint(md).filter((f) => f.rule === 'box').map((f) => [f.line, f.severity, f.message]);
+  assert.deepEqual(box('Testo.\n\n:::solution\nVale $x = 1$.\n:::\n\nAltro testo.'), [[3, 'blocker', 'This :::solution is not inside an example, so the reader shows its ::: lines and its text as plain text. Move it to the end of the :::example whose problem it solves, just before the ::: that closes the example, or remove its two ::: lines.']]);
+  assert.deepEqual(box(':::example\nSi calcoli $x$.\n:::\n\n:::solution\nVale $x = 1$.\n:::').map(([line, s]) => [line, s]), [[5, 'blocker']]);
+  assert.deepEqual(box(SOLVED), []);
+});
+
 test('example-handwave also reads the solution of an example', () => {
   const f = lint(':::example\nSi calcoli $f\'(2)$.\n\n:::solution\nCon calcoli analoghi troviamo $f\'(2) = 4$.\n:::\n:::').filter((x) => x.rule === 'example-handwave');
   assert.deepEqual(f.map((x) => x.line), [5]);

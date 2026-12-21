@@ -160,7 +160,7 @@ export type LineRole = 'prose' | 'code' | 'block' | 'box-open' | 'box-close' | '
 /** The opening line of an example's worked solution, as content-core reads it: `:::solution` alone on its line, without attributes. */
 export const SOLUTION_OPEN = /^:::solution[ \t\r]*$/;
 
-export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
+export function lineRoles(lines: string[], stray?: number[], loose?: number[]): LineRole[] {
   const out: LineRole[] = [];
   /** The fence that is open: its character and its length. */
   let code: { char: string; len: number } | null = null;
@@ -192,6 +192,9 @@ export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
       solution = false;
       out.push('solution-close');
     } else if (/^:::[A-Za-z]/.test(t)) {
+      // A :::solution outside every box and block: content-core reads it as no block, so the reader prints it as text.
+      // `loose` collects these lines.
+      if (depth === 0 && boxes === 0 && /^:::solution(?![\w-])/.test(t)) loose?.push(i);
       out.push('block');
       // A figure is :::image{...} plus its closing ::: on the next line (see scan.ts).
       if (/^:::image\b/.test(t)) {
