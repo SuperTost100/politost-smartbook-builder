@@ -4,7 +4,7 @@ import { isValidAssetPath, validateBundle, withChapterFrontmatter } from '@polit
 import type { Question } from '@smartbuilder/domain';
 import type { BookInput, ChapterInput, CompiledBook, LintFinding } from './types.ts';
 import { FORMULA_IN_LINK, formulaKeysIn, lintCompiled, lintQuestionText, lintSection, langOf, UNRESOLVED_MESSAGE, unresolvedFormulaRefLines } from './lint.ts';
-import { boxOpening, hasBox, lineRoles, type LineRole } from './blocks.ts';
+import { boxOpening, hasBox, hasExampleSolution, lineRoles, type LineRole } from './blocks.ts';
 import { lintGraph, lintKey } from './graphLint.ts';
 import { dropUnclosedDisplay, maskMath, parseAttrs, scan, type FormulaBlock } from './scan.ts';
 
@@ -850,8 +850,10 @@ export function compileBook(input: BookInput): CompiledBook {
   };
   if (meta.authors.length) config.authors = meta.authors;
   config.version = meta.version;
-  // A book with boxes is written for content format 1.3; one without keeps 1.1, so its export does not change.
-  config.specVersion = numberings.some((n) => n.units.some((u) => hasBox(u.markdown))) ? '1.3' : '1.1';
+  // A book with boxes is written for content format 1.3, and 1.5 when an example has its :::solution block; one without boxes
+  // keeps 1.1, so its export does not change.
+  const units = numberings.flatMap((n) => n.units);
+  config.specVersion = units.some((u) => hasExampleSolution(u.markdown)) ? '1.5' : units.some((u) => hasBox(u.markdown)) ? '1.3' : '1.1';
   config.sections = {
     smartbook: { enabled: true, label: labels.smartbook },
     formulario: { enabled: formulaCount > 0, label: labels.formulario },

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { figureNumber, imageFilename, joinBlocks, proseLines, splitBlocks, boxOpening, hasBox, lineRoles } from './blocks.ts';
+import { figureNumber, imageFilename, joinBlocks, proseLines, splitBlocks, boxOpening, hasBox, hasExampleSolution, lineRoles } from './blocks.ts';
 
 const NESTED = `Testo introduttivo.
 
@@ -126,4 +126,20 @@ test('lineRoles: a box body is prose, its fences are box-open and box-close, and
   assert.equal(boxOpening(' :::proof'), null);
   assert.equal(hasBox('```\n:::proof\n```'), false);
   assert.equal(hasBox('Testo\n:::proof\nX\n:::'), true);
+});
+
+test('lineRoles: the :::solution of an example has fences of its own and a prose body, with its formula blocks apart', () => {
+  const md = ':::example\nSi calcoli $x$.\n\n:::solution\nSi ha\n:::formula{key="x" label="X"}\n$$x = 1$$\n:::\n:::\n:::\nDopo.';
+  assert.deepEqual(lineRoles(md.split('\n')), ['box-open', 'prose', 'prose', 'solution-open', 'prose', 'block', 'block', 'block', 'solution-close', 'box-close', 'prose']);
+  assert.equal(hasExampleSolution(md), true);
+  // The example and its solution stay one block.
+  assert.deepEqual(splitBlocks(md).map((b) => b.kind), ['box', 'paragraph']);
+  // Only an example has one: in another box, with attributes, or outside a box, :::solution stays a block as before.
+  assert.deepEqual(lineRoles(':::remark\nX.\n:::solution\nY.\n:::\n:::'.split('\n')), ['box-open', 'prose', 'block', 'block', 'block', 'box-close']);
+  assert.deepEqual(lineRoles(':::example\nX.\n:::solution{title="a"}\nY.\n:::\n:::'.split('\n')), ['box-open', 'prose', 'block', 'block', 'block', 'box-close']);
+  assert.equal(hasExampleSolution(':::solution\nY.\n:::'), false);
+  assert.equal(hasExampleSolution(':::example\nX.\n:::'), false);
+  // An example after a box that is not one gets its solution too, and code inside the solution stays code.
+  assert.deepEqual(lineRoles(':::remark\nA.\n:::\n:::example\nB.\n:::solution\n```\n:::\n```\n:::\n:::'.split('\n')),
+    ['box-open', 'prose', 'box-close', 'box-open', 'prose', 'solution-open', 'code', 'code', 'code', 'solution-close', 'box-close']);
 });

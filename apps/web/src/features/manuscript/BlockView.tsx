@@ -91,7 +91,8 @@ export const BlockView = memo(function BlockView(p: Props) {
       onKeyDown={onKey}
       onClick={(e) => {
         if (editing) return;
-        if ((e.target as HTMLElement).closest('a, .formula-hover-trigger')) return;
+        // A fold's label row (a proof, a solution) opens and closes the fold, not the evidence.
+        if ((e.target as HTMLElement).closest('a, summary, .formula-hover-trigger')) return;
         // A click that ends a text selection is for "Report a problem": opening the evidence would move the text under it.
         const sel = document.getSelection();
         if (sel && !sel.isCollapsed && e.currentTarget.contains(sel.anchorNode)) return;

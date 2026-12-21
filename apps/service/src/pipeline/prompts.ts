@@ -7,7 +7,7 @@ import { META_SEPARATOR, bodyFormatRule, bodyParser } from '../llm/body.ts';
 import { codeString, describeIssues, dropOptionalNulls, fillAbsentNulls, rawJsonSchema, toProviderSchema } from '../llm/schema.ts';
 import { figureSchemaFor } from '../figures/materialize.ts';
 
-export const PROMPT_VERSION = 28;
+export const PROMPT_VERSION = 29;
 
 const LANGUAGE_NAMES: Record<string, string> = { it: 'Italian', en: 'English', fr: 'French', de: 'German', es: 'Spanish', pt: 'Portuguese' };
 export const languageName = (code: string) => LANGUAGE_NAMES[code] ?? code;
@@ -50,6 +50,21 @@ Let $K \\subset \\mathbb{R}^n$ be closed and bounded and $f : K \\to \\mathbb{R}
 :::proof
 Take a maximising sequence in $K$ and extract a convergent subsequence, …
 :::`;
+  const solved = it
+    ? `:::example{title="limite notevole riscalato"}
+Si calcoli $\\lim_{x \\to 0} \\frac{\\sin 3x}{x}$.
+
+:::solution
+Si scrive $\\frac{\\sin 3x}{x} = 3 \\cdot \\frac{\\sin 3x}{3x}$ e si pone $t = 3x$, …
+:::
+:::`
+    : `:::example{title="a rescaled standard limit"}
+Compute $\\lim_{x \\to 0} \\frac{\\sin 3x}{x}$.
+
+:::solution
+Write $\\frac{\\sin 3x}{x} = 3 \\cdot \\frac{\\sin 3x}{3x}$ and set $t = 3x$, …
+:::
+:::`;
   const plain = it ? '"Metodo", "Cosa chiede l\'esame", "Errori tipici" as the heading of a list' : '"Method", "What the exam asks", "Common mistakes" as the heading of a list';
   return `- Definitions, theorems, proofs, examples, typical mistakes and remarks are boxes. A box opens with a line ":::kind" or ":::kind{attributes}" alone on its line, holds the statement, and closes with a line ":::" alone on its line:
 ${example}
@@ -57,6 +72,9 @@ ${example}
 - title is optional: the name of the statement only (${it ? '"di Weierstrass", "palla aperta", "limite notevole"' : '"Weierstrass", "open ball", "standard limit"'}), plain text with inline $...$ math, no double quotes (write « » instead). The box shows its kind and number itself, so never write the kind word ("${it ? 'Teorema' : 'Theorem'}"), a number or a bold label in the title or at the start of the box.
 - A box holds the statement and nothing else: the hypotheses and the thesis, the definition, the example with its full solution, the mistake and why it is wrong. Motivation, intuition and comments go in ordinary paragraphs before or after it. Inside a box: paragraphs, lists, display math and formula blocks. A figure block goes after the box, never inside it. Never a heading, a table or another box inside a box, never an empty box, and every box closes before the next ### heading.
 - A proof box follows the theorem box it proves, with only a blank line between them.
+- A worked example, a worked computation included, is an :::example box that states the problem first, with every given value and object and the question, and ends with the worked solution in a :::solution block: a line ":::solution" alone on its line, the solution, a line ":::" that closes the solution and the line ":::" that closes the example:
+${solved}
+- The statement holds no step of the solution, and the solution uses no given value the statement leaves out. A specific case the text works out step by step, however short, such as a count, a balance or a check on given data, is a worked example in its own :::example box, never a paragraph of running text. Only an example with nothing to work out, such as one instance that shows what a definition means, has no :::solution block. Only an example has a :::solution block, and at most one.
 - Other labels stay bold at the start of a paragraph, without a box: ${plain}.
 - The builder numbers the boxes per chapter, so never cite a statement by its number; name it instead (${it ? '"il teorema di Weierstrass"' : '"the Weierstrass theorem"'}).`;
 }
@@ -539,7 +557,7 @@ ${p.sectionTeaching.misconceptions.map((m) => `  - ${m}`).join('\n') || '  - (no
 EXAM EXAMPLE TO SOLVE IN FULL (real past exam question assigned to this section: ${p.examExample.label}):
 Statement:
 ${p.examExample.statement}
-${p.examExample.solution ? `\nStored solution (source of truth for the final result; still write out every step in full in the :::example box):\n${p.examExample.solution}` : '\n(No stored solution; solve every step carefully and check the final result.)'}
+${p.examExample.solution ? `\nStored solution (source of truth for the final result; still write out every step in full in the :::solution block of the :::example box):\n${p.examExample.solution}` : '\n(No stored solution; solve every step carefully and check the final result.)'}
 ` : '';
   return {
     system: `You write one section of a university textbook in ${lang}: "${p.bookTitle}". Audience: ${p.audience || 'university students preparing the exam'}. You explain clearly and rigorously and state definitions and theorems with all hypotheses. Where the section teaches a method or a computation, you work an example with every step and point out the mistake students usually make there. You rely on the evidence provided; you never invent results the evidence does not support.
@@ -560,7 +578,7 @@ INSTRUCTIONS
 TEACHING RULES (follow these alongside every format and rigour rule above)
 - Open concrete-first: start with the teaching plan's opening (the concrete question, phenomenon or small computation) in one or two short paragraphs, and answer it as the section unfolds. Only then give the formal definition. Never open cold with an abstract formal setup. The opening stands on its own: it states every number and object it uses, refers to nothing the student has not met yet (an object from an earlier section gets its link), and does not give away the answer, which comes once the section has built the tools.
 - Explain before formalising: before each :::definition or :::theorem box, write one short paragraph in plain words saying what it means and why it is needed (a picture, a number or a physical/chemical meaning). A theorem whose proof is not asked at the exam gets two or three lines right after it explaining why it is true. A proof that uses a construction (an auxiliary function, a substitution) first states the idea behind the construction in one plain sentence before introducing the formula.
-- Worked examples in method sections: first work the plan's anchor example in full in an :::example box, naming each step after the step of the method it carries out (with bold labels or a numbered list, never ### headings inside a box) and writing the intermediate result after each step. When an exam example is given below, state it and solve it in full in a second :::example box, using its stored solution as the source of truth for the result while showing every intermediate calculation explicitly. Never write ${handwaves} or similar inside an :::example box: where something is already balanced or follows from the same computation, show the count or the line that proves it.
+- Worked examples in method sections: first work the plan's anchor example in full in an :::example box, its solution in the :::solution block, naming each step after the step of the method it carries out (with bold labels or a numbered list, never ### headings inside a box) and writing the intermediate result after each step. When an exam example is given below, state it and solve it in full in a second :::example box, with the solution in its :::solution block, using its stored solution as the source of truth for the result while showing every intermediate calculation explicitly. Never write ${handwaves} or similar inside an :::example box: where something is already balanced or follows from the same computation, show the count or the line that proves it.
 - Concrete mistake boxes: inside every :::mistake box, show the wrong step as a student would actually write it (two to five lines), then explain in connected prose which line breaks and why (the faulty line and the reason in the same sentence, never a bare verdict followed by a separate reason), and write the right line. Typical mistakes appear only as such boxes: no paragraph or list of "${it ? 'Errori tipici' : 'Typical mistakes'}", and nowhere in the section generic advice such as ${genericAdvice}.
 - University register: write as a university textbook for engineering students does. Use complete, connected sentences that carry the reasoning (${connectives}), precise terminology and statements with their full hypotheses. Let each sentence be as long as its thought needs. Do not chop an argument into a string of short sentences and do not use a conversational or school tone. State the core rule first; a qualification that belongs to a statement stays in the statement, and a true side case goes in one :::remark{title="${remarkTitle}"} block after the paragraph (never nested inside another box).
 - Consistent notation and no repetition: use only the notation of the chapter plan (one meaning per symbol). Never repeat an example, definition or figure owned by another section; refer back to it by link, with the section's title as the link text, never by number ("${it ? 'sezione 1' : 'section 1'}"). Introduce every symbol the first time this section uses it, even one from the chapter plan such as an indexed family of functions. The chapter thread and the teaching plan are your notes: never name them in the text (no "${it ? 'filo conduttore' : 'running example'}", no "${it ? 'piano' : 'plan'}").
@@ -1616,7 +1634,7 @@ export function patchPrompt(p: { language: string; blocks: string; requests: str
   const additive = p.additive ? ' Problems marked [add material] ask for content the section lacks: write it in full (definitions, statements with every hypothesis, worked steps, the complete proof), in the style of the section, from the evidence notes when there are any and otherwise the standard version. Put it in the text of the existing block it belongs after; there is no way to add a new block. The limit of one new sentence applies to the other problems only.' : '';
   const caveatRule = ` A missing hypothesis or edge case found by a review goes into the theorem's statement when it is a hypothesis, and otherwise into a :::remark{title="${remarkTitle}"} after the paragraph (included in the block text after a blank line, never nested inside another box), never as a clause appended to the main sentence of an explanation.`;
   return {
-    system: `You fix specific problems in one section of a textbook in ${languageName(p.language)}. The section is split into numbered blocks. Change as few blocks as possible and return only those, each rewritten in full.${minimal}${additive}${caveatRule} Keep [[nX]] citation markers and formula keys of text you keep. Keep existing :::image blocks unchanged unless a problem is about that figure. A box (:::definition, :::theorem and the other kinds) stays a box with its opening and closing lines; correct the text inside it.${p.guards ? `\n\n${guardRules(p.guards)}` : ''}\n\n${formatRules(p.language)}${p.figures ? `\n\nAdd a figure only when a problem or the author's instruction asks for one: put its spec in the "${PATCH_MARK} figures" part and an :::image block in the block it belongs to. Otherwise write no figures part.\n${figureRules(p.figures)}` : ''}`,
+    system: `You fix specific problems in one section of a textbook in ${languageName(p.language)}. The section is split into numbered blocks. Change as few blocks as possible and return only those, each rewritten in full.${minimal}${additive}${caveatRule} Keep [[nX]] citation markers and formula keys of text you keep. Keep existing :::image blocks unchanged unless a problem is about that figure. A box (:::definition, :::theorem and the other kinds) stays a box with its opening and closing lines; correct the text inside it. The :::solution block of an example stays last in the example, with its own opening and closing lines.${p.guards ? `\n\n${guardRules(p.guards)}` : ''}\n\n${formatRules(p.language)}${p.figures ? `\n\nAdd a figure only when a problem or the author's instruction asks for one: put its spec in the "${PATCH_MARK} figures" part and an :::image block in the block it belongs to. Otherwise write no figures part.\n${figureRules(p.figures)}` : ''}`,
     prompt: `PROBLEMS TO FIX:
 ${p.requests}
 ${p.refused?.length ? `\nEARLIER ATTEMPT:\nAn earlier fix for these problems was not applied because ${p.refused.join('; ')}. The section below does not contain that fix. Fix the listed problems without that fault: change only the sentences at fault and keep every other line, list item and block as it is.\n` : ''}

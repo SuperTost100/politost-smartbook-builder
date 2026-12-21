@@ -228,3 +228,8 @@ test('formula-in-link keeps the math and code of the link text, and leaves other
     assert.equal(formatModelText(same), same, same);
   }
 });
+
+test('formatModelText lays out the maths of an example\'s :::solution as in the rest of the box, and leaves its fences alone', () => {
+  const md = ':::example\nSi calcoli $x$.\n\n:::solution\nSi ha\n\n$$\n\na = b\n\n$$\n\ne quindi $x = 1$.\n:::\n:::';
+  assert.equal(formatModelText(md), ':::example\nSi calcoli $x$.\n\n:::solution\nSi ha\n\n$$\na = b\n$$\n\ne quindi $x = 1$.\n:::\n:::');
+});

@@ -413,3 +413,9 @@ test('the context after a window is the next statement in normal form, label or 
   const v = statementWindow(undone, 'it', g, g.statements[0]);
   assert.deepEqual([v.blocks, v.after, v.reason], [w.blocks, w.after, w.reason]);
 });
+
+test('boxesToRedecide leaves an example that ends with its :::solution: its end is written, whatever follows', () => {
+  const md = ':::example\nSi calcoli $x$.\n\n:::solution\nVale\n:::\n:::\n\ne il risultato si usa dopo.';
+  assert.deepEqual([...boxesToRedecide(md, 'it')], []);
+  assert.deepEqual([...boxesToRedecide(md.replace(':::solution\nVale\n:::\n', 'Vale\n'), 'it')], [[0, 'sentence']]);
+});

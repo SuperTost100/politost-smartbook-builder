@@ -185,6 +185,7 @@ An outside council of three models read three published chapters and found them 
 - **A student pass after the self-check**: a cheap model reads the section knowing only its prerequisites and lists where it gets stuck, and the writer is asked to fix only those places. The patch goes through the self-check's guards, and one that keeps the paragraph count but replaces more than half the words of a paragraph the student did not flag is refused. Smaller edits to other paragraphs pass, and so does any change to a paragraph of fewer than four words (a formula or a label). New role `student` and book option `studentCheck`, on by default.
 - **A minor lint rule**, `example-handwave`, for phrases that skip steps inside a worked example.
 - **The register of a university textbook** (prompt version 28). The first version of the teaching rules (prompt version 27) asked for sentences of about 35 words at most, and the prose came out choppy and school-like: on 16 test sections it averaged 12 words per sentence, against 30 in the published books and 34 in professors' notes. The writer is now asked for the connected sentences, precise terms and full hypotheses of a university text, with no word count. The student reader's `dense` kind means a passage whose logic cannot be followed, not a long one, its patch no longer splits sentences, and the lint rule `sentence-long` is gone.
+- **The solution of a worked example in its own block** (content format 1.5, content-core 0.9.0, prompt version 29). An example that sets a problem gives the statement first and ends with the worked solution in a `:::solution` block, which the reader folds under a "Svolgimento" row. An example that only illustrates an idea has none. The preview folds proofs and solutions the same way. The lint, the formatter, the compiler and the guards of fixes read the solution's text as the rest of the box, a fix that takes a solution out of its block is refused, and a book with a solution declares `specVersion` 1.5.
 - **`npm run redraft`** writes chosen sections again on a copy of a data folder and saves the text and the task results, for comparing a prompt change with the published book. It also reports each section's words of prose (`budgetWords`) next to the upper figure of its depth's range, as information: the builder does not shorten sections, because the two quality rounds that held sections to that figure (rounds 4 and 5) lost rigour the juries noticed.
 
 ## Decisions that still explain the design
@@ -239,7 +240,7 @@ The figure renderers have a snapshot test, and every code block in the drawing c
 | TypeScript | 7.1 |
 | Fastify | 5.12 |
 | React, Vite | 19.3 and 8.4 |
-| content-core | 0.8.0 (content format 1.4), which checks SVG assets with jsdom's DOMParser in Node |
+| content-core | 0.9.0 (content format 1.5), which checks SVG assets with jsdom's DOMParser in Node |
 | KaTeX | 0.19 |
 | cli-funnel | 1.1.0 |
 | numbl | 0.4.24 (the reader pins the same version) |
