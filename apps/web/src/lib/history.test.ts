@@ -46,6 +46,8 @@ test('a snippet is plain text: a box reads as its label and title, and emphasis 
   assert.equal(changeSnippet(rev('a', box), []), 'Definizione (amplificatore operazionale ideale). Un amplificatore è ideale se la sua impedenza è infinita e $a_n \\to *$ e $b_n$.');
   assert.equal(changeSnippet(rev('t', ':::theorem{kind="proposition" id="2.1"}\nVale *sempre*.\n:::'), []), 'Proposizione. Vale sempre.');
   assert.equal(changeSnippet(rev('e', ':::example\nSi calcoli $x$.\n\n:::solution\nVale $x = 1$.\n:::\n:::'), []), 'Esempio. Si calcoli $x$. Svolgimento. Vale $x = 1$.');
+  // The same line in code is text, as the reader shows it.
+  assert.equal(changeSnippet(rev('k', ':::example\nSi scrive:\n\n```\n:::solution\n```\n:::'), []), 'Esempio. Si scrive: ``` :::solution ```');
   const parent = rev('p', 'Prima.\n\n:::remark\nUna nota.\n:::');
   assert.equal(changeSnippet(rev('q', 'Prima.', { parentRevId: 'p' }), [parent]), 'Removed: Osservazione. Una nota.');
   // Emphasis around a formula goes too, and the formula stays (CodeRabbit's review of #173).

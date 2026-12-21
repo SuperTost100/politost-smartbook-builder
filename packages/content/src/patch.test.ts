@@ -425,3 +425,9 @@ test('the :::solution of an example: a fix keeps it, and one that takes the solu
   assert.equal(lostStructure(solved, ':::example\nSi calcoli $x$.\n\nSi ha $x = 1$.\n:::'), 'it drops a :::solution block');
   assert.match(guardRules(), /keeps it, last in the example/);
 });
+
+test('a fix may remove the two lines of an empty :::solution block, as lint asks', () => {
+  const empty = ':::example\nUn caso: $f(x) = x^2$.\n\n:::solution\n\n:::\n:::';
+  const r = applyGuardedChanges(['Prima.', empty], [{ block: 1, text: ':::example\nUn caso: $f(x) = x^2$.\n:::' }], lint);
+  assert.deepEqual(r.kept, [1]);
+});

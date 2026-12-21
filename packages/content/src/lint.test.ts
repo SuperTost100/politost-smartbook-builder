@@ -829,6 +829,7 @@ test('a :::solution that is empty or not last in its example is a blocker, named
   assert.deepEqual(misplaced.map(([line, s]) => [line, s]), [[4, 'blocker']]);
   assert.match(String(misplaced[0][2]), /^The reader does not read this :::solution as the solution of the example\./);
   assert.match(String(box(':::example\nX.\n\n:::solution{title="a"}\nY.\n:::\n:::')[0]?.[2]), /without attributes/);
+  assert.deepEqual(box(':::example\n\n:::solution\nVale $x = 1$.\n:::\n:::'), [[1, 'blocker', 'This example opens straight with its :::solution block. State the problem first, with every given value and the question, between the :::example line and :::solution.']]);
 });
 
 test('example-handwave also reads the solution of an example', () => {

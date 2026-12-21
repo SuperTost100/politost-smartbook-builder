@@ -130,6 +130,19 @@ for (const size of [{ name: '1440', width: 1440, height: 900 }, { name: '390', w
       await page.waitForTimeout(300);
       await page.screenshot({ path: `e2e/screenshots/boxes-editing-${size.name}-light.png` });
     });
+
+    test('in the manuscript, the label row of a proof or a solution opens the fold and not the evidence', async ({ page }) => {
+      await page.goto(`/books/${book}/manuscript/s1`);
+      for (const fold of ['proof', 'solution']) {
+        const details = page.locator(`.ms-block details.sb-box-fold[data-fold="${fold}"]`).first();
+        await details.locator('summary').click();
+        await expect(details).toHaveAttribute('open', '');
+        await expect(page.locator('.ev-drawer')).toHaveCount(0);
+      }
+      // A click on the box's text still opens the evidence.
+      await page.locator('.ms-block').filter({ has: page.locator('.sb-box[data-box="theorem"]') }).first().locator('.sb-box-body').first().click();
+      await expect(page.locator('.ev-drawer')).toBeVisible();
+    });
   });
 }
 
