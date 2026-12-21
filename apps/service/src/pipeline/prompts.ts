@@ -819,12 +819,13 @@ export function tightenPrompt(p: { language: string; words: number; limit: numbe
   const filler = it ? '"Le nozioni … sono quelle già introdotte"' : '"The notions … are those introduced earlier"';
   const summary = it ? '**In breve.**' : '**In short.**';
   const floor = Math.round(p.limit * 0.9);
-  return `This section has ${p.words} words of prose (maths, formula blocks, figure blocks and [[n…]] markers are not counted), and the limit for its depth is ${p.limit}. Bring it to between ${floor} and ${p.limit} words: remove only what that takes, in this order, and stop as soon as it fits.
+  return `This section has ${p.words} words of prose (maths, formula blocks, figure blocks and [[n…]] markers are not counted), and the limit for its depth is ${p.limit}. Bring it to between ${floor} and ${p.limit} words. Go through these steps in order, and stop as soon as it fits; while it is still over, go on to the next step.
 1. Repetition and filler: an explanation or a fact given twice (keep the clearer one), and a sentence that adds nothing, such as ${filler}.
-2. Worked examples beyond the anchor example of the teaching plan and the exam example${p.examLabel ? ` (${p.examLabel})` : ', when there is one'}: remove them whole, with every sentence that refers to them.
+2. Worked examples beyond the anchor example of the teaching plan and the exam example${p.examLabel ? ` (${p.examLabel})` : ', when there is one'}: remove each of them whole, with every sentence that refers to it. The teaching plan says which examples are the anchor and the exam example; every other worked example goes before anything in steps 3 to 5.
 3. Mistake boxes beyond two: keep the two most common mistakes.
 4. :::remark boxes that nothing else in the section relies on.
-Connecting prose may be shortened only where nothing is lost.
+5. Connecting prose: say the same thing in fewer words, dropping no fact, condition or idea.
+Nothing else is removed whole. A paragraph or sentence that states a method or its steps, explains a term or a condition the section uses, gives a fact, a case or the idea behind a step stays, made shorter at most.
 Never change: any :::definition, :::theorem or :::proof box (keep each word for word), any formula block with its key, any :::image block, the anchor example, the exam example, the opening and the closing ${summary} list. Never drop a hypothesis, or a step of a derivation or of a worked example you keep. Keep every [[n…]] marker: when you remove the block that carries one, put it at the end of the paragraph that now holds that content. Keep the register: complete, connected sentences of a university textbook, never notes or a string of short sentences.
 
 THE SECTION TO SHORTEN (this version, not any earlier one):
