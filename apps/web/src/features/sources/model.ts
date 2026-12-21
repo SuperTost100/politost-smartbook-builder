@@ -19,6 +19,11 @@ export function pageState(p: Pick<PageLight, 'quality' | 'transcribed' | 'readin
 /** Pages the read button takes: not read yet and never tried. A failed page has its own Retry. */
 export const waitsForReading = (s: PageState) => s === 'garbled' || s === 'image';
 export const isRead = (s: PageState) => s === 'read' || s === 'ai';
+/**
+ * The page has text the builder uses: a transcript, or a text layer that is not garbled. A failed reading with AI does not
+ * take that text away, so a page can have it and show its failure and Retry at the same time.
+ */
+export const hasText = (p: Pick<PageLight, 'quality' | 'transcribed'>) => p.transcribed || p.quality === 'good';
 
 /** The runs use the source: the service's verdict, which also leaves out a linked page of a deck left out. */
 export const inBook = (r: Pick<Resource, 'included' | 'inBook'>) => r.inBook ?? r.included;

@@ -5,7 +5,7 @@ import type { Resource, ResourceRole } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  claimResource, deleteResource, getPage, getResource, getSourceIndex, listPages, listResources, runActive, sourceBusy, updateResource,
+  claimResource, deleteResource, getPage, getResource, getSourceIndex, listPages, listResources, notReady, runActive, sourceBusy, updateResource,
 } from '../repo/index.ts';
 import { computePriorities } from '../pipeline/prepare.ts';
 import { workedOnQuestions } from '../pipeline/examSplit.ts';
@@ -96,7 +96,7 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/resources/:rid/split', async (req) => {
     const r = getResource(ctx, idParam(req, 'rid'));
     if (r.role !== 'exams') throw new HttpError(409, 'not_an_exam', 'Only a source marked as Exams can be split this way.', 'Mark the source as Exams, then try again.');
-    if (r.status !== 'ready') throw new HttpError(409, 'not_ready', 'This source has not been read yet.', 'Wait until its text is read, then try again.');
+    if (r.status !== 'ready') throw notReady(r.status, 'it cannot be split');
     if (workedOnQuestions(ctx, r.id)) throw new HttpError(409, 'questions_in_use', 'Some questions of this source were edited or checked already, and a new split would replace them.', 'Delete those questions first, or keep the split as it is.');
     return deps.startRun(ctx, r.projectId, 'prepare', { splitResourceId: r.id });
   });

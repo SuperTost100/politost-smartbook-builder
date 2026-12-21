@@ -487,6 +487,24 @@ describe('links that share a source, late results and the owner\'s choices', () 
     assert.deepEqual([b.address, b.ticked], ['https://www.youtube.com/watch?v=def456', true]);
   });
 
+  it('a link that failed because its address could not be read becomes a normal link when a later reading repairs it', async () => {
+    const deck = await addDeck('Fallito.pdf', makeDeck([{ lines: ['Video', 'h#ps://www.youtube.com/watch?v=xyz789'] }]));
+    const [l] = await linksOf(deck);
+    t.ctx.db.run(`UPDATE resource_links SET state = 'failed', reason = 'The address is garbled.' WHERE id = ?`, l.id);
+    repairLinksOnPage(t.ctx, deck, 0, 'Video\nhttps://www.youtube.com/watch?v=xyz789');
+    const [after] = await linksOf(deck);
+    assert.deepEqual([after.address, after.state, after.reason], ['https://www.youtube.com/watch?v=xyz789', 'found', null]);
+  });
+
+  it('asks to replace a file whose reading failed, instead of waiting for it, before finding its links', async () => {
+    const deck = await addDeck('Rotto.pdf', makeDeck([{ lines: ['Pagina', 'https://broken.example.org/a'] }]));
+    t.ctx.db.run(`UPDATE resources SET status = 'failed' WHERE id = ?`, deck);
+    const res = await t.req('POST', `/api/resources/${deck}/links/scan`);
+    assert.equal(res.status, 409);
+    assert.match(res.body.error.message, /could not be read/);
+    assert.match(res.body.error.action, /add the file again/);
+  });
+
   it('a garbled address that turns out to be another link of the slide is read through that link', async () => {
     const deck = await addDeck('Unito.pdf', makeDeck([{ lines: ['Read more', 'h#ps://merge.example.org/x'], links: [{ line: 0, uri: 'https://merge.example.org/x' }] }]));
     const all = await linksOf(deck);

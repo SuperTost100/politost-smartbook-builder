@@ -11,7 +11,7 @@ import { Dialog, ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { FileCard } from './FileCard';
 import { ROLES, hasPages, useEvidenceMode, usePages, useRouteLabel, useSourceActions, type SourceActions } from './data';
-import { count, goesWithFile, inBook, isRead, linkView, listAnd, mapTopicsState, modelsPhrase, ownedByLink, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
+import { count, goesWithFile, hasText, inBook, linkView, listAnd, mapTopicsState, modelsPhrase, ownedByLink, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
 import './sources.css';
 
 const ACCEPT = '.pdf,.docx,.pptx,.md,.markdown,application/pdf';
@@ -51,7 +51,9 @@ export default function SourcesPage() {
   const files = list.filter((r) => !ownedByLink(r));
   const children = useMemo(() => new Map(list.filter((r) => r.linkedFrom).map((r) => [r.id, r])), [list]);
   const withPages = files.filter(hasPages);
-  const pageLists = usePages(withPages);
+  // Every file's cards show its pages, while the next step waits only for the lists of the files in the book: a file left
+  // out whose list failed does not hold back the others.
+  const pageLists = usePages(withPages, inBook);
   const { pages } = pageLists;
   const linksOf = (id: string) => (links.data ?? []).filter((l) => l.resourceId === id);
   // Without the list of links, the dialog cannot name them, so it says only that they go.
@@ -146,7 +148,7 @@ function Dropzone({ pid, first, role, setRole, onAddLink, onAdded }: { pid: stri
     >
       <h2 id="so-drop-title" className="so-drop__title"><Icon name="upload" size={18} />{first ? 'Add your course material' : 'Add more material'}</h2>
       <p>Notes, slides and past exams as PDF, DOCX, PPTX or Markdown. Drop them here or choose them.</p>
-      <p className="so-notice">Adding a file reads its text and finds its links on this computer. Nothing is sent to an AI model or to NotebookLM until you click a button that says so.</p>
+      <p className="so-notice">Adding a file reads its text and finds its links on this computer, and sends nothing. Map topics, Split with AI and drafting a section send the files that are in the book when they run, including files added since: their text goes to the AI models, and the files go to NotebookLM when evidence is read there. Leave a file out of the book to keep it out of those steps.</p>
       <div className="so-drop__actions">
         <label className="so-inline" htmlFor="so-role">Role of new files</label>
         <select id="so-role" className="ui-select ui-select--sm" value={role} onChange={(e) => setRole(e.target.value as ResourceRole)}>
@@ -251,7 +253,7 @@ function EndBlock({ pid, files, pages, links, linked, actions, loading, loadErro
   } else {
     const open = openPoints(perFile.map((f) => f.states), fileLinks);
     const allPages = perFile.reduce((s, f) => s + f.states.length, 0);
-    const readPages = perFile.reduce((s, f) => s + f.states.filter(isRead).length, 0);
+    const readPages = perFile.reduce((s, f) => s + f.pages.filter(hasText).length, 0);
     const unitWord = perFile.every((f) => f.r.slides) ? 'slides' : 'pages';
     const failedLinks = fileLinks.filter((l) => ['blocked', 'dead', 'failed'].includes(linkView(l, true))).length;
     const notChosen = fileLinks.filter((l) => linkView(l, readingStarted(links.filter((x) => x.resourceId === l.resourceId))) === 'not-chosen').length;

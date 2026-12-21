@@ -737,6 +737,58 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     await expect(card.getByRole('button', { name: 'Delete dispensa.pdf' })).toBeVisible();
   });
 
+  test('a slide with good text whose reading with AI failed still counts as read and shows its text, with the failure and Retry', async ({ page }) => {
+    const failed = { state: 'failed', error: 'The model answered with nothing.', retryAt: null };
+    await deckBook(page, slides((i) => (i === 0 ? { reading: failed } : { transcribed: true })), []);
+    await page.route(/\/api\/resources\/rsDeck\/pages\/0$/, (route) => answer(route, { id: 'sp0', resourceId: 'rsDeck', idx: 0, label: '1', text: 'Il corso presenta i concetti principali.', quality: 'good', transcript: null, transcriptModel: null, reading: failed }));
+    await page.goto('/books/p1/sources');
+    const card = page.locator('.so-file').filter({ has: page.getByRole('heading', { name: 'lezione-3.pdf' }) });
+    await expect(card).toContainText('All 6 slides read.');
+    // The page has text, so only the reading with AI failed: nothing on the card says the slide could not be read.
+    await expect(card).toContainText('Slide 1: reading with AI failed. The model answered with nothing.');
+    await expect(card).toContainText('Reading with AI failed: 1');
+    await expect(card).not.toContainText('could not be read', { ignoreCase: true });
+    await expect(card.getByRole('button', { name: 'Read it again' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'What happens next' })).toContainText('6 of 6 slides read.');
+    await page.goto('/books/p1/sources/rsDeck/slides/1');
+    await expect(page.locator('.so-slide__text')).toContainText('Il corso presenta i concetti principali.');
+    await expect(page.getByText('No text yet.')).toHaveCount(0);
+    await expect(page.getByText('Reading with AI failed', { exact: true })).toBeVisible();
+  });
+
+  test('the arrow keys scroll a focused formula instead of moving to another slide', async ({ page }) => {
+    await deckBook(page, allRead, []);
+    await page.route(/\/api\/resources\/rsDeck\/pages\/1$/, (route) => answer(route, { id: 'sp1', resourceId: 'rsDeck', idx: 1, label: '2', text: 'testo', quality: 'garbled', transcript: 'Vale\n\n$$\\int_0^1 x\\,dx = \\frac{1}{2}$$\n\nFine.', transcriptModel: 'codex/gpt-6-sol', reading: null }));
+    await page.goto('/books/p1/sources/rsDeck/slides/2');
+    const formula = page.getByRole('group', { name: 'Formula' }).first();
+    await formula.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('heading', { level: 1, name: 'Slide 2 of 6' })).toBeVisible();
+    await expect(formula).toBeFocused();
+  });
+
+  test('a choice for a link that could not be applied says why, on the choice and on the source that stays', async ({ page }) => {
+    const offer = { linkText: 'Rapporto 2023', fileName: 'rapporto.pdf', coverWords: 40, pageCount: 12, parts: [], namedPages: 0, choice: null, error: null };
+    const why = 'The choice could not be applied: the document is damaged.';
+    await deckBook(page, allRead, [
+      link({ id: 'lo', state: 'offered', offer, reason: why }),
+      link({ id: 'lr', anchor: 'the report', address: 'https://example.org/report', state: 'read', readFrom: 'document', offer: { ...offer, choice: 'whole' }, reason: why }),
+    ]);
+    await page.goto('/books/p1/sources');
+    // One under the choice that waits, one under the document read before.
+    await expect(page.getByRole('alert').filter({ hasText: why })).toHaveCount(2);
+    await expect(page.getByText('Read from the document: the whole of it, 12 pages.')).toBeVisible();
+  });
+
+  test('a file left out whose page list failed does not hold back the next step', async ({ page }) => {
+    const left = { ...deck, id: 'rsLeft', filename: 'lezione-2.pdf', included: false, inBook: false };
+    await deckBook(page, allRead, []);
+    await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, [left, deck]));
+    await page.route(/\/api\/resources\/rsLeft\/pages$/, (route) => answer(route, { error: { code: 'down', message: 'The service is down.' } }, 500));
+    await page.goto('/books/p1/sources');
+    await expect(page.getByRole('button', { name: 'Map topics' })).toBeEnabled();
+  });
+
   test('a garbled slide is read with AI from its own screen, and the arrow keys move between slides', async ({ page }) => {
     await deckBook(page, slides(), []);
     await page.route(/\/api\/resources\/rsDeck\/pages\/1$/, (route) => answer(route, { id: 'sp1', resourceId: 'rsDeck', idx: 1, label: '2', text: 'Il se%ore cultu- rale e crea.vo', quality: 'garbled', transcript: null, transcriptModel: null, reading: null }));

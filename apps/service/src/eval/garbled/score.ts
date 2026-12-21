@@ -1,4 +1,5 @@
 // Scoring of one labelled document for the garbled-text measurement (run.ts).
+import type { DatabaseSync } from 'node:sqlite';
 
 export interface Tally { caught: number; missed: number; flagged: number; passed: number }
 
@@ -22,4 +23,15 @@ export function tallyDocument(
     else t.passed++;
   }
   return out;
+}
+
+/**
+ * The stored copy of a labelled document. Files are deduplicated per book, so one database can hold the same file in a
+ * book where it was read and in one where it is queued or failed with no pages. The copy with the most pages is scored,
+ * the same one on every run.
+ */
+export function labelledCopy(db: DatabaseSync, sha: string): { id: string; kind: string } | undefined {
+  return db.prepare(
+    'SELECT r.id, r.kind FROM resources r WHERE r.sha256 LIKE ? ORDER BY (SELECT COUNT(*) FROM pages p WHERE p.resource_id = r.id) DESC, r.id LIMIT 1',
+  ).get(`${sha}%`) as { id: string; kind: string } | undefined;
 }

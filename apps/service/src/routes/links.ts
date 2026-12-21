@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
-import { getLink, getResource, linksOfResource, listLinks, updateLink } from '../repo/index.ts';
+import { getLink, getResource, linksOfResource, listLinks, notReady, updateLink } from '../repo/index.ts';
 import { scanLinks, scanUnscannedFiles } from '../extract/scan.ts';
 import { acceptArchive, attachFile, chooseDocument, dropLinkSource, readLinks } from '../pipeline/links.ts';
 import { idParam, parse, projectOf } from './util.ts';
@@ -21,7 +21,7 @@ export function registerLinkRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.post('/api/resources/:rid/links/scan', async (req) => {
     const r = getResource(ctx, idParam(req, 'rid'));
-    if (r.status !== 'ready') throw new HttpError(409, 'not_ready', 'This file has not been read yet, so its links cannot be found.', 'Wait until its text is read, then try again.');
+    if (r.status !== 'ready') throw notReady(r.status, 'its links cannot be found');
     if (!(await scanLinks(ctx, r.id))) throw new HttpError(409, 'no_links', 'Links are found only in PDF, Word and PowerPoint files, and not in a source read from a link.');
     return linksOfResource(ctx, r.id);
   });

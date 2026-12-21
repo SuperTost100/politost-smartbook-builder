@@ -9,14 +9,18 @@ import { useToast } from '../../components/Toast';
 /** Files whose pages the screen shows: read, and of a kind that has page images. */
 export const hasPages = (r: Resource) => r.status === 'ready' && (r.kind === 'pdf' || r.kind === 'docx' || r.kind === 'pptx');
 
-/** The page lists of these files, by file id. A file still loading is missing from the map. */
-export function usePages(files: Resource[]): { pages: Map<string, PageLight[]>; loading: boolean; error: unknown } {
+/**
+ * The page lists of these files, by file id (a file still loading is missing from the map), and whether the lists of the
+ * files `of` keeps are still loading or failed.
+ */
+export function usePages(files: Resource[], of: (r: Resource) => boolean): { pages: Map<string, PageLight[]>; loading: boolean; error: unknown } {
   const results = useQueries({
     queries: files.map((r) => ({ queryKey: qk.pages(r.id), queryFn: () => api('GET /api/resources/:rid/pages', { params: { rid: r.id } }) })),
   });
   const pages = new Map<string, PageLight[]>();
   results.forEach((q, i) => { if (q.data) pages.set(files[i].id, q.data); });
-  return { pages, loading: results.some((q) => q.isLoading), error: results.find((q) => q.error)?.error ?? null };
+  const kept = results.filter((_, i) => of(files[i]));
+  return { pages, loading: kept.some((q) => q.isLoading), error: kept.find((q) => q.error)?.error ?? null };
 }
 
 /**

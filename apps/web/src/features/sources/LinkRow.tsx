@@ -149,11 +149,19 @@ function OfferChoice({ l, unit, actions, busy, onDone }: { l: ResourceLink; unit
   );
 }
 
+/**
+ * Why the last choice or file for the link was not applied. The service keeps the earlier state and stores the reason,
+ * after the request already succeeded, so no error toast says it.
+ */
+function KeptChoice({ l }: { l: ResourceLink }) {
+  return l.reason ? <p className="so-error" role="alert">{l.reason}</p> : null;
+}
+
 function OfferRow({ l, unit, actions, busy }: { l: ResourceLink; unit: string; actions: SourceActions; busy: boolean }) {
   return (
     <li className="so-link">
       <div className="so-link__top"><span className="so-tag so-tag--warning">Waits for your choice</span><span className="so-link__name ui-wrap">{l.offer?.linkText || linkPlace(l, unit)}</span></div>
-      <div className="so-link__body"><Address l={l} />{l.offer && <OfferChoice l={l} unit={unit} actions={actions} busy={busy} />}</div>
+      <div className="so-link__body"><Address l={l} /><KeptChoice l={l} />{l.offer && <OfferChoice l={l} unit={unit} actions={actions} busy={busy} />}</div>
     </li>
   );
 }
@@ -178,6 +186,7 @@ function ReadRow({ l, child, unit, actions, busy }: { l: ResourceLink; child?: R
       </div>
       <div className="so-link__body">
         <Address l={l} />
+        <KeptChoice l={l} />
         {l.repaired && <p className="ui-muted">The address was garbled in the PDF text (<span className="ui-mono">{l.printed}</span>), so the builder repaired it from the {unit} image.</p>}
         {from}
         {changing && offer && <OfferChoice l={l} unit={unit} actions={actions} busy={busy} onDone={() => setChanging(false)} />}

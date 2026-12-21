@@ -23,9 +23,25 @@ export function extractFiles(ctx: AppContext, projectId: string, resourceIds: st
   }
 }
 
-/** Resolves when the book has no file left to read in the background. */
-export async function filesIdle(projectId: string): Promise<void> {
-  while (chains.has(projectId)) await chains.get(projectId);
+/**
+ * Resolves when the book has no file left to read in the background. With a signal it rejects as soon as the signal aborts,
+ * so a cancelled task stops waiting while the background reading goes on.
+ */
+export async function filesIdle(projectId: string, signal?: AbortSignal): Promise<void> {
+  while (chains.has(projectId)) {
+    signal?.throwIfAborted();
+    if (!signal) {
+      await chains.get(projectId);
+      continue;
+    }
+    let onAbort!: () => void;
+    const aborted = new Promise<never>((_, reject) => { onAbort = () => reject(signal.reason); signal.addEventListener('abort', onAbort, { once: true }); });
+    try {
+      await Promise.race([chains.get(projectId), aborted]);
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
 }
 
 /** After a restart nothing is reading: files left queued or half read are read again. */
