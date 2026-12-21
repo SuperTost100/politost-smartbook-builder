@@ -1,5 +1,5 @@
 // Guards for model patches: block changes are applied one at a time and a change that would damage the section is dropped. Pure.
-import { boxOpening } from './blocks.ts';
+import { boxOpening, lineRoles } from './blocks.ts';
 import { LATEX_COMMAND_N_T, UNICODE_MATH } from './lint.ts';
 import { rewriteLatexNames } from './sanitize.ts';
 import type { LintFinding } from './types.ts';
@@ -33,6 +33,24 @@ function firstLost(before: string[], after: string[]): string | undefined {
 const hasDirective = (s: string) => /^[ \t]*:::/m.test(s);
 /** How many boxes (:::definition, :::theorem and the other kinds) a text opens. */
 const boxCount = (s: string) => s.split('\n').filter((line) => boxOpening(line)).length;
+/**
+ * How many examples of a text keep a worked solution in a :::solution block. An empty block does not count: lint asks to
+ * remove its two lines, and the guard must let that fix through.
+ */
+const solutionCount = (s: string) => {
+  const lines = s.split('\n');
+  const roles = lineRoles(lines);
+  let count = 0;
+  let open = -1;
+  roles.forEach((role, i) => {
+    if (role === 'solution-open') open = i;
+    else if (role === 'solution-close' && open >= 0) {
+      if (lines.slice(open + 1, i).some((line) => line.trim())) count++;
+      open = -1;
+    }
+  });
+  return count;
+};
 /** A block that is one :::image directive and nothing else. */
 const onlyImage = (s: string) => /^\s*:::image\{[^}]*\}\s*\n\s*:::\s*$/.test(s);
 const fenceBalance = (s: string) => {
@@ -59,7 +77,7 @@ const join = (blocks: string[]) => blocks.filter((b) => b.trim()).join('\n\n');
 /**
  * Applies `changes` to `blocks` one by one. A change is dropped (the old block stays) when it deletes a block with a heading,
  * a `:::` directive or a formula, deletes more than MAX_DELETED_BLOCKS blocks, drops a heading or formula key the old block
- * had, leaves `:::` fences unbalanced, has fewer boxes than the old block, or adds a blocker or major lint finding of any rule (a KaTeX error, a placeholder).
+ * had, leaves `:::` fences unbalanced, has fewer boxes or fewer examples with a non-empty `:::solution` block than the old block, or adds a blocker or major lint finding of any rule (a KaTeX error, a placeholder).
  * With `figures` (the fix answers a figure problem), a block that is only an image may be deleted: removing a useless
  * figure is the fix, and refusing it left the problem open for ever.
  */
@@ -99,6 +117,7 @@ export function applyGuardedChanges(blocks: string[], changes: BlockChange[], li
       if (!opts.figures && firstLost(imageSources(old), imageSources(text))) { drop('it would remove a figure'); continue; }
       if (fenceBalance(text) !== 0 && fenceBalance(text) !== fenceBalance(old)) { drop('it leaves a ::: fence open'); continue; }
       if (boxCount(text) < boxCount(old)) { drop('it turns a box into plain text'); continue; }
+      if (solutionCount(text) < solutionCount(old)) { drop('it takes the worked solution of an example out of its :::solution block'); continue; }
     }
     base ??= serious(lint(join(out)));
     const next = [...out];
@@ -128,7 +147,7 @@ export function guardRules(opts: { figures?: boolean; removals?: boolean } = {})
     ? 'A figure block (:::image) may be deleted because a problem is about that figure.'
     : 'Never delete a figure block (:::image): it may go only when a problem is about that figure.');
   rules.push(
-    'Every ::: block you write opens and closes. A box (:::definition, :::theorem, :::proof, :::example, :::mistake, :::remark) stays a box: never turn it into a bold label or plain text.',
+    'Every ::: block you write opens and closes. A box (:::definition, :::theorem, :::proof, :::example, :::mistake, :::remark) stays a box: never turn it into a bold label or plain text. An example that ends with a :::solution block keeps it, last in the example.',
     'Write no formula or formatting error: a change that adds a KaTeX error, a placeholder or another blocker or major lint finding is dropped.',
     `A fix that leaves less than ${Math.round(MIN_KEPT_SHARE * 100)}% of the section's text is not applied; it waits for the author.`,
   );
@@ -239,6 +258,32 @@ export function lostStructure(before: string, after: string): string | null {
   if (image) return `it drops the image "${image}"`;
   if (fenceBalance(after) !== 0 && fenceBalance(after) !== fenceBalance(before)) return 'it leaves a ::: fence open';
   return null;
+}
+
+// ---------- section length ----------
+
+/** The word range of each depth, as the writer's prompt gives it. The upper figure is the one a section's count is compared with. */
+export const DEPTH_WORDS = { brief: [400, 800], standard: [800, 1500], deep: [1200, 2200] } as const;
+export type SectionDepth = keyof typeof DEPTH_WORDS;
+/** The upper figure of a depth's range; an unknown depth counts as standard. */
+export const budgetLimit = (depth: string) => (DEPTH_WORDS[depth as SectionDepth] ?? DEPTH_WORDS.standard)[1];
+
+/**
+ * Words of prose in section source text, the count reported for a section's length. Maths ($…$ and $$…$$), the opening and
+ * closing lines of ::: blocks (so box titles and the alt text and caption of a figure), formula references, [[n…]]
+ * markers, link targets with their titles and code fences do not count. A word is a run of letters or digits, and a decimal number is one
+ * word. The quality harness's countWords splits words the same way but also counts each formula as a word.
+ */
+export function budgetWords(markdown: string): number {
+  const prose = markdown
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\$\$[\s\S]*?\$\$/g, ' ')
+    .replace(/\$[^$\n]*\$/g, ' ')
+    .replace(/^[ \t]*:::.*$/gm, ' ')
+    .replace(/\{\{formula:[^}]*\}\}/g, ' ')
+    .replace(/\[\[[^\]]*\]\]/g, ' ')
+    .replace(/\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g, ' ');
+  return prose.match(/[\p{L}\p{N}]+(?:[.,]\p{N}+)*/gu)?.length ?? 0;
 }
 
 /** Prose only: display and inline math and the opening line of a ::: block hold LaTeX commands and attributes, which are no vocabulary. */

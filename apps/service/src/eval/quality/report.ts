@@ -1,4 +1,9 @@
 // Turns the cached answers into the numbers of the report and the pass bar of PROTOCOL.md.
+import { budgetLimit, type SectionDepth } from '@smartbuilder/content';
+
+/** Amendment 6, bar 1: a section may be at most this share over the upper figure of its depth's range. */
+export const BUDGET_SLACK = 0.1;
+export const overBudget = (words: number, depth: string) => words > budgetLimit(depth) * (1 + BUDGET_SLACK);
 import type { Arm } from './items.ts';
 import { CRITERION_KEYS, REGISTER_KEYS, candidateScore, combineOrders, type Winner } from './jury.ts';
 import type { TextMetrics } from './metrics.ts';
@@ -417,6 +422,48 @@ export interface RegisterPassInputs extends PassInputs {
 /** Amendment 5, bar 3: the range of the mean words per sentence and the largest share of sentences under 10 words. */
 export const SHAPE_BAR = { minWords: 18, maxWords: 36, maxShort: 0.25 };
 
+/** The register-jury line against `other` (amendments 5 and 6): the pooled win rate must reach `threshold`. */
+function registerLine(p: RegisterPassInputs, other: Arm, threshold: number, bar: string): PassLine {
+  const r = p.register.find((c) => c.other === other)?.rows.find((x) => x.family === POOLED) ?? null;
+  return r ? { bar, status: r.winRate >= threshold ? 'PASS' : 'MISS', detail: `${pct(r.winRate)} [${pct(r.lo)}, ${pct(r.hi)}], ${r.items} items` } : { bar, status: 'n/a', detail: 'no verdicts' };
+}
+
+/** Amendment 5 bar 3 (amendment 6 bar 7), numbered `n`. */
+function shapeLine(p: RegisterPassInputs, n: string): PassLine {
+  const cand = p.metrics.find((m) => m.arm === p.candidate);
+  const { minWords, maxWords, maxShort } = SHAPE_BAR;
+  const bar = `${n}. Sentence shape: ${minWords} to ${maxWords} words per sentence, at most ${pct(maxShort)} under 10 words`;
+  if (!cand || !Number.isFinite(cand.sentenceWords) || !Number.isFinite(cand.shortSentences)) return { bar, status: 'n/a', detail: 'not measured' };
+  const ok = cand.sentenceWords >= minWords && cand.sentenceWords <= maxWords && cand.shortSentences <= maxShort;
+  const others = p.metrics.filter((m) => m.arm !== p.candidate).map((m) => `${m.arm} ${num(m.sentenceWords)}, ${pct(m.shortSentences)}`).join('; ');
+  return { bar, status: ok ? 'PASS' : 'MISS', detail: `${num(cand.sentenceWords)} words, ${pct(cand.shortSentences)} under 10 words, ${cand.items} items${others ? ` (${others})` : ''}` };
+}
+
+function studentsLine(p: PassInputs, n: string): PassLine {
+  const lead = p.students.get('current') ?? null;
+  const bar = `${n}. Small students: no lower than current`;
+  return lead === null ? { bar, status: 'n/a', detail: p.studentsNote ?? 'not measured' } : { bar, status: lead >= 0 ? 'PASS' : 'MISS', detail: `${lead >= 0 ? '+' : ''}${num(lead)} points` };
+}
+
+function correctnessLine(p: PassInputs, n: string): PassLine {
+  const bar = `${n}. No more blocker or major correctness findings than current`;
+  if (!p.correctness?.length) return { bar, status: 'n/a', detail: 'no review findings for this arm on this split' };
+  const [cur, nw] = [p.correctness.reduce((a, r) => a + r.current, 0), p.correctness.reduce((a, r) => a + r.new, 0)];
+  return { bar, status: nw <= cur ? 'PASS' : 'MISS', detail: `${nw} against ${cur} on ${p.correctness.length} items` };
+}
+
+/** Gulpease against current and human-it, and the share of long sentences: information only. */
+function informationLines(p: RegisterPassInputs): PassLine[] {
+  const lines: PassLine[] = [];
+  for (const other of ['current', 'human-it'] as Arm[]) {
+    const g = p.gulpease.get(other);
+    lines.push({ bar: `Gulpease against ${other} (information)`, status: g ? 'info' : 'n/a', detail: g ? `${num(g.cand)} against ${num(g.other)}` : 'not measured' });
+  }
+  const cand = p.metrics.find((m) => m.arm === p.candidate);
+  if (cand && Number.isFinite(cand.longSentences)) lines.push({ bar: 'Sentences over 40 words (information)', status: 'info', detail: p.metrics.map((m) => `${m.arm} ${pct(m.longSentences)}`).join(', ') });
+  return lines;
+}
+
 /**
  * The pass bar of amendment 5, for a register round (`new-r3`). Gulpease and the share of long sentences are shown as
  * information and decide nothing. Claude is never in the pooled numbers.
@@ -424,39 +471,64 @@ export const SHAPE_BAR = { minWords: 18, maxWords: 36, maxShort: 0.25 };
 export function passBarRegister(p: RegisterPassInputs): PassLine[] {
   const lines: PassLine[] = [];
   for (const [other, threshold] of [['new', 0.7], ['current', 0.5], ['human-it', 0.5], ['textbook', 0.5]] as [Arm, number][]) {
-    const r = p.register.find((c) => c.other === other)?.rows.find((x) => x.family === POOLED) ?? null;
-    const bar = `1. Register jury pooled: ${other === 'new' ? 'beats round 1 (new)' : `reaches against ${other}`} ≥ ${pct(threshold)}`;
-    lines.push(r ? { bar, status: r.winRate >= threshold ? 'PASS' : 'MISS', detail: `${pct(r.winRate)} [${pct(r.lo)}, ${pct(r.hi)}], ${r.items} items` } : { bar, status: 'n/a', detail: 'no verdicts' });
+    lines.push(registerLine(p, other, threshold, `1. Register jury pooled: ${other === 'new' ? 'beats round 1 (new)' : `reaches against ${other}`} ≥ ${pct(threshold)}`));
   }
   lines.push(...juryLines(p, '2', ['current', 'human-it', 'textbook']));
-  const cand = p.metrics.find((m) => m.arm === p.candidate);
-  const { minWords, maxWords, maxShort } = SHAPE_BAR;
-  const shapeBar = `3. Sentence shape: ${minWords} to ${maxWords} words per sentence, at most ${pct(maxShort)} under 10 words`;
-  if (!cand || !Number.isFinite(cand.sentenceWords) || !Number.isFinite(cand.shortSentences)) lines.push({ bar: shapeBar, status: 'n/a', detail: 'not measured' });
-  else {
-    const ok = cand.sentenceWords >= minWords && cand.sentenceWords <= maxWords && cand.shortSentences <= maxShort;
-    const others = p.metrics.filter((m) => m.arm !== p.candidate).map((m) => `${m.arm} ${num(m.sentenceWords)}, ${pct(m.shortSentences)}`).join('; ');
-    lines.push({ bar: shapeBar, status: ok ? 'PASS' : 'MISS', detail: `${num(cand.sentenceWords)} words, ${pct(cand.shortSentences)} under 10 words, ${cand.items} items${others ? ` (${others})` : ''}` });
-  }
+  lines.push(shapeLine(p, '3'));
   const novice = p.novice.get('current');
   const round1 = p.novice.get('new');
   const noviceBar = '4. Novice: no more verified stuck points per 1,000 words than current';
   lines.push(novice
     ? { bar: noviceBar, status: novice.verified.cand <= novice.verified.other + EPS ? 'PASS' : 'MISS', detail: `${num(novice.verified.cand)} against ${num(novice.verified.other)}${round1 ? `; round 1 (new) ${num(round1.verified.other)} on the items both rounds have` : ''}${novice.readers ? `; readers ${novice.readers.join(', ')}` : ''}` }
     : { bar: noviceBar, status: 'n/a', detail: p.noviceNote ?? 'not measured' });
-  const lead = p.students.get('current') ?? null;
-  const studentsBar = '5. Small students: no lower than current';
-  lines.push(lead === null ? { bar: studentsBar, status: 'n/a', detail: p.studentsNote ?? 'not measured' } : { bar: studentsBar, status: lead >= 0 ? 'PASS' : 'MISS', detail: `${lead >= 0 ? '+' : ''}${num(lead)} points` });
-  const bar6 = '6. No more blocker or major correctness findings than current';
-  if (!p.correctness?.length) lines.push({ bar: bar6, status: 'n/a', detail: 'no review findings for this arm on this split' });
-  else {
-    const [cur, nw] = [p.correctness.reduce((a, r) => a + r.current, 0), p.correctness.reduce((a, r) => a + r.new, 0)];
-    lines.push({ bar: bar6, status: nw <= cur ? 'PASS' : 'MISS', detail: `${nw} against ${cur} on ${p.correctness.length} items` });
+  lines.push(studentsLine(p, '5'), correctnessLine(p, '6'), ...informationLines(p));
+  return lines;
+}
+
+/** One section of the candidate for the length bar: its depth, its words by budgetWords (the builder's count) on its source text. */
+export interface BudgetSection { item: string; depth: SectionDepth | null; words: number }
+
+export interface LengthPassInputs extends RegisterPassInputs {
+  /** The candidate's sections, counted the way the builder counts its budget. */
+  budget: BudgetSection[];
+  /** Items of the run; a section the candidate has no text for fails both length bars. */
+  total: number;
+  /** Mean words per section (the harness count, countWords) of the candidate and of `current`, on the items both have. */
+  meanWords: { cand: number; other: number; items: number } | null;
+}
+
+/** Amendment 6, bar 1, as amendment 7 sets it: the mean words per section may be at most this many times `current`'s (1.2 before). */
+export const MEAN_WORDS_FACTOR = 1.35;
+
+/**
+ * The pass bar of amendment 6 as amended by 7, for a length round (`new-r4`): length, the register jury (against round 3 too), the teaching
+ * jury, the novice reader, the small students, correctness and the sentence shape. Gulpease and the teaching jury against
+ * round 3 are information. Claude is never in the pooled numbers.
+ */
+export function passBarLength(p: LengthPassInputs): PassLine[] {
+  const lines: PassLine[] = [];
+  const limitOf = (d: SectionDepth) => Math.round(budgetLimit(d) * (1 + BUDGET_SLACK));
+  const counted = p.budget.filter((b) => b.depth !== null);
+  const over = counted.filter((b) => overBudget(b.words, b.depth!));
+  const sectionsBar = `1. Length: every section at most ${pct(BUDGET_SLACK)} over the limit of its depth (deep ${limitOf('deep')}, standard ${limitOf('standard')}, brief ${limitOf('brief')} words, the builder's count)`;
+  lines.push(!counted.length
+    ? { bar: sectionsBar, status: 'n/a', detail: 'no section with a depth' }
+    : { bar: sectionsBar, status: over.length || counted.length < p.total ? 'MISS' : 'PASS', detail: `${counted.length - over.length} of ${p.total} within${over.length ? `; over: ${over.map((b) => `${b.item} ${b.words} (${b.depth}, ${limitOf(b.depth!)})`).join(', ')}` : ''}${counted.length < p.budget.length ? `; ${p.budget.length - counted.length} without a depth in the manifest` : ''}${p.budget.length < p.total ? `; ${p.total - p.budget.length} without a text` : ''}` });
+  const meanBar = `1. Length: mean words per section at most ${MEAN_WORDS_FACTOR} times current (harness count)`;
+  const m = p.meanWords;
+  lines.push(m ? { bar: meanBar, status: m.items === p.total && m.cand <= MEAN_WORDS_FACTOR * m.other + EPS ? 'PASS' : 'MISS', detail: `${Math.round(m.cand)} against ${Math.round(m.other)} (${(m.cand / m.other).toFixed(2)} times), ${m.items} of ${p.total} items` } : { bar: meanBar, status: 'n/a', detail: 'not measured' });
+  for (const [other, threshold] of [['new-r3', 0.4], ['current', 0.5], ['human-it', 0.5], ['textbook', 0.5]] as [Arm, number][]) {
+    lines.push(registerLine(p, other, threshold, `2. Register jury pooled: ${other === 'new-r3' ? 'against round 3 (new-r3)' : `against ${other}`} ≥ ${pct(threshold)}`));
   }
-  for (const other of ['current', 'human-it'] as Arm[]) {
-    const g = p.gulpease.get(other);
-    lines.push({ bar: `Gulpease against ${other} (information)`, status: g ? 'info' : 'n/a', detail: g ? `${num(g.cand)} against ${num(g.other)}` : 'not measured' });
-  }
-  if (cand && Number.isFinite(cand.longSentences)) lines.push({ bar: 'Sentences over 40 words (information)', status: 'info', detail: p.metrics.map((m) => `${m.arm} ${pct(m.longSentences)}`).join(', ') });
+  lines.push(...juryLines(p, '3', ['current', 'human-it', 'textbook']));
+  const novice = p.novice.get('current');
+  const noviceBar = '4. Novice: no more verified stuck points per 1,000 words than current';
+  lines.push(novice
+    ? { bar: noviceBar, status: novice.verified.cand <= novice.verified.other + EPS ? 'PASS' : 'MISS', detail: `${num(novice.verified.cand)} against ${num(novice.verified.other)}${novice.perSection ? `; per section ${num(novice.perSection.cand)} against ${num(novice.perSection.other)}` : ''}${novice.readers ? `; readers ${novice.readers.join(', ')}` : ''}` }
+    : { bar: noviceBar, status: 'n/a', detail: p.noviceNote ?? 'not measured' });
+  lines.push(studentsLine(p, '5'), correctnessLine(p, '6'), shapeLine(p, '7'));
+  const r3 = p.comparisons.find((c) => c.other === 'new-r3')?.rows.find((x) => x.family === POOLED) ?? null;
+  lines.push({ bar: 'Teaching jury pooled against round 3 (new-r3) (information)', status: r3 ? 'info' : 'n/a', detail: r3 ? `${pct(r3.winRate)} [${pct(r3.lo)}, ${pct(r3.hi)}], ${r3.items} items` : 'no verdicts' });
+  lines.push(...informationLines(p));
   return lines;
 }

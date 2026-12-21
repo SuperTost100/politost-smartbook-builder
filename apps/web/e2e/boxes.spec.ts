@@ -33,7 +33,11 @@ Una funzione continua su $[a,b]$ è limitata.
 :::
 
 :::example
-Sia $A = \\{(x,y) : 0 \\le x \\le 1,\\ 0 < y < 1\\}$. $A$ non è né aperto né chiuso.
+Sia $A = \\{(x,y) : 0 \\le x \\le 1,\\ 0 < y < 1\\}$. Si stabilisca se $A$ è aperto o chiuso.
+
+:::solution
+Il punto $(0, \\tfrac12)$ sta in $A$ ma non è interno, quindi $A$ non è aperto. Il punto $(\\tfrac12, 0)$ è di frontiera ma non sta in $A$, quindi $A$ non è chiuso.
+:::
 :::
 
 :::mistake
@@ -64,7 +68,7 @@ for (const size of [{ name: '1440', width: 1440, height: 900 }, { name: '390', w
   test.describe(`boxes at ${size.name}px`, () => {
     test.use({ viewport: { width: size.width, height: size.height } });
 
-    test('the chapter preview draws each box with its kind, number and title, and the proof under its theorem', async ({ page }) => {
+    test('the chapter preview draws each box with its kind, number and title, the proof under its theorem and the solution under its example, both folded', async ({ page }) => {
       await page.goto(`/books/${book}/preview/c1`);
       const flow = page.locator('.reader-preview');
       await expect(flow.locator('.sb-box')).toHaveCount(6);
@@ -76,14 +80,25 @@ for (const size of [{ name: '1440', width: 1440, height: 900 }, { name: '390', w
       await expect(definition.locator('.sb-formula-label')).toHaveCount(0);
       const theorem = flow.getByRole('group', { name: 'Teorema 1.1 di Weierstrass' });
       await expect(theorem).toHaveClass(/sb-box--tinted/);
-      const proof = theorem.locator('details.sb-box-proof');
-      await expect(proof).toHaveAttribute('open', '');
-      await expect(proof.locator('summary')).toContainText('Dimostrazione richiesta all\'esame');
-      await proof.locator('summary').click();
+      const proof = theorem.locator('details.sb-box-fold[data-fold="proof"]');
       await expect(proof).not.toHaveAttribute('open', '');
+      await expect(proof.locator('summary')).toContainText('Dimostrazione richiesta all\'esame');
+      await expect(proof.locator('summary')).toContainText('Mostra');
       await proof.locator('summary').click();
+      await expect(proof).toHaveAttribute('open', '');
+      await expect(proof.locator('summary')).toContainText('Nascondi');
       await expect(flow.getByRole('group', { name: 'Corollario 1.2' })).toHaveId('teorema-1.2');
-      await expect(flow.getByRole('group', { name: 'Esempio 1.1' })).toHaveClass(/sb-box--line/);
+      const example = flow.getByRole('group', { name: 'Esempio 1.1' });
+      await expect(example).toHaveClass(/sb-box--line/);
+      // The statement shows; the solution is a closed fold under it, with no trace of its ::: lines.
+      await expect(example.locator('.sb-box-body')).toContainText('Si stabilisca se');
+      await expect(example).not.toContainText(':::');
+      const solution = example.locator('details.sb-box-fold[data-fold="solution"]');
+      await expect(solution).not.toHaveAttribute('open', '');
+      await expect(solution.locator('summary')).toHaveText(/^Svolgimento\s*Nascondi\s*Mostra$/);
+      await expect(solution.locator('.sb-box-fold-body')).toBeHidden();
+      await solution.locator('summary').click();
+      await expect(solution.locator('.sb-box-fold-body')).toContainText('non è chiuso');
       await expect(flow.getByRole('group', { name: 'Errore tipico 1.1' })).toHaveAttribute('data-tone', 'mistake');
       await expect(flow.getByRole('group', { name: 'Osservazione 1.1' })).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(1);
@@ -114,6 +129,19 @@ for (const size of [{ name: '1440', width: 1440, height: 900 }, { name: '390', w
       await expect(page.locator('.ms-block.is-editing').getByRole('group', { name: 'Teorema di Weierstrass', exact: true })).toBeVisible();
       await page.waitForTimeout(300);
       await page.screenshot({ path: `e2e/screenshots/boxes-editing-${size.name}-light.png` });
+    });
+
+    test('in the manuscript, the label row of a proof or a solution opens the fold and not the evidence', async ({ page }) => {
+      await page.goto(`/books/${book}/manuscript/s1`);
+      for (const fold of ['proof', 'solution']) {
+        const details = page.locator(`.ms-block details.sb-box-fold[data-fold="${fold}"]`).first();
+        await details.locator('summary').click();
+        await expect(details).toHaveAttribute('open', '');
+        await expect(page.locator('.ev-drawer')).toHaveCount(0);
+      }
+      // A click on the box's text still opens the evidence.
+      await page.locator('.ms-block').filter({ has: page.locator('.sb-box[data-box="theorem"]') }).first().locator('.sb-box-body').first().click();
+      await expect(page.locator('.ev-drawer')).toBeVisible();
     });
   });
 }

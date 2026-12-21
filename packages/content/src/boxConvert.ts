@@ -2,7 +2,7 @@
 // box blocks (":::definition{id="1.1" title="palla"}" … ":::"). Finding the labels, writing the boxes and undoing them are
 // done here, in code. Where a statement ends is decided by the caller (see apps/service/src/pipeline/boxConvert.ts).
 import { validateChapter, type BoxName } from '@politost/content-core';
-import { boxIdKey, boxOpening, lineRoles, splitBlockSpans, type BlockSpan } from './blocks.ts';
+import { boxIdKey, boxOpening, hasExampleSolution, lineRoles, splitBlockSpans, type BlockSpan } from './blocks.ts';
 import { LABEL_BOX, STATEMENT_KINDS, statementNumberDeclarations, statementNumberMentions } from './compile.ts';
 import { langOf } from './lint.ts';
 
@@ -604,7 +604,8 @@ export function boxesToRedecide(markdown: string, language: string): Map<number,
   const blocks = splitBlockSpans(markdown);
   const out = new Map<number, RedecideReason>();
   blocks.forEach((b, i) => {
-    if (b.kind !== 'box') return;
+    // An example that ends with its :::solution was written as a box, with its end in place: there is nothing to decide.
+    if (b.kind !== 'box' || hasExampleSolution(b.text)) return;
     let k = i + 1;
     while (isFigure(blocks[k])) k++;
     const next = blocks[k];

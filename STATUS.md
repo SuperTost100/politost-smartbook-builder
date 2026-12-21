@@ -1,6 +1,6 @@
 # Status
 
-Smart Builder 0.8.0 alpha, as of 20 December 2026.
+Smart Builder 0.8.0 alpha, as of 21 December 2026.
 
 ## What works today
 
@@ -166,7 +166,7 @@ Fixes to the lint, the compiler and the text tools (#171):
 
 ## What 0.8.0 added
 
-The writer teaches before it states, the builder reads the links on a deck's slides, Sources shows what the builder really got from each file, and the bugs found by the UX audit of 15 December and the quality audit of 17 December are fixed. The chapter-writing changes are in this release as merged on 11 December (#181). The next round of that work is not.
+The writer teaches before it states and puts the solution of each worked example in its own block, which the reader folds, the builder reads the links on a deck's slides, Sources shows what the builder really got from each file, and the bugs found by the UX audit of 15 December and the quality audit of 17 December are fixed. The chapter-writing changes are in this release as merged on 11 December (#181), with the solution block of 21 December (#199). The shorter sections tried in quality rounds 4 and 5 are not: only their word counter is (#194).
 
 ### Teaching, not just stating (#177, #181)
 
@@ -178,6 +178,13 @@ An outside council of three models read three published chapters and found them 
 - **A minor lint rule**, `example-handwave`, for phrases that skip steps inside a worked example.
 - **The register of a university textbook** (prompt version 28). The first version of the teaching rules (prompt version 27) asked for sentences of about 35 words at most, and the prose came out choppy and school-like: on 16 test sections it averaged 12 words per sentence, against 30 in the published books and 34 in professors' notes. The writer is now asked for the connected sentences, precise terms and full hypotheses of a university text, with no word count. The student reader's `dense` kind means a passage whose logic cannot be followed, not a long one, its patch no longer splits sentences, and the lint rule `sentence-long` is gone.
 - **`npm run redraft`** writes chosen sections again on a copy of a data folder and saves the text and the task results, for comparing a prompt change with the published book.
+
+### Worked solutions in their own block (#199)
+
+- **The solution of a worked example in its own block** (content format 1.5, content-core 0.9.0, prompt version 29). An example that sets a problem gives the statement first and ends with the worked solution in a `:::solution` block, which the reader folds under a "Svolgimento" row. An example that only illustrates an idea has none. The lint, the formatter, the compiler and the guards of fixes read the solution's text as the rest of the box, and a fix that takes a solution out of its block is refused.
+- **The preview folds proofs and solutions** as the reader does: closed at first under "Dimostrazione" or "Svolgimento", opened with Mostra. In the Manuscript a click on the folded row opens the fold and not the evidence.
+- **`specVersion` 1.5 only where needed.** A book with at least one solution declares 1.5, a book with boxes and no solution keeps 1.3, and any other book 1.1.
+- **Publish the reader first.** A reader older than content-core 0.9.0 refuses a `.ptsb` of format 1.5 whole, not just its solutions. So the reader built with content-core 0.9.0 must be live on the books site before any book with a `:::solution` is published there. Books published before this release have no solution and keep their old `specVersion`, so they open in either reader.
 
 ### Slide links and the new Sources screen (#185, #186)
 
@@ -205,8 +212,9 @@ Slide decks often link to material that is also part of the exam. Sources follow
   The bond-length graph of Chimica shows values its section does not state, so the check cannot verify them: 8 derivations in 9 answer "nothing to compare", and the ninth is overturned by its second derivation.
 - **`normalize-text` leaves alone a section taken out of the outline** (#175), in every pass including `--chemistry`. It used to rewrite such a section, and the lint then opened an issue on it that nobody could fix, because the editor refuses to save a section that is not in the outline.
 
-### Dependencies and checks (#195)
+### Dependencies and checks (#195, #199)
 
+- **content-core 0.9.0** (content format 1.5) adds the `:::solution` block above. The rollout rule is in the same section.
 - **content-core 0.8.0** (content format 1.4, no new syntax) checks every SVG figure. The builder runs the same check when a figure is uploaded or drawn, so the author learns it then and not at export, and it refuses an uploaded SVG nested more than 200 levels deep before that check parses it. Figures keep their name in `<title>` only, because a backslash in an attribute (a SMILES stereo bond, a LaTeX plot title) is refused. All 372 SVG files in the owner's data pass the new check.
 - **cli-funnel 1.1.0.** Web research starts none of the owner's MCP servers (`strictMcp`), on top of refusing their tools.
 - **Node.** jsdom, which content-core needs in Node, supports 24.15 or a newer 24, 22.22.2 or a newer 22, or 26 and up. `npm run doctor` checks the version before it loads anything else.
@@ -214,6 +222,7 @@ Slide decks often link to material that is also part of the exam. Sources follow
 ### Tools
 
 - **An evaluation harness** (#178, #180) compares book sections blind against other versions and against texts written by people.
+- **A word counter** (#194). `npm run redraft` reports each section's words of prose (`budgetWords`) next to the upper figure of its depth's range, as information. The builder does not shorten sections, because the two quality rounds that held sections to that figure (rounds 4 and 5) lost rigour the juries noticed. The evaluation harness keeps the code and reports of those rounds.
 
 ## Decisions that still explain the design
 
@@ -267,7 +276,7 @@ The figure renderers have a snapshot test, and every code block in the drawing c
 | TypeScript | 7.1 |
 | Fastify | 5.12 |
 | React, Vite | 19.3 and 8.4 |
-| content-core | 0.8.0 (content format 1.4), which checks SVG assets with jsdom's DOMParser in Node |
+| content-core | 0.9.0 (content format 1.5), which checks SVG assets with jsdom's DOMParser in Node |
 | KaTeX | 0.19 |
 | cli-funnel | 1.1.0 |
 | numbl | 0.4.24 (the reader pins the same version) |
