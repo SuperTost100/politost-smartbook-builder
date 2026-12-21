@@ -70,7 +70,7 @@ test('create a book', async ({ page }) => {
   await expect(page).toHaveURL(/\/books\/[^/]+\/sources/);
   bookId = new URL(page.url()).pathname.split('/')[2];
   await expect(page.getByRole('heading', { name: 'Sources', level: 1 })).toBeVisible();
-  await expect(page.getByText('Adding a file reads its text and finds its links on this computer. Nothing is sent to an AI model or to NotebookLM until you click a button that says so.')).toBeVisible();
+  await expect(page.getByText('Adding a file reads its text and finds its links on this computer, and sends nothing. Map topics, Split with AI and drafting a section send the files that are in the book when they run, including files added since: their text goes to the AI models, and the files go to NotebookLM when evidence is read there. Leave a file out of the book to keep it out of those steps.')).toBeVisible();
 });
 
 test('upload fixtures/sample.md and see it in Sources', async ({ page }) => {
