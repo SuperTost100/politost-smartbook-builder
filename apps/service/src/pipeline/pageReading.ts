@@ -8,6 +8,7 @@ import { transcribePage } from '../evidence/index.ts';
 import { TaskError } from '../queue/queue.ts';
 import { HttpError } from '../server.ts';
 import { getResource, listPages } from '../repo/resources.ts';
+import { notReady } from '../repo/errors.ts';
 import { inBookSql } from '../repo/util.ts';
 
 /** Collaborator that tests replace: the vision model. */
@@ -50,7 +51,7 @@ export function pagesToRead(ctx: AppContext, resourceId: string): number[] {
 export function readPages(ctx: AppContext, resourceId: string, pages?: number[]): PageLight[] {
   const r = getResource(ctx, resourceId);
   if (!r.inBook) throw new HttpError(409, 'excluded', 'This file is left out of the book, so its pages are not sent to a model.', 'Include the file, then read its pages.');
-  if (r.status !== 'ready') throw new HttpError(409, 'not_ready', 'This file has not been read yet.', 'Wait until its text is read, then try again.');
+  if (r.status !== 'ready') throw notReady(r.status, 'its pages cannot be read with AI');
   const wanted = pages ?? pagesToRead(ctx, resourceId);
   const known = new Set(listPages(ctx, resourceId).map((p) => p.idx));
   for (const idx of wanted) if (!known.has(idx)) throw new HttpError(404, 'not_found', `Page ${idx + 1} does not exist in this file.`);

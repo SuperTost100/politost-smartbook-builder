@@ -10,3 +10,10 @@ export const runActive = (what: 'book' | 'source') =>
   new HttpError(409, 'run_active', `The builder is working on this ${what} right now.`, `Cancel the run, wait until it shows Cancelled, then delete the ${what}.`);
 export const conflict = (message: string, action = 'Reload to see the latest version, then reapply your edit.', item?: string) =>
   new HttpError(409, 'conflict', message, action, item);
+/**
+ * Refuses an action on a file whose text is not read. Waiting helps only a file still being read: nothing reads a file
+ * whose reading failed again by itself, so the author is told to replace it.
+ */
+export const notReady = (status: string, what: string) => status === 'failed'
+  ? new HttpError(409, 'not_ready', `This file could not be read, so ${what}.`, 'Delete it, or add the file again as PDF.')
+  : new HttpError(409, 'not_ready', `This file has not been read yet, so ${what}.`, 'Wait until its text is read, then try again.');
