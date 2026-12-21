@@ -2746,6 +2746,15 @@ describe('12, 13. topic map: labels, fingerprint, mutex, classification; priorit
     assert.equal(outdated(), true, 'a source with another role');
   });
 
+  test('a file that became ready while Map topics ran, without its own tasks, still shows the topics as out of date', async () => {
+    seedResource(ctx, { projectId: P, id: 'theory1', role: 'theory' });
+    seedResource(ctx, { projectId: P, id: 'late', role: 'theory' });
+    insertIndex('theory1');
+    fake.next(answer(topics()));
+    await topicsMap(ctx, { ...startTask('topics.map', {}), deps: { 'index:theory1': { origin: 'bookmarks' } } });
+    assert.equal(getProjectSummary(ctx, P).topicsOutdated, true);
+  });
+
   test('a page read from a link of a deck left out is not sent by Map topics, and the sources list says so', async () => {
     seedResource(ctx, { projectId: P, id: 'deck', role: 'theory', included: 0 });
     seedResource(ctx, { projectId: P, id: 'other', role: 'theory' });

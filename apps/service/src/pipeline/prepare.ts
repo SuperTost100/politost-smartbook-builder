@@ -17,7 +17,7 @@ import { inBookSql } from '../repo/util.ts';
 export async function resourceExtract(ctx: AppContext, t: TaskContext) {
   const resourceId = t.task.input.resourceId as string;
   // A file added just before Map topics may still be read in the background: wait, so the same file is not read twice at once.
-  await filesIdle(t.task.projectId);
+  await filesIdle(t.task.projectId, t.signal);
   const r = ctx.db.get<{ status: string; page_count: number }>('SELECT status, page_count FROM resources WHERE id = ?', resourceId);
   if (!r) return { skipped: 'resource deleted' };
   // Already extracted in an earlier attempt or run.
@@ -132,7 +132,11 @@ async function topicsMapLocked(ctx: AppContext, t: TaskContext) {
   const resources = ctx.db.all<{ id: string; filename: string; role: string; sha256: string }>(`SELECT r.id, r.filename, r.role, r.sha256 FROM resources r WHERE r.project_id = ? AND ${inBookSql('r')} AND r.status = 'ready' ORDER BY r.created_at`, projectId);
   // The sources that describe the subject (exams and exercise collections do not).
   const theory = resources.filter((r) => r.role !== 'exams' && r.role !== 'exercises');
-  const sourceSet = topicSourceSet(ctx, projectId);
+  // A file read in the background while this run went on is ready now, but the run made no index or question split for it.
+  // The sources this map stands for are the ones whose tasks it waited for, so that file still shows the map as out of date.
+  // A task with no such dependencies (called directly) stands for every ready source.
+  const processed = new Set(Object.keys(t.deps).map((k) => /^(?:index|questions|split):(.+)$/.exec(k)?.[1]).filter((id): id is string => !!id));
+  const sourceSet = topicSourceSet(ctx, projectId, processed.size ? processed : undefined);
   const { byLabel, labelOf } = labelResources(theory);
   const fingerprint = topicFingerprint(ctx, theory);
   const stored = ctx.db.get<{ topic_fingerprint: string | null }>('SELECT topic_fingerprint FROM projects WHERE id = ?', projectId)?.topic_fingerprint ?? null;
