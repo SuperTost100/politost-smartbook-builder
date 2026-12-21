@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { CRITERION_KEYS, REGISTER_KEYS, candidateScore, combineOrders } from './jury.ts';
 import { gulpease } from './metrics.ts';
 import { extractJson, quotaNotice, type Caller } from './models.ts';
-import { compare, correctnessRow, passBar, passBarRegister, studentLead, studentsSplit, type CorrectnessRow, type JuryRecord } from './report.ts';
+import { compare, correctnessRow, passBar, passBarLength, passBarRegister, studentLead, studentsSplit, type CorrectnessRow, type JuryRecord } from './report.ts';
 import { parseOptions, roundsOf, run } from './run.ts';
 
 let q: string;
@@ -373,4 +373,46 @@ test('amendment 5, bar 3: the sentence shape passes only inside its range', () =
   assert.equal(line(40, 0.05), 'MISS');
   assert.equal(line(25, 0.3), 'MISS');
   assert.equal(shape(25, 0.2).find((l) => l.bar.startsWith('5.'))!.status, 'MISS');
+});
+
+test('round 4: --candidate new-r4 reads its dev run, counts each section against the limit of its depth, and its pass bar is amendment 6', async () => {
+  for (const [dir, text] of [['new-dev-r3', 'Testo accademico lungo'], ['new-dev-r4', 'Testo accademico breve']]) {
+    mkdirSync(join(q, 'arms', dir), { recursive: true });
+    for (const id of ['a', 'b']) writeFileSync(join(q, 'arms', dir, `node-${id}.md`), `${text} ${id}, con una frase abbastanza lunga da contare come periodo. $x^2$ [[n1]]\n`);
+  }
+  // Item b is 2,421 prose words: one over the deep limit plus 10%.
+  writeFileSync(join(q, 'arms/new-dev-r4/node-b.md'), `${Array.from({ length: 2421 }, (_, i) => `p${i}`).join(' ')}.\n`);
+  const fake: Caller = async (_spec, prompt) => {
+    const a = prompt.split('=== TEXT A ===')[1].split('=== END OF TEXT A ===')[0];
+    const winner = a.includes('breve') || a.includes('p0 p1') ? 'A' : 'B';
+    return JSON.stringify({ criteria: Object.fromEntries(REGISTER_KEYS.map((k) => [k, { quoteA: 'x', quoteB: 'y', winner }])), overall: winner, confidence: 0.9 });
+  };
+  const report = (await run(parseOptions(['--split', 'dev', '--arms', 'new-r4,new-r3,current', '--candidate', 'new-r4', '--prompt', 'register', '--judges', 'gpt', '--q', q]), fake))!;
+  const [round] = report.rounds;
+  assert.equal(round.candidate, 'new-r4');
+  assert.deepEqual(round.budget!.map((b) => [b.item, b.depth, b.words]), [['a', 'deep', 13], ['b', 'deep', 2421]]);
+  const bar = (start: string) => round.passBar.find((l) => l.bar.startsWith(start))!;
+  assert.equal(bar('1. Length: every section').status, 'MISS');
+  assert.match(bar('1. Length: every section').detail, /1 of 2 within; over: b 2421 \(deep, 2420\)/);
+  assert.equal(bar('1. Length: mean words per section').status, 'MISS');
+  assert.equal(bar('2. Register jury pooled: against round 3 (new-r3) ≥ 40.0%').status, 'PASS');
+  assert.equal(bar('2. Register jury pooled: against current').status, 'PASS');
+  assert.equal(bar('3. Jury pooled: beats current').status, 'n/a');
+  assert.equal(bar('Teaching jury pooled against round 3').status, 'n/a');
+  assert.ok(existsSync(join(q, 'report-dev-new-r4.md')));
+  assert.match(readFileSync(join(q, 'report-dev-new-r4.md'), 'utf8'), /## Length budget\n[\s\S]*\| b \| deep \| 2420 \| 2421 \(over\) \|/);
+});
+
+test('amendment 6, bar 1: a section without a depth or without a text fails the length bar (none with a depth: not measured), and the mean may reach 1.35 times current (amendment 7)', () => {
+  const base = { candidate: 'new-r4' as const, families: [], comparisons: [], register: [], textbookFull: null, novice: new Map(), gulpease: new Map(), students: new Map(), correctness: null, metrics: [] };
+  const lines = (budget: { item: string; depth: 'deep' | 'brief' | null; words: number }[], cand: number, total = budget.length) => passBarLength({ ...base, budget, total, meanWords: { cand, other: 1000, items: budget.length } });
+  const status = (ls: ReturnType<typeof lines>, start: string) => ls.find((l) => l.bar.startsWith(start))!.status;
+  assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 880 }], 1350), '1. Length: every section'), 'PASS');
+  assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 880 }], 1350), '1. Length: mean'), 'PASS');
+  assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 880 }], 1351), '1. Length: mean'), 'MISS');
+  assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 881 }], 1000), '1. Length: every section'), 'MISS');
+  assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 10 }, { item: 'b', depth: null, words: 10 }], 1000), '1. Length: every section'), 'MISS');
+  assert.equal(status(lines([{ item: 'a', depth: null, words: 10 }], 1000), '1. Length: every section'), 'n/a');
+  assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 10 }], 1000, 2), '1. Length: every section'), 'MISS', 'an item without a text of the candidate fails the bar');
+  assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 10 }], 1000, 2), '1. Length: mean'), 'MISS', 'and so does the mean taken on fewer items');
 });

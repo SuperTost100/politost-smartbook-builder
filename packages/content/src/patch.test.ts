@@ -1,7 +1,7 @@
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lintSection, UNICODE_MATH } from './lint.ts';
-import { MATH_SYMBOLS, addsCommentary, applyGuardedChanges, changedWords, dropReferences, guardRules, lostStructure, MAX_DELETED_BLOCKS, MIN_KEPT_SHARE, parsePatchAnswer, quoteInBlock, repairSectionRefs, sameQuote, unwrapFormulaKeys } from './patch.ts';
+import { MATH_SYMBOLS, addsCommentary, applyGuardedChanges, budgetLimit, budgetWords, changedWords, dropReferences, guardRules, lostStructure, MAX_DELETED_BLOCKS, MIN_KEPT_SHARE, parsePatchAnswer, quoteInBlock, repairSectionRefs, sameQuote, unwrapFormulaKeys } from './patch.ts';
 
 const lint = (md: string) => lintSection(md, { sectionId: 's1', language: 'it' });
 const F = ':::formula{key="k1" label="L"}\n$$x=1$$\n:::';
@@ -410,4 +410,49 @@ test('a rewrite that starts with a copy of the label line above it loses the cop
   // A block whose first line only starts with the label still loses the copied label line.
   const inline = applyGuardedChanges(['**Metodo.**', '**Metodo.** Si usa $x$.'], [{ block: 1, text: '**Metodo.**\n\n**Metodo.** Si usa $y$.' }], () => []);
   assert.deepEqual(inline.blocks, ['**Metodo.**', '**Metodo.** Si usa $y$.']);
+});
+
+describe('the section word count', () => {
+  test('budgetWords counts prose words only: no maths, ::: lines, formula references, markers or link targets', () => {
+    const md = [
+      '### Il caso $x = 0$',
+      'La funzione $f(x) = x^2$ vale 2,5 in un punto, come in [Limiti](ref:section/abc-123) e {{formula:@limite-notevole}}. [[n1,n2]]',
+      ':::definition{title="palla aperta di raggio r"}',
+      "L'insieme dei punti",
+      '$$B_r(x_0) = \\{x : |x - x_0| < r\\}$$',
+      ':::',
+      ':::image{src="assets/a.svg" alt="Una palla nel piano" caption="La palla aperta"}',
+      ':::',
+    ].join('\n');
+    // Il caso | La funzione vale 2,5 in un punto come in Limiti e | L insieme dei punti
+    assert.equal(budgetWords(md), 2 + 11 + 4);
+    assert.equal(budgetWords('[Limiti](https://example.org/analisi "Scheda")'), 1, 'a link title is not prose');
+    assert.equal(budgetWords("[Limiti](https://example.org/a_(b) 'Scheda') e altro"), 3, 'a destination with parentheses');
+  });
+
+  test('budgetLimit is the upper figure of the depth range', () => {
+    assert.equal(budgetLimit('brief'), 800);
+    assert.equal(budgetLimit('deep'), 2200);
+    assert.equal(budgetLimit('unknown'), 1500, 'an unknown depth counts as standard');
+  });
+});
+
+test('the :::solution of an example: a fix keeps it, and one that takes the solution out of it is reverted', () => {
+  const solved = ':::example\nSi calcoli $x$.\n\n:::solution\nSi ha $x = 1$.\n:::\n:::';
+  const r = applyGuardedChanges(['Prima.', solved], [{ block: 1, text: ':::example\nSi calcoli $x$.\n\nSi ha $x = 1$.\n:::' }], lint);
+  assert.deepEqual(r.blocks, ['Prima.', solved]);
+  assert.deepEqual(r.reverted.map((x) => x.reason), ['it takes the worked solution of an example out of its :::solution block']);
+  const fixed = applyGuardedChanges(['Prima.', solved], [{ block: 1, text: solved.replace('x = 1', 'x = 2') }], lint);
+  assert.deepEqual(fixed.kept, [1]);
+  // A solution moved before the statement's last paragraph is a box error content-core reports, so the guard drops it too.
+  const moved = applyGuardedChanges(['Prima.', solved], [{ block: 1, text: ':::example\n:::solution\nSi ha $x = 1$.\n:::\n\nSi calcoli $x$.\n:::' }], lint);
+  assert.deepEqual(moved.kept, []);
+  assert.equal(lostStructure(solved, ':::example\nSi calcoli $x$.\n\nSi ha $x = 1$.\n:::'), 'it drops a :::solution block');
+  assert.match(guardRules(), /keeps it, last in the example/);
+});
+
+test('a fix may remove the two lines of an empty :::solution block, as lint asks', () => {
+  const empty = ':::example\nUn caso: $f(x) = x^2$.\n\n:::solution\n\n:::\n:::';
+  const r = applyGuardedChanges(['Prima.', empty], [{ block: 1, text: ':::example\nUn caso: $f(x) = x^2$.\n:::' }], lint);
+  assert.deepEqual(r.kept, [1]);
 });

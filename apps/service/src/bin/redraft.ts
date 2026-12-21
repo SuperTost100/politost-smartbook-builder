@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { lintSection, type LintFinding } from '@smartbuilder/content';
+import { budgetLimit, budgetWords, lintSection, type LintFinding } from '@smartbuilder/content';
 import { type Config, defaultDataDir, lockDataDir, parseArgs, paths, platformDataDir } from '../config.ts';
 import { createContext, type AppContext } from '../context.ts';
 import { newId, now } from '../db/db.ts';
@@ -45,6 +45,9 @@ export interface RedraftSectionReport {
   studentCheck?: StudentCheck;
   studentCheckNote?: string;
   studentStuckPoints?: StudentStuckPoint[];
+  /** Words of prose of the new text (budgetWords) and the upper figure of its depth's range: information only. */
+  words?: number;
+  depthLimit?: number;
   lintFindings?: LintFinding[];
   figures?: number;
   figureProblems?: string[];
@@ -240,6 +243,7 @@ export async function redraftSections(
         ...('summary' in draftResult && draftResult.summary !== undefined ? { summary: draftResult.summary } : {}),
         ...('selfCheck' in draftResult ? { selfCheck: draftResult.selfCheck, selfCheckNote: draftResult.selfCheckNote } : {}),
         ...('studentCheck' in draftResult ? { studentCheck: draftResult.studentCheck, studentCheckNote: draftResult.studentCheckNote, studentStuckPoints: draftResult.studentStuckPoints } : {}),
+        ...(markdown ? { words: budgetWords(markdown), depthLimit: budgetLimit(section.depth) } : {}),
         ...('figures' in draftResult ? { figures: draftResult.figures, figureProblems: draftResult.figureProblems } : {}),
         lintFindings,
         calls,
@@ -337,7 +341,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         console.log(`Skipped ${s.nodeId} ("${s.title}"): ${s.skipped}`);
       } else {
         const calls = (s.calls ?? []).map((c) => `${c.role}:${c.calls}`).join(', ') || '0';
-        console.log(`Drafted ${s.nodeId} ("${s.title}"): model=${s.model ?? '?'} selfCheck=${s.selfCheck ?? '?'} studentCheck=${s.studentCheck ?? '?'} (stuck=${s.studentStuckPoints?.length ?? 0}) lint=${s.lintFindings?.length ?? 0} calls=[${calls}]`);
+        console.log(`Drafted ${s.nodeId} ("${s.title}"): model=${s.model ?? '?'} selfCheck=${s.selfCheck ?? '?'} studentCheck=${s.studentCheck ?? '?'} (stuck=${s.studentStuckPoints?.length ?? 0}) words=${s.words ?? '?'}/${s.depthLimit ?? '?'} lint=${s.lintFindings?.length ?? 0} calls=[${calls}]`);
       }
     }
     if (outDir) console.log(`Output written to ${outDir}`);

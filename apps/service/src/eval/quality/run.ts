@@ -12,19 +12,20 @@
 // --prompt register runs the register prompt of amendment 5 (jury only, cached apart in Q/jury-register).
 // --candidate <arm> makes that arm the only candidate and every other arm in --arms a baseline, so `new-r3` meets round 1
 // (`new`) like any baseline; the report then goes to Q/report-<split>-<arm>.md. A register round (`new-r3`) gets the
-// pass bar of amendment 5. --arms defaults to the arms of rounds 1 and 2.
+// pass bar of amendment 5, a length round (`new-r4`) the pass bar of amendment 6. --arms defaults to the arms of rounds 1 and 2.
 // The report always shows every cached verdict of every variant, whichever of them this run called.
 // The local model (qwen) needs our Ollama on 127.0.0.1:11435: ~/.local/ollama/start.sh, then stop.sh.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ARMS, CANDIDATE_ARMS, DEFAULT_ARMS, DEFAULT_Q, REGISTER_ROUNDS, TEXTBOOK_PARTIAL, armSource, loadContexts, loadManifest, normalisedPath, type Arm, type Item } from './items.ts';
+import { budgetLimit, budgetWords } from '@smartbuilder/content';
+import { ARMS, CANDIDATE_ARMS, DEFAULT_ARMS, DEFAULT_Q, LENGTH_ROUNDS, REGISTER_ROUNDS, TEXTBOOK_PARTIAL, armSource, loadContexts, loadManifest, normalisedPath, type Arm, type Item } from './items.ts';
 import { JURY_PROMPT_VERSION, OPEN_PROMPT_VERSION, OpenVerdictSchema, REGISTER_PROMPT_VERSION, RegisterVerdictSchema, VerdictSchema, juryPrompt, openJuryPrompt, registerJuryPrompt, type OpenVerdict, type Winner } from './jury.ts';
 import { textMetrics, type TextMetrics } from './metrics.ts';
 import { JUDGES, NOVICES, PARALLEL, QuotaError, WRITER_FAMILY_READERS, askCached, funnelCaller, hashKey, readCache, runLimited, type Caller, type Family, type ModelSpec, type Reader } from './models.ts';
 import { writeNormalised } from './normalise.ts';
 import { NOVICE_PROMPT_VERSION, NOVICE_RUNS, StuckSchema, foundQuotes, novicePrompt, quoteMatchRate, type StuckAnswer } from './novice.ts';
-import { POOLED, SIMILAR_LENGTH, compare, correctnessFromRecord, correctnessRow, criterionKeys, matchedNovice, metricsByArm, noviceByArm, passBar, passBarRegister, readerReadings, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type CorrectnessRow, type JuryRecord, type NovicePair, type NoviceRecord, type ReaderPair, type PromptVariant } from './report.ts';
+import { BUDGET_SLACK, overBudget, POOLED, SIMILAR_LENGTH, compare, correctnessFromRecord, correctnessRow, criterionKeys, matchedNovice, metricsByArm, noviceByArm, passBar, passBarLength, passBarRegister, readerReadings, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type BudgetSection, type CorrectnessRow, type JuryRecord, type NovicePair, type NoviceRecord, type ReaderPair, type PromptVariant } from './report.ts';
 
 const LAYERS = ['jury', 'novice', 'metrics'] as const;
 type Layer = (typeof LAYERS)[number];
@@ -162,7 +163,7 @@ function runPlan(o: Options): Plan {
 function reportPlans(o: Options) {
   const { pairs, candidates } = roundsOf(o.arms, o.candidate);
   // The register plan only where it is asked for, so a report of rounds 1 and 2 reads as before.
-  const withRegister = o.prompt === 'register' || candidates.some((c) => REGISTER_ROUNDS.includes(c));
+  const withRegister = o.prompt === 'register' || candidates.some((c) => REGISTER_ROUNDS.includes(c) || LENGTH_ROUNDS.includes(c));
   const standardRun = !o.control && o.prompt === 'standard';
   const none = { noviceFamilies: [] as Reader[], noviceArms: [] as Arm[] };
   const expect = (jury: Family[], novice: Reader[] = []) => ({ jury, novice, all: [...jury, ...novice.filter((r) => !(jury as string[]).includes(r))] });
@@ -390,10 +391,20 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
     };
     // Amendment 5: a register round is judged on its own bars, its metrics taken on the items it has.
     const own = new Set(items.filter((i) => has(i.id, candidate)).map((i) => i.id));
-    const bar = REGISTER_ROUNDS.includes(candidate)
-      ? passBarRegister({ ...inputs, register, metrics: metricsByArm(metrics, [candidate, ...baselines], own) })
-      : passBar(inputs);
-    return { candidate, jury: comparisons, textbookFull, open, register, correctness, passBar: bar };
+    // Amendment 6: the length of each section of a length round, by the builder's own count on its source text.
+    const budget: BudgetSection[] = LENGTH_ROUNDS.includes(candidate)
+      ? items.filter((i) => own.has(i.id)).map((i) => ({ item: i.id, depth: i.depth ?? null, words: budgetWords(readFileSync(armSource(o.q, candidate, i)!, 'utf8')) }))
+      : [];
+    const withCurrent = [...own].filter((id) => has(id, 'current'));
+    const meanOf = (arm: Arm) => withCurrent.reduce((a, id) => a + words(id, arm), 0) / withCurrent.length;
+    const registerInputs = { ...inputs, register, metrics: metricsByArm(metrics, [candidate, ...baselines], own) };
+    const bar = LENGTH_ROUNDS.includes(candidate)
+      ? passBarLength({ ...registerInputs, budget, total: items.length, meanWords: withCurrent.length ? { cand: meanOf(candidate), other: meanOf('current'), items: withCurrent.length } : null })
+      : REGISTER_ROUNDS.includes(candidate)
+        ? passBarRegister(registerInputs)
+        : passBar(inputs);
+    // Only a length round has the key, so the JSON of the earlier rounds stays as it was.
+    return { candidate, jury: comparisons, textbookFull, open, register, correctness, ...(budget.length ? { budget } : {}), passBar: bar };
   };
   const roundResults = rounds.map(roundOf);
   const between = rounds.includes('new') && rounds.includes('new-r2')
@@ -617,6 +628,21 @@ function renderMarkdown(r: Report): string {
     out.push('');
   } else out.push('Not run.', '');
 
+  for (const round of r.rounds.filter((x) => x.budget?.length)) {
+    out.push(`## Length budget${two ? `, ${roundLabel(round.candidate)}` : ''}`, '');
+    out.push(`Amendment 6, bar 1. Budget words: the builder's count (\`budgetWords\`: prose words of the source text, no maths, no ::: lines, no markers). Limit: the upper figure of the depth plus ${Math.round(BUDGET_SLACK * 100)}%. Harness words: the count of the other tables (one per formula). The other arms are shown for comparison and have no limit.`, '');
+    const others = r.baselines.filter((a) => a === 'new-r3' || a === 'current');
+    const row = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`;
+    const head = ['Item', 'Depth', 'Limit', `${round.candidate} budget words`, `${round.candidate} harness words`, ...others.map((a) => `${a} harness words`)];
+    out.push(row(head), row(head.map(() => '---')));
+    for (const b of round.budget!) {
+      const per = r.metricsPerItem[b.item] ?? {};
+      const limit = b.depth ? Math.round(budgetLimit(b.depth) * (1 + BUDGET_SLACK)) : null;
+      out.push(row([b.item, b.depth ?? '–', limit ?? '–', `${b.words}${b.depth && overBudget(b.words, b.depth) ? ' (over)' : ''}`, per[round.candidate]?.words ?? '–', ...others.map((a) => per[a]?.words ?? '–')]));
+    }
+    out.push('');
+  }
+
   out.push('## Correctness (bar 5)', '');
   const withRows = r.rounds.filter((x) => x.correctness.length);
   if (withRows.length) {
@@ -640,6 +666,7 @@ function renderMarkdown(r: Report): string {
   const registerRound = r.rounds.some((x) => REGISTER_ROUNDS.includes(x.candidate));
   if (two) out.push(registerRound ? `${r.rounds.map((x) => roundLabel(x.candidate)).join(' and ')} side by side, each against the same baselines.` : 'Round 1 and round 2 side by side, each against the same baselines.', '');
   if (registerRound) out.push('A round of the academic register (amendment 5) has the bars of amendment 5: the register jury, the teaching jury, the sentence shape, the novice reader, the small students and correctness. Gulpease and long sentences are information and decide nothing.', '');
+  if (r.rounds.some((x) => LENGTH_ROUNDS.includes(x.candidate))) out.push('A length round (amendment 6) has the bars of amendment 6 as amended by 7: length, the register jury (against round 3 too), the teaching jury, the novice reader, the small students, correctness and the sentence shape. Amendment 7 raises the cap on the mean length to 1.35 times current; the register line against round 3 is reported as measured. Gulpease and the teaching jury against round 3 are information and decide nothing.', '');
   passBarTable(out, r.rounds);
   out.push('', 'Novice and Gulpease lines compare the two arms on the items both have.', '');
   if (r.errors.length) out.push('## Failed calls', '', ...r.errors.map((e) => `- ${e}`), '');
