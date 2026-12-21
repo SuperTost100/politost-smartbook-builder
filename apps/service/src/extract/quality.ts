@@ -106,16 +106,16 @@ const LETTER_RUN = new RegExp(`[A-Z${LOW}]+`, 'gu');
  * Whether one of the symbols inside a word stands where a ligature was. The letters on each side have to look like
  * parts of a word, so that "e2x", "m1g", "a+ib" and "b)tale" in formulas don't count. The digit 2 never counts, because
  * names such as num2str and rgb2gray use it, and + counts only before a fragment of one or two letters ("crea+va", not
- * "sistema+ambiente").
+ * "sistema+ambiente"). On a page of code no digit counts, because identifiers such as utf8encode hold them.
  */
-function substitutedWord(core: string): boolean {
+function substitutedWord(core: string, code: boolean): boolean {
   if (!SUB_WORD.test(core)) return false;
   const runs = [...core.matchAll(LETTER_RUN)];
   for (let i = 0; i < runs.length - 1; i++) {
     const left = runs[i][0].length;
     const right = runs[i + 1][0].length;
     const c = core[runs[i].index! + left];
-    if (/[013-9]/.test(c) && left >= 2 && right >= 2) return true;
+    if (!code && /[013-9]/.test(c) && left >= 2 && right >= 2) return true;
     if (/[%#&]/.test(c) && right >= 2) return true;
     if (c === ')' && left >= 2 && right >= 2) return true;
     if (c === '+' && left >= 3 && right <= 2 && i === runs.length - 2) return true;
@@ -166,7 +166,8 @@ function glyphSignals(tokens: string[], code: boolean): Pick<PageSignals, 'subst
       (flipWords[flip[1]] ??= new Set()).add(core);
     }
     else if (capitalFlip) capitalFlips[capitalFlip[1]] = (capitalFlips[capitalFlip[1]] ?? 0) + 1;
-    else if (substitutedWord(core) || SUB_DOTS.test(core)) substitutions++;
+    // On a page of code, single letters between dots are member access ("obj.x.value"), like the digits of identifiers.
+    else if (substitutedWord(core, code) || (!code && SUB_DOTS.test(core))) substitutions++;
     else {
       const f = FRAGMENT.exec(core);
       if ((f && !COMPOUND_TAIL.has(f[1])) || SUB_PAIR.test(core)) fragments++;
