@@ -260,6 +260,32 @@ export function lostStructure(before: string, after: string): string | null {
   return null;
 }
 
+// ---------- section length ----------
+
+/** The word range of each depth, as the writer's prompt gives it. The upper figure is the one a section's count is compared with. */
+export const DEPTH_WORDS = { brief: [400, 800], standard: [800, 1500], deep: [1200, 2200] } as const;
+export type SectionDepth = keyof typeof DEPTH_WORDS;
+/** The upper figure of a depth's range; an unknown depth counts as standard. */
+export const budgetLimit = (depth: string) => (DEPTH_WORDS[depth as SectionDepth] ?? DEPTH_WORDS.standard)[1];
+
+/**
+ * Words of prose in section source text, the count reported for a section's length. Maths ($…$ and $$…$$), the opening and
+ * closing lines of ::: blocks (so box titles and the alt text and caption of a figure), formula references, [[n…]]
+ * markers, link targets with their titles and code fences do not count. A word is a run of letters or digits, and a decimal number is one
+ * word. The quality harness's countWords splits words the same way but also counts each formula as a word.
+ */
+export function budgetWords(markdown: string): number {
+  const prose = markdown
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\$\$[\s\S]*?\$\$/g, ' ')
+    .replace(/\$[^$\n]*\$/g, ' ')
+    .replace(/^[ \t]*:::.*$/gm, ' ')
+    .replace(/\{\{formula:[^}]*\}\}/g, ' ')
+    .replace(/\[\[[^\]]*\]\]/g, ' ')
+    .replace(/\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g, ' ');
+  return prose.match(/[\p{L}\p{N}]+(?:[.,]\p{N}+)*/gu)?.length ?? 0;
+}
+
 /** Prose only: display and inline math and the opening line of a ::: block hold LaTeX commands and attributes, which are no vocabulary. */
 const withoutMath = (s: string) => s.replace(/\$\$[\s\S]*?\$\$/g, ' ').replace(/\$[^$\n]*\$/g, ' ').replace(/^[ \t]*:::.*$/gm, ' ');
 export const paragraphWords = (s: string | undefined) => withoutMath(s ?? '').toLowerCase().match(/\p{L}{3,}/gu) ?? [];
