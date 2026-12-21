@@ -416,3 +416,48 @@ test('amendment 6, bar 1: a section without a depth or without a text fails the 
   assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 10 }], 1000, 2), '1. Length: every section'), 'MISS', 'an item without a text of the candidate fails the bar');
   assert.equal(status(lines([{ item: 'a', depth: 'brief', words: 10 }], 1000, 2), '1. Length: mean'), 'MISS', 'and so does the mean taken on fewer items');
 });
+
+test('round 5: new-r5 takes the answers of new-r3 where its text is round 3\'s, is never judged against an identical text, and its pass bar is amendment 8', async () => {
+  const r3 = (id: string) => `Testo accademico lungo ${id}, con una frase abbastanza lunga da contare come periodo. $x^2$\n\n**Teorema** (di Rolle). Enunciato.\n`;
+  for (const dir of ['new-dev-r3', 'new-dev-r5']) mkdirSync(join(q, 'arms', dir), { recursive: true });
+  for (const id of ['a', 'b']) writeFileSync(join(q, 'arms/new-dev-r3', `node-${id}.md`), r3(id));
+  // a was within its budget, so new-r5 has round 3's text; b was tightened, and its review has one finding round 3's did not.
+  writeFileSync(join(q, 'arms/new-dev-r5/node-a.md'), r3('a'));
+  writeFileSync(join(q, 'arms/new-dev-r5/node-b.md'), 'Testo accademico stretto b, con una frase abbastanza lunga da contare come periodo.\n');
+  const review = (quotes: [string, string][]) => ({ issues: quotes.map(([severity, quote]) => ({ severity, quote, message: 'm' })) });
+  writeFileSync(join(q, 'arms/new-dev-r5/node-b.json'), JSON.stringify({ tightening: { limit: 2200, before: 2600, ran: true, after: 2150, kept: true, stillOver: false }, reviewBeforeFix: review([['major', 'vecchio passo']]), reviewAfterFix: review([['major', 'vecchio passo'], ['blocker', 'passo nuovo']]) }));
+  const calls: string[] = [];
+  const fake: Caller = async (_spec, prompt) => {
+    if (!prompt.includes('=== TEXT A ===')) {
+      calls.push('novice');
+      return JSON.stringify({ stuck: [] });
+    }
+    const a = prompt.split('=== TEXT A ===')[1].split('=== END OF TEXT A ===')[0];
+    calls.push(`jury ${a.includes('stretto') ? 'r5' : a.includes('lungo') ? 'r3' : 'other'}`);
+    const winner = a.includes('accademico') ? 'A' : 'B';
+    return JSON.stringify({ criteria: Object.fromEntries(REGISTER_KEYS.map((k) => [k, { quoteA: 'x', quoteB: 'y', winner }])), overall: winner, confidence: 0.9 });
+  };
+  await run(parseOptions(['--split', 'dev', '--arms', 'new-r3,current', '--candidate', 'new-r3', '--prompt', 'register', '--judges', 'gpt', '--q', q]), fake);
+  await run(parseOptions(['--split', 'dev', '--arms', 'new-r3', '--layers', 'novice', '--readers', 'gpt', '--q', q]), fake);
+  calls.length = 0;
+  await run(parseOptions(['--split', 'dev', '--arms', 'new-r5,new-r3,current', '--candidate', 'new-r5', '--prompt', 'register', '--judges', 'gpt', '--q', q]), fake);
+  // Only b: against current and against round 3, both orders. a against current is round 3's answer, a against round 3 is not asked.
+  assert.deepEqual(calls.sort(), ['jury other', 'jury r3', 'jury r5', 'jury r5']);
+  calls.length = 0;
+  await run(parseOptions(['--split', 'dev', '--arms', 'new-r5', '--layers', 'novice', '--readers', 'gpt', '--q', q]), fake);
+  assert.deepEqual(calls, ['novice', 'novice'], 'the two readings of b; a reads as round 3');
+  const report = (await run(parseOptions(['--split', 'dev', '--arms', 'new-r5,new-r3,current', '--candidate', 'new-r5', '--report-only', '--q', q]), fake))!;
+  const [round] = report.rounds;
+  const bar = (start: string) => round.passBar.find((l) => l.bar.startsWith(start))!;
+  const r3bar = bar('2. Register jury pooled, on the tightened sections');
+  assert.equal(r3bar.status, 'PASS');
+  assert.match(r3bar.detail, /, 1 items; tightened: b$/);
+  assert.match(bar('2. Register jury pooled: against current').detail, /2 items/, 'all sections against current');
+  const findings = bar('6. On the tightened sections');
+  assert.equal(findings.status, 'MISS');
+  assert.equal(findings.detail, '1 new on 1 sections: b (blocker)');
+  assert.match(bar('7. Sentence shape').detail, /1 of the 1 sentences under 10 words are box labels/);
+  assert.equal(bar('Mean words per section against current').status, 'info');
+  assert.deepEqual(round.tightening!.sections.map((x) => [x.item, x.before, x.after, x.kept]), [['a', 17, 17, false], ['b', 2600, 2150, true]]);
+  assert.match(readFileSync(join(q, 'report-dev-new-r5.md'), 'utf8'), /## Tightening\n[\s\S]*\| b \| deep \| 2200 \| 2600 \| 2150 \| kept \| no \|/);
+});

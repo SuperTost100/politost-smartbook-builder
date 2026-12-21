@@ -134,6 +134,19 @@ export function sentenceShape(text: string): SentenceShape {
   return { sentences: counts.length, words: counts.reduce((a, n) => a + n, 0), short: counts.filter((n) => n < SHORT_SENTENCE_WORDS).length };
 }
 
+/**
+ * Amendment 8, bar 7: the sentences under 10 words, split as sentenceShape splits them, and how many of them are the label
+ * normalise() gives a box ("**Teorema** (legge di Hess)." or "**Esempio.**").
+ */
+export function boxLabelShorts(text: string): { short: number; labels: number } {
+  const prose = stripCode(text).replace(DISPLAY, ' ').replace(INLINE, ' ');
+  const short = prose.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter((x) => {
+    const n = x.split(/\s+/).filter(Boolean).length;
+    return n >= SHAPE_MIN_WORDS && n < SHORT_SENTENCE_WORDS;
+  });
+  return { short: short.length, labels: short.filter((x) => /^\*\*[^*]+\*\*(?:\s*\(.*\))?\.$|^\*\*[^*]+\.\*\*$/.test(x)).length };
+}
+
 /** Worked examples: paragraphs or headings outside code that start with "Esempio" (bold or not, numbered or not). */
 export function countExamples(text: string): number {
   return stripCode(text).split('\n').filter((line) => /^(?:#{1,6}\s+)?(?:\*\*)?Esempio\b/i.test(line.trim())).length;

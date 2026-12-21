@@ -19,13 +19,13 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { budgetLimit, budgetWords, BUDGET_SLACK, overBudget } from '@smartbuilder/content';
-import { ARMS, CANDIDATE_ARMS, DEFAULT_ARMS, DEFAULT_Q, LENGTH_ROUNDS, REGISTER_ROUNDS, TEXTBOOK_PARTIAL, armSource, loadContexts, loadManifest, normalisedPath, type Arm, type Item } from './items.ts';
+import { ARMS, BUILT_FROM, CANDIDATE_ARMS, DEFAULT_ARMS, DEFAULT_Q, LENGTH_ROUNDS, REGISTER_ROUNDS, TEXTBOOK_PARTIAL, TIGHTEN_ROUNDS, armSource, loadContexts, loadManifest, normalisedPath, type Arm, type Item } from './items.ts';
 import { JURY_PROMPT_VERSION, OPEN_PROMPT_VERSION, OpenVerdictSchema, REGISTER_PROMPT_VERSION, RegisterVerdictSchema, VerdictSchema, juryPrompt, openJuryPrompt, registerJuryPrompt, type OpenVerdict, type Winner } from './jury.ts';
-import { textMetrics, type TextMetrics } from './metrics.ts';
+import { boxLabelShorts, textMetrics, type TextMetrics } from './metrics.ts';
 import { JUDGES, NOVICES, PARALLEL, QuotaError, WRITER_FAMILY_READERS, askCached, funnelCaller, hashKey, readCache, runLimited, type Caller, type Family, type ModelSpec, type Reader } from './models.ts';
 import { writeNormalised } from './normalise.ts';
 import { NOVICE_PROMPT_VERSION, NOVICE_RUNS, StuckSchema, foundQuotes, novicePrompt, quoteMatchRate, type StuckAnswer } from './novice.ts';
-import { POOLED, SIMILAR_LENGTH, compare, correctnessFromRecord, correctnessRow, criterionKeys, matchedNovice, metricsByArm, noviceByArm, passBar, passBarLength, passBarRegister, readerReadings, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type BudgetSection, type CorrectnessRow, type JuryRecord, type NovicePair, type NoviceRecord, type ReaderPair, type PromptVariant } from './report.ts';
+import { POOLED, SIMILAR_LENGTH, compare, correctnessFromRecord, correctnessRow, criterionKeys, matchedNovice, metricsByArm, noviceByArm, passBar, passBarLength, passBarRegister, passBarTighten, readerReadings, studentComparisons, studentLead, studentsSplit, type ComparisonResult, type BudgetSection, type CorrectnessRow, type NewFinding, type TightenedSection, type JuryRecord, type NovicePair, type NoviceRecord, type ReaderPair, type PromptVariant } from './report.ts';
 
 const LAYERS = ['jury', 'novice', 'metrics'] as const;
 type Layer = (typeof LAYERS)[number];
@@ -89,7 +89,11 @@ export function parseOptions(argv: string[]): Options {
   return { q: value('q') ?? DEFAULT_Q, split, arms, candidate, judges: list('judges', FAMILIES, side ? SIDE_JUDGES : DEFAULT_JUDGES), readers: list('readers', READERS, DEFAULT_READERS), layers: list('layers', LAYERS, LAYERS), prompt, control, items: value('items')?.split(',') ?? null, dryRun: argv.includes('--dry-run'), reportOnly: argv.includes('--report-only') };
 }
 
-interface Job<T> { layer: 'jury' | 'novice'; spec: ModelSpec; dir: string; key: string; prompt: string; label: string; meta: Record<string, unknown>; schema: import('zod').ZodType<T> }
+interface Job<T> {
+  layer: 'jury' | 'novice'; spec: ModelSpec; dir: string; key: string; prompt: string; label: string; meta: Record<string, unknown>; schema: import('zod').ZodType<T>;
+  /** The job whose answer this one is, when its arm's text is the text of the arm it was built from (BUILT_FROM). */
+  sameAs?: Record<string, unknown>;
+}
 
 /** One set of model answers: the jury on some (candidate, other) pairs with one prompt, and the novice readings. */
 interface Plan { pairs: [Arm, Arm][]; prompt: PromptVariant; juryFamilies: Family[]; noviceFamilies: Reader[]; noviceArms: Arm[] }
@@ -104,7 +108,7 @@ function buildJobs(q: string, items: Item[], texts: Map<string, Map<Arm, string>
   const owners = new Map<string, string>();
   const push = (job: Job<unknown>) => {
     const identity = (meta: Record<string, unknown> | undefined) => JSON.stringify(IDENTITY[job.layer].map((k) => meta?.[k]));
-    const mine = identity(job.meta);
+    const mine = identity(job.sameAs ?? job.meta);
     const owner = owners.get(job.key) ?? (() => {
       const hit = readCache(job.dir, job.key);
       return hit ? identity(hit.meta) : undefined;
@@ -115,6 +119,12 @@ function buildJobs(q: string, items: Item[], texts: Map<string, Map<Arm, string>
   };
   // The plan for a split counts the pipeline's arms as present; the baselines count only where their files exist.
   const text = (item: Item, arm: Arm) => texts.get(item.id)?.get(arm) ?? (assumeNew && CANDIDATE_ARMS.includes(arm) ? '(new arm to come)' : undefined);
+  // An arm built from another (BUILT_FROM) answers as that arm where the two texts are the same.
+  const sourceOf = (item: Item, arm: Arm) => {
+    const from = BUILT_FROM[arm];
+    const t = text(item, arm);
+    return from && t !== undefined && t === texts.get(item.id)?.get(from) ? from : null;
+  };
   const variant = PROMPT_SPECS[plan.prompt];
   const tag = plan.prompt === 'standard' ? '' : `-${plan.prompt}`;
   for (const item of items) {
@@ -124,6 +134,9 @@ function buildJobs(q: string, items: Item[], texts: Map<string, Map<Arm, string>
       const a = text(item, candidate);
       const b = text(item, other);
       if (a === undefined || b === undefined) continue;
+      // An arm is never judged against the arm it was built from where the two have the same text.
+      if (a === b && (BUILT_FROM[candidate] === other || BUILT_FROM[other] === candidate)) continue;
+      const from = sourceOf(item, candidate);
       for (const family of plan.juryFamilies) {
         const spec = JUDGES[family];
         for (const candidateIsA of [true, false]) {
@@ -131,19 +144,22 @@ function buildJobs(q: string, items: Item[], texts: Map<string, Map<Arm, string>
           const prompt = variant.write(item, ctx, x, y);
           // The standard key is unchanged from the first runs, so their cached verdicts still count.
           const key = hashKey([family, spec.model, spec.effort, variant.version, prompt]);
-          push({ layer: 'jury', spec, dir: join(q, variant.dir), key, prompt, label: `jury${tag} ${family} ${item.id} ${candidate}${candidateIsA ? '>' : '<'}${other}`, meta: { item: item.id, candidate, other, candidateIsA, prompt: plan.prompt }, schema: variant.schema });
+          const meta = { item: item.id, candidate, other, candidateIsA, prompt: plan.prompt };
+          push({ layer: 'jury', spec, dir: join(q, variant.dir), key, prompt, label: `jury${tag} ${family} ${item.id} ${candidate}${candidateIsA ? '>' : '<'}${other}`, meta, schema: variant.schema, ...(from ? { sameAs: { ...meta, candidate: from } } : {}) });
         }
       }
     }
     for (const arm of plan.noviceArms) {
       const t = text(item, arm);
       if (t === undefined) continue;
+      const from = sourceOf(item, arm);
       for (const family of plan.noviceFamilies) {
         const spec = NOVICES[family];
         if (!spec) continue;
         const prompt = novicePrompt(item, ctx, t);
         for (let run = 1; run <= NOVICE_RUNS; run++) {
-          push({ layer: 'novice', spec, dir: join(q, 'novice'), key: hashKey([family, spec.model, spec.effort, NOVICE_PROMPT_VERSION, prompt, run]), prompt, label: `novice ${family} ${item.id} ${arm} #${run}`, meta: { item: item.id, arm, run }, schema: StuckSchema });
+          const meta = { item: item.id, arm, run };
+          push({ layer: 'novice', spec, dir: join(q, 'novice'), key: hashKey([family, spec.model, spec.effort, NOVICE_PROMPT_VERSION, prompt, run]), prompt, label: `novice ${family} ${item.id} ${arm} #${run}`, meta, schema: StuckSchema, ...(from ? { sameAs: { ...meta, arm: from } } : {}) });
         }
       }
     }
@@ -163,7 +179,7 @@ function runPlan(o: Options): Plan {
 function reportPlans(o: Options) {
   const { pairs, candidates } = roundsOf(o.arms, o.candidate);
   // The register plan only where it is asked for, so a report of rounds 1 and 2 reads as before.
-  const withRegister = o.prompt === 'register' || candidates.some((c) => REGISTER_ROUNDS.includes(c) || LENGTH_ROUNDS.includes(c));
+  const withRegister = o.prompt === 'register' || candidates.some((c) => REGISTER_ROUNDS.includes(c) || LENGTH_ROUNDS.includes(c) || TIGHTEN_ROUNDS.includes(c));
   const standardRun = !o.control && o.prompt === 'standard';
   const none = { noviceFamilies: [] as Reader[], noviceArms: [] as Arm[] };
   const expect = (jury: Family[], novice: Reader[] = []) => ({ jury, novice, all: [...jury, ...novice.filter((r) => !(jury as string[]).includes(r))] });
@@ -200,7 +216,8 @@ export async function run(o: Options, call: Caller | null = null) {
   if (noContext.length) console.warn(`No context in context.json for ${noContext.join(', ')}: no model calls for them (rerun eval:quality:current).`);
   const plan = runPlan(o);
   const jobs = buildJobs(o.q, items, texts, contexts, false, plan);
-  const missing = jobs.filter((j) => !readCache(j.dir, j.key));
+  // Two jobs share a key only when they are the same answer (an arm and the arm it was built from): one call for both.
+  const missing = [...new Map(jobs.filter((j) => !readCache(j.dir, j.key)).map((j) => [`${j.dir}\u0000${j.key}`, j])).values()];
   console.log(`${o.split}: ${items.length} items; normalised files ${norm.written} written, ${norm.unchanged} unchanged; ${jobs.length} model answers needed, ${missing.length} not cached.`);
   if (o.dryRun) {
     console.log('Calls to make now (arm files present, not cached):');
@@ -320,6 +337,42 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
     });
   };
 
+  /**
+   * Amendment 8: what the one tightening call did to each section of a tightening round (its record beside the text), the
+   * blocker and major findings of a tightened section's review that the review of its round-3 text (reviewBeforeFix) did not
+   * have, and the box labels among the short sentences.
+   */
+  const tighteningOf = (candidate: Arm, own: Set<string>) => {
+    type Issue = { severity?: string; quote?: string; message?: string };
+    type Rec = { tightening?: { before?: number; after?: number; ran?: boolean; kept?: boolean; note?: string }; reviewBeforeFix?: { issues?: Issue[] }; reviewAfterFix?: { issues?: Issue[] } };
+    const flat = (x: string | undefined) => (x ?? '').replace(/\s+/g, ' ').trim();
+    const sections: TightenedSection[] = [];
+    let newFindings: NewFinding[] | null = [];
+    for (const i of items.filter((x) => own.has(x.id))) {
+      const path = armSource(o.q, candidate, i)!;
+      const rec = (json(path.replace(/\.md$/, '.json')) ?? {}) as Rec;
+      const t = rec.tightening;
+      const words = budgetWords(readFileSync(path, 'utf8'));
+      sections.push({ item: i.id, depth: i.depth ?? null, before: t?.before ?? words, after: t?.kept ? t.after ?? words : t?.before ?? words, ran: !!t?.ran, kept: !!t?.kept, note: t?.note ?? null });
+      if (!t?.kept) continue;
+      const after = rec.reviewAfterFix?.issues;
+      const before = rec.reviewBeforeFix?.issues;
+      if (!after || !before || !newFindings) { newFindings = null; continue; }
+      const source = BUILT_FROM[candidate] ? armSource(o.q, BUILT_FROM[candidate]!, i) : null;
+      const original = source ? flat(readFileSync(source, 'utf8')) : '';
+      const quotes = before.map((x) => flat(x.quote)).filter(Boolean);
+      for (const f of after.filter((x) => x.severity === 'blocker' || x.severity === 'major')) {
+        const q = flat(f.quote);
+        // The same finding when round 3's review quoted the same passage (one quote inside the other).
+        if (q && quotes.some((b) => b.includes(q) || q.includes(b))) continue;
+        newFindings.push({ item: i.id, severity: f.severity!, quote: q, message: flat(f.message), quoteInOriginal: !!q && original.includes(q) });
+      }
+    }
+    const shapes = [...own].map((id) => boxLabelShorts(texts.get(id)!.get(candidate)!));
+    const shortLabels = shapes.length ? { short: shapes.reduce((a, x) => a + x.short, 0), labels: shapes.reduce((a, x) => a + x.labels, 0) } : null;
+    return { sections, newFindings, shortLabels };
+  };
+
   const roundOf = (candidate: Arm) => {
     const comparisons: ComparisonResult[] = baselines.map((other) => compare(candidate, other, juryRecords, words, FAMILIES, 'standard'));
     const textbookFull = baselines.includes('textbook') ? compare(candidate, 'textbook', juryRecords.filter((r) => !TEXTBOOK_PARTIAL.has(r.item)), words, FAMILIES) : null;
@@ -392,19 +445,23 @@ function buildReport(o: Options, manifest: Item[], items: Item[], texts: Map<str
     // Amendment 5: a register round is judged on its own bars, its metrics taken on the items it has.
     const own = new Set(items.filter((i) => has(i.id, candidate)).map((i) => i.id));
     // Amendment 6: the length of each section of a length round, by the builder's own count on its source text.
-    const budget: BudgetSection[] = LENGTH_ROUNDS.includes(candidate)
+    const budget: BudgetSection[] = LENGTH_ROUNDS.includes(candidate) || TIGHTEN_ROUNDS.includes(candidate)
       ? items.filter((i) => own.has(i.id)).map((i) => ({ item: i.id, depth: i.depth ?? null, words: budgetWords(readFileSync(armSource(o.q, candidate, i)!, 'utf8')) }))
       : [];
     const withCurrent = [...own].filter((id) => has(id, 'current'));
     const meanOf = (arm: Arm) => withCurrent.reduce((a, id) => a + words(id, arm), 0) / withCurrent.length;
     const registerInputs = { ...inputs, register, metrics: metricsByArm(metrics, [candidate, ...baselines], own) };
-    const bar = LENGTH_ROUNDS.includes(candidate)
+    const tightening = TIGHTEN_ROUNDS.includes(candidate) ? tighteningOf(candidate, own) : null;
+    const meanWords = withCurrent.length ? { cand: meanOf(candidate), other: meanOf('current'), items: withCurrent.length } : null;
+    const bar = tightening
+      ? passBarTighten({ ...registerInputs, budget, total: items.length, meanWords, ...tightening })
+      : LENGTH_ROUNDS.includes(candidate)
       ? passBarLength({ ...registerInputs, budget, total: items.length, meanWords: withCurrent.length ? { cand: meanOf(candidate), other: meanOf('current'), items: withCurrent.length } : null })
       : REGISTER_ROUNDS.includes(candidate)
         ? passBarRegister(registerInputs)
         : passBar(inputs);
     // Only a length round has the key, so the JSON of the earlier rounds stays as it was.
-    return { candidate, jury: comparisons, textbookFull, open, register, correctness, ...(budget.length ? { budget } : {}), passBar: bar };
+    return { candidate, jury: comparisons, textbookFull, open, register, correctness, ...(budget.length ? { budget } : {}), ...(tightening ? { tightening } : {}), passBar: bar };
   };
   const roundResults = rounds.map(roundOf);
   const between = rounds.includes('new') && rounds.includes('new-r2')
@@ -643,6 +700,25 @@ function renderMarkdown(r: Report): string {
     out.push('');
   }
 
+  for (const round of r.rounds.filter((x) => x.tightening)) {
+    const t = round.tightening!;
+    out.push(`## Tightening${two ? `, ${roundLabel(round.candidate)}` : ''}`, '');
+    out.push(`Amendment 8. \`${round.candidate}\` is the round-3 text of each section, with the one tightening call applied to each section more than ${Math.round(BUDGET_SLACK * 100)}% over the limit of its depth. Budget words before and after the call; a refused answer leaves the round-3 text. The register line against round 3, the teaching jury against round 3 and the second correctness line count only the tightened sections.`, '');
+    const row = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`;
+    out.push(row(['Item', 'Depth', 'Limit', 'Before', 'After', 'Call', 'Still over']), row(['---', '---', '---', '---', '---', '---', '---']));
+    for (const x of t.sections) {
+      const limit = x.depth ? budgetLimit(x.depth) : null;
+      const call = !x.ran ? 'not needed' : x.kept ? 'kept' : `refused: ${x.note ?? 'no reason recorded'}`;
+      out.push(row([x.item, x.depth ?? '–', limit ?? '–', x.before, x.after, call, x.depth && overBudget(x.after, x.depth) ? 'yes' : 'no']));
+    }
+    out.push('');
+    if (t.newFindings?.length) {
+      out.push('Blocker and major findings on the tightened sections that the review of the round-3 text did not have:', '');
+      for (const f of t.newFindings) out.push(`- ${f.item} (${f.severity}${f.quoteInOriginal ? ', the quoted text is in round 3 too' : ''}): "${f.quote}" ${f.message}`);
+      out.push('');
+    }
+  }
+
   out.push('## Correctness (bar 5)', '');
   const withRows = r.rounds.filter((x) => x.correctness.length);
   if (withRows.length) {
@@ -666,6 +742,7 @@ function renderMarkdown(r: Report): string {
   const registerRound = r.rounds.some((x) => REGISTER_ROUNDS.includes(x.candidate));
   if (two) out.push(registerRound ? `${r.rounds.map((x) => roundLabel(x.candidate)).join(' and ')} side by side, each against the same baselines.` : 'Round 1 and round 2 side by side, each against the same baselines.', '');
   if (registerRound) out.push('A round of the academic register (amendment 5) has the bars of amendment 5: the register jury, the teaching jury, the sentence shape, the novice reader, the small students and correctness. Gulpease and long sentences are information and decide nothing.', '');
+  if (r.rounds.some((x) => TIGHTEN_ROUNDS.includes(x.candidate))) out.push('A tightening round (amendment 8) is round 3\'s text with each section over its budget tightened once. Its bars: length, the register jury (against round 3 on the tightened sections only), the teaching jury, the novice reader, the small students, correctness (and no new finding on the tightened sections) and the sentence shape. The mean length, Gulpease and the teaching jury against round 3 are information and decide nothing.', '');
   if (r.rounds.some((x) => LENGTH_ROUNDS.includes(x.candidate))) out.push('A length round (amendment 6) has the bars of amendment 6 as amended by 7: length, the register jury (against round 3 too), the teaching jury, the novice reader, the small students, correctness and the sentence shape. Amendment 7 raises the cap on the mean length to 1.35 times current; the register line against round 3 is reported as measured. Gulpease and the teaching jury against round 3 are information and decide nothing.', '');
   passBarTable(out, r.rounds);
   out.push('', 'Novice and Gulpease lines compare the two arms on the items both have.', '');

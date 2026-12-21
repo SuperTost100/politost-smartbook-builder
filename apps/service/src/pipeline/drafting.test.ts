@@ -223,7 +223,7 @@ describe('the draft prompt goes from what every section shares to what only this
     const at = ['Notation to follow', 'Section ids you may link to', 'CHAPTER:', 'Known formula keys', 'Already written earlier', 'Topics and how often', 'EVIDENCE NOTES', 'SOURCE PAGES', 'Write the section "Sezione 1.1"'].map((h) => a.prompt.indexOf(h));
     assert.ok(at.every((n) => n >= 0), String(at));
     assert.deepEqual([...at].sort((x, y) => x - y), at);
-    assert.match(a.prompt, /Write the section "Sezione 1\.1" \(section id s1\)\.\nObjectives:\n- Obiettivo 1\.1\n[\s\S]*Depth: standard \(800-1500 words of prose; 1500 is a limit\)\nAnswer in the format of the instructions: the section, a line holding only <<<META>>>, then the JSON object\.$/);
+    assert.match(a.prompt, /Write the section "Sezione 1\.1" \(section id s1\)\.\nObjectives:\n- Obiettivo 1\.1\n[\s\S]*Depth: standard \(about 800-1500 words\)\nAnswer in the format of the instructions: the section, a line holding only <<<META>>>, then the JSON object\.$/);
   });
 
   test('section 2 reads the summary and the formula keys of section 1', async () => {
@@ -496,7 +496,7 @@ describe('teaching plan per chapter and its use in drafting', () => {
     assert.match(call.prompt, /Chapter notation[\s\S]*- f'\(x_0\): derivata di \$f\$ in \$x_0\$/);
     assert.match(call.prompt, /TEACHING PLAN FOR THIS SECTION[\s\S]*Opening[\s\S]*pendenza istantanea/);
     assert.match(call.prompt, /EXAM EXAMPLE TO SOLVE IN FULL[\s\S]*Esame del 12 febbraio 2024, esercizio 1[\s\S]*Stored solution/);
-    assert.match(call.prompt, /Depth: standard \(800-1500 words of prose; 1500 is a limit\)/, 'an exam example no longer widens the word range');
+    assert.match(call.prompt, /Depth: standard \(about 1050-1950 words\)/, 'method section with exam example grows word range by ~30%');
   });
 
   test('a stored plan that misses a section of the chapter is not reused: the chapter is planned again', async () => {
@@ -783,16 +783,8 @@ describe('no padding, and examples only where they teach', () => {
     assert.equal(draftPrompt({ ...input('brief', 'en'), outside: true, section: { id: 'x', title: 'Y', objectives: ['p'], depth: 'brief', subsections: '' } }).system.match(rule)?.length, 1, 'the same text for every section and book');
   });
 
-  test('the length ranges are the same as before, and the upper figure is a limit', () => {
-    for (const [depth, range, high] of [['brief', '400-800', '800'], ['standard', '800-1500', '1500'], ['deep', '1200-2200', '2200']]) assert.match(draftPrompt(input(depth)).prompt, new RegExp(`Depth: ${depth} \\(${range} words of prose; ${high} is a limit\\)`));
-  });
-
-  test('the writer aims for the upper part of the range when the topic has the material, never pads, and cuts only when it does not fit', () => {
-    const { system } = draftPrompt(input('deep'));
-    assert.match(system, /aim for the upper part of the range: a third worked example that shows a different case/);
-    assert.match(system, /never add a sentence, an example or a proof to reach a number/);
-    assert.match(system, /Only when the material does not fit within the upper figure, save words in this order: no worked example beyond the anchor example and the exam example/);
-    assert.doesNotMatch(system, /at most two/, 'no fixed cap on examples or mistake boxes');
+  test('the length ranges are the same as before', () => {
+    for (const [depth, range] of [['brief', '400-800'], ['standard', '800-1500'], ['deep', '1200-2200']]) assert.match(draftPrompt(input(depth)).prompt, new RegExp(`Depth: ${depth} \\(about ${range} words\\)`));
   });
 });
 
@@ -953,7 +945,7 @@ describe('the length budget is enforced after the student pass', () => {
     const r = await draftWith(long, short);
     assert.equal(fake.calls.length, 2, JSON.stringify(r.tightening));
     assert.equal(fake.calls[1].sessionId, 'w1', 'the tightening goes to the writer conversation');
-    assert.match(fake.calls[1].prompt, /it has 1\d{3} words of prose[\s\S]*the limit for its depth is 1500[\s\S]*1\. Worked examples[\s\S]*THE SECTION TO SHORTEN[\s\S]*caso 3/);
+    assert.match(fake.calls[1].prompt, /has 1\d{3} words of prose[\s\S]*the limit for its depth is 1500\. Bring it to between 1350 and 1500 words[\s\S]*2\. Worked examples beyond the anchor example[\s\S]*THE SECTION TO SHORTEN[\s\S]*caso 3/);
     assert.equal(r.tightening?.ran, true);
     assert.equal(r.tightening?.kept, true, r.tightening?.note);
     assert.equal(r.tightening?.limit, 1500);

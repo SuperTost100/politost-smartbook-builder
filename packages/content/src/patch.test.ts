@@ -450,6 +450,12 @@ describe('the length budget', () => {
     assert.match(tighteningLoss(before, cut.replace(':::formula{key="rolle" label="Rolle"}\n$$f\'(c) = 0$$', ':::formula{key="rolle" label="Rolle"}\n$$f\'(c) = 1$$'))!, /changes or drops the formula "rolle"/, 'a changed formula body is refused');
     assert.match(tighteningLoss(before, cut.replace(':::image{src="assets/r.svg" alt="Rolle"}\n:::', ''))!, /drops the image/);
     assert.match(tighteningLoss(before, cut.replace('label="Rolle"}', 'label="Lagrange"}'))!, /changes or drops the formula "rolle"/, 'a changed formula label is refused');
+    const proof = ':::proof\nPer Weierstrass $f$ ha massimo e minimo; uno dei due è interno e per Fermat vi si annulla la derivata.\n:::';
+    const withProof = before.replace(':::formula{key="rolle"', `${proof}\n\n:::formula{key="rolle"`);
+    const cutWithProof = withProof.replace(':::example\nPrimo esempio con molte parole inutili.\n:::\n\n', '');
+    assert.equal(tighteningLoss(withProof, cutWithProof), null, 'a proof kept word for word passes');
+    assert.match(tighteningLoss(withProof, cutWithProof.replace('uno dei due è interno e ', ''))!, /changes or drops the statement or proof "::: ?proof/, 'a proof with a step cut is refused');
+    assert.match(tighteningLoss(withProof, cutWithProof.replace(`${proof}\n\n`, ''))!, /changes or drops the statement or proof/, 'a dropped proof is refused');
     const unclosed = 'Apertura. [[n1]]\n\n:::example\nUn esempio lungo con molte parole.\n:::\n\n:::formula{key="k" label="K"}\n$$a = b$$';
     assert.match(tighteningLoss(unclosed, 'Apertura. [[n1]]')!, /fence open/, 'a text with a box left open is never tightened, so its formula cannot be dropped');
     const unclosedTheorem = ':::theorem{title="T"}\nSia $f$ continua.\n\n:::example\nUn esempio lungo con molte parole.\n:::';

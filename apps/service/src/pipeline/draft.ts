@@ -558,7 +558,7 @@ export interface Tightening { limit: number; before: number; ran: boolean; after
 
 /**
  * One tightening call to the writer when the section is over its budget. The shortened answer replaces the text only when it
- * parses, keeps every definition and theorem box, formula key, image, figure and [[n…]] marker, adds no note about the
+ * parses, keeps every definition, theorem and proof box, formula key, image, figure and [[n…]] marker, adds no note about the
  * change and has fewer words (tighteningLoss). Otherwise the text stays as it was. One call at most.
  */
 export async function tightenToBudget(

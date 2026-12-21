@@ -585,7 +585,7 @@ describe('the writer gets the program items and the exam format', () => {
     seedProgram([item('derivate', { title: 'Derivate' })], { proofs: 'none', oral: false });
     outlineWith();
     await draftOf('s2');
-    assert.match(fake.calls[0].prompt, /asks for no proofs: put the weight on methods and fully worked exercises, and mark no proof\. A proof is given in full when it carries the idea of the section/);
+    assert.match(fake.calls[0].prompt, /asks for no proofs: put the weight on methods and fully worked exercises; keep proofs brief/);
     assert.doesNotMatch(fake.calls[0].prompt, /richiesta all'esame/);
   });
 

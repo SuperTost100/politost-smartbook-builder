@@ -270,7 +270,7 @@ export function budgetWords(markdown: string): number {
   return prose.match(/[\p{L}\p{N}]+(?:[.,]\p{N}+)*/gu)?.length ?? 0;
 }
 
-/** The :::definition and :::theorem boxes of a text without markers, each as its whole text with white space collapsed. */
+/** The :::definition, :::theorem and :::proof boxes of a text without markers, each as its whole text with white space collapsed. */
 function statementBoxes(s: string): string[] {
   const out: string[] = [];
   let depth = 0;
@@ -278,7 +278,7 @@ function statementBoxes(s: string): string[] {
   for (const line of s.split('\n')) {
     const opens = /^\s*:::\s*[A-Za-z]/.test(line);
     const closes = /^\s*:::\s*$/.test(line);
-    if (depth === 0 && /^\s*:::\s*(?:definition|theorem)\b/.test(line)) box = [];
+    if (depth === 0 && /^\s*:::\s*(?:definition|theorem|proof)\b/.test(line)) box = [];
     if (box) box.push(line);
     if (opens) depth++;
     else if (closes) depth = Math.max(0, depth - 1);
@@ -320,7 +320,7 @@ const markerIds = (s: string) => [...s.matchAll(/\[\[([^\]]*)\]\]/g)].flatMap((m
 
 /**
  * Why a tightened section must not replace the text before it, or null when it may. Tightening may cut examples,
- * mistake boxes, proofs and prose, but it must keep every definition and theorem box word for word, every formula block
+ * mistake boxes, remarks and prose, but it must keep every definition, theorem and proof box word for word, every formula block
  * with its key, label and body, every image and every [[n…]] marker (anywhere in the text), and it must have fewer words by
  * budgetWords.
  */
@@ -333,7 +333,7 @@ export function tighteningLoss(before: string, after: string): string | null {
   // The boxes of a text whose ::: fences do not pair up cannot be read reliably, so nothing in it may be cut.
   if (!fencesPaired(before)) return 'the text before has a ::: fence open';
   const statement = firstLost(statementBoxes(before), statementBoxes(after));
-  if (statement) return `it changes or drops the statement "${statement.slice(0, 60)}"`;
+  if (statement) return `it changes or drops the statement or proof "${statement.slice(0, 60)}"`;
   const formula = firstLost(formulaBlocks(before), formulaBlocks(after));
   if (formula) return `it changes or drops the formula "${formula.split('\u0000')[0]}"`;
   const image = firstLost(imageSources(before), imageSources(after));

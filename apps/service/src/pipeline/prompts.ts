@@ -1,7 +1,7 @@
 // Prompt templates. Instructions are in English; generated book text is always in the book language.
 // Bump PROMPT_VERSION when a template changes meaning, so cached results can be told apart.
 import { z } from 'zod';
-import { ALLOWED_FUNCTIONS, DEPTH_WORDS, guardRules, langOf, parseLabel, PATCH_MARK, parsePatchAnswer, rewriteLatexNames, sanitizeModelValue, type ParsedPatch } from '@smartbuilder/content';
+import { ALLOWED_FUNCTIONS, guardRules, langOf, parseLabel, PATCH_MARK, parsePatchAnswer, rewriteLatexNames, sanitizeModelValue, type ParsedPatch } from '@smartbuilder/content';
 import { FIGURE_KINDS, SUBJECT_PROFILES, subjectProfileOf, type ExamFormat, type FigureKind, type ProgramItem, type SubjectProfile } from '@smartbuilder/domain';
 import { META_SEPARATOR, bodyFormatRule, bodyParser } from '../llm/body.ts';
 import { codeString, describeIssues, dropOptionalNulls, fillAbsentNulls, rawJsonSchema, toProviderSchema } from '../llm/schema.ts';
@@ -289,7 +289,7 @@ export const chapterPlanSectionSchema = z.object({
   uses: z.array(z.string()).describe('what this section takes from earlier sections, by name'),
   anchorExample: z.string().nullable().describe('a small example that makes the method or idea visible, or null when none fits'),
   examExample: z.string().nullable().describe('exact id of one real exam question from the list on this section\'s topics to work in full, or null when the section teaches no method or no matching exam question is listed'),
-  misconceptions: z.array(z.string()).describe('2 to 3 specific wrong steps students actually write here, the most common first, stated as the wrong step itself, never as advice'),
+  misconceptions: z.array(z.string()).describe('2 to 3 specific wrong steps students actually write here, stated as the wrong step itself, never as advice'),
   figureIdea: z.string().nullable().describe('one concrete figure idea that helps see an idea, or null when none is needed'),
 });
 export type ChapterPlanSection = z.infer<typeof chapterPlanSectionSchema>;
@@ -349,11 +349,11 @@ Return JSON {"thread", "notation", "sections"}:
 - notation: symbol -> meaning table for this chapter. Give one meaning per symbol (never assign two meanings to the same symbol, and never list two different symbols for the same quantity). Stay consistent with the book notation and exam symbols.
 - sections: one entry for every content section listed above, in order, using its exact sectionId:
   - opening: the concrete question, physical/chemical phenomenon or small numerical computation that the section opens with and then answers. Never an abstract formal announcement.
-  - owns: the definitions, theorems, methods and concrete named examples this section introduces. A section works the anchor example and the exam example in full, and a third example only when it shows a case neither of them shows (an acid and a basic solution, a second geometry); name that example here. Assign each canonical example (such as |x| at 0) to ONE section only so no two sections repeat the same example or figure.
+  - owns: the definitions, theorems, methods and concrete named examples this section introduces. Assign each canonical example (such as |x| at 0) to ONE section only so no two sections repeat the same example or figure.
   - uses: what this section takes from earlier chapters or earlier sections of this chapter, by name. Never list something introduced in a later section.
-  - anchorExample: a small, transparent concrete example that makes the section's method or key idea visible step by step (or null if none fits). Choose it to show a case or a variant of the method that the exam example does not show.
+  - anchorExample: a small, transparent concrete example that makes the section's method or key idea visible step by step (or null if none fits).
   - examExample: for a section that teaches a method or computation, the exact id (from [id] above) of ONE real exam question on that section's topics that the section will work out in full. Prefer a question that has a stored solution and is representative of real exams. Never assign the same exam question to two sections. Set null when the section teaches no method or no listed exam question matches its topics.
-  - misconceptions: 2 to 3 specific wrong steps students actually write on this topic, the most common first (each becomes one mistake box), stated as the concrete wrong step itself (what they write and why it fails), never as generic advice ("check your calculations", "watch the signs").
+  - misconceptions: 2 to 3 specific wrong steps students actually write on this topic, stated as the concrete wrong step itself (what they write and why it fails), never as generic advice ("check your calculations", "watch the signs").
   - figureIdea: ${p.figures ? 'one specific figure that helps students see a relation, geometry or setup in this section (never repeating another section\'s figure), or null when no figure is needed.' : 'null (figures are off for this book).'}`,
   };
 }
@@ -443,8 +443,8 @@ function examFocus(p: NonNullable<DraftPromptInput['program']>, language: string
     : p.exam.proofs === 'required'
       ? `The exam asks for proofs. For every theorem of this section that has a standard proof, give the complete proof in a proof box opened with the line ${mark}, right after the theorem box.`
       : p.exam.proofs === 'none' && !p.exam.oral
-        ? 'The exam is written and asks for no proofs: put the weight on methods and fully worked exercises, and mark no proof. A proof is given in full when it carries the idea of the section and the word range has room for it; any other proof is two or three lines that give the key step of the argument and the hypothesis it rests on, so the reader sees why the statement is true.'
-        : `Give the complete proof, in a proof box opened with the line ${mark} right after the theorem box, only for the results listed under "proofs asked" below; any other proof goes in a plain :::proof box, in full when it carries the idea of the section and the word range has room for it, otherwise in two or three lines that give the key step of the argument and the hypothesis it rests on.`;
+        ? 'The exam is written and asks for no proofs: put the weight on methods and fully worked exercises; keep proofs brief (the idea in a few lines), and mark none of them.'
+        : `Give the complete proof, in a proof box opened with the line ${mark} right after the theorem box, only for the results listed under "proofs asked" below; other proofs stay brief, in a plain :::proof box.`;
   // A section with no program item (a prerequisite recap, say) still follows the exam format, but gets no scope to stay inside.
   const items = p.items.length ? `COURSE PROGRAM ITEMS this section teaches (title | what the program says | proofs asked):
 ${p.items.map((i) => `- ${i.title} | ${clip(i.details.replace(/\s+/g, ' '), 800) || '-'} | ${i.proofs.join('; ') || '-'}`).join('\n')}
@@ -508,7 +508,10 @@ ${f.kinds.map((k) => KIND_BLOCKS[k](f)).join('\n')}${markup}
 export function draftPrompt(p: DraftPromptInput) {
   const lang = languageName(p.language);
   const it = p.language === 'it';
-  const [low, high] = DEPTH_WORDS[p.section.depth as keyof typeof DEPTH_WORDS] ?? DEPTH_WORDS.standard;
+  const twoExamples = !!p.examExample;
+  const length = twoExamples
+    ? (p.section.depth === 'deep' ? '1550-2900' : p.section.depth === 'brief' ? '500-1050' : '1050-1950')
+    : (p.section.depth === 'deep' ? '1200-2200' : p.section.depth === 'brief' ? '400-800' : '800-1500');
   const remarkTitle = it ? 'Casi particolari' : 'Special cases';
   const summaryLabel = it ? '**In breve.**' : '**In short.**';
   const connectives = it ? '"poiché", "quindi", "purché", "mentre"' : '"because", "hence", "provided that", "whereas"';
@@ -530,7 +533,7 @@ TEACHING PLAN FOR THIS SECTION (follow it):
 - Uses from earlier sections (refer back by link, do not re-derive): ${p.sectionTeaching.uses.join('; ') || '(none)'}
 - Anchor example: ${p.sectionTeaching.anchorExample || '(none)'}
 - Specific misconceptions to turn into concrete :::mistake boxes (show the wrong step itself):
-${p.sectionTeaching.misconceptions.slice(0, 3).map((m) => `  - ${m}`).join('\n') || '  - (none)'}${p.sectionTeaching.figureIdea && p.figures ? `\n- Figure idea (use if it genuinely helps see the idea): ${p.sectionTeaching.figureIdea}` : ''}
+${p.sectionTeaching.misconceptions.map((m) => `  - ${m}`).join('\n') || '  - (none)'}${p.sectionTeaching.figureIdea && p.figures ? `\n- Figure idea (use if it genuinely helps see the idea): ${p.sectionTeaching.figureIdea}` : ''}
 ` : '';
   const examExampleBlock = p.examExample ? `
 EXAM EXAMPLE TO SOLVE IN FULL (real past exam question assigned to this section: ${p.examExample.label}):
@@ -547,7 +550,7 @@ ${p.figures ? figureRules(p.figures) : 'Do not add figures; return an empty "fig
 
 INSTRUCTIONS
 - Cover the objectives in a logical order: motivation, definitions, results with hypotheses. When the section teaches a method or a computation, add at least one fully worked :::example box and a :::mistake box with the typical mistake; when it does not, leave both out. Use ### subsections for the planned subsections.
-- Never add sentences to reach a length: say what the objectives need and stop. The word range given with the depth counts the words of prose (maths, formula blocks and figure blocks are not counted), and its upper figure is a limit.
+- Never add sentences to reach a length: say what the objectives need and stop.
 - The book never mentions its sources or what they contain: never write "the notes", "the material provided" or "the evidence", and never say that something is or is not in them.
 - After each paragraph or block that relies on a note, add its marker, e.g. [[n3]] or [[n3,n7]], at the end of the paragraph. Every definition, theorem and formula taken from the sources needs a marker.
 - ${p.outside ? 'You may add standard material the notes do not contain (e.g. a classical counterexample), but never contradict the notes.' : 'Stay within what the evidence supports. If something needed for the objectives is missing from the evidence, write the standard, uncontroversial version and do not add a marker to that paragraph.'}
@@ -556,12 +559,11 @@ INSTRUCTIONS
 
 TEACHING RULES (follow these alongside every format and rigour rule above)
 - Open concrete-first: start with the teaching plan's opening (the concrete question, phenomenon or small computation) in one or two short paragraphs, and answer it as the section unfolds. Only then give the formal definition. Never open cold with an abstract formal setup. The opening stands on its own: it states every number and object it uses, refers to nothing the student has not met yet (an object from an earlier section gets its link), and does not give away the answer, which comes once the section has built the tools.
-- Explain before formalising: before each :::definition or :::theorem box, write one short paragraph in plain words saying what it means and why it is needed (a picture, a number or a physical/chemical meaning). A theorem whose proof is not asked at the exam and not given in full gets two or three lines right after it explaining why it is true. A proof that uses a construction (an auxiliary function, a substitution) first states the idea behind the construction in one plain sentence before introducing the formula.
-- Worked examples in method sections: first work the plan's anchor example in full in an :::example box, naming each step after the step of the method it carries out (with bold labels or a numbered list, never ### headings inside a box) and writing the intermediate result after each step. When an exam example is given below, state it and solve it in full in a second :::example box, using its stored solution as the source of truth for the result while showing every intermediate calculation explicitly. When the topic has a case that neither of these shows (an acid and a basic solution, a second geometry, a case where a hypothesis fails), work it in a third :::example box. Never write ${handwaves} or similar inside an :::example box: where something is already balanced or follows from the same computation, show the count or the line that proves it.
-- Concrete mistake boxes: one :::mistake box for each misconception of the plan. Inside every :::mistake box, show the wrong step as a student would actually write it (two to five lines), then explain in connected prose which line breaks and why (the faulty line and the reason in the same sentence, never a bare verdict followed by a separate reason), and write the right line. Typical mistakes appear only as such boxes: no paragraph or list of "${it ? 'Errori tipici' : 'Typical mistakes'}", and nowhere in the section generic advice such as ${genericAdvice}.
+- Explain before formalising: before each :::definition or :::theorem box, write one short paragraph in plain words saying what it means and why it is needed (a picture, a number or a physical/chemical meaning). A theorem whose proof is not asked at the exam gets two or three lines right after it explaining why it is true. A proof that uses a construction (an auxiliary function, a substitution) first states the idea behind the construction in one plain sentence before introducing the formula.
+- Worked examples in method sections: first work the plan's anchor example in full in an :::example box, naming each step after the step of the method it carries out (with bold labels or a numbered list, never ### headings inside a box) and writing the intermediate result after each step. When an exam example is given below, state it and solve it in full in a second :::example box, using its stored solution as the source of truth for the result while showing every intermediate calculation explicitly. Never write ${handwaves} or similar inside an :::example box: where something is already balanced or follows from the same computation, show the count or the line that proves it.
+- Concrete mistake boxes: inside every :::mistake box, show the wrong step as a student would actually write it (two to five lines), then explain in connected prose which line breaks and why (the faulty line and the reason in the same sentence, never a bare verdict followed by a separate reason), and write the right line. Typical mistakes appear only as such boxes: no paragraph or list of "${it ? 'Errori tipici' : 'Typical mistakes'}", and nowhere in the section generic advice such as ${genericAdvice}.
 - University register: write as a university textbook for engineering students does. Use complete, connected sentences that carry the reasoning (${connectives}), precise terminology and statements with their full hypotheses. Let each sentence be as long as its thought needs. Do not chop an argument into a string of short sentences and do not use a conversational or school tone. State the core rule first; a qualification that belongs to a statement stays in the statement, and a true side case goes in one :::remark{title="${remarkTitle}"} block after the paragraph (never nested inside another box).
 - Consistent notation and no repetition: use only the notation of the chapter plan (one meaning per symbol). Never repeat an example, definition or figure owned by another section; refer back to it by link, with the section's title as the link text, never by number ("${it ? 'sezione 1' : 'section 1'}"). Introduce every symbol the first time this section uses it, even one from the chapter plan such as an indexed family of functions. The chapter thread and the teaching plan are your notes: never name them in the text (no "${it ? 'filo conduttore' : 'running example'}", no "${it ? 'piano' : 'plan'}").
-- Length: use the word range of the depth. When the topic has the material for it, aim for the upper part of the range: a third worked example that shows a different case, statements with their full hypotheses, a proof given in full when it carries the idea of the section. When the content is covered below the upper part, stop there: never add a sentence, an example or a proof to reach a number. Only when the material does not fit within the upper figure, save words in this order: no worked example beyond the anchor example and the exam example; a proof the exam does not ask for becomes two or three lines that give the key step of the argument and the hypothesis it rests on; no mistake box beyond the two most common mistakes; never explain the same thing twice; no sentence that adds nothing (${it ? '"Le nozioni … sono quelle già introdotte"' : '"The notions … are those introduced earlier"'}). The opening stays one or two paragraphs. Cut words, never rigour: every statement keeps its full hypotheses (the standard ones, such as continuity on [a,b] and differentiability on ]a,b[, not a stronger shortcut, and the sets on which each function, composition and inverse is taken), every formula the section owns is proved or given its reason in the text, never only stated, and every worked computation shows each step and each count.
 - Closing summary for method sections: end a section that teaches a method with ${summaryLabel} followed by a list of 3 to 5 lines stating what to remember and the steps of the method.
 - ${draftAnswerFormat(p.figures)}`,
     prompt: `BOOK
@@ -598,7 +600,7 @@ Write the section "${p.section.title}" (section id ${p.section.id}).
 Objectives:
 ${p.section.objectives.map((o) => `- ${o}`).join('\n') || '- (none given)'}
 Planned subsections: ${p.section.subsections || '(choose 0-4 yourself)'}
-Depth: ${p.section.depth} (${low}-${high} words of prose; ${high} is a limit)
+Depth: ${p.section.depth} (about ${length} words)
 Answer in the format of the instructions: the section, a line holding only ${META_SEPARATOR}, then the JSON object.`,
   };
 }
@@ -799,7 +801,7 @@ Return JSON {"stuckPoints": [...]} with at most 8 entries, most serious first. E
 export function studentPatchPrompt(p: { language: string; stuckPoints: StudentStuckPoint[]; selfCheckDiscarded?: boolean }) {
   const remarkTitle = p.language === 'it' ? 'Casi particolari' : 'Special cases';
   const list = p.stuckPoints.map((s, i) => `${i + 1}. [Block ${s.block}] (${s.kind}) "${s.quote}" — Question: ${s.question}`).join('\n');
-  return `A first-year student got stuck at these places. Fix only these places: give the missing step, definition, motivation or picture, or make the connection the student could not follow explicit. Make each fix in as few words as it needs, and rewrite the unclear passage in place rather than adding a paragraph beside it. Change nothing else and delete nothing else.
+  return `A first-year student got stuck at these places. Fix only these places: add the missing step, definition, motivation or picture, or make the connection the student could not follow explicit. Change nothing else, delete nothing.
 ${p.selfCheckDiscarded ? '\nNote: your earlier self-check revision was not used, so apply these fixes to the draft before it (your first version).\n' : ''}
 STUCK POINTS:
 ${list}
@@ -816,18 +818,19 @@ export function tightenPrompt(p: { language: string; words: number; limit: numbe
   const it = p.language === 'it';
   const filler = it ? '"Le nozioni … sono quelle già introdotte"' : '"The notions … are those introduced earlier"';
   const summary = it ? '**In breve.**' : '**In short.**';
-  return `This section is too long: it has ${p.words} words of prose (maths, formula blocks, figure blocks and [[n…]] markers are not counted), and the limit for its depth is ${p.limit}. The limit is a limit, not a guide. Shorten the section below to at most ${p.limit} words. Cut in this order, and stop as soon as it fits:
-1. Worked examples: keep at most two :::example boxes, the anchor example of the teaching plan and the exam example${p.examLabel ? ` (${p.examLabel})` : ', when there is one'}. Remove the others, with every sentence that refers to them.
-2. A proof the exam does not ask for (a :::proof box not opened with ${proofMark(p.language)}) becomes two or three lines that give the key step of the argument and the hypothesis it rests on.
-3. Mistake boxes: keep at most two, for the two most common mistakes.
-4. An explanation said twice: keep the clearer one.
-5. A sentence that adds nothing, such as ${filler}.
-Keep untouched: every :::definition and :::theorem box word for word, every formula block with its key, every :::image block, the anchor example, the exam example, the closing ${summary} list and the opening (one or two paragraphs). Keep every [[n…]] marker: when you remove the block that carries one, put it at the end of the paragraph that now holds that content. Keep the register: complete, connected sentences of a university textbook, never notes or a string of short sentences.
+  const floor = Math.round(p.limit * 0.9);
+  return `This section has ${p.words} words of prose (maths, formula blocks, figure blocks and [[n…]] markers are not counted), and the limit for its depth is ${p.limit}. Bring it to between ${floor} and ${p.limit} words: remove only what that takes, in this order, and stop as soon as it fits.
+1. Repetition and filler: an explanation or a fact given twice (keep the clearer one), and a sentence that adds nothing, such as ${filler}.
+2. Worked examples beyond the anchor example of the teaching plan and the exam example${p.examLabel ? ` (${p.examLabel})` : ', when there is one'}: remove them whole, with every sentence that refers to them.
+3. Mistake boxes beyond two: keep the two most common mistakes.
+4. :::remark boxes that nothing else in the section relies on.
+Connecting prose may be shortened only where nothing is lost.
+Never change: any :::definition, :::theorem or :::proof box (keep each word for word), any formula block with its key, any :::image block, the anchor example, the exam example, the opening and the closing ${summary} list. Never drop a hypothesis, or a step of a derivation or of a worked example you keep. Keep every [[n…]] marker: when you remove the block that carries one, put it at the end of the paragraph that now holds that content. Keep the register: complete, connected sentences of a university textbook, never notes or a string of short sentences.
 
 THE SECTION TO SHORTEN (this version, not any earlier one):
 ${p.answer}
 
-Answer with the full shortened answer in the same format as before (the section, the line ${META_SEPARATOR}, then the JSON object with the same figures). The answer goes into the book as it is, so do not say what you cut: no sentence before the section or after it, and the first line of your answer is the first line of the section.`;
+Answer with the full shortened answer in the same format as before (the section, the line ${META_SEPARATOR}, then the JSON object with the same figures). The answer goes into the book as it is, so do not say what you removed: no sentence before the section or after it, and the first line of your answer is the first line of the section.`;
 }
 
 /** The corrected section as plain text. */
