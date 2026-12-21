@@ -473,6 +473,20 @@ describe('transcribePage', () => {
     assert.equal(kit.ctx.db.get<{ transcript: string | null }>('SELECT transcript FROM pages WHERE id = ?', 'ra-p0')!.transcript, null);
   });
 
+  test('a transcript stored by any caller settles an earlier failed reading of the page, and leaves a queued one alone', async () => {
+    setEvidenceDeps({
+      renderPageImage: (async () => Buffer.from('png')) as unknown as EvidenceDeps['renderPageImage'],
+      runRole: (async () => ({ text: 'Testo.', data: '', route: { provider: 'codex', model: 'm' }, fallback: false, usage: { inputTokens: 1, outputTokens: 1 } })) as unknown as EvidenceDeps['runRole'],
+    });
+    const state = () => ({ ...kit.ctx.db.get<{ vision_state: string | null; vision_error: string | null; vision_retry_at: string | null }>('SELECT vision_state, vision_error, vision_retry_at FROM pages WHERE id = ?', 'ra-p0')! });
+    kit.ctx.db.run(`UPDATE pages SET vision_state = 'failed', vision_error = 'limit', vision_retry_at = '2030-01-01T00:00:00.000Z' WHERE id = 'ra-p0'`);
+    await transcribePage(kit.ctx, 'ra', 0);
+    assert.deepEqual(state(), { vision_state: null, vision_error: null, vision_retry_at: null });
+    kit.ctx.db.run(`UPDATE pages SET vision_state = 'queued' WHERE id = 'ra-p0'`);
+    await transcribePage(kit.ctx, 'ra', 0, { force: true });
+    assert.equal(state().vision_state, 'queued');
+  });
+
   test('unknown page is an input error', async () => {
     await assert.rejects(transcribePage(kit.ctx, 'ra', 7), (e: unknown) => e instanceof TaskError && e.kind === 'input');
   });

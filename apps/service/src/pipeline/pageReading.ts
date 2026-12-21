@@ -35,11 +35,14 @@ export async function readingIdle(projectId: string): Promise<void> {
   while (chains.has(projectId)) await chains.get(projectId);
 }
 
-/** The pages "Read with AI" takes when the author names none: garbled or empty, not read yet, or failed before. */
+/**
+ * The pages "Read with AI" takes when the author names none: garbled or empty and not read yet, or failed before, whatever
+ * their quality (the author can ask for a page with good text by name, and its failure is retried like any other).
+ */
 export function pagesToRead(ctx: AppContext, resourceId: string): number[] {
   return ctx.db.all<{ idx: number }>(
-    `SELECT idx FROM pages WHERE resource_id = ? AND quality IN ('garbled', 'empty')
-       AND ((transcript IS NULL AND vision_state IS NULL) OR vision_state = 'failed') ORDER BY idx`, resourceId,
+    `SELECT idx FROM pages WHERE resource_id = ?
+       AND ((quality IN ('garbled', 'empty') AND transcript IS NULL AND vision_state IS NULL) OR vision_state = 'failed') ORDER BY idx`, resourceId,
   ).map((r) => Number(r.idx));
 }
 

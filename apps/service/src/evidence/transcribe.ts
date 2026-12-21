@@ -76,12 +76,22 @@ async function transcribe(ctx: AppContext, resourceId: string, idx: number, opts
   // are written only if the page read is still there under the same row id, which a page added since could have reused.
   const stored = ctx.db.tx(() => {
     if (ctx.db.get<{ rowid: number }>('SELECT rowid FROM pages WHERE id = ?', row.id)?.rowid !== row.rowid) return false;
-    ctx.db.run('UPDATE pages SET transcript = ?, transcript_model = ?, transcript_at = ? WHERE id = ?', transcript, model, now(), row.id);
+    // A reading of this page that failed before is settled by this one, whichever caller made it (link repair reads pages too).
+    // Its retry timer then finds no failure and does nothing. A reading queued or under way keeps its state.
+    ctx.db.run(
+      `UPDATE pages SET transcript = ?, transcript_model = ?, transcript_at = ?,
+         vision_error = CASE WHEN vision_state = 'failed' THEN NULL ELSE vision_error END,
+         vision_retry_at = CASE WHEN vision_state = 'failed' THEN NULL ELSE vision_retry_at END,
+         vision_state = CASE WHEN vision_state = 'failed' THEN NULL ELSE vision_state END
+       WHERE id = ?`,
+      transcript, model, now(), row.id,
+    );
     const res = ctx.db.run('UPDATE pages_fts SET transcript = ? WHERE rowid = ?', transcript, row.rowid);
     if (Number(res.changes) === 0) ctx.db.run('INSERT INTO pages_fts (rowid, text, transcript) VALUES (?, ?, ?)', row.rowid, row.text, transcript);
     return true;
   });
   if (!stored) throw new TaskError(`Page ${idx + 1} was removed while the vision model read it.`, 'input');
+  ctx.events.emit('resource.state', { resourceId, page: idx, transcribed: true }, { projectId: row.project_id });
   // An address the PDF text garbled can be read from the image: the page's unreadable links become normal links.
   repairLinksOnPage(ctx, resourceId, idx, transcript);
   return toPage(load()!);

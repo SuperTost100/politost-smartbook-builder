@@ -121,6 +121,19 @@ describe('reading pages with AI', () => {
     assert.equal(page.transcript, 'Trascrizione della slide.');
   });
 
+  it('retries a failed page with good text when the author names no page', async () => {
+    const { projectId, rid } = await addDeck('read-good-retry');
+    failNext = new Error('The model answered with nothing.');
+    await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [0] });
+    await readingIdle(projectId);
+    assert.equal((await t.req('GET', `/api/resources/${rid}/pages`)).body[0].reading.state, 'failed');
+    transcribed.length = 0;
+    await t.req('POST', `/api/resources/${rid}/pages/read`, {});
+    await readingIdle(projectId);
+    assert.deepEqual(transcribed, [0, 1, 2]);
+    assert.equal((await t.req('GET', `/api/resources/${rid}/pages`)).body[0].reading, null);
+  });
+
   it('refuses a file left out of the book and a page that does not exist', async () => {
     const { rid } = await addDeck('read-refused');
     assert.equal((await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [9] })).status, 404);
