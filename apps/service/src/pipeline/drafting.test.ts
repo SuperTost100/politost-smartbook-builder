@@ -774,6 +774,20 @@ describe('no padding, and examples only where they teach', () => {
     assert.doesNotMatch(formatRules('it', 'exercise'), /:::definition|:::theorem/);
   });
 
+  test('a worked example that sets a problem ends with its solution in a :::solution block, and a fix keeps it there', () => {
+    for (const language of ['it', 'en']) {
+      const p = draftPrompt({ ...input('standard', language), examExample: { id: 'q', label: 'L', statement: 'S', solution: 'X' } });
+      assert.match(p.system, /A worked example, a worked computation included, is an :::example box that states the problem first, with every given value and object and the question, and ends with the worked solution in a :::solution block/);
+      assert.match(p.system, /:::example\{title="[^"]+"\}\n.+\n\n:::solution\n.+\n:::\n:::\n- The statement holds no step of the solution/);
+      assert.match(p.system, /Only an example with nothing to work out, such as one instance that shows what a definition means, has no :::solution block/);
+      assert.match(p.system, /anchor example in full in an :::example box, its solution in the :::solution block/);
+      assert.match(p.prompt, /every step in full in the :::solution block of the :::example box/);
+      const fix = patchPrompt({ language, blocks: 'B', requests: 'R', evidence: '', knownFormulas: '', sectionIds: '' }).system;
+      assert.match(fix, /The :::solution block of an example stays last in the example/);
+    }
+    assert.doesNotMatch(formatRules('it', 'exercise'), /:::solution/);
+  });
+
   test('the writer is told once, in the static part of the prompt, never to speak of its sources to the reader', () => {
     const rule = /The book never mentions its sources or what they contain: never write "the notes", "the material provided" or "the evidence", and never say that something is or is not in them\./;
     const a = draftPrompt(input('standard'));
@@ -920,6 +934,12 @@ test('citation markers of a box stay inside it, and a marker a model writes afte
   assert.equal(back.markdown, `${withFormula}\n\nFine.`);
   assert.deepEqual(back.citations, { 0: ['n5'] });
   // A figure keeps the marker written after its closing line, also as the last block.
+  // An example with its solution: the marker goes on the solution's last line, and one after either closing line comes back.
+  const solved = ':::example\nSi calcoli $x$.\n\n:::solution\nVale $x = 1$.\n:::\n:::';
+  assert.equal(markBlock(solved, ['n6']), ':::example\nSi calcoli $x$.\n\n:::solution\nVale $x = 1$. [[n6]]\n:::\n:::');
+  const fromSolution = extractCitations(':::example\nSi calcoli $x$.\n\n:::solution\nVale $x = 1$.\n::: [[n6]]\n:::\n\nFine.', splitBlocks);
+  assert.equal(fromSolution.markdown, `${solved}\n\nFine.`);
+  assert.deepEqual(fromSolution.citations, { 0: ['n6'] });
   const fig = extractCitations('Testo. [[n1]]\n\n:::image{src="assets/a.svg" alt="A"}\n::: [[n2]]', splitBlocks);
   assert.equal(fig.markdown, 'Testo.\n\n:::image{src="assets/a.svg" alt="A"}\n:::');
   assert.deepEqual(fig.citations, { 0: ['n1'], 1: ['n2'] });

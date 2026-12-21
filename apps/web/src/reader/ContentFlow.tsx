@@ -99,22 +99,27 @@ function BoxLabel({ block, title, labelId, ctx }: { block: Pick<BoxBlock, 'box' 
   );
 }
 
-/** A proof under its theorem: a <details>, open at first, whose label row opens and closes it. */
-function BoxProofView({ proof, ctx }: { proof: NonNullable<BoxBlock['proof']>; ctx: RenderContext }) {
+const FOLD_WORDS = { proof: 'Dimostrazione', solution: 'Svolgimento' } as const;
+
+/**
+ * A proof, under its theorem or on its own, or the solution of an example (content format 1.5): a <details>, closed at first,
+ * whose label row opens and closes it, as BoxFold in the reader's ContentFlow.tsx.
+ */
+function BoxFold({ fold, title, blocks, ctx }: { fold: keyof typeof FOLD_WORDS; title?: InlineSegment[]; blocks: ContentBlock[]; ctx: RenderContext }) {
   return (
-    <details className="sb-box-proof" open>
-      <summary className="sb-box-proof-toggle">
+    <details className="sb-box-fold" data-fold={fold}>
+      <summary className="sb-box-fold-toggle">
         <ListChecks className="sb-box-icon" size={15} strokeWidth={1.75} aria-hidden />
-        <span className="sb-box-word">Dimostrazione</span>
-        {proof.title && proof.title.length > 0 && <>{' '}<span className="sb-box-proof-qual"><InlineFlow segments={proof.title} ctx={ctx} /></span></>}
-        <span className="sb-box-proof-act" aria-hidden="true">
-          <span className="sb-box-proof-act-open">Nascondi</span>
-          <span className="sb-box-proof-act-closed">Mostra</span>
+        <span className="sb-box-word">{FOLD_WORDS[fold]}</span>
+        {title && title.length > 0 && <>{' '}<span className="sb-box-fold-qual"><InlineFlow segments={title} ctx={ctx} /></span></>}
+        <span className="sb-box-fold-act" aria-hidden="true">
+          <span className="sb-box-fold-act-open">Nascondi</span>
+          <span className="sb-box-fold-act-closed">Mostra</span>
         </span>
         <ChevronDown className="sb-box-chev" size={16} strokeWidth={1.75} aria-hidden />
       </summary>
-      <div className="sb-box-proof-body">
-        <Blocks blocks={proof.blocks} ctx={ctx} />
+      <div className="sb-box-fold-body">
+        <Blocks blocks={blocks} ctx={ctx} />
       </div>
     </details>
   );
@@ -128,9 +133,18 @@ function BoxView({ block, ctx }: { block: BoxBlock; ctx: RenderContext }) {
   const tone = boxTone(block.box);
   const tinted = tone === 'definition' || tone === 'theorem';
   const prefix = BOX_ID_PREFIX[block.box];
+  const className = `sb-box ${tinted ? 'sb-box--tinted' : 'sb-box--line'}${block.proof || block.solution ? ' has-fold' : ''}`;
+  // A proof on its own is a fold with nothing above it: its row names it, as under a theorem.
+  if (block.box === 'proof') {
+    return (
+      <div className={className} data-box={block.box} data-tone={tone}>
+        <BoxFold fold="proof" title={block.title} blocks={block.blocks} ctx={ctx} />
+      </div>
+    );
+  }
   return (
     <div
-      className={`sb-box ${tinted ? 'sb-box--tinted' : 'sb-box--line'}${block.proof ? ' has-proof' : ''}`}
+      className={className}
       data-box={block.box}
       data-tone={tone}
       id={prefix && block.id ? `${prefix}-${block.id}` : undefined}
@@ -143,7 +157,8 @@ function BoxView({ block, ctx }: { block: BoxBlock; ctx: RenderContext }) {
           <Blocks blocks={block.blocks} ctx={inner} />
         </div>
       </div>
-      {block.proof && <BoxProofView proof={block.proof} ctx={ctx} />}
+      {block.proof && <BoxFold fold="proof" title={block.proof.title} blocks={block.proof.blocks} ctx={ctx} />}
+      {block.solution && <BoxFold fold="solution" blocks={block.solution.blocks} ctx={inner} />}
     </div>
   );
 }

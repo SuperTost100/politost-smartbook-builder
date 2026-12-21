@@ -411,3 +411,23 @@ test('a rewrite that starts with a copy of the label line above it loses the cop
   const inline = applyGuardedChanges(['**Metodo.**', '**Metodo.** Si usa $x$.'], [{ block: 1, text: '**Metodo.**\n\n**Metodo.** Si usa $y$.' }], () => []);
   assert.deepEqual(inline.blocks, ['**Metodo.**', '**Metodo.** Si usa $y$.']);
 });
+
+test('the :::solution of an example: a fix keeps it, and one that takes the solution out of it is reverted', () => {
+  const solved = ':::example\nSi calcoli $x$.\n\n:::solution\nSi ha $x = 1$.\n:::\n:::';
+  const r = applyGuardedChanges(['Prima.', solved], [{ block: 1, text: ':::example\nSi calcoli $x$.\n\nSi ha $x = 1$.\n:::' }], lint);
+  assert.deepEqual(r.blocks, ['Prima.', solved]);
+  assert.deepEqual(r.reverted.map((x) => x.reason), ['it takes the worked solution of an example out of its :::solution block']);
+  const fixed = applyGuardedChanges(['Prima.', solved], [{ block: 1, text: solved.replace('x = 1', 'x = 2') }], lint);
+  assert.deepEqual(fixed.kept, [1]);
+  // A solution moved before the statement's last paragraph is a box error content-core reports, so the guard drops it too.
+  const moved = applyGuardedChanges(['Prima.', solved], [{ block: 1, text: ':::example\n:::solution\nSi ha $x = 1$.\n:::\n\nSi calcoli $x$.\n:::' }], lint);
+  assert.deepEqual(moved.kept, []);
+  assert.equal(lostStructure(solved, ':::example\nSi calcoli $x$.\n\nSi ha $x = 1$.\n:::'), 'it drops a :::solution block');
+  assert.match(guardRules(), /keeps it, last in the example/);
+});
+
+test('a fix may remove the two lines of an empty :::solution block, as lint asks', () => {
+  const empty = ':::example\nUn caso: $f(x) = x^2$.\n\n:::solution\n\n:::\n:::';
+  const r = applyGuardedChanges(['Prima.', empty], [{ block: 1, text: ':::example\nUn caso: $f(x) = x^2$.\n:::' }], lint);
+  assert.deepEqual(r.kept, [1]);
+});

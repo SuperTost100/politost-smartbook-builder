@@ -1,4 +1,4 @@
-import { boxOpening, splitBlocks } from '@smartbuilder/content/blocks';
+import { boxOpening, lineRoles, splitBlocks } from '@smartbuilder/content/blocks';
 import type { HistoryRevision } from '@smartbuilder/domain';
 import { diffBlocks } from './diff.ts';
 import { dateTime } from './format.ts';
@@ -29,7 +29,9 @@ const unemphasise = (s: string) => outside(s, LITERAL, (part) => part
 
 /** A snippet is plain text: a box opening reads as its label and title, as the reader shows them, and a closing fence goes. */
 function plain(markdown: string): string {
-  return unemphasise(markdown.split('\n').flatMap((line) => {
+  const lines = markdown.split('\n');
+  const roles = lineRoles(lines);
+  return unemphasise(lines.flatMap((line, i) => {
     const box = boxOpening(line);
     if (box) {
       const attr = (k: string) => box.attrs.find(([key]) => key === k)?.[1];
@@ -37,6 +39,8 @@ function plain(markdown: string): string {
       const word = box.name === 'theorem' && kind && kind in BOX_WORDS ? BOX_WORDS[kind as keyof typeof BOX_WORDS] : BOX_WORDS[box.name];
       return [`${word}${attr('title') ? ` (${attr('title')})` : ''}.`];
     }
+    // The solution of an example reads as the row the reader shows above it; the same line in code stays as written.
+    if (roles[i] === 'solution-open') return ['Svolgimento.'];
     return line.trim() === ':::' ? [] : [line];
   }).join('\n'));
 }

@@ -149,12 +149,16 @@ function classify(lines: string[]): Block['kind'] {
 
 /**
  * What each line of a text is: plain Markdown (`prose`), code (a fenced code block, its fences included), a line of a :::
- * directive block other than a box (`block`, its fences included), or the opening or closing line of a box. The body of a
- * box is prose: it holds paragraphs, lists and display math like the text around it, and its :::formula and :::image blocks
+ * directive block other than a box (`block`, its fences included), the opening or closing line of a box, or the opening or
+ * closing line of the :::solution block of an example (content format 1.5). The body of a box and of an example's solution
+ * is prose: it holds paragraphs, lists and display math like the text around it, and its :::formula and :::image blocks
  * are `block` lines. Text that must stay byte-identical (code, formulas, hints, figures) is the code and block lines. A
  * closing ::: that closes nothing is a `block` line too; when `stray` is given, its index is added to it.
  */
-export type LineRole = 'prose' | 'code' | 'block' | 'box-open' | 'box-close';
+export type LineRole = 'prose' | 'code' | 'block' | 'box-open' | 'box-close' | 'solution-open' | 'solution-close';
+
+/** The opening line of an example's worked solution, as content-core reads it: `:::solution` alone on its line, without attributes. */
+export const SOLUTION_OPEN = /^:::solution[ \t\r]*$/;
 
 export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
   const out: LineRole[] = [];
@@ -162,6 +166,9 @@ export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
   let code: { char: string; len: number } | null = null;
   let depth = 0;
   let boxes = 0;
+  /** The outer box that is open is an example, and its :::solution is open. */
+  let example = false;
+  let solution = false;
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();
     const fence = /^(`{3,}|~{3,})(.*)$/.exec(t);
@@ -174,8 +181,16 @@ export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
       out.push('code');
     } else if (depth === 0 && boxOpening(lines[i])) {
       // A box inside a box is invalid; it is read as one more box, as content-core does, so the closing lines still pair up.
+      if (boxes === 0) example = boxOpening(lines[i])?.name === 'example';
       boxes++;
       out.push('box-open');
+    } else if (depth === 0 && boxes === 1 && example && !solution && SOLUTION_OPEN.test(lines[i])) {
+      // Only the last one is the solution for content-core, which reports any other; its body is still read as prose here.
+      solution = true;
+      out.push('solution-open');
+    } else if (solution && depth === 0 && /^:::\s*$/.test(t)) {
+      solution = false;
+      out.push('solution-close');
     } else if (/^:::[A-Za-z]/.test(t)) {
       out.push('block');
       // A figure is :::image{...} plus its closing ::: on the next line (see scan.ts).
@@ -184,6 +199,7 @@ export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
       } else if (depth > 0 || opensBlock(t, boxes > 0)) depth++;
     } else if (/^:::\s*$/.test(t) && depth === 0 && boxes > 0) {
       boxes--;
+      if (boxes === 0) example = false;
       out.push('box-close');
     } else if (depth > 0 || /^:::\s*$/.test(t)) {
       if (/^:::\s*$/.test(t) && depth > 0) depth--;
@@ -265,4 +281,9 @@ export const figureNumber = (compiled: string | null): string | null => new RegE
 /** True when the text opens a box outside code and other ::: blocks. */
 export function hasBox(markdown: string): boolean {
   return lineRoles(markdown.replace(/\r\n?/g, '\n').split('\n')).includes('box-open');
+}
+
+/** True when an example of the text has a :::solution block (content format 1.5). */
+export function hasExampleSolution(markdown: string): boolean {
+  return lineRoles(markdown.replace(/\r\n?/g, '\n').split('\n')).includes('solution-open');
 }

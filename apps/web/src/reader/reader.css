@@ -67,7 +67,7 @@ button.sb-link, .smartbook-ref.sb-link { display: inline; padding: 0; border: 0;
 .sb-box-icon { display: inline-block; flex: none; margin-right: 7px; vertical-align: -2.5px; }
 .sb-box-sep { margin: 0 3px; color: var(--ink-subtle); }
 .sb-box-name { font-style: italic; }
-.sb-box-body > :last-child, .sb-box-proof-body > :last-child { margin-bottom: 0; }
+.sb-box-body > :last-child, .sb-box-fold-body > :last-child { margin-bottom: 0; }
 .sb-box .sb-formula { margin: 18px 0; border-radius: var(--radius-sm); }
 
 .sb-box--tinted { margin-inline: calc(-1 * var(--box-bleed)); }
@@ -75,22 +75,24 @@ button.sb-link, .smartbook-ref.sb-link { display: inline; padding: 0; border: 0;
 .sb-box--tinted .sb-formula { background: var(--page); }
 .sb-box--line > .sb-box-main { margin-left: calc(-1 * var(--box-bleed)); padding-left: calc(var(--box-pad) - 1px); border-left: 1px solid var(--box-line); }
 
-/* A proof hangs under its theorem: open at first, and the whole label row opens and closes it. */
-.sb-box--tinted.has-proof > .sb-box-main { border-radius: var(--radius-md) var(--radius-md) 0 0; }
-.sb-box--tinted > .sb-box-proof { padding: 0 calc(var(--box-pad) - 1px); border: 1px solid var(--box-line); border-top: 0; border-radius: 0 0 var(--radius-md) var(--radius-md); }
-.sb-box--line > .sb-box-proof { margin-left: calc(-1 * var(--box-bleed)); padding-left: calc(var(--box-pad) - 1px); border-left: 1px dashed var(--box-line); }
-.sb-box-proof-body { padding: 2px 0 16px; }
+/* A proof, on its own or under its theorem, and the solution of an example hang as folds: closed at first, and the whole label
+   row opens and closes them. */
+.sb-box--tinted.has-fold > .sb-box-main { border-radius: var(--radius-md) var(--radius-md) 0 0; }
+.sb-box--tinted > .sb-box-fold { padding: 0 calc(var(--box-pad) - 1px); border: 1px solid var(--box-line); border-top: 0; border-radius: 0 0 var(--radius-md) var(--radius-md); }
+.sb-box--line > .sb-box-fold { margin-left: calc(-1 * var(--box-bleed)); padding-left: calc(var(--box-pad) - 1px); border-left: 1px dashed var(--box-line); }
+.sb-box-fold-body { padding: 2px 0 16px; }
 /* The side padding, taken back by the margin, keeps the focus ring off the icon. */
-.sb-box-proof-toggle { display: flex; align-items: center; gap: 8px; min-height: 46px; margin-inline: -8px; padding-inline: 8px; color: var(--ink-muted); font: 700 14px/20px var(--font-sans); cursor: pointer; list-style: none; transition: color .15s ease-out; }
-.sb-box-proof-toggle::-webkit-details-marker { display: none; }
-.sb-box-proof-toggle:hover { color: var(--ink); }
-.sb-box-proof-toggle:focus-visible { outline-offset: -2px; border-radius: 8px; }
-.sb-box-proof-toggle .sb-box-icon { margin-right: 0; }
-.sb-box-proof-qual { font: italic 400 16px/20px var(--font-serif); }
-.sb-box-proof-act { margin-left: auto; font-weight: 500; color: var(--ink-subtle); }
+.sb-box-fold-toggle { display: flex; align-items: center; gap: 8px; min-height: 46px; margin-inline: -8px; padding-inline: 8px; color: var(--ink-muted); font: 700 14px/20px var(--font-sans); cursor: pointer; list-style: none; transition: color .15s ease-out; }
+.sb-box-fold-toggle::-webkit-details-marker { display: none; }
+.sb-box-fold-toggle:hover { color: var(--ink); }
+.sb-box-fold-toggle:focus-visible { outline-offset: -2px; border-radius: 8px; }
+.sb-box-fold-toggle .sb-box-icon { margin-right: 0; }
+.sb-box-fold-qual { font: italic 400 16px/20px var(--font-serif); }
+.sb-box-fold-act { margin-left: auto; font-weight: 500; color: var(--ink-subtle); }
 .sb-box-chev { flex: none; transition: transform .15s ease-out; }
-.sb-box-proof[open] .sb-box-chev { transform: rotate(180deg); }
-.sb-box-proof[open] .sb-box-proof-act-closed, .sb-box-proof:not([open]) .sb-box-proof-act-open { display: none; }
+.sb-box-fold[open] .sb-box-chev { transform: rotate(180deg); }
+.sb-box-fold[open] .sb-box-fold-act-closed, .sb-box-fold:not([open]) .sb-box-fold-act-open { display: none; }
+@media (prefers-reduced-motion: reduce) { .sb-box-chev, .sb-box-fold-toggle { transition: none; } }
 
 @media (max-width: 768px) {
   .sb-box { --box-pad: 12px; --box-bleed: 12px; }
