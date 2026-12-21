@@ -4,6 +4,7 @@ import { TaskError } from '../queue/queue.ts';
 import type { AppContext } from '../context.ts';
 import { now } from '../db/db.ts';
 import { repairLinksOnPage } from '../repo/links.ts';
+import { inBookSql } from '../repo/util.ts';
 import { deps } from './deps.ts';
 
 interface PageRow { id: string; rowid: number; resource_id: string; idx: number; label: string; text: string; quality: string; transcript: string | null; transcript_model: string | null; project_id: string; language: string }
@@ -50,7 +51,13 @@ async function transcribe(ctx: AppContext, resourceId: string, idx: number, opts
   if (!row) throw new TaskError(`Page ${idx + 1} of resource ${resourceId} does not exist.`, 'input');
   if (!opts.force && row.transcript && row.transcript.trim()) return toPage(row);
 
+  // Every caller (the author's reading, drafting, exam import, link repair) goes through here, so the page of a file left out
+  // of the book is refused here, before the render and again after it: the author can exclude the file while it renders.
+  const excluded = () => !ctx.db.get<{ inBook: number }>(`SELECT ${inBookSql('r')} AS inBook FROM resources r WHERE r.id = ?`, resourceId)?.inBook;
+  const refusal = () => new TaskError(`Page ${idx + 1} belongs to a file left out of the book, so it is not sent to the vision model.`, 'input');
+  if (excluded()) throw refusal();
   const png = await deps.renderPageImage(ctx, resourceId, idx, { scale: 2 });
+  if (excluded()) throw refusal();
   const out = await deps.runRole(ctx, {
     role: 'vision',
     system: SYSTEM,

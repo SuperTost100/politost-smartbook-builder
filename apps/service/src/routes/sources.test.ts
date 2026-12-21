@@ -23,15 +23,17 @@ let failNext: Error | null = null;
 /** While set, the vision model answers only once it resolves. */
 let gate: Promise<void> | null = null;
 const realTranscribe = readingDeps.transcribe;
+/** The page renderer and the vision model the tests use. */
+const vision = {
+  renderPageImage: async () => Buffer.from('png'),
+  runRole: (async () => { modelCalls.push('vision'); await gate; return { text: 'Trascrizione della slide.', data: undefined, route: { provider: 'fake', model: 'vision' }, fallback: false, usage: { inputTokens: 1, outputTokens: 1 } }; }) as never,
+};
 
 before(async () => {
   t = await startApp();
   // The real store and the real background reading, so the file is written and read; startRun stays fake.
   fakes = installFakes({ storeResource, extractFiles });
-  setEvidenceDeps({
-    renderPageImage: async () => Buffer.from('png'),
-    runRole: (async () => { modelCalls.push('vision'); await gate; return { text: 'Trascrizione della slide.', data: undefined, route: { provider: 'fake', model: 'vision' }, fallback: false, usage: { inputTokens: 1, outputTokens: 1 } }; }) as never,
-  });
+  setEvidenceDeps(vision);
   readingDeps.transcribe = async (ctx, rid, idx) => {
     if (failNext) { const e = failNext; failNext = null; throw e; }
     transcribed.push(idx);
@@ -126,6 +128,21 @@ describe('reading pages with AI', () => {
     const res = await t.req('POST', `/api/resources/${rid}/pages/read`, {});
     assert.equal(res.status, 409);
     assert.equal(res.body.error.code, 'excluded');
+  });
+
+  it('sends nothing to the model when the file is left out of the book while its page image renders', async () => {
+    const { projectId, rid } = await addDeck('read-excluded-render');
+    const calls = modelCalls.length;
+    setEvidenceDeps({ ...vision, renderPageImage: async () => { t.ctx.db.run('UPDATE resources SET included = 0 WHERE id = ?', rid); return Buffer.from('png'); } });
+    try {
+      await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [2] });
+      await readingIdle(projectId);
+    } finally {
+      setEvidenceDeps(vision);
+    }
+    assert.equal(modelCalls.length, calls);
+    const page = t.ctx.db.get<{ vision_state: string | null; transcript: string | null }>('SELECT vision_state, transcript FROM pages WHERE resource_id = ? AND idx = 2', rid)!;
+    assert.deepEqual({ ...page }, { vision_state: null, transcript: null }, 'the reading is cancelled, not failed');
   });
 
   it('stores nothing when the file is deleted while the model reads one of its pages, not even on a page that took its row id', async () => {

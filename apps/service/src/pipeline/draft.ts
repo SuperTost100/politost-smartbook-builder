@@ -49,11 +49,14 @@ export async function sectionEvidence(ctx: AppContext, t: TaskContext) {
     runId: t.task.runId, taskId: t.task.id, signal: t.signal,
   }, { force: !!t.task.input.force });
 
-  // Clean math for the pages the writer will lean on most.
+  // Clean math for the pages the writer will lean on most. A packet from the cache can cite a file the author left out of the
+  // book since it was gathered: its pages are not sent to the vision model.
   const pages = topCitedPages(packet).slice(0, MAX_TRANSCRIBED_PAGES);
   for (const p of pages) {
-    const q = ctx.db.get<{ quality: string; transcript: string | null }>('SELECT quality, transcript FROM pages WHERE resource_id = ? AND idx = ?', p.resourceId, p.idx);
-    if (q && q.quality !== 'good' && !q.transcript) {
+    const q = ctx.db.get<{ quality: string; transcript: string | null; inBook: number }>(
+      `SELECT p.quality, p.transcript, ${inBookSql('r')} AS inBook FROM pages p JOIN resources r ON r.id = p.resource_id WHERE p.resource_id = ? AND p.idx = ?`, p.resourceId, p.idx,
+    );
+    if (q && q.inBook && q.quality !== 'good' && !q.transcript) {
       t.progress(`Reading page ${p.idx + 1} with the vision model`);
       await transcribePage(ctx, p.resourceId, p.idx, { signal: t.signal, runId: t.task.runId, taskId: t.task.id });
     }

@@ -455,6 +455,24 @@ describe('transcribePage', () => {
     assert.equal(renders.length, 2);
   });
 
+  test('a page of a file left out of the book, before or during the render, never reaches the vision model', async () => {
+    let calls = 0;
+    let excludeOnRender = false;
+    setEvidenceDeps({
+      renderPageImage: (async () => {
+        if (excludeOnRender) kit.ctx.db.run('UPDATE resources SET included = 0 WHERE id = ?', 'ra');
+        return Buffer.from('png');
+      }) as unknown as EvidenceDeps['renderPageImage'],
+      runRole: (async () => { calls++; return { text: 'x', data: '', route: { provider: 'codex', model: 'm' }, fallback: false, usage: { inputTokens: 1, outputTokens: 1 } }; }) as unknown as EvidenceDeps['runRole'],
+    });
+    excludeOnRender = true;
+    await assert.rejects(transcribePage(kit.ctx, 'ra', 0), (e: unknown) => e instanceof TaskError && e.kind === 'input');
+    excludeOnRender = false;
+    await assert.rejects(transcribePage(kit.ctx, 'ra', 0), (e: unknown) => e instanceof TaskError && e.kind === 'input');
+    assert.equal(calls, 0);
+    assert.equal(kit.ctx.db.get<{ transcript: string | null }>('SELECT transcript FROM pages WHERE id = ?', 'ra-p0')!.transcript, null);
+  });
+
   test('unknown page is an input error', async () => {
     await assert.rejects(transcribePage(kit.ctx, 'ra', 7), (e: unknown) => e instanceof TaskError && e.kind === 'input');
   });

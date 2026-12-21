@@ -8,7 +8,7 @@ import { META_SEPARATOR } from '../llm/body.ts';
 import { FakeFunnel, makeCtx, seedPage, seedProject, seedResource, usageOf, written } from '../llm/testkit.ts';
 import { Queue, TaskError, type TaskContext } from '../queue/queue.ts';
 import type { AppContext } from '../context.ts';
-import { bookFormulaKeys, evidenceText, sectionDraft } from './draft.ts';
+import { bookFormulaKeys, evidenceText, sectionDraft, sectionEvidence } from './draft.ts';
 import { chapterPlan, loadChapterPlan, normalizeChapterPlan } from './plan.ts';
 import { knownFormulaKeys } from '../routes/views.ts';
 import { symbolsIn } from './exam.ts';
@@ -894,6 +894,18 @@ describe('the writer gets page text only where the quotes are not enough', () =>
     // With no excluded source there is nothing to keep out.
     ctx.db.run(`UPDATE resources SET included = 1 WHERE id = 'r2'`);
     assert.equal(evidenceText(ctx, at('2026-11-12T13:00:00.000Z')).summary, 'Sintesi.');
+  });
+
+  test('a cached packet that cites a garbled page of a file excluded since does not send that page to the vision model', async () => {
+    seedOutline([['c1', ['s1']]]);
+    seedResource(ctx, { id: 'r2', projectId: P, included: 0 });
+    seedPage(ctx, 'r2', 0, 'testo illeggibile');
+    ctx.db.run(`UPDATE pages SET quality = 'garbled' WHERE resource_id = 'r2'`);
+    ctx.db.insert('evidence_packets', { id: 'e1', project_id: P, node_id: 's1', provider: 'local', query: '', answer: '', notes: [{ ...note('n1', 0), resourceId: 'r2' }], created_at: now() });
+    const out = await sectionEvidence(ctx, startTask('section.evidence', { nodeId: 's1' }));
+    assert.equal(out.packetId, 'e1', 'the cached packet is used');
+    assert.equal(fake.calls.length, 0);
+    assert.equal(ctx.db.get<{ transcript: string | null }>(`SELECT transcript FROM pages WHERE resource_id = 'r2'`)!.transcript, null);
   });
 
   test('a packet whose pages have no transcript sends no page text', () => {

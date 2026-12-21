@@ -67,16 +67,17 @@ function queuePage(ctx: AppContext, projectId: string, resourceId: string, idx: 
 }
 
 async function readOne(ctx: AppContext, projectId: string, resourceId: string, idx: number): Promise<void> {
-  const row = ctx.db.get<{ vision_state: string | null; included: number }>(
+  const load = () => ctx.db.get<{ vision_state: string | null; included: number }>(
     `SELECT p.vision_state, ${inBookSql('r')} AS included FROM pages p JOIN resources r ON r.id = p.resource_id WHERE p.resource_id = ? AND p.idx = ?`, resourceId, idx,
   );
-  // The file was deleted, read again or left out while the page waited.
-  if (!row || row.vision_state !== 'queued') return;
-  if (!row.included) {
+  const cancel = () => {
     ctx.db.run('UPDATE pages SET vision_state = NULL WHERE resource_id = ? AND idx = ?', resourceId, idx);
     emit(ctx, projectId, resourceId, idx, 'cancelled');
-    return;
-  }
+  };
+  const row = load();
+  // The file was deleted, read again or left out while the page waited.
+  if (!row || row.vision_state !== 'queued') return;
+  if (!row.included) return cancel();
   ctx.db.run(`UPDATE pages SET vision_state = 'reading' WHERE resource_id = ? AND idx = ?`, resourceId, idx);
   emit(ctx, projectId, resourceId, idx, 'reading');
   try {
@@ -84,6 +85,9 @@ async function readOne(ctx: AppContext, projectId: string, resourceId: string, i
     ctx.db.run('UPDATE pages SET vision_state = NULL, vision_error = NULL, vision_retry_at = NULL WHERE resource_id = ? AND idx = ?', resourceId, idx);
     emit(ctx, projectId, resourceId, idx, 'read');
   } catch (err) {
+    // The transcription refuses the page of a file left out while its image was rendered: the reading is cancelled, not failed.
+    const now = load();
+    if (now && !now.included) return cancel();
     const message = err instanceof Error ? err.message : String(err);
     const quota = err instanceof TaskError && err.kind === 'quota';
     const retryAt = quota ? new Date(Date.now() + (err.retryAfterMs ?? DEFAULT_RETRY_MS)) : null;
