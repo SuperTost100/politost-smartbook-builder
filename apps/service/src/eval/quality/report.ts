@@ -1,5 +1,9 @@
 // Turns the cached answers into the numbers of the report and the pass bar of PROTOCOL.md.
-import { BUDGET_SLACK, budgetLimit, overBudget, type SectionDepth } from '@smartbuilder/content';
+import { budgetLimit, type SectionDepth } from '@smartbuilder/content';
+
+/** Amendment 6, bar 1: a section may be at most this share over the upper figure of its depth's range. */
+export const BUDGET_SLACK = 0.1;
+export const overBudget = (words: number, depth: string) => words > budgetLimit(depth) * (1 + BUDGET_SLACK);
 import type { Arm } from './items.ts';
 import { CRITERION_KEYS, REGISTER_KEYS, candidateScore, combineOrders, type Winner } from './jury.ts';
 import type { TextMetrics } from './metrics.ts';
@@ -501,20 +505,15 @@ export const MEAN_WORDS_FACTOR = 1.35;
  * jury, the novice reader, the small students, correctness and the sentence shape. Gulpease and the teaching jury against
  * round 3 are information. Claude is never in the pooled numbers.
  */
-/** Amendment 6 bar 1 (amendment 8 bar 1): every section at most BUDGET_SLACK over the limit of its depth, the over ones listed. */
-function sectionsLine(p: Pick<LengthPassInputs, 'budget' | 'total'>): PassLine {
+export function passBarLength(p: LengthPassInputs): PassLine[] {
+  const lines: PassLine[] = [];
   const limitOf = (d: SectionDepth) => Math.round(budgetLimit(d) * (1 + BUDGET_SLACK));
   const counted = p.budget.filter((b) => b.depth !== null);
   const over = counted.filter((b) => overBudget(b.words, b.depth!));
   const sectionsBar = `1. Length: every section at most ${pct(BUDGET_SLACK)} over the limit of its depth (deep ${limitOf('deep')}, standard ${limitOf('standard')}, brief ${limitOf('brief')} words, the builder's count)`;
-  return !counted.length
+  lines.push(!counted.length
     ? { bar: sectionsBar, status: 'n/a', detail: 'no section with a depth' }
-    : { bar: sectionsBar, status: over.length || counted.length < p.total ? 'MISS' : 'PASS', detail: `${counted.length - over.length} of ${p.total} within${over.length ? `; over: ${over.map((b) => `${b.item} ${b.words} (${b.depth}, ${limitOf(b.depth!)})`).join(', ')}` : ''}${counted.length < p.budget.length ? `; ${p.budget.length - counted.length} without a depth in the manifest` : ''}${p.budget.length < p.total ? `; ${p.total - p.budget.length} without a text` : ''}` };
-}
-
-export function passBarLength(p: LengthPassInputs): PassLine[] {
-  const lines: PassLine[] = [];
-  lines.push(sectionsLine(p));
+    : { bar: sectionsBar, status: over.length || counted.length < p.total ? 'MISS' : 'PASS', detail: `${counted.length - over.length} of ${p.total} within${over.length ? `; over: ${over.map((b) => `${b.item} ${b.words} (${b.depth}, ${limitOf(b.depth!)})`).join(', ')}` : ''}${counted.length < p.budget.length ? `; ${p.budget.length - counted.length} without a depth in the manifest` : ''}${p.budget.length < p.total ? `; ${p.total - p.budget.length} without a text` : ''}` });
   const meanBar = `1. Length: mean words per section at most ${MEAN_WORDS_FACTOR} times current (harness count)`;
   const m = p.meanWords;
   lines.push(m ? { bar: meanBar, status: m.items === p.total && m.cand <= MEAN_WORDS_FACTOR * m.other + EPS ? 'PASS' : 'MISS', detail: `${Math.round(m.cand)} against ${Math.round(m.other)} (${(m.cand / m.other).toFixed(2)} times), ${m.items} of ${p.total} items` } : { bar: meanBar, status: 'n/a', detail: 'not measured' });
@@ -530,62 +529,6 @@ export function passBarLength(p: LengthPassInputs): PassLine[] {
   lines.push(studentsLine(p, '5'), correctnessLine(p, '6'), shapeLine(p, '7'));
   const r3 = p.comparisons.find((c) => c.other === 'new-r3')?.rows.find((x) => x.family === POOLED) ?? null;
   lines.push({ bar: 'Teaching jury pooled against round 3 (new-r3) (information)', status: r3 ? 'info' : 'n/a', detail: r3 ? `${pct(r3.winRate)} [${pct(r3.lo)}, ${pct(r3.hi)}], ${r3.items} items` : 'no verdicts' });
-  lines.push(...informationLines(p));
-  return lines;
-}
-
-/** One section of a tightening round (amendment 8): its budget words before and after the one tightening call. */
-export interface TightenedSection { item: string; depth: SectionDepth | null; before: number; after: number; ran: boolean; kept: boolean; note: string | null }
-
-/** A blocker or major finding of the review of a tightened section that the review of its round-3 text did not have. */
-export interface NewFinding { item: string; severity: string; quote: string; message: string; quoteInOriginal: boolean }
-
-export interface TightenPassInputs extends RegisterPassInputs {
-  budget: BudgetSection[];
-  total: number;
-  meanWords: { cand: number; other: number; items: number } | null;
-  /** Every section of the round, with what the tightening call did to it. */
-  sections: TightenedSection[];
-  /** The new findings on the tightened sections; null when a tightened section has no review. */
-  newFindings: NewFinding[] | null;
-  /** The share of the short sentences that are box labels ("**Teorema** (legge di Hess)."), for the note on bar 7. */
-  shortLabels: { short: number; labels: number } | null;
-}
-
-/** The arm a tightening round was built from (amendment 8: `new-r5` from `new-r3`). */
-const TIGHTEN_SOURCE: Arm = 'new-r3';
-
-/**
- * The pass bar of amendment 8, for a tightening round (`new-r5`): round 3's texts, each section over its budget tightened
- * once. The register line against round 3 counts only the tightened sections (the others are round 3's text), and so does
- * the second correctness line. The mean length is information. Claude is never in the pooled numbers.
- */
-export function passBarTighten(p: TightenPassInputs): PassLine[] {
-  const lines: PassLine[] = [sectionsLine(p)];
-  const tightened = p.sections.filter((x) => x.kept).map((x) => x.item);
-  const named = tightened.length ? tightened.join(', ') : 'none';
-  const r3 = registerLine(p, TIGHTEN_SOURCE, 0.4, `2. Register jury pooled, on the tightened sections: against round 3 (${TIGHTEN_SOURCE}) ≥ ${pct(0.4)}`);
-  lines.push({ ...r3, detail: `${r3.detail}; tightened: ${named}` });
-  for (const other of ['current', 'human-it', 'textbook'] as Arm[]) lines.push(registerLine(p, other, 0.5, `2. Register jury pooled: against ${other} ≥ ${pct(0.5)}`));
-  lines.push(...juryLines(p, '3', ['current', 'human-it', 'textbook']));
-  const novice = p.novice.get('current');
-  const source = p.novice.get(TIGHTEN_SOURCE);
-  const noviceBar = '4. Novice: no more verified stuck points per 1,000 words than current';
-  lines.push(novice
-    ? { bar: noviceBar, status: novice.verified.cand <= novice.verified.other + EPS ? 'PASS' : 'MISS', detail: `${num(novice.verified.cand)} against ${num(novice.verified.other)}${source ? `; round 3 (${TIGHTEN_SOURCE}) ${num(source.verified.other)}` : ''}${novice.readers ? `; readers ${novice.readers.join(', ')}` : ''}` }
-    : { bar: noviceBar, status: 'n/a', detail: p.noviceNote ?? 'not measured' });
-  lines.push(studentsLine(p, '5'), correctnessLine(p, '6'));
-  const bar6 = `6. On the tightened sections, no blocker or major finding that round 3 (${TIGHTEN_SOURCE}) did not have`;
-  lines.push(p.newFindings === null
-    ? { bar: bar6, status: 'n/a', detail: 'a tightened section has no review' }
-    : { bar: bar6, status: p.newFindings.length ? 'MISS' : 'PASS', detail: `${p.newFindings.length} new on ${tightened.length} sections${p.newFindings.length ? `: ${p.newFindings.map((f) => `${f.item} (${f.severity}${f.quoteInOriginal ? ', quoting text round 3 has too' : ''})`).join(', ')}` : ''}` });
-  const shape = shapeLine(p, '7');
-  const l = p.shortLabels;
-  lines.push(l && l.short ? { ...shape, detail: `${shape.detail}; ${l.labels} of the ${l.short} sentences under 10 words are box labels such as "**Teorema** (legge di Hess)."` } : shape);
-  const m = p.meanWords;
-  lines.push({ bar: 'Mean words per section against current (information, no cap)', status: m ? 'info' : 'n/a', detail: m ? `${Math.round(m.cand)} against ${Math.round(m.other)} (${(m.cand / m.other).toFixed(2)} times), ${m.items} of ${p.total} items` : 'not measured' });
-  const teach = p.comparisons.find((c) => c.other === TIGHTEN_SOURCE)?.rows.find((x) => x.family === POOLED) ?? null;
-  lines.push({ bar: `Teaching jury pooled against round 3 (${TIGHTEN_SOURCE}), on the tightened sections (information)`, status: teach ? 'info' : 'n/a', detail: teach ? `${pct(teach.winRate)} [${pct(teach.lo)}, ${pct(teach.hi)}], ${teach.items} items` : 'no verdicts' });
   lines.push(...informationLines(p));
   return lines;
 }

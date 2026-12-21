@@ -7,7 +7,7 @@ import { META_SEPARATOR, bodyFormatRule, bodyParser } from '../llm/body.ts';
 import { codeString, describeIssues, dropOptionalNulls, fillAbsentNulls, rawJsonSchema, toProviderSchema } from '../llm/schema.ts';
 import { figureSchemaFor } from '../figures/materialize.ts';
 
-export const PROMPT_VERSION = 29;
+export const PROMPT_VERSION = 28;
 
 const LANGUAGE_NAMES: Record<string, string> = { it: 'Italian', en: 'English', fr: 'French', de: 'German', es: 'Spanish', pt: 'Portuguese' };
 export const languageName = (code: string) => LANGUAGE_NAMES[code] ?? code;
@@ -808,30 +808,6 @@ ${list}
 
 When adding a qualification, state the core rule first and put edge cases in a :::remark{title="${remarkTitle}"} after the paragraph (never nested inside another box). Put each addition where it belongs, never between a sentence and the next one that refers back to it ("per questo", "quindi", "this is why"), and write it in the register of the surrounding text: the complete, connected sentences of a university textbook, not a string of short sentences or a conversational aside. Edit flagged blocks in place (keep the opening and closing paragraphs of the section intact; if the first or last block is flagged, clarify it in place rather than prepending or appending a separate note).
 Answer with the full corrected answer in the same format as before (the section, the line ${META_SEPARATOR}, then the JSON object), keeping every heading, formula key, ::: block, figure and [[n…]] marker where it is. The answer goes into the book as it is, so do not say what you changed: no sentence before the section or after it, and the first line of your answer is the first line of the section.`;
-}
-
-/**
- * The one tightening call after the student pass, for a section more than BUDGET_SLACK over the upper limit of its depth.
- * It carries the answer to shorten, because the conversation's last answer may be a student patch the guards refused.
- */
-export function tightenPrompt(p: { language: string; words: number; limit: number; answer: string; examLabel?: string | null }) {
-  const it = p.language === 'it';
-  const filler = it ? '"Le nozioni … sono quelle già introdotte"' : '"The notions … are those introduced earlier"';
-  const summary = it ? '**In breve.**' : '**In short.**';
-  const floor = Math.round(p.limit * 0.9);
-  return `This section has ${p.words} words of prose (maths, formula blocks, figure blocks and [[n…]] markers are not counted), and the limit for its depth is ${p.limit}. Bring it to between ${floor} and ${p.limit} words. Go through these steps in order, and stop as soon as it fits; while it is still over, go on to the next step.
-1. Repetition and filler: an explanation or a fact given twice (keep the clearer one), and a sentence that adds nothing, such as ${filler}.
-2. Worked examples beyond the anchor example of the teaching plan and the exam example${p.examLabel ? ` (${p.examLabel})` : ', when there is one'}: remove each of them whole, with every sentence that refers to it. The teaching plan says which examples are the anchor and the exam example; every other worked example goes before anything in steps 3 to 5.
-3. Mistake boxes beyond two: keep the two most common mistakes.
-4. :::remark boxes that nothing else in the section relies on.
-5. Connecting prose: say the same thing in fewer words, dropping no fact, condition or idea.
-Nothing else is removed whole. A paragraph or sentence that states a method or its steps, explains a term or a condition the section uses, gives a fact, a case or the idea behind a step stays, made shorter at most.
-Never change: any :::definition, :::theorem or :::proof box (keep each word for word), any formula block with its key, any :::image block, the anchor example, the exam example, the opening and the closing ${summary} list. Never drop a hypothesis, or a step of a derivation or of a worked example you keep. Keep every [[n…]] marker: when you remove the block that carries one, put it at the end of the paragraph that now holds that content. Keep the register: complete, connected sentences of a university textbook, never notes or a string of short sentences.
-
-THE SECTION TO SHORTEN (this version, not any earlier one):
-${p.answer}
-
-Answer with the full shortened answer in the same format as before (the section, the line ${META_SEPARATOR}, then the JSON object with the same figures). The answer goes into the book as it is, so do not say what you removed: no sentence before the section or after it, and the first line of your answer is the first line of the section.`;
 }
 
 /** The corrected section as plain text. */

@@ -10,28 +10,20 @@ export const DEFAULT_BOOKS = join(homedir(), 'code/politost-books');
 /**
  * The openstax arm was dropped (PROTOCOL.md, amendment of 9 Dec 2026): its files are never read. `textbook` came with
  * amendment 2, `new-r2` (the second pipeline round) with amendment 3, `new-r3` (the third, academic register) with
- * amendment 5, `new-r4` (the fourth, length budget) with amendment 6, `new-r5` (round 3's texts with the over-budget ones
- * tightened once) with amendment 8.
+ * amendment 5, `new-r4` (the fourth, length budget) with amendment 6.
  */
-export const ARMS = ['new', 'new-r2', 'new-r3', 'new-r4', 'new-r5', 'current', 'human-it', 'textbook'] as const;
+export const ARMS = ['new', 'new-r2', 'new-r3', 'new-r4', 'current', 'human-it', 'textbook'] as const;
 export type Arm = (typeof ARMS)[number];
 /** The arms a run takes when --arms is not given: those of rounds 1 and 2, so a run without --arms does what it did before round 3. */
 export const DEFAULT_ARMS: readonly Arm[] = ['new', 'new-r2', 'current', 'human-it', 'textbook'];
 /** The pipeline's arms, one per round. Each is judged against the baselines; the other arms are the baselines. */
-export const CANDIDATE_ARMS: readonly Arm[] = ['new', 'new-r2', 'new-r3', 'new-r4', 'new-r5'];
+export const CANDIDATE_ARMS: readonly Arm[] = ['new', 'new-r2', 'new-r3', 'new-r4'];
 /** The rounds whose pass bar is the one of amendment 5 (register jury, sentence shape) instead of the original one. */
 export const REGISTER_ROUNDS: readonly Arm[] = ['new-r3'];
 /** The rounds whose pass bar is the one of amendment 6 (length budget, register jury against round 3). */
 export const LENGTH_ROUNDS: readonly Arm[] = ['new-r4'];
-/** The rounds whose pass bar is the one of amendment 8 (round 3's texts, the over-budget ones tightened once). */
-export const TIGHTEN_ROUNDS: readonly Arm[] = ['new-r5'];
-/**
- * An arm built from another arm's texts (amendment 8): where its text is the other arm's text, it takes the other arm's
- * cached answers and is never judged against it.
- */
-export const BUILT_FROM: Partial<Record<Arm, Arm>> = { 'new-r5': 'new-r3' };
 /** Where the pipeline's dev runs write each round: `arms/<dir>/<nodeId>.md`. */
-const DEV_DIRS: Partial<Record<Arm, string>> = { new: 'new-dev', 'new-r2': 'new-dev-r2', 'new-r3': 'new-dev-r3', 'new-r4': 'new-dev-r4', 'new-r5': 'new-dev-r5' };
+const DEV_DIRS: Partial<Record<Arm, string>> = { new: 'new-dev', 'new-r2': 'new-dev-r2', 'new-r3': 'new-dev-r3', 'new-r4': 'new-dev-r4' };
 
 const ItemSchema = z.object({
   id: z.string(),
@@ -78,7 +70,6 @@ export function armSources(q: string, arm: Arm, item: Item): string[] {
     case 'new-r2':
     case 'new-r3':
     case 'new-r4':
-    case 'new-r5':
       return [join(q, 'arms', arm, `${item.id}.md`), join(q, 'arms', arm, `${item.nodeId}.md`), ...(item.split === 'dev' ? [join(q, 'arms', DEV_DIRS[arm]!, `${item.nodeId}.md`)] : [])];
     case 'current':
       return [join(q, 'arms/current', `${item.id}.md`)];

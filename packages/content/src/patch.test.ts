@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lintSection, UNICODE_MATH } from './lint.ts';
-import { MATH_SYMBOLS, addsCommentary, applyGuardedChanges, budgetLimit, budgetWords, changedWords, dropReferences, guardRules, lostStructure, MAX_DELETED_BLOCKS, MIN_KEPT_SHARE, parsePatchAnswer, quoteInBlock, overBudget, repairSectionRefs, sameQuote, tighteningLoss, unwrapFormulaKeys } from './patch.ts';
+import { MATH_SYMBOLS, addsCommentary, applyGuardedChanges, budgetLimit, budgetWords, changedWords, dropReferences, guardRules, lostStructure, MAX_DELETED_BLOCKS, MIN_KEPT_SHARE, parsePatchAnswer, quoteInBlock, repairSectionRefs, sameQuote, unwrapFormulaKeys } from './patch.ts';
 
 const lint = (md: string) => lintSection(md, { sectionId: 's1', language: 'it' });
 const F = ':::formula{key="k1" label="L"}\n$$x=1$$\n:::';
@@ -412,7 +412,7 @@ test('a rewrite that starts with a copy of the label line above it loses the cop
   assert.deepEqual(inline.blocks, ['**Metodo.**', '**Metodo.** Si usa $y$.']);
 });
 
-describe('the length budget', () => {
+describe('the section word count', () => {
   test('budgetWords counts prose words only: no maths, ::: lines, formula references, markers or link targets', () => {
     const md = [
       '### Il caso $x = 0$',
@@ -428,43 +428,9 @@ describe('the length budget', () => {
     assert.equal(budgetWords(md), 2 + 11 + 4);
   });
 
-  test('overBudget fires only beyond 10% over the upper limit of the depth', () => {
+  test('budgetLimit is the upper figure of the depth range', () => {
+    assert.equal(budgetLimit('brief'), 800);
     assert.equal(budgetLimit('deep'), 2200);
     assert.equal(budgetLimit('unknown'), 1500, 'an unknown depth counts as standard');
-    assert.equal(overBudget(2420, 'deep'), false);
-    assert.equal(overBudget(2421, 'deep'), true);
-    assert.equal(overBudget(880, 'brief'), false);
-    assert.equal(overBudget(881, 'brief'), true);
-  });
-
-  test('tighteningLoss allows cutting examples and prose, never a statement, formula, image or marker, and wants fewer words', () => {
-    const theorem = ':::theorem{title="di Rolle"}\nSia $f$ continua su $[a, b]$ e derivabile in $(a, b)$ con $f(a) = f(b)$. [[n2]]\n\n$$f\'(c) = 0$$\n:::\n\n:::formula{key="rolle" label="Rolle"}\n$$f\'(c) = 0$$\n:::';
-    const before = `Apertura con una domanda. [[n1]]\n\n${theorem}\n\n:::example\nPrimo esempio con molte parole inutili.\n:::\n\n:::example\nSecondo esempio. [[n3]]\n:::\n\n:::image{src="assets/r.svg" alt="Rolle"}\n:::`;
-    const cut = before.replace(':::example\nPrimo esempio con molte parole inutili.\n:::\n\n', '');
-    assert.equal(tighteningLoss(before, cut), null);
-    assert.equal(tighteningLoss(before, cut.replace(' [[n2]]', '').replace('domanda. [[n1]]', 'domanda. [[n1,n2]]')), null, 'a marker may move, as long as it stays in the text');
-    assert.equal(tighteningLoss(before, cut.replace(' [[n2]]', '').replace('domanda. [[n1]]', 'domanda. [[n1 n2]]')), null, 'a space separates marker ids as a comma does');
-    assert.match(tighteningLoss(before, cut.replace('derivabile in', 'derivabile su'))!, /changes or drops the statement/);
-    assert.match(tighteningLoss(before, cut.replace(' [[n2]]', '').replace(' [[n3]]', ''))!, /\[\[n2\]\]/);
-    assert.match(tighteningLoss(before, cut.replace('key="rolle"', 'key="r"'))!, /drops the formula "rolle"/);
-    assert.match(tighteningLoss(before, cut.replace(':::formula{key="rolle" label="Rolle"}\n$$f\'(c) = 0$$', ':::formula{key="rolle" label="Rolle"}\n$$f\'(c) = 1$$'))!, /changes or drops the formula "rolle"/, 'a changed formula body is refused');
-    assert.match(tighteningLoss(before, cut.replace(':::image{src="assets/r.svg" alt="Rolle"}\n:::', ''))!, /drops the image/);
-    assert.match(tighteningLoss(before, cut.replace('label="Rolle"}', 'label="Lagrange"}'))!, /changes or drops the formula "rolle"/, 'a changed formula label is refused');
-    const proof = ':::proof\nPer Weierstrass $f$ ha massimo e minimo; uno dei due è interno e per Fermat vi si annulla la derivata.\n:::';
-    const withProof = before.replace(':::formula{key="rolle"', `${proof}\n\n:::formula{key="rolle"`);
-    const cutWithProof = withProof.replace(':::example\nPrimo esempio con molte parole inutili.\n:::\n\n', '');
-    assert.equal(tighteningLoss(withProof, cutWithProof), null, 'a proof kept word for word passes');
-    assert.match(tighteningLoss(withProof, cutWithProof.replace('uno dei due è interno e ', ''))!, /changes or drops the statement or proof "::: ?proof/, 'a proof with a step cut is refused');
-    assert.match(tighteningLoss(withProof, cutWithProof.replace(`${proof}\n\n`, ''))!, /changes or drops the statement or proof/, 'a dropped proof is refused');
-    const unclosed = 'Apertura. [[n1]]\n\n:::example\nUn esempio lungo con molte parole.\n:::\n\n:::formula{key="k" label="K"}\n$$a = b$$';
-    assert.match(tighteningLoss(unclosed, 'Apertura. [[n1]]')!, /fence open/, 'a text with a box left open is never tightened, so its formula cannot be dropped');
-    const unclosedTheorem = ':::theorem{title="T"}\nSia $f$ continua.\n\n:::example\nUn esempio lungo con molte parole.\n:::';
-    assert.match(tighteningLoss(unclosedTheorem, ':::theorem{title="T"}\nSia $f$ derivabile.\n:::')!, /fence open/, 'nor a theorem the guard cannot read');
-    const stray = 'Apertura. [[n1]]\n:::\n\n:::example\nUn esempio lungo con molte parole.\n:::\n\n:::formula{key="k" label="K"}\n$$a = b$$';
-    assert.match(tighteningLoss(stray, 'Apertura. [[n1]]')!, /fence open/, 'a stray closing ::: does not hide an unclosed formula');
-    assert.match(tighteningLoss(stray, stray.replace(':::example\nUn esempio lungo con molte parole.\n:::\n\n', '').replace('$$a = b$$', '$$a = c$$'))!, /fence open/, 'nor a change to its body');
-    const noBrace = before.replace(':::formula{key="rolle" label="Rolle"}', ':::formula{key="rolle" label="Rolle"');
-    assert.match(tighteningLoss(noBrace, noBrace.replace(':::example\nPrimo esempio con molte parole inutili.\n:::\n\n', '').replace(':::formula{key="rolle" label="Rolle"\n$$f\'(c) = 0$$', ':::formula{key="rolle" label="Rolle"\n$$f\'(c) = 1$$'))!, /changes or drops the formula "rolle"/, 'a formula opening without its closing brace is still compared');
-    assert.match(tighteningLoss(before, `${before}\n\nUna frase in più.`)!, /is not shorter/);
   });
 });

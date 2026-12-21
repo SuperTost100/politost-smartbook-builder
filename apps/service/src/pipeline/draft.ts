@@ -1,5 +1,5 @@
 // Draft: evidence per section, the section text with figures, then the chapter introduction.
-import { addsCommentary, applyGuardedChanges, budgetLimit, budgetWords, dropUnpairedBold, formatModelText, formatterHandles, lintSection, lostStructure, overBudget, paragraphWords, repairSectionRefs, sanitizeModelCode, splitBlocks, tighteningLoss, unwrapFormulaKeys, type LintFinding } from '@smartbuilder/content';
+import { addsCommentary, applyGuardedChanges, dropUnpairedBold, formatModelText, formatterHandles, lintSection, lostStructure, paragraphWords, repairSectionRefs, sanitizeModelCode, splitBlocks, unwrapFormulaKeys, type LintFinding } from '@smartbuilder/content';
 import { GRAPH_NOTE_CATEGORIES, type EvidencePacket } from '@smartbuilder/domain';
 import { rmSync } from 'node:fs';
 import { resolveDataPath } from '../config.ts';
@@ -8,13 +8,12 @@ import { json, newId, now } from '../db/db.ts';
 import { bookFigureList, bookFigures, buildFigures, commitFigures, discardUnstored, rewriteImageRefs } from '../figures/materialize.ts';
 import { photosAvailable } from '../figures/stock.ts';
 import { gatherEvidence, transcribePage } from '../evidence/index.ts';
-import { META_SEPARATOR } from '../llm/body.ts';
 import { FollowUpError, runRole, SessionEndedError, withRole, type RoleConversation } from '../llm/index.ts';
 import { carryCitations, currentHead, insertProposal } from '../repo/content.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { readyProgram } from '../repo/program.ts';
 import { chapterExamStats, examFrequency, examLabel, examSessionTotal, examSymbols, frequencyWord, MIN_GUIDE_QUESTIONS } from './exam.ts';
-import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, selfCheckPrompt, studentCheckPrompt, studentCheckSchema, studentPatchPrompt, tightenPrompt, type StudentStuckPoint } from './prompts.ts';
+import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, selfCheckPrompt, studentCheckPrompt, studentCheckSchema, studentPatchPrompt, type StudentStuckPoint } from './prompts.ts';
 import { loadChapterPlan } from './plan.ts';
 import { dropDecorative, figurePlaces } from './figureCheck.ts';
 import { chapterPlanText, COUNTED_QUESTION_SQL, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, outlineNodeIds, revisionForTask, truncate } from './util.ts';
@@ -264,7 +263,7 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   // Exam guides are built from exam questions and skip both turns.
   const parse = draftParser(figures);
   const lint = (md: string) => lintSection(md, { sectionId: nodeId, language: project.language });
-  const { data, route, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, tightening } = await withRole(ctx, { role: 'writer', ...prompt, parse, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal }, async (talk) => {
+  const { data, route, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints } = await withRole(ctx, { role: 'writer', ...prompt, parse, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal }, async (talk) => {
     const { route } = talk.result;
     let current = talk.result.data;
     let selfCheck: SelfCheck = 'skipped';
@@ -294,14 +293,7 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
       studentCheckNote = student.note;
       studentStuckPoints = student.stuckPoints;
     }
-    // The length budget of the depth is enforced last, so the student patch cannot undo it.
-    let tightening: Tightening | undefined;
-    if (!guide) {
-      const tight = await tightenToBudget(t, talk, current, parse, { language: project.language, depth: section.depth, title: section.title, examLabel: examExample?.label ?? null });
-      current = tight.data;
-      tightening = tight.tightening;
-    }
-    return { data: current, route, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, tightening };
+    return { data: current, route, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints };
   });
   t.setProvider(route.provider);
 
@@ -374,7 +366,7 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   discardUnstored(built, stored);
   for (const old of replaced) rmSync(resolveDataPath(ctx.config, old), { force: true });
   if (stored.length || replaced.length) ctx.events.emit('asset.updated', { nodeId, assetIds: stored }, { projectId });
-  return { revId: committed.revId, nodeId, status: committed.status, summary: data.summary, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, tightening: tightening && { ...tightening, stillOver: overBudget(budgetWords(committed.markdown), section.depth) }, figures: stored.length, figureProblems: figureNotes, noFigureReason: data.noFigureReason ?? undefined, findings: findings.length, model: route.model };
+  return { revId: committed.revId, nodeId, status: committed.status, summary: data.summary, selfCheck, selfCheckNote, studentCheck, studentCheckNote, studentStuckPoints, figures: stored.length, figureProblems: figureNotes, noFigureReason: data.noFigureReason ?? undefined, findings: findings.length, model: route.model };
 }
 
 export type SelfCheck = 'ok' | 'corrected' | 'kept' | 'skipped';
@@ -546,52 +538,6 @@ async function runStudentPass(
   const reason = draftGuardReason(base, patched.data, lint) ?? rewritesUnflagged(base.markdown, patched.data.markdown, stuckPoints);
   if (reason) return { data: base, studentCheck: 'kept', stuckPoints, note: reason };
   return { data: patched.data, studentCheck: 'patched', stuckPoints };
-}
-
-/**
- * The length budget of a section, as the draft task records it. `before` is the word count (budgetWords) after the student
- * pass; `ran` says whether the tightening call was made, which happens only when `before` is more than BUDGET_SLACK over
- * `limit`; `after` counts the tightened answer; `kept` says whether it replaced the text, and `note` why not;
- * `stillOver` marks a final text still more than BUDGET_SLACK over the limit, which is reported and never tightened again.
- */
-export interface Tightening { limit: number; before: number; ran: boolean; after?: number; kept?: boolean; note?: string; stillOver: boolean }
-
-/**
- * One tightening call to the writer when the section is over its budget. The shortened answer replaces the text only when it
- * parses, keeps every definition, theorem and proof box, formula key, image, figure and [[n…]] marker, adds no note about the
- * change and has fewer words (tighteningLoss). Otherwise the text stays as it was. One call at most.
- */
-export async function tightenToBudget(
-  t: TaskContext,
-  talk: RoleConversation<DraftAnswer>,
-  base: DraftAnswer,
-  parse: ReturnType<typeof draftParser>,
-  opts: { language: string; depth: string; title: string; examLabel: string | null },
-): Promise<{ data: DraftAnswer; tightening: Tightening }> {
-  const limit = budgetLimit(opts.depth);
-  const before = budgetWords(base.markdown);
-  const done = (data: DraftAnswer, rest: Omit<Tightening, 'limit' | 'before' | 'stillOver'>) => ({ data, tightening: { limit, before, ...rest, stillOver: overBudget(budgetWords(data.markdown), opts.depth) } });
-  if (!overBudget(before, opts.depth)) return done(base, { ran: false });
-  t.progress(`Shortening "${opts.title}" from ${before} to at most ${limit} words`);
-  const answer = `${base.markdown}\n${META_SEPARATOR}\n${JSON.stringify({ figures: base.figures, noFigureReason: base.noFigureReason ?? null, summary: base.summary })}`;
-  let reply: string;
-  try {
-    reply = (await talk.send(tightenPrompt({ language: opts.language, words: before, limit, answer, examLabel: opts.examLabel }))).text;
-  } catch (err) {
-    if (err instanceof FollowUpError) return done(base, { ran: true, kept: false, note: 'the tightening follow-up failed' });
-    throw err;
-  }
-  const tight = parse(sanitizeModelCode(reply));
-  if (!tight.ok) return done(base, { ran: true, kept: false, note: `the shortened answer could not be read: ${tight.problem}` });
-  const after = budgetWords(tight.data.markdown);
-  const keys = new Set(tight.data.figures.map((f) => f.key));
-  const reason = tighteningLoss(base.markdown, tight.data.markdown)
-    ?? (base.figures.some((f) => !keys.has(f.key)) ? 'it drops a figure' : null)
-    ?? (addsCommentary(base.markdown, tight.data.markdown) ? 'it opens or closes with a note about the change' : null);
-  if (reason) return done(base, { ran: true, after, kept: false, note: reason });
-  // Only the text changes: the figure specs and the summary later sections read stay those of the text before, which the
-  // call was not asked to change and the guard does not check.
-  return done({ ...base, markdown: tight.data.markdown }, { ran: true, after, kept: true });
 }
 
 /** Puts [[nX]] citation markers back after their blocks (inverse of extractCitations). */
