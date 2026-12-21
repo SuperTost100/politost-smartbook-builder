@@ -1,4 +1,4 @@
-import { boxOpening, splitBlocks } from '@smartbuilder/content/blocks';
+import { boxOpening, SOLUTION_OPEN, splitBlocks } from '@smartbuilder/content/blocks';
 import type { HistoryRevision } from '@smartbuilder/domain';
 import { diffBlocks } from './diff.ts';
 import { dateTime } from './format.ts';
@@ -37,6 +37,8 @@ function plain(markdown: string): string {
       const word = box.name === 'theorem' && kind && kind in BOX_WORDS ? BOX_WORDS[kind as keyof typeof BOX_WORDS] : BOX_WORDS[box.name];
       return [`${word}${attr('title') ? ` (${attr('title')})` : ''}.`];
     }
+    // The solution of an example reads as the row the reader shows above it.
+    if (SOLUTION_OPEN.test(line)) return ['Svolgimento.'];
     return line.trim() === ':::' ? [] : [line];
   }).join('\n'));
 }

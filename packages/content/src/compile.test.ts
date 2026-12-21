@@ -813,3 +813,19 @@ test('a book with boxes declares specVersion 1.3, and the reader parses and vali
   assert.deepEqual(v.errors, []);
   assert.deepEqual(v.warnings.filter((w) => /:::|specVersion/.test(w)), []);
 });
+
+test('a book whose examples end with a :::solution declares specVersion 1.5, and the reader parses the solution apart', () => {
+  const input = fixtureBook();
+  input.chapters[0].sections[0].markdown = `:::example{title="moto uniforme"}\nUn punto percorre $s = 10\\,\\mathrm{m}$ in $t = 2\\,\\mathrm{s}$. Si calcoli la velocità.\n\n:::solution\nSi divide lo spazio per il tempo:\n\n:::formula{key="v-esempio" label="Velocità dell'esempio"}\n$$v = \\frac{s}{t} = 5\\,\\mathrm{m/s}$$\n:::\n:::\n:::\n\n${SEC_VEL}`;
+  const book = compileBook(input);
+  assert.deepEqual(blockers(book), [], JSON.stringify(book.findings, null, 1));
+  assert.equal(JSON.parse(text(book, 'smartbook.json')).specVersion, '1.5');
+  const ch = text(book, 'chapters/01-cinematica.md');
+  assert.ok(ch.includes(':::example{id="1.1" title="moto uniforme"}\nUn punto'), ch);
+  assert.deepEqual(validateChapter(ch, 1).boxes.map((b) => [b.name, b.id, b.solution]), [['example', '1.1', true]]);
+  assert.ok(parseChapterMarkdown(ch, 1).formulas.some((f) => f.label === 'Velocità dell\'esempio'), 'a formula in a solution is in the formulary');
+  const chapters = Object.fromEntries(Object.entries(book.files).filter(([k]) => k.startsWith('chapters/')).map(([k, v]) => [k.slice(9), v as string]));
+  const v = validateBundle(JSON.parse(text(book, 'smartbook.json')), chapters, { 'assets/fig-vel.svg': book.files['assets/fig-vel.svg'] as Uint8Array }, {});
+  assert.deepEqual(v.errors, []);
+  assert.deepEqual(v.warnings.filter((w) => /:::|specVersion/.test(w)), []);
+});

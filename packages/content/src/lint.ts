@@ -955,6 +955,8 @@ const BOX_MESSAGES: [RegExp, (...m: string[]) => string][] = [
   [/^:::\w+: id="(.*)" non valido/, (id) => `id="${id}" is not a number such as 1.2. Remove it: the builder numbers boxes itself.`],
   [/^:::(\w+): id (\S+) già usato/, (n, id) => `Another :::${n} box in this chapter already has id ${id}. Remove the id: the builder numbers boxes itself.`],
   [/^:::(\w+) non chiuso/, (n) => `This :::${n} box is never closed, so everything after it in the section is read as part of the box. Add a line with ::: after the last line of the box.`],
+  [/^:::solution: corpo vuoto/, () => 'The :::solution block of this example is empty. Write the worked solution between :::solution and its closing :::, or remove both lines.'],
+  [/^:::solution va da solo sulla riga/, () => 'The reader does not read this :::solution as the solution of the example. An example takes one :::solution block, opened by :::solution alone on its line without attributes and placed last, right before the ::: that closes the example.'],
   [/^:::(\w+): corpo vuoto/, (n) => `This :::${n} box is empty. Write its text between the opening line and the closing :::, or remove both.`],
   [/^:::(\w+): il corpo comincia con l'etichetta in grassetto/, (n) => `The text of this :::${n} box starts with a bold label, which the reader would show next to the box's own label and number. Remove the label, and put a name in title="…".`],
   [/^:::(\w+) dentro :::(\w+), i blocchi non si annidano/, (a, b) => `A :::${a} box is inside a :::${b} box, and boxes cannot be nested. Close the :::${b} box with a ::: line before the :::${a} line.`],

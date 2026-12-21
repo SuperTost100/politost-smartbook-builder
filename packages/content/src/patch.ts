@@ -1,5 +1,5 @@
 // Guards for model patches: block changes are applied one at a time and a change that would damage the section is dropped. Pure.
-import { boxOpening } from './blocks.ts';
+import { boxOpening, lineRoles } from './blocks.ts';
 import { LATEX_COMMAND_N_T, UNICODE_MATH } from './lint.ts';
 import { rewriteLatexNames } from './sanitize.ts';
 import type { LintFinding } from './types.ts';
@@ -33,6 +33,8 @@ function firstLost(before: string[], after: string[]): string | undefined {
 const hasDirective = (s: string) => /^[ \t]*:::/m.test(s);
 /** How many boxes (:::definition, :::theorem and the other kinds) a text opens. */
 const boxCount = (s: string) => s.split('\n').filter((line) => boxOpening(line)).length;
+/** How many examples of a text keep their worked solution in a :::solution block. */
+const solutionCount = (s: string) => lineRoles(s.split('\n')).filter((role) => role === 'solution-open').length;
 /** A block that is one :::image directive and nothing else. */
 const onlyImage = (s: string) => /^\s*:::image\{[^}]*\}\s*\n\s*:::\s*$/.test(s);
 const fenceBalance = (s: string) => {
@@ -59,7 +61,7 @@ const join = (blocks: string[]) => blocks.filter((b) => b.trim()).join('\n\n');
 /**
  * Applies `changes` to `blocks` one by one. A change is dropped (the old block stays) when it deletes a block with a heading,
  * a `:::` directive or a formula, deletes more than MAX_DELETED_BLOCKS blocks, drops a heading or formula key the old block
- * had, leaves `:::` fences unbalanced, has fewer boxes than the old block, or adds a blocker or major lint finding of any rule (a KaTeX error, a placeholder).
+ * had, leaves `:::` fences unbalanced, has fewer boxes or fewer examples with a `:::solution` block than the old block, or adds a blocker or major lint finding of any rule (a KaTeX error, a placeholder).
  * With `figures` (the fix answers a figure problem), a block that is only an image may be deleted: removing a useless
  * figure is the fix, and refusing it left the problem open for ever.
  */
@@ -99,6 +101,7 @@ export function applyGuardedChanges(blocks: string[], changes: BlockChange[], li
       if (!opts.figures && firstLost(imageSources(old), imageSources(text))) { drop('it would remove a figure'); continue; }
       if (fenceBalance(text) !== 0 && fenceBalance(text) !== fenceBalance(old)) { drop('it leaves a ::: fence open'); continue; }
       if (boxCount(text) < boxCount(old)) { drop('it turns a box into plain text'); continue; }
+      if (solutionCount(text) < solutionCount(old)) { drop('it takes the worked solution of an example out of its :::solution block'); continue; }
     }
     base ??= serious(lint(join(out)));
     const next = [...out];
@@ -128,7 +131,7 @@ export function guardRules(opts: { figures?: boolean; removals?: boolean } = {})
     ? 'A figure block (:::image) may be deleted because a problem is about that figure.'
     : 'Never delete a figure block (:::image): it may go only when a problem is about that figure.');
   rules.push(
-    'Every ::: block you write opens and closes. A box (:::definition, :::theorem, :::proof, :::example, :::mistake, :::remark) stays a box: never turn it into a bold label or plain text.',
+    'Every ::: block you write opens and closes. A box (:::definition, :::theorem, :::proof, :::example, :::mistake, :::remark) stays a box: never turn it into a bold label or plain text. An example that ends with a :::solution block keeps it, last in the example.',
     'Write no formula or formatting error: a change that adds a KaTeX error, a placeholder or another blocker or major lint finding is dropped.',
     `A fix that leaves less than ${Math.round(MIN_KEPT_SHARE * 100)}% of the section's text is not applied; it waits for the author.`,
   );

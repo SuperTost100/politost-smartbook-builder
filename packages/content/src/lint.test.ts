@@ -813,3 +813,25 @@ test('example-handwave: flags skipped-step phrases inside :::example boxes in It
   ].join('\n');
   assert.ok(!has(cleanExample, 'example-handwave'));
 });
+
+// ---- the solution of an example (content format 1.5) ---------------------------------------------
+
+const SOLVED = ':::example{title="blocco sul piano"}\nSiano $m = 2\\,\\mathrm{kg}$ e $\\theta = 30^\\circ$. Si determini l\'accelerazione.\n\n:::solution\nSi proietta il peso lungo il piano:\n\n$$a = g \\sin\\theta$$\n\n:::formula{key="acc" label="Accelerazione"}\n$$a = 4{,}9\\,\\mathrm{m/s^2}$$\n:::\n:::\n:::';
+
+test('an example that ends with its :::solution passes lint', () => {
+  assert.deepEqual(lint(SOLVED).map((f) => `${f.rule}: ${f.message}`), []);
+});
+
+test('a :::solution that is empty or not last in its example is a blocker, named in English', () => {
+  const box = (md: string) => lint(md).filter((f) => f.rule === 'box').map((f) => [f.line, f.severity, f.message]);
+  assert.deepEqual(box(':::example\nSi calcoli $x$.\n\n:::solution\n\n:::\n:::'), [[4, 'blocker', 'The :::solution block of this example is empty. Write the worked solution between :::solution and its closing :::, or remove both lines.']]);
+  const misplaced = box(':::example\nSi calcoli $x$.\n\n:::solution\nVale $x = 1$.\n:::\n\nDunque $x = 1$.\n:::');
+  assert.deepEqual(misplaced.map(([line, s]) => [line, s]), [[4, 'blocker']]);
+  assert.match(String(misplaced[0][2]), /^The reader does not read this :::solution as the solution of the example\./);
+  assert.match(String(box(':::example\nX.\n\n:::solution{title="a"}\nY.\n:::\n:::')[0]?.[2]), /without attributes/);
+});
+
+test('example-handwave also reads the solution of an example', () => {
+  const f = lint(':::example\nSi calcoli $f\'(2)$.\n\n:::solution\nCon calcoli analoghi troviamo $f\'(2) = 4$.\n:::\n:::').filter((x) => x.rule === 'example-handwave');
+  assert.deepEqual(f.map((x) => x.line), [5]);
+});
