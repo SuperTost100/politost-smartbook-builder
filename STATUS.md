@@ -211,6 +211,8 @@ Slide decks often link to material that is also part of the exam. Sources follow
 
   The bond-length graph of Chimica shows values its section does not state, so the check cannot verify them: 8 derivations in 9 answer "nothing to compare", and the ninth is overturned by its second derivation.
 - **`normalize-text` leaves alone a section taken out of the outline** (#175), in every pass including `--chemistry`. It used to rewrite such a section, and the lint then opened an issue on it that nobody could fix, because the editor refuses to save a section that is not in the outline.
+- **The catch-up review of the Sources screen** (#198). A page of a file left out of the book never goes to the vision model, even when the file is left out while its page renders. The docs say which steps upload files to NotebookLM and send page images to the AI tools. A later reading clears an old page or link failure, a cancelled Map topics stops waiting, and identifiers in code no longer count as broken words. A slide whose reading with AI failed says so, and the advice is to delete the file and add it again.
+- **Found by the release check of 0.8.0.** Report a problem works on a book whose outline was never approved, because it looks the section up in the outline the Manuscript shows, as Validate's labels now do. A `:::solution` outside any example is a lint blocker, because the reader prints it as plain text.
 
 ### Dependencies and checks (#195, #199)
 
@@ -264,7 +266,7 @@ Small shortcuts, each with a comment in the code that says how to upgrade it: a 
 
 ## Tests and CI
 
-`npm test` runs 379 content tests (377 pass and 2 are skipped because they need two real books that are not in the repository), 1,325 service tests (in CI, 7 are skipped because they need LibreOffice or real course files) and 55 web tests. `npm run test:e2e` runs 286 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
+`npm test` runs 391 content tests (389 pass and 2 are skipped because they need two real books that are not in the repository), 1,341 service tests (in CI, 7 are skipped because they need LibreOffice or real course files) and 56 web tests. `npm run test:e2e` runs 293 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
 
 The figure renderers have a snapshot test, and every code block in the drawing cheat sheets is compiled by a test, so a sheet cannot go stale.
 
