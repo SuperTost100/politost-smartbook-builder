@@ -324,8 +324,9 @@ export function tighteningLoss(before: string, after: string): string | null {
   if (fenceBalance(before) !== 0) return 'the text before has a ::: fence open';
   const statement = firstLost(statementBoxes(before), statementBoxes(after));
   if (statement) return `it changes or drops the statement "${statement.slice(0, 60)}"`;
-  const formula = firstLost(formulaBlocks(before), formulaBlocks(after));
-  if (formula) return `it changes or drops the formula "${formula.split('\u0000')[0]}"`;
+  // The keys on their own too: a stray closing ::: can hide an unclosed formula from both checks above.
+  const formula = firstLost(formulaKeys(before), formulaKeys(after)) ?? firstLost(formulaBlocks(before), formulaBlocks(after))?.split('\u0000')[0];
+  if (formula) return `it changes or drops the formula "${formula}"`;
   const image = firstLost(imageSources(before), imageSources(after));
   if (image) return `it drops the image "${image}"`;
   if (fenceBalance(after) !== 0) return 'it leaves a ::: fence open';

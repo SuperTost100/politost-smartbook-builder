@@ -454,6 +454,8 @@ describe('the length budget', () => {
     assert.match(tighteningLoss(unclosed, 'Apertura. [[n1]]')!, /fence open/, 'a text with a box left open is never tightened, so its formula cannot be dropped');
     const unclosedTheorem = ':::theorem{title="T"}\nSia $f$ continua.\n\n:::example\nUn esempio lungo con molte parole.\n:::';
     assert.match(tighteningLoss(unclosedTheorem, ':::theorem{title="T"}\nSia $f$ derivabile.\n:::')!, /fence open/, 'nor a theorem the guard cannot read');
+    const stray = 'Apertura. [[n1]]\n:::\n\n:::example\nUn esempio lungo con molte parole.\n:::\n\n:::formula{key="k" label="K"}\n$$a = b$$';
+    assert.match(tighteningLoss(stray, 'Apertura. [[n1]]')!, /drops the formula "k"/, 'a stray closing ::: does not hide an unclosed formula');
     const noBrace = before.replace(':::formula{key="rolle" label="Rolle"}', ':::formula{key="rolle" label="Rolle"');
     assert.match(tighteningLoss(noBrace, noBrace.replace(':::example\nPrimo esempio con molte parole inutili.\n:::\n\n', '').replace(':::formula{key="rolle" label="Rolle"\n$$f\'(c) = 0$$', ':::formula{key="rolle" label="Rolle"\n$$f\'(c) = 1$$'))!, /changes or drops the formula "rolle"/, 'a formula opening without its closing brace is still compared');
     assert.match(tighteningLoss(before, `${before}\n\nUna frase in più.`)!, /is not shorter/);
