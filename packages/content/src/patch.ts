@@ -252,7 +252,7 @@ export const budgetLimit = (depth: string) => (DEPTH_WORDS[depth as SectionDepth
 /**
  * Words of prose in section source text, the count reported for a section's length. Maths ($…$ and $$…$$), the opening and
  * closing lines of ::: blocks (so box titles and the alt text and caption of a figure), formula references, [[n…]]
- * markers, link targets and code fences do not count. A word is a run of letters or digits, and a decimal number is one
+ * markers, link targets with their titles and code fences do not count. A word is a run of letters or digits, and a decimal number is one
  * word. The quality harness's countWords splits words the same way but also counts each formula as a word.
  */
 export function budgetWords(markdown: string): number {
@@ -263,7 +263,7 @@ export function budgetWords(markdown: string): number {
     .replace(/^[ \t]*:::.*$/gm, ' ')
     .replace(/\{\{formula:[^}]*\}\}/g, ' ')
     .replace(/\[\[[^\]]*\]\]/g, ' ')
-    .replace(/\]\([^)\s]*\)/g, ' ');
+    .replace(/\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g, ' ');
   return prose.match(/[\p{L}\p{N}]+(?:[.,]\p{N}+)*/gu)?.length ?? 0;
 }
 

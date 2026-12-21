@@ -426,6 +426,8 @@ describe('the section word count', () => {
     ].join('\n');
     // Il caso | La funzione vale 2,5 in un punto come in Limiti e | L insieme dei punti
     assert.equal(budgetWords(md), 2 + 11 + 4);
+    assert.equal(budgetWords('[Limiti](https://example.org/analisi "Scheda")'), 1, 'a link title is not prose');
+    assert.equal(budgetWords("[Limiti](https://example.org/a_(b) 'Scheda') e altro"), 3, 'a destination with parentheses');
   });
 
   test('budgetLimit is the upper figure of the depth range', () => {
