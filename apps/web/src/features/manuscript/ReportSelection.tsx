@@ -20,11 +20,13 @@ const NOTE = {
  * the list, so Tab reaches it from the block. It stands in the margin beside the selection's last line, or at the bottom of
  * the window when the margin is too narrow, so it neither moves the text nor covers the lines around the selection.
  */
-export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
+export function useReportSelection({ pid, nodeId, blocks, listRef, evidenceOpen, onClosed }: {
   pid: string;
   nodeId: string | undefined;
   blocks: MappedBlock[];
   listRef: RefObject<HTMLDivElement | null>;
+  /** The evidence narrows the text or, in a narrow window, lies over it. Either way the button gets out of its way. */
+  evidenceOpen: boolean;
   /** Focus goes back to the block the selection was in. */
   onClosed: (block: number) => void;
 }) {
@@ -111,12 +113,12 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
     // At the bottom it is centred on the page, or on the part of it the evidence leaves free when the button fits there.
     const free = end - page.left >= el.offsetWidth + 20 ? end : page.right;
     el.style.left = `${beside ? from - list.getBoundingClientRect().left : (page.left + free) / 2}px`;
-    // The evidence column narrows the text when it opens, and no resize or selection event tells.
+    // A text that got narrower wraps again, so the selection is on another line, and no resize or selection event tells.
     const width = list.clientWidth;
     const watch = new ResizeObserver(() => { if (list.clientWidth !== width) readAgain.current(); });
     watch.observe(list);
     return () => watch.disconnect();
-  }, [spot, listRef]);
+  }, [spot, listRef, evidenceOpen]);
 
   const close = useCallback(() => {
     const at = report?.block;

@@ -185,6 +185,33 @@ test.describe('Manuscript', () => {
     for (const kept of ['Primo paragrafo.', 'y = 2', 'Aggiunto.', 'Secondo paragrafo, altrui.', 'Ultimo paragrafo.']) expect((await section()).markdown).toContain(kept);
   });
 
+  test('Keep my version does not take a new paragraph for the block when the ones around it were moved', async ({ page, request }) => {
+    const book = await makeBook(request, 'Alfa.\n\nBeta.\n\nGamma.\n\nDelta.');
+    const section = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current as { id: string; markdown: string };
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').nth(2).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.ms-edit .cm-content').fill('Gamma, mio.');
+    const other = await request.put(`/api/projects/${book}/sections/s1`, { headers: H, data: { markdown: 'Alfa.\n\nZeta.\n\nGamma, altrui.\n\nBeta.\n\nNuovo.\n\nDelta.', baseRevId: (await section()).id } });
+    expect(other.ok(), await other.text()).toBeTruthy();
+    await page.getByRole('button', { name: 'Keep my version' }).click();
+    await expect.poll(async () => (await section()).markdown).toBe('Alfa.\n\nZeta.\n\nGamma, altrui.\n\nBeta.\n\nGamma, mio.\n\nNuovo.\n\nDelta.');
+  });
+
+  test('Keep my version replaces the block when it is the only thing that changed elsewhere', async ({ page, request }) => {
+    const book = await makeBook(request, 'Alfa.\n\nBeta.\n\nGamma.');
+    const section = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current as { id: string; markdown: string };
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').nth(1).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.ms-edit .cm-content').fill('Beta, mio.');
+    const other = await request.put(`/api/projects/${book}/sections/s1`, { headers: H, data: { markdown: 'Alfa.\n\nBeta, altrui.\n\nGamma.', baseRevId: (await section()).id } });
+    expect(other.ok(), await other.text()).toBeTruthy();
+    await expect(page.getByText('so keeping your version replaces it.')).toBeVisible();
+    await page.getByRole('button', { name: 'Keep my version' }).click();
+    await expect.poll(async () => (await section()).markdown).toBe('Alfa.\n\nBeta, mio.\n\nGamma.');
+  });
+
   test('Report a problem moves away when the evidence column opens beside it', async ({ page, request }) => {
     const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna, così che il pulsante stia accanto al testo.');
     await page.goto(`/books/${book}/manuscript/s1`);
@@ -201,6 +228,20 @@ test.describe('Manuscript', () => {
     await page.setViewportSize({ width: 800, height: 900 });
     await expect(page.locator('.ms-report.is-docked')).toBeVisible();
     await expect.poll(async () => { const b = (await button.boundingBox())!; return b.x >= 0 && b.x + b.width <= (await evidence.boundingBox())!.x; }).toBe(true);
+  });
+
+  test('Report a problem at the bottom of a narrow window moves when the evidence opens over the page', async ({ page, request }) => {
+    await page.setViewportSize({ width: 800, height: 900 });
+    const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna.');
+    await page.goto(`/books/${book}/manuscript/s1`);
+    const block = page.locator('.ms-block').first();
+    await block.focus();
+    await block.locator('p').evaluate((el) => { const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!; const r = document.createRange(); r.setStart(text, 0); r.setEnd(text, 12); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
+    await expect(page.locator('.ms-report.is-docked')).toBeVisible();
+    await page.keyboard.press('Space');
+    const evidence = page.locator('.ms-ev');
+    await expect(evidence).toBeVisible();
+    await expect.poll(async () => { const b = (await page.getByRole('button', { name: 'Report a problem' }).boundingBox())!; return b.x + b.width <= (await evidence.boundingBox())!.x; }).toBe(true);
   });
 
   test('an unknown section offers the first one and no action on a section that is not there', async ({ page, request }) => {

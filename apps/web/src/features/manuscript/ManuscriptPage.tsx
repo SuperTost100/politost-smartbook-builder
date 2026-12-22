@@ -191,7 +191,7 @@ export default function ManuscriptPage() {
     requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${n}"]`)?.focus());
   }, [blocks.length]);
 
-  const report = useReportSelection({ pid, nodeId, blocks, listRef: blocksRef, onClosed: focusBlock });
+  const report = useReportSelection({ pid, nodeId, blocks, listRef: blocksRef, evidenceOpen: sel !== null, onClosed: focusBlock });
 
   const select = useCallback((i: number, note?: string) => { setSel(i); setFocusIdx(i); setFocusNote(note); }, []);
   const closeEvidence = useCallback(() => {

@@ -42,8 +42,8 @@ export interface Draft {
 
 /**
  * Where a draft goes in the latest text: `above` it and `below` it is what the text keeps. index: the block the editor shows in.
- * fit: 'found', the block is as the draft knew it; 'replaces', it was changed meanwhile and is replaced; 'adds', it cannot be told
- * apart from what was added around it, so the draft is added and nothing goes.
+ * fit: 'found', the block is as the draft knew it; 'replaces', it is the only thing that changed meanwhile, so the draft takes its
+ * place; 'adds', more changed than the block, so the draft is added and nothing goes.
  */
 export interface DraftPlace { index: number; above: Block[]; below: Block[]; fit: 'found' | 'replaces' | 'adds' }
 
@@ -58,20 +58,17 @@ export function locateDraft(draft: Draft, latest: Block[]): DraftPlace {
     const rest = here(at).slice(want.length).trimStart();
     return { index: at, above: latest.slice(0, at), below: [...(rest ? [{ kind: 'other' as const, text: rest }] : []), ...latest.slice(at + draft.span)], fit: 'found' };
   }
-  // The block was changed or removed: its place is between the nearest blocks around it that are still there.
+  // The block was changed or removed. With everything around it as it was, what stands in its place is the changed block.
   const base = splitBlocks(draft.baseMarkdown);
+  const [above, below] = [latest.slice(0, draft.index), latest.slice(draft.index + draft.span)];
+  if (joinBlocks(above) === joinBlocks(base.slice(0, draft.index)) && joinBlocks(below) === joinBlocks(draft.below)) return { index: Math.min(draft.index, latest.length - 1), above, below, fit: 'replaces' };
+  // Otherwise the draft goes under the nearest block above it that is still there.
   let from = 0;
   for (let b = draft.index - 1; b >= 0; b--) {
     const i = nearest(b, (k) => latest[k].text === base[b]?.text);
     if (i >= 0) { from = i + 1; break; }
   }
-  let to = latest.length;
-  for (const b of draft.below) {
-    const i = latest.findIndex((l, k) => k >= from && l.text === b.text);
-    if (i >= 0) { to = i; break; }
-  }
-  const replaces = to - from === draft.span;
-  return { index: Math.min(from, latest.length - 1), above: latest.slice(0, from), below: latest.slice(replaces ? to : from), fit: replaces ? 'replaces' : 'adds' };
+  return { index: Math.min(from, latest.length - 1), above: latest.slice(0, from), below: latest.slice(from), fit: 'adds' };
 }
 
 /** The text with the draft in its place: what is above it, the draft (nothing when it is removed) and what is below. */
