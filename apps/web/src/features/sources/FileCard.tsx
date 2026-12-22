@@ -115,7 +115,9 @@ function LinksSection({ pid, r, links, linked, unit, actions }: { pid: string; r
     <section className="so-sub" aria-label={`Links found in ${r.filename}`}>
       <h3 className="so-sub__title">Links found in this {r.slides ? 'deck' : 'file'} ({links.length})</h3>
       <p className="ui-muted">
-        {started
+        {!inBook(r)
+          ? `The file is left out of the book, ${started ? 'and so are the pages read from its links' : 'so its links are not read. The ticks stay as they are for when you include it'}.`
+          : started
           ? 'Each page that was read is a source of its own, tied to the slide that links it. Links inside these pages are not followed.'
           : 'Tick the links the builder should read. The ones that look like study material are ticked already, and nothing is opened before you confirm. Links inside the linked pages are not followed.'}
       </p>

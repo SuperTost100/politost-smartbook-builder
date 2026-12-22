@@ -110,8 +110,15 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, evidenceOpen,
     const end = Math.min(page.right, evidence);
     const beside = from + el.offsetWidth + 10 <= end;
     el.classList.toggle('is-docked', !beside);
-    // A line at the bottom of the window would be under the button, which then stands below the toolbar.
-    el.classList.toggle('is-high', !beside && list.getBoundingClientRect().top + spot.top > window.innerHeight - 96);
+    // A line at the bottom of the window would be under the button, which then stands below the bars. A scroll moves the line.
+    const toolbar = list.closest('.ms-center')?.querySelector('.ms-toolbar');
+    const place = () => {
+      el.classList.toggle('is-high', !beside && list.getBoundingClientRect().top + spot.top > window.innerHeight - 96);
+      const bars = Math.max(toolbar?.getBoundingClientRect().bottom ?? 0, document.querySelector('.sh-bar')?.getBoundingClientRect().bottom ?? 0);
+      el.style.setProperty('--ms-report-top', `${bars + 8}px`);
+    };
+    place();
+    window.addEventListener('scroll', place, { passive: true });
     // At the bottom it is centred on the page, or on the part of it the evidence leaves free when the button fits there.
     const free = end - page.left >= el.offsetWidth + 20 ? end : page.right;
     el.style.left = `${beside ? from - list.getBoundingClientRect().left : (page.left + free) / 2}px`;
@@ -119,7 +126,7 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, evidenceOpen,
     // The observer also calls when it starts, which finds a width that changed together with the evidence.
     const watch = new ResizeObserver(() => { if (list.clientWidth !== spot.width) readAgain.current(); });
     watch.observe(list);
-    return () => watch.disconnect();
+    return () => { watch.disconnect(); window.removeEventListener('scroll', place); };
   }, [spot, listRef, evidenceOpen]);
 
   const close = useCallback(() => {

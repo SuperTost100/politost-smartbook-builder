@@ -294,6 +294,52 @@ test.describe('Manuscript', () => {
     }
   });
 
+  test('Report a problem at the top of a narrow window stands below the toolbar, and goes back down when the line scrolls up', async ({ page, request }) => {
+    const book = await makeBook(request, Array.from({ length: 30 }, (_, i) => `Paragrafo numero ${i + 1}, con qualche parola in più.`).join('\n\n'));
+    await page.goto(`/books/${book}/manuscript/s1`);
+    // The open evidence takes the margin away and wraps the toolbar on two rows.
+    await page.locator('.ms-block').first().focus();
+    await page.keyboard.press('Space');
+    await expect(page.locator('.ms-ev')).toBeVisible();
+    await page.evaluate(() => { const p = [...document.querySelectorAll('.ms-block p')].findLast((x) => x.getBoundingClientRect().bottom < innerHeight - 4)!; const r = document.createRange(); r.selectNodeContents(p); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
+    const report = page.locator('.ms-report.is-docked');
+    await expect(report).toBeVisible();
+    const gap = () => page.evaluate(() => document.querySelector('.ms-report')!.getBoundingClientRect().top - document.querySelector('.ms-toolbar')!.getBoundingClientRect().bottom);
+    await expect.poll(gap).toBeGreaterThan(0);
+    await expect.poll(gap).toBeLessThan(20);
+    await page.mouse.move(600, 500);
+    await page.mouse.wheel(0, 300);
+    await expect.poll(() => page.evaluate(() => innerHeight - document.querySelector('.ms-report')!.getBoundingClientRect().bottom)).toBeLessThan(40);
+  });
+
+  test('restoring a version without the block being edited closes the editor instead of opening another block in it', async ({ page, request }) => {
+    const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
+    const section = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current as { id: string; markdown: string };
+    const longer = await request.put(`/api/projects/${book}/sections/s1`, { headers: H, data: { markdown: 'Primo paragrafo.\n\nSecondo paragrafo, rivisto.\n\nTerzo paragrafo.', baseRevId: (await section()).id } });
+    expect(longer.ok(), await longer.text()).toBeTruthy();
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').nth(2).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.ms-edit')).toBeVisible();
+    await page.getByRole('button', { name: 'History' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '1 earlier edit by you' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).last().click();
+    await expect.poll(async () => (await section()).markdown).toBe('Primo paragrafo.\n\nSecondo paragrafo.');
+    await expect(page.locator('.ms-block')).toHaveCount(2);
+    await expect(page.locator('.ms-edit')).toHaveCount(0);
+  });
+
+  test('an emptied block says that it is not saved and how to remove it', async ({ page, request }) => {
+    const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').first().focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.ms-edit .cm-content').fill('');
+    await expect(page.locator('.ms-edit')).toContainText('An empty block is not saved. Delete block removes it from the section, and Close brings its text back.');
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.locator('.ms-block').first()).toContainText('Primo paragrafo.');
+  });
+
   test('Report a problem moves away when the evidence column opens beside it', async ({ page, request }) => {
     const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna, così che il pulsante stia accanto al testo.');
     await page.goto(`/books/${book}/manuscript/s1`);
@@ -349,7 +395,8 @@ test('the row that opens a proof stays on one line on a phone', async ({ page, r
 
 test('a formula wider than a phone fades at the edge it scrolls towards, and one that fits does not', async ({ page, request }) => {
   const wide = `$$\n${Array.from({ length: 14 }, (_, i) => `a_{${i}}x^{${i}}`).join(' + ')} = 0\n$$`;
-  const book = await makeBook(request, `Testo.\n\n${wide}\n\n:::formula{key="lunga" label="Una formula lunga"}\n${wide}\n:::\n\n$$\nx = 1\n$$`);
+  const inline = `$$${wide.split('\n')[1]}$$`;
+  const book = await makeBook(request, `Testo.\n\n${wide}\n\n:::formula{key="lunga" label="Una formula lunga"}\n${wide}\n:::\n\n$$\nx = 1\n$$\n\nNella riga ${inline} del testo.`);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`/books/${book}/preview/c1`);
   const fades = (at: number) => page.locator('.content-math, .sb-formula-math').nth(at).evaluate((el) => { const s = getComputedStyle(el); return [s.maskImage.includes('gradient'), parseFloat(s.getPropertyValue('--scroll-fade-start')), parseFloat(s.getPropertyValue('--scroll-fade-end'))]; });
@@ -359,6 +406,7 @@ test('a formula wider than a phone fades at the edge it scrolls towards, and one
     await expect.poll(() => fades(i)).toEqual([true, 32, 0]);
   }
   expect((await fades(2)).slice(1)).toEqual([0, 0]);
+  expect(await page.locator('.content-flow-inline .katex-display').evaluate((el) => getComputedStyle(el).getPropertyValue('--scroll-fade-end'))).toBe('32px');
 });
 
 test('Practice names an exercise as the export and the reader do', async ({ page, request }) => {
@@ -374,7 +422,14 @@ test('Practice names an exercise as the export and the reader do', async ({ page
   await expect(page.locator('.pr-item__id')).toHaveCount(3);
   expect((await page.locator('.pr-item__id').allTextContents()).sort()).toEqual(['E1.1', 'E1.2', 'No number yet']);
   await page.locator('.pr-item').filter({ hasText: 'E1.2' }).click();
-  await expect(page.getByRole('region', { name: 'Question editor' }).getByRole('heading', { level: 2 })).toHaveText('Question E1.2');
+  const heading = page.getByRole('region', { name: 'Question editor' }).getByRole('heading', { level: 2 });
+  await expect(heading).toHaveText('Question E1.2');
+  const exam = await request.post(`/api/projects/${book}/questions`, { headers: H, data: { kind: 'exam', origin: 'authentic', statement: 'Calcola il limite.', hint: '', solution: 'Zero.', difficulty: 'medio', topicIds: [], chapterId: 'c1', number: '2', examDate: '2025-06-12' } });
+  expect(exam.ok(), await exam.text()).toBeTruthy();
+  await page.goto(`/books/${book}/practice?tab=exam`);
+  await expect(page.locator('.pr-item__id')).toHaveText('X2025-1, no. 2 in the exam');
+  await page.locator('.pr-item').click();
+  await expect(heading).toHaveText('Question X2025-1, no. 2 in the exam');
 });
 
 test('a book list with only archived books does not say there are none', async ({ page }) => {
@@ -458,6 +513,12 @@ test.describe('Sources', () => {
     await open(page, [deck({ included: false, inBook: false })], [], [null, { state: 'failed', error: 'The model did not answer.', retryAt: null }]);
     await expect(page.getByRole('button', { name: 'Read it again' })).toBeDisabled();
     await expect(page.getByText('The file is left out of the book, so nothing is sent.')).toBeVisible();
+  });
+
+  test('a deck left out of the book does not ask to tick its links', async ({ page }) => {
+    await open(page, [deck({ included: false, inBook: false })], [link('uno')]);
+    await expect(page.getByText('The file is left out of the book, so its links are not read. The ticks stay as they are for when you include it.')).toBeVisible();
+    await expect(page.getByText('Tick the links the builder should read.')).toHaveCount(0);
   });
 
   test('a page that no longer exists can be tried again, and a mail address can only be left out', async ({ page }) => {

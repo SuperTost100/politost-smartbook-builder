@@ -150,6 +150,7 @@ function BlockEditor({ block, edit, resolveAsset }: { block: MappedBlock; edit: 
       <SourceEditor value={text} onChange={edit.onChange} onSave={() => { if (!empty) edit.onSave(); }} onCancel={edit.onCancel} label={`Source of block ${block.index + 1}`} autoFocus minRows={3} />
       <LivePreview source={text} resolveAsset={resolveAsset} />
       <div role="status">
+        {empty && <p className="ui-muted">An empty block is not saved. Delete block removes it from the section, and Close brings its text back.</p>}
         {fence && (
           <p className="ms-edit__fence">
             <Icon name="alert" size={16} />

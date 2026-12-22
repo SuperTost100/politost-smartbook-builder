@@ -76,7 +76,7 @@ function placedFigures(chapters: ChapterView[], assets: Asset[]): Placed[] {
   };
   for (const c of chapters) {
     splitBlocks(c.intro?.markdown ?? '').forEach((b, i) => { if (b.kind === 'image') add(c.chapterId, `${c.number}. ${c.title}, introduction`, b.text, null, i); });
-    for (const s of c.sections) for (const b of mapSection(s).blocks) if (b.kind === 'image') add(s.sectionId, `${c.number}. ${s.title}`, b.source, b.compiled, b.index);
+    c.sections.forEach((s, i) => { for (const b of mapSection(s).blocks) if (b.kind === 'image') add(s.sectionId, `${c.number}.${i + 1} ${s.title}`, b.source, b.compiled, b.index); });
   }
   return out;
 }

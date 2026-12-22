@@ -149,7 +149,7 @@ export default function PracticePage() {
                 <li key={q.id}>
                   <button type="button" className="pr-item" data-qid={q.id} aria-current={q.id === selectedId} onClick={() => select(q.id)}>
                     <span className="pr-item__top">
-                      <span className="ui-mono pr-item__id">{bookIds.get(q.id) ?? 'No number yet'}{q.number ? ` · #${q.number}` : ''}</span>
+                      <span className="ui-mono pr-item__id">{bookIds.get(q.id) ?? 'No number yet'}{q.number ? `, no. ${q.number} in the exam` : ''}</span>
                       <span className={`ui-badge ui-badge--${STATUS_TONE[q.status] || 'neutral'}`}>{q.status}</span>
                       <span className="ui-badge">{q.origin}</span>
                       <DifficultyTag level={q.difficulty} />
@@ -250,7 +250,7 @@ function QuestionEditor({ q, bookId, reveal, pid, topics, chapters, onClose }: {
       <header className="pr-editor__head">
         <div className="ui-grow">
           <div className="ui-meta">{q.kind === 'exam' ? 'Exam question' : 'Exercise'}{q.examGroup ? ` · ${q.examGroup}` : ''}</div>
-          <h2 ref={heading} tabIndex={-1} className="ui-panel-title">{q.number || bookId ? `Question ${q.number || bookId}` : 'Question'}</h2>
+          <h2 ref={heading} tabIndex={-1} className="ui-panel-title">{['Question', [bookId, q.number && `no. ${q.number} in the exam`].filter(Boolean).join(', ')].filter(Boolean).join(' ')}</h2>
         </div>
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label="Close editor" onClick={onClose}><Icon name="x" /></button>
       </header>

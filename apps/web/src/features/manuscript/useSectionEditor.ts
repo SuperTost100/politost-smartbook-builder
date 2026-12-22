@@ -120,9 +120,12 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const located = useMemo<DraftPlace | null>(() => (draft && newerHead ? locateDraft(draft, latestBlocks) : draft ? { index: draft.index, above: latestBlocks.slice(0, draft.index), below: draft.below, fit: 'found' } : null), [draft, newerHead, latestBlocks]);
   const editing = located && located.index >= 0 ? located.index : null;
 
-  // Nothing typed yet: there is nothing to lose, so follow the new head silently.
+  // Nothing typed yet: there is nothing to lose, so follow the new head silently. When the block is not in it any more (an older
+  // version was restored, say), the editor closes, because it would otherwise go on with another block.
   useEffect(() => {
-    if (!draft || !section || !newerHead || !located || located.index < 0 || draft.text !== draft.baseText) return;
+    if (!draft || !section || !newerHead || !located || draft.text !== draft.baseText) return;
+    if (located.fit === 'adds') { setDrafts((all) => { const { [nodeId]: gone, ...rest } = all; return gone === draft ? rest : all; }); return; }
+    if (located.index < 0) return;
     const at = located.index;
     setDrafts((all) => {
       const d = all[nodeId];

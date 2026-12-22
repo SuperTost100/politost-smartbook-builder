@@ -52,7 +52,7 @@ button.sb-link, .smartbook-ref.sb-link { display: inline; padding: 0; border: 0;
 }
 .sb-formula-math:focus-visible, .sb-prose .content-math:focus-visible { outline-offset: -2px; }
 @supports (animation-timeline: scroll()) {
-  .sb-formula-math, .sb-fref-pop-math, .sb-prose .content-math {
+  .sb-formula-math, .sb-fref-pop-math, .sb-prose .content-math, .sb-prose .content-flow-inline .katex-display {
     animation-name: sb-scroll-fade;
     animation-timing-function: linear;
     animation-fill-mode: both;
