@@ -935,6 +935,20 @@ export function tooDeepSvgs(files: Record<string, string | Uint8Array>): string[
     .map(([p]) => p);
 }
 
+/** The validator's warnings about a question that any exercise can have, in the words of the other findings. */
+const QUESTION_WARNINGS: Record<string, string> = { 'hint mancante': 'has no hint', 'solution mancante': 'has no solution', 'domanda vuota': 'has no text' };
+
+/** A message of content-core as a finding says it: the file it names, as a path of the package, and what is wrong there. */
+export function readValidatorMessage(msg: string): { file: string; message: string } {
+  const m = /^([\w.-]+\.(?:md|json))(\[\d+\])?:\s*([\s\S]*)$/.exec(msg);
+  if (!m) return { file: 'smartbook.json', message: msg };
+  const file = /^(esercizi|esami)\.md$/.test(m[1]) || m[1].endsWith('.json') ? m[1] : `chapters/${m[1]}`;
+  const message = m[2] ? `${m[2]} ${m[3]}` : m[3];
+  const q = /^(esercizi|esami)\.md$/.test(file) ? /^(\S+): (.+)$/.exec(message) : null;
+  const says = q && QUESTION_WARNINGS[q[2]];
+  return { file, message: says ? `${file === 'esami.md' ? 'Exam question' : 'Exercise'} ${q[1]} ${says}.` : message };
+}
+
 function runContentCore(config: Record<string, unknown>, files: Record<string, string | Uint8Array>, assetNames: Set<string>, haveRules: Set<string>): LintFinding[] {
   const text = (p: string) => (typeof files[p] === 'string' ? (files[p] as string) : undefined);
   const chapterFiles: Record<string, string> = {};
@@ -965,13 +979,7 @@ function runContentCore(config: Record<string, unknown>, files: Record<string, s
 
   const out: LintFinding[] = [];
   const map = (msg: string, severity: LintFinding['severity']) => {
-    const m = /^([\w.-]+\.(?:md|json))(\[\d+\])?:\s*([\s\S]*)$/.exec(msg);
-    let file = 'smartbook.json';
-    let rest = msg;
-    if (m) {
-      file = /^(esercizi|esami)\.md$/.test(m[1]) || m[1].endsWith('.json') ? m[1] : `chapters/${m[1]}`;
-      rest = m[2] ? `${m[2]} ${m[3]}` : m[3];
-    }
+    const { file, message: rest } = readValidatorMessage(msg);
     const cover = COVERED_BY_LINT.find((c) => c.re.test(rest));
     if (cover && severity === 'blocker' && haveRules.has(cover.rule)) return; // reported (with positions) by the builder's own rule
     const line = /^Riga (\d+):/.exec(rest)?.[1];

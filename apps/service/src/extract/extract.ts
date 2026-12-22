@@ -39,8 +39,8 @@ function setStatus(ctx: AppContext, row: ResourceRow, status: 'extracting' | 're
   ctx.events.emit('resource.state', { resourceId: row.id, status, error: (extra.error as string | undefined) ?? null }, { projectId: row.project_id });
 }
 
-/** Convert Word/PowerPoint to PDF with LibreOffice in an isolated profile. Returns the PDF path. */
-async function convertWithLibreOffice(ctx: AppContext, source: string, outPdf: string, signal: AbortSignal): Promise<void> {
+/** Convert a stored Word/PowerPoint file to PDF with LibreOffice in an isolated profile, and move the PDF to `outPdf`. */
+async function convertWithLibreOffice(ctx: AppContext, resourceId: string, source: string, outPdf: string, signal: AbortSignal): Promise<void> {
   const tmpRoot = paths.tmp(ctx.config);
   mkdirSync(tmpRoot, { recursive: true });
   const work = mkdtempSync(join(tmpRoot, 'soffice-'));
@@ -65,6 +65,8 @@ async function convertWithLibreOffice(ctx: AppContext, source: string, outPdf: s
     });
     const produced = join(outDir, source.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') + '.pdf');
     if (!existsSync(produced)) throw new ExtractError('LibreOffice produced no PDF for this file.', 422, 'convert_failed');
+    // A conversion takes seconds, and the file or its book may have been deleted meanwhile: its PDF must not come back into the folder.
+    loadResource(ctx, resourceId);
     renameSync(produced, outPdf);
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -95,7 +97,7 @@ export async function extractResource(ctx: AppContext, resourceId: string, signa
       if (row.kind !== 'pdf') {
         const converted = join(dirname(file), `${row.sha256}.pdf`);
         if (!existsSync(converted) || meta.pdfFile !== `${row.sha256}.pdf`) {
-          await convertWithLibreOffice(ctx, file, converted, signal);
+          await convertWithLibreOffice(ctx, resourceId, file, converted, signal);
         }
         meta.pdfFile = `${row.sha256}.pdf`;
         pdf = converted;

@@ -99,6 +99,11 @@ button.sb-link, .smartbook-ref.sb-link { display: inline; padding: 0; border: 0;
   /* On a phone a numbered formula in a tinted box runs from edge to edge of the box, to keep its width. */
   .sb-box--tinted .sb-formula { margin-inline: calc(-1 * var(--box-pad)); border-radius: 0; }
 }
+/* On a narrow phone "richiesta all'esame" and Mostra do not fit beside the label, so the chevron alone says the row opens. */
+@media (max-width: 480px) {
+  .sb-box-fold-act { display: none; }
+  .sb-box-chev { margin-left: auto; }
+}
 
 /* Figure */
 .sb-figure { margin: 0 0 var(--space-6); }

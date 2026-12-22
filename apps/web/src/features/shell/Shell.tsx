@@ -7,7 +7,7 @@ import { describeError, isNotFound } from '../../lib/api';
 import { useServiceEvents } from '../../lib/events';
 import { useIssues, useProject, useProjects } from '../../lib/queries';
 import { runPill } from '../../lib/format';
-import { useScrollMore } from '../../lib/hooks';
+import { useDocumentTitle, useScrollMore } from '../../lib/hooks';
 import { useTheme } from '../../lib/theme';
 import { RunView } from '../run/RunView';
 import './shell.css';
@@ -33,26 +33,32 @@ export function Shell() {
   return (
     <>
       <a className="sh-skip" href="#main">Skip to content</a>
-      <TopBar bookId={bookId} stream={stream} />
+      <TopBar bookId={bookId} missing={missing} stream={stream} />
       <main id="main" className="sh-main" tabIndex={-1}>
-        {missing ? (
-          <div className="ui-page">
-            <div className="ui-empty">
-              <p className="ui-empty__text">{describeError(project.error).message}</p>
-              <Link className="ui-btn" to="/">All books</Link>
-            </div>
-          </div>
-        ) : <Outlet />}
+        {missing ? <BookNotFound message={describeError(project.error).message} /> : <Outlet />}
       </main>
     </>
   );
 }
 
-function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
+function BookNotFound({ message }: { message: string }) {
+  useDocumentTitle('Book not found');
+  return (
+    <div className="ui-page">
+      <div className="ui-empty">
+        <p className="ui-empty__text">{message}</p>
+        <Link className="ui-btn" to="/">All books</Link>
+      </div>
+    </div>
+  );
+}
+
+/** `missing`: the book does not exist, so the bar has no sections and no run to offer, only the way to another book. */
+function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean; stream: string }) {
   const [theme, toggleTheme] = useTheme();
   const project = useProject(bookId);
   const projects = useProjects();
-  const issues = useIssues(bookId);
+  const issues = useIssues(missing ? undefined : bookId);
   const [runOpen, setRunOpen] = useState(false);
   const navigate = useNavigate();
   const pill = runPill(project.data?.activeRun ?? null);
@@ -90,7 +96,7 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
         <Menu
           label="Switch book"
           buttonClass="sh-switch" rootClass="sh-menu"
-          button={<><span className="sh-switch__title">{project.data?.title ?? (isNotFound(project.error) ? 'Book not found' : 'Loading…')}</span><Icon name="chevron-down" size={14} /></>}
+          button={<><span className="sh-switch__title">{project.data?.title ?? (missing ? 'Book not found' : 'Loading…')}</span><Icon name="chevron-down" size={14} /></>}
         >
           {(close) => (
             <>
@@ -102,13 +108,13 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
               <div className="ui-menu__sep" />
               <button type="button" role="menuitem" className="ui-menu__item" onClick={() => { close(); navigate('/'); }}>All books</button>
               <button type="button" role="menuitem" className="ui-menu__item" onClick={() => { close(); navigate('/new'); }}>New book</button>
-              <button type="button" role="menuitem" className="ui-menu__item" onClick={() => { close(); navigate(`/books/${bookId}/settings`); }}>Book setup</button>
+              {!missing && <button type="button" role="menuitem" className="ui-menu__item" onClick={() => { close(); navigate(`/books/${bookId}/settings`); }}>Book setup</button>}
             </>
           )}
         </Menu>
       )}
 
-      {bookId && (
+      {bookId && !missing && (
         <div className="sh-tabs-row">
           <nav ref={tabs} className="sh-tabs ui-more" aria-label="Book sections">
             {TABS.map((t) => (
@@ -123,7 +129,7 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
 
       <div className="sh-right">
         {stream === 'reconnecting' && <span className="sh-offline" role="status">Reconnecting…</span>}
-        {bookId && (
+        {bookId && !missing && (
           <button type="button" className={`sh-pill sh-pill--${pill.tone}`} onClick={() => setRunOpen(true)} aria-haspopup="dialog">
             <span className="sh-pill__dot" aria-hidden="true" />
             <span aria-live="polite" aria-atomic="true" className="sh-pill__text">{pill.text}</span>
@@ -138,7 +144,7 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
         </button>
       </div>
 
-      {bookId && (
+      {bookId && !missing && (
         <Dialog open={runOpen} onClose={() => setRunOpen(false)} title="Run" variant="drawer" className="sh-run-dialog">
           <RunView projectId={bookId} />
           <Link to={`/books/${bookId}/run`} className="ui-btn ui-btn--link" onClick={() => setRunOpen(false)}>Open as a page</Link>

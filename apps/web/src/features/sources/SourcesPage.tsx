@@ -11,7 +11,7 @@ import { Dialog, ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { FileCard } from './FileCard';
 import { ROLES, hasPages, useEvidenceMode, usePages, useRouteLabel, useSourceActions, type SourceActions } from './data';
-import { count, goesWithFile, hasText, inBook, linkView, listAnd, mapTopicsState, modelsPhrase, ownedByLink, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
+import { beforeMapTopics, count, goesWithFile, hasText, inBook, linkView, listAnd, modelsPhrase, ownedByLink, pageState, pagesPhrase, readingStarted, runState, waitsForReading, waitsToOpen } from './model';
 import './sources.css';
 
 const ACCEPT = '.pdf,.docx,.pptx,.md,.markdown,application/pdf';
@@ -230,7 +230,9 @@ function EndBlock({ pid, files, pages, links, linked, actions, loading, loadErro
     buttons = <button type="button" className="ui-btn" disabled>Reading</button>;
   } else if (todo.length || toOpen.length) {
     const pagesText = pagesPhrase(todo.map((f) => ({ slides: f.slides, n: f.idx.length })));
-    const label = `Read ${listAnd([pagesText, toOpen.length ? count(toOpen.length, 'link') : ''])}`;
+    const unread = listAnd([pagesText, toOpen.length ? count(toOpen.length, 'link') : '']);
+    const unreadOne = todo.reduce((n, f) => n + f.idx.length, toOpen.length) === 1;
+    const label = `Read ${unread}`;
     const sends = listAnd([
       todo.length ? `sends the images of ${pagesText} to ${modelsPhrase([vision]) || 'the vision model'}` : '',
       toOpen.length ? `opens the ${count(toOpen.length, 'ticked link')}` : '',
@@ -239,13 +241,13 @@ function EndBlock({ pid, files, pages, links, linked, actions, loading, loadErro
     const untouched = perFile.every((f) => !f.states.some((s) => s === 'ai' || s === 'failed')) && !links.some((l) => !['found', 'unreadable'].includes(l.state)) && !prepareRuns.length;
     body = (
       <>
-        <p><b>{untouched ? `${filesPhrase} added. Nothing has left this computer.` : 'Some material is still unread.'}</b></p>
-        <p>The button {sends}.{garbledAddress} Nothing goes to NotebookLM yet.</p>
+        <p><b>{untouched ? `${filesPhrase} added. Nothing has left this computer.` : `${unread} ${unreadOne ? 'is' : 'are'} still unread.`}</b></p>
+        <p>The button {sends}.{garbledAddress} Nothing goes to NotebookLM yet. Map topics comes next, once {beforeMapTopics(todo.map((f) => ({ slides: f.slides })), toOpen.length)}.</p>
       </>
     );
     buttons = <button type="button" className="ui-btn ui-btn--accent" disabled={read.isPending} onClick={() => read.mutate()}>{read.isPending ? <><span className="ui-spinner" />Starting…</> : label}</button>;
   } else if (active) {
-    const state = mapTopicsState(active);
+    const state = runState('Map topics', active);
     body = state.moving
       ? <><p role="status"><b>{state.title}</b> It reads {sentPhrase}.</p><div className="so-bar" role="progressbar" aria-label={state.title} /></>
       : <p role="status"><b>{state.title}</b> {state.detail ?? `It reads ${sentPhrase}.`}</p>;

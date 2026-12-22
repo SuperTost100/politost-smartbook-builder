@@ -8,7 +8,7 @@ import { paths, resolveDataPath } from '../config.ts';
 import { deps, overrideDeps } from './deps.ts';
 import { HttpError } from '../server.ts';
 import { extractResource, renderPageImage, storeResource } from '../extract/index.ts';
-import { compileBook } from '@smartbuilder/content';
+import { compileBook, packPtsb, readBackPtsb } from '@smartbuilder/content';
 import { regenerateSpecs } from '../pipeline/runs.ts';
 import { cleanBook, installFakes, multipart, projectBody, projectWithOutline, sampleOutline, startApp, type TestApp } from './testkit.ts';
 
@@ -756,6 +756,41 @@ describe('exports', () => {
       assert.equal(validate.body.errors.length, 1);
     } finally {
       blocker.restore();
+      fakes = installFakes();
+    }
+  });
+
+  it('refuses a draft the reader cannot open with the problem Validate lists: its section, its line and in English', async () => {
+    // Release check of 0.8.0-alpha: the refusal quoted content-core, in Italian and with the line of the chapter file.
+    const { projectId } = await projectWithOutline(t, 'exports-refused-draft');
+    saveHuman(t.ctx, projectId, 's1', 'Un paragrafo.\n\n:::example{title="Carico"}\nCalcola il carico massimo.\n\n:::solution\n:::\n:::', null);
+    const real = installFakes({ compileBook, packPtsb, readBackPtsb });
+    try {
+      const refused = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: false });
+      assert.equal(refused.status, 409);
+      assert.match(refused.body.error.message, /^The draft was not exported, because the reader could not open it\. Definizione, line 6: The :::solution block of this example is empty\./);
+      assert.doesNotMatch(refused.body.error.message, /Riga|vuoto|readPtsb/);
+      assert.equal((await t.req('GET', `/api/projects/${projectId}/exports`)).body.length, 0);
+    } finally {
+      real.restore();
+      fakes = installFakes();
+    }
+  });
+
+  it('lists each warning of the package once, and says which book format the file has', async () => {
+    // Release check of 0.8.0-alpha: "hint mancante" was in the report of an export twice as a warning and once as lint.
+    const { projectId } = await projectWithOutline(t, 'exports-once');
+    saveHuman(t.ctx, projectId, 's1', 'Un paragrafo.\n\n:::example{title="Carico"}\nCalcola il carico massimo.\n\n:::solution\nIl carico vale $2$.\n:::\n:::', null);
+    await t.req('POST', `/api/projects/${projectId}/questions`, { kind: 'exercise', origin: 'generated', chapterId: 'c1', statement: 'Calcola $1+1$.', solution: '$2$', difficulty: 'facile' });
+    const real = installFakes({ compileBook, packPtsb, readBackPtsb });
+    try {
+      const draft = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: false });
+      assert.equal(draft.status, 200);
+      assert.deepEqual(draft.body.report.warnings.filter((w: { message: string }) => /hint/.test(w.message)), [{ file: 'esercizi.md', message: 'Exercise E1.1 has no hint.' }]);
+      assert.equal(draft.body.report.format, '1.5');
+      assert.equal((await t.req('GET', `/api/projects/${projectId}/exports`)).body[0].report.format, '1.5');
+    } finally {
+      real.restore();
       fakes = installFakes();
     }
   });

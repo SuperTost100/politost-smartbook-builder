@@ -3,12 +3,13 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ExportRow, ReportFile, ValidationReport } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
-import { qk, useExports, useIssues, useProject } from '../../lib/queries';
+import { qk, useExports, useIssues, useOutline, useProject } from '../../lib/queries';
 import { bytes, dateTime, plural, shortHash } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { useToast } from '../../components/Toast';
 import { revealClear } from '../../lib/reveal';
+import { reportRows } from '../../lib/report';
 import './export.css';
 
 function groupBy<T>(items: T[], key: (t: T) => string): [string, T[]][] {
@@ -18,27 +19,28 @@ function groupBy<T>(items: T[], key: (t: T) => string): [string, T[]][] {
 }
 
 export function ReportView({ report }: { report: ValidationReport }) {
-  const errors = groupBy(report.errors, (e) => e.file);
-  const warnings = groupBy(report.warnings, (e) => e.file);
-  const lint = groupBy(report.lint, (e) => e.file);
+  const rows = reportRows(report);
+  const errors = groupBy(rows.errors, (e) => e.file);
+  const warnings = groupBy(rows.warnings, (e) => e.file);
+  const lint = groupBy(rows.lint, (e) => e.file);
   return (
     <div className="ex2-report">
       <p className={`ex2-verdict ${report.ok ? 'is-ok' : 'is-bad'}`}>
         <Icon name={report.ok ? 'check' : 'alert'} />
         {report.ok ? 'No errors. The package is valid.' : `${plural(report.errors.length, 'error')} to fix before the book is valid.`}
-        <span className="ui-muted"> {plural(report.warnings.length, 'warning')}, {plural(report.lint.length, 'lint finding')}.</span>
+        <span className="ui-muted"> {plural(rows.warnings.length, 'warning')}{rows.lint.length > 0 && `, ${plural(rows.lint.length, 'lint finding')}`}.</span>
       </p>
       {errors.length > 0 && (
         <section aria-label="Errors"><h3 className="ui-meta ex2-h ex2-h--danger">Errors</h3>
-          {errors.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list.map((r) => ({ text: r.message }))} tone="danger" />)}</section>
+          {errors.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list} tone="danger" />)}</section>
       )}
       {warnings.length > 0 && (
         <section aria-label="Warnings"><h3 className="ui-meta ex2-h ex2-h--warning">Warnings</h3>
-          {warnings.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list.map((r) => ({ text: r.message }))} tone="warning" />)}</section>
+          {warnings.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list} tone="warning" />)}</section>
       )}
       {lint.length > 0 && (
         <section aria-label="Lint"><h3 className="ui-meta ex2-h">Lint</h3>
-          {lint.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list.map((r) => ({ text: r.message, rule: r.rule, line: r.line }))} tone="" />)}</section>
+          {lint.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list} tone="" />)}</section>
       )}
     </div>
   );
@@ -73,6 +75,7 @@ export default function ExportPage() {
   const project = useProject(pid);
   const exportsQ = useExports(pid);
   const issuesQ = useIssues(pid);
+  const outline = useOutline(pid).data;
   const [report, setReport] = useState<ValidationReport | null>(null);
   // The export just made, brought into view between the header and the toasts that announce it.
   const [made, setMade] = useState<string | null>(null);
@@ -97,7 +100,7 @@ export default function ExportPage() {
       void qc.invalidateQueries({ queryKey: qk.exports(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) });
       setReport(row.report);
       setMade(row.id);
-      toast(approved ? 'Book approved and exported' : 'Draft exported', { action: { label: 'Download .ptsb', onClick: () => { window.location.href = apiUrl('GET /api/exports/:exportId/download', { params: { exportId: row.id } }); } } });
+      toast(`${approved ? 'Book approved and exported' : 'Draft exported'}${row.report.format ? ` in book format ${row.report.format}` : ''}`, { action: { label: 'Download .ptsb', onClick: () => { window.location.href = apiUrl('GET /api/exports/:exportId/download', { params: { exportId: row.id } }); } } });
     },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
@@ -114,13 +117,16 @@ export default function ExportPage() {
   const blockerIssues = (issuesQ.data ?? []).filter((i) => (i.status === 'open' || i.status === 'proposed') && i.severity === 'blocker').length;
   const drafted = project.data?.counts.drafted ?? 0;
   const draftReason = drafted === 0 ? 'Nothing is drafted yet.' : null;
+  // The service refuses an approved export of a book whose outline was never approved. Saving the outline again later keeps the approved one in use.
+  const outlineOpen = !!outline?.current && !outline.current.approvedAt && !outline.history.some((h) => h.approvedAt);
   const approveReason = useMemo(() => {
     if (draftReason) return draftReason;
+    if (outlineOpen) return 'the outline is not approved yet.';
     if (!report) return validate.isPending ? 'Validating…' : 'Run Validate first.';
     if (!report.ok) return `${plural(report.errors.length, 'validation error')} to fix.`;
     if (blockerIssues > 0) return `${plural(blockerIssues, 'blocker issue')} still unresolved in Review (open, or fixed only by a proposal you have not accepted).`;
     return null;
-  }, [report, blockerIssues, draftReason, validate.isPending]);
+  }, [report, blockerIssues, draftReason, outlineOpen, validate.isPending]);
 
   // Findings in files someone wrote (a section, an introduction, a question) can go to the AI fix; generated files cannot.
   const fixable = report ? [...report.errors, ...report.warnings].filter((f) => report.files?.[f.file]?.target).length : 0;
@@ -151,7 +157,7 @@ export default function ExportPage() {
           <button type="button" className="ui-btn" onClick={() => { if (!exportBook.isPending) exportBook.mutate(false); }} disabled={!!draftReason} aria-disabled={exportBook.isPending || undefined}>Export draft</button>
           <button type="button" className="ui-btn ui-btn--accent" onClick={() => { if (!exportBook.isPending) exportBook.mutate(true); }} disabled={!!approveReason} aria-disabled={exportBook.isPending || undefined} aria-describedby={approveReason ? 'ex2-why' : undefined}>Approve and export</button>
         </div>
-        {approveReason && <p id="ex2-why" className="ex2-why ui-muted">Approve and export is off: {approveReason}{blockerIssues > 0 && <> <Link to={`/books/${pid}/review`}>Open review</Link></>}</p>}
+        {approveReason && <p id="ex2-why" className="ex2-why ui-muted">Approve and export is off: {approveReason}{outlineOpen && !draftReason ? <> <Link to={`/books/${pid}/outline`}>Open outline</Link></> : blockerIssues > 0 && <> <Link to={`/books/${pid}/review`}>Open review</Link></>}</p>}
         {draftReason && <p className="ex2-why ui-muted">Export draft is off: {draftReason}</p>}
       </section>
 
@@ -196,8 +202,9 @@ function ExportItem({ row, latest, reveal }: { row: ExportRow; latest: boolean; 
         </div>
         <div className="ui-muted ex2-item__meta">
           <span>{dateTime(row.createdAt)}</span><span>{bytes(row.size)}</span>
+          {row.report.format && <span>book format {row.report.format}</span>}
           <button type="button" className="ui-btn ui-btn--link ui-mono ex2-hash" title={row.sha256} onClick={() => { void navigator.clipboard?.writeText(row.sha256); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>sha256 {shortHash(row.sha256)}{copied ? ' copied' : ''}</button>
-          <span>{plural(row.report.errors.length, 'error')}, {plural(row.report.warnings.length, 'warning')}</span>
+          <span>{plural(row.report.errors.length, 'error')}, {plural(reportRows(row.report).warnings.length, 'warning')}</span>
         </div>
         <details className="ex2-details"><summary>Report</summary><ReportView report={row.report} /></details>
       </div>

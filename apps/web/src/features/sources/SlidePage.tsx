@@ -8,7 +8,7 @@ import { ContentFlow } from '../../reader/ContentFlow';
 import { formulaMap, prepareSnippet } from '../../reader/render';
 import { LinkRow } from './LinkRow';
 import { hasPages, useModelLabel, useRouteLabel, useSourceActions } from './data';
-import { inBook, modelsPhrase, pageState, readingStarted, retryTime, unitOf } from './model';
+import { inBook, modelsPhrase, pageNumber, pageState, readingStarted, retryTime, textOrigin, unitOf } from './model';
 import './sources.css';
 
 /** One slide (or page) of a file: what the builder got from it, its image and text, and the links on it. */
@@ -34,7 +34,8 @@ export default function SlidePage() {
   useDocumentTitle(r ? `${Unit} ${num} · ${r.filename}` : 'Sources');
   useEffect(() => setImgFailed(false), [rid, idx]);
 
-  const back = `/books/${pid}/sources/${rid}`;
+  // A page read from a link has no card of its own in Sources: it shows under the file whose slide links it.
+  const back = `/books/${pid}/sources/${r?.fromLink && r.linkedFrom ? r.linkedFrom.resourceId : rid}`;
   const to = (k: number) => `/books/${pid}/sources/${rid}/${unit}s/${k}`;
   // Arrow keys move between slides when no field has the focus. An element made focusable with tabindex, such as a display
   // formula wide enough to scroll, uses the arrows to scroll itself.
@@ -79,7 +80,7 @@ export default function SlidePage() {
     case 'read': state = (
       <>
         <span className="so-tag so-tag--success">Read</span>
-        <p>The text comes from the PDF, and the builder found nothing wrong with it.</p>
+        <p>The text comes from the {textOrigin(r)}, and the builder found nothing wrong with it.</p>
         {hasPages(r) && <><p>The check can miss a lost formula or a garbled word. If the text below has one, reading with AI takes the text from the {unit} image instead.</p>{readBtn(`Read this ${unit} with AI`, false)}</>}
       </>
     ); break;
@@ -97,13 +98,13 @@ export default function SlidePage() {
       <div className="so-slide__head">
         <div>
           <Link className="ui-btn ui-btn--link so-back" to={back}>‹ Back to Sources</Link>
-          <h1 className="ui-screen-title">{Unit} {light?.label ?? num} of {total || '…'}</h1>
+          <h1 className="ui-screen-title">{Unit} {pageNumber(light?.label, num)} of {total || '…'}</h1>
           <p className="ui-muted ui-wrap">{r.filename}</p>
         </div>
-        <nav className="so-slide__nav" aria-label={`Other ${unit}s`}>
+        {total !== 1 && <nav className="so-slide__nav" aria-label={`Other ${unit}s`}>
           {num > 1 ? <Link className="ui-btn ui-btn--sm" to={to(num - 1)}>‹ {Unit} {num - 1}</Link> : <span className="ui-btn ui-btn--sm" aria-disabled="true">‹ {Unit} 1</span>}
           {num < total ? <Link className="ui-btn ui-btn--sm" to={to(num + 1)}>{Unit} {num + 1} ›</Link> : <span className="ui-btn ui-btn--sm" aria-disabled="true">{Unit} {total} ›</span>}
-        </nav>
+        </nav>}
       </div>
 
       {r.status !== 'ready' && <div className="ui-banner ui-banner--info" role="status">The builder is still reading this file. Its {unit}s appear when it has finished.</div>}
@@ -112,13 +113,13 @@ export default function SlidePage() {
       {state && <section className="so-slide__state ui-card" aria-label={`State of ${unit} ${num}`}>{state}</section>}
 
       {light && (
-        <div className="so-slide__cols">
-          <figure className="so-slide__image">
+        <div className={`so-slide__cols${hasPages(r) ? '' : ' is-text'}`}>
+          {hasPages(r) && <figure className="so-slide__image">
             <figcaption className="ui-meta">{Unit}</figcaption>
             {imgFailed
               ? <p className="ui-muted">The image of this {unit} could not be drawn.</p>
               : <img src={apiUrl('GET /api/resources/:rid/pages/:idx/image', { params: { rid, idx }, query: { scale: 1.5 } })} alt={`${Unit} ${num} of ${r.filename}`} onError={() => setImgFailed(true)} />}
-          </figure>
+          </figure>}
           <div className="so-slide__text">
             {page.isLoading && <div className="ui-skeleton" style={{ height: 160 }} />}
             {page.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(page.error)}</div>}

@@ -93,16 +93,18 @@ export function modelsPhrase(routes: { primary: string | null; fallback: string 
   return `${listAnd(primaries)}, or ${listAnd(fallbacks)} when ${primaries.length > 1 ? 'they' : 'it'} cannot answer`;
 }
 
-/** What an unfinished Map topics run is doing, as Sources says it: only a running one moves, and a waiting one says why. */
-export function mapTopicsState(run: Pick<RunSummary, 'status' | 'waiting'>): { title: string; detail?: string; moving: boolean } {
+/** What an unfinished run is doing, as the screen that started it says it: only a running one moves, and a waiting one says why. */
+export function runState(name: string, run: Pick<RunSummary, 'status' | 'waiting'>): { title: string; detail?: string; moving: boolean } {
   if (run.status === 'waiting') {
     const detail = [run.waiting?.reason, run.waiting?.action].filter(Boolean).join(' ');
-    return detail ? { title: 'Map topics is waiting for you.', detail, moving: false } : { title: 'Map topics is waiting for you.', moving: false };
+    // A provider's limit resets by itself, so there is nothing for the author to do.
+    const title = `${name} is waiting for ${run.waiting?.kind === 'quota' ? 'quota' : 'you'}.`;
+    return detail ? { title, detail, moving: false } : { title, moving: false };
   }
-  if (run.status === 'pausing') return { title: 'Map topics is pausing.', detail: 'The tasks under way finish first.', moving: true };
-  if (run.status === 'paused') return { title: 'Map topics is paused.', moving: false };
-  if (run.status === 'cancelling') return { title: 'Map topics is stopping.', moving: false };
-  return { title: 'Map topics is running.', moving: true };
+  if (run.status === 'pausing') return { title: `${name} is pausing.`, detail: 'The tasks under way finish first.', moving: true };
+  if (run.status === 'paused') return { title: `${name} is paused.`, moving: false };
+  if (run.status === 'cancelling') return { title: `${name} is stopping.`, moving: false };
+  return { title: `${name} is running.`, moving: true };
 }
 
 export const readingStarted = (links: ResourceLink[]) => links.some((l) => l.state !== 'found' && l.state !== 'unreadable');
@@ -113,6 +115,24 @@ export function linkView(l: ResourceLink, started: boolean): LinkView {
     case 'found': case 'unreadable': return l.ticked || !started ? 'choose' : 'not-chosen';
     default: return l.ticked ? l.state : 'left-out';
   }
+}
+
+/** A mail address found on a slide: there is no page to read again or to add as a file. */
+export const isMail = (l: Pick<ResourceLink, 'address'>) => /^mailto:/i.test(l.address ?? '');
+
+/** Where the text of a source comes from, as the screens name it. */
+export const textOrigin = (r: Pick<Resource, 'kind'>) => (r.kind === 'pdf' ? 'PDF' : r.kind === 'url' ? 'web page' : 'file');
+
+/**
+ * The number a screen gives a page: its printed label when that is a page number ("12", "xii"), else its place in the file.
+ * The label of a page read from the web or from Markdown is its heading.
+ */
+export const pageNumber = (label: string | undefined, num: number) => (label && /^(?:\d+|[ivxlcdm]+)$/i.test(label) ? label : String(num));
+
+/** What still has to happen before Map topics is offered: "every slide is read and every ticked link is read or unticked". */
+export function beforeMapTopics(pages: { slides?: boolean }[], links: number): string {
+  const unit = pages.every((p) => p.slides) ? 'slide' : pages.some((p) => p.slides) ? 'slide and page' : 'page';
+  return listAnd([pages.length ? `every ${unit} is read` : '', links ? 'every ticked link is read or unticked' : '']);
 }
 
 /** Links the read button opens: ticked and not read yet. */

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { parseChapterMarkdown, type FormulaRef } from '@politost/content-core';
 import type { SectionView } from '@smartbuilder/domain';
-import { api, errorText } from '../../lib/api';
+import { api, describeError, errorText, isNotFound } from '../../lib/api';
 import { resolveAssetFrom } from '../../lib/assets';
 import { qk, useAssets, useIssues, useManuscript, useProject, useResources, useRun } from '../../lib/queries';
 import { OPEN_ISSUE, QUOTE_NOTE, blockOfIssue, figureNumber, imageFilename, mapSection, quoteState } from '../../lib/blocks';
@@ -75,7 +75,9 @@ export default function ManuscriptPage() {
   const sectionQ = useSection(pid, nodeId);
   const section: SectionView | undefined = sectionQ.data;
   const editor = useSectionEditor(pid, nodeId ?? '', section);
-  useDocumentTitle(section?.title ?? 'Manuscript');
+  // An address that names no section of the outline: there is nothing to preview, to illustrate or to bring back with a reload.
+  const missing = isNotFound(sectionQ.error);
+  useDocumentTitle(section?.title ?? (missing ? 'Section not found' : 'Manuscript'));
 
   useEffect(() => { setSel(null); setFocusIdx(0); setFocusNote(undefined); setFigureAt(null); }, [nodeId]);
 
@@ -309,15 +311,25 @@ export default function ManuscriptPage() {
             ? (loc.index >= 0 ? `${loc.chapter.number}.${loc.index + 1}` : `Ch. ${loc.chapter.number} · Intro`)
             : `Chapter ${loc.chapter.number}${loc.index >= 0 ? ` · Section ${loc.chapter.number}.${loc.index + 1}` : ' · Introduction'}`) : ''}</span>
           <span className="ui-grow" />
-          <Link className="ui-btn ui-btn--sm" aria-label="Reader preview" title="Reader preview" to={`/books/${pid}/preview/${loc?.chapter.chapterId ?? ''}`} state={{ from: nodeId }}><Icon name="eye" /><span className="ms-tb-label">Reader preview</span></Link>
-          <button type="button" className="ui-btn ui-btn--sm" aria-label="History" title="History" onClick={() => setHistoryOpen(true)} disabled={!nodeId}><Icon name="history" /><span className="ms-tb-label">History</span></button>
+          {loc
+            ? <Link className="ui-btn ui-btn--sm" aria-label="Reader preview" title="Reader preview" to={`/books/${pid}/preview/${loc.chapter.chapterId}`} state={{ from: nodeId }}><Icon name="eye" /><span className="ms-tb-label">Reader preview</span></Link>
+            : <button type="button" className="ui-btn ui-btn--sm" aria-label="Reader preview" title="Reader preview" disabled><Icon name="eye" /><span className="ms-tb-label">Reader preview</span></button>}
+          <button type="button" className="ui-btn ui-btn--sm" aria-label="History" title="History" onClick={() => setHistoryOpen(true)} disabled={!nodeId || missing}><Icon name="history" /><span className="ms-tb-label">History</span></button>
           <button type="button" className="ui-btn ui-btn--sm" aria-label="Regenerate section" title="Regenerate section" onClick={() => setRegen({})} disabled={!section?.current}><Icon name="sparkle" /><span className="ms-tb-label">Regenerate section</span></button>
-          {project.data?.options.figures && <button type="button" className="ui-btn ui-btn--sm" aria-label="Add figures with AI" title="Adds figures to this section, this chapter or the whole book" onClick={() => setFiguresOpen(true)} aria-haspopup="dialog"><Icon name="image" /><span className="ms-tb-label">Add figures with AI</span></button>}
+          {project.data?.options.figures && <button type="button" className="ui-btn ui-btn--sm" aria-label="Add figures with AI" title="Adds figures to this section, this chapter or the whole book" onClick={() => setFiguresOpen(true)} disabled={!loc} aria-haspopup="dialog"><Icon name="image" /><span className="ms-tb-label">Add figures with AI</span></button>}
           {project.data?.options.outsideMaterial && <button type="button" className="ui-btn ui-btn--sm" aria-label="Find outside sources" title="Find outside sources" onClick={() => research.mutate()} disabled={!section?.current || research.isPending}><Icon name="globe" /><span className="ms-tb-label">Find outside sources</span></button>}
         </div>
 
         {sectionQ.isLoading && <div className="ms-sheet"><div className="ui-skeleton" style={{ height: 36, width: '60%' }} /><div className="ui-skeleton" style={{ height: 220, marginTop: 24 }} /></div>}
-        {sectionQ.error && <div className="ms-sheet"><div className="ui-banner ui-banner--danger" role="alert">{errorText(sectionQ.error)}</div></div>}
+        {missing && (
+          <div className="ms-sheet">
+            <div className="ui-empty">
+              <p className="ui-empty__text">{describeError(sectionQ.error).message}</p>
+              <div className="ui-row"><Link className="ui-btn" to={`/books/${pid}/manuscript`}>Open the first section</Link><Link className="ui-btn" to="/">All books</Link></div>
+            </div>
+          </div>
+        )}
+        {sectionQ.error && !missing && <div className="ms-sheet"><div className="ui-banner ui-banner--danger" role="alert">{errorText(sectionQ.error)}</div></div>}
 
         {section && (
           <article className="ms-sheet" aria-labelledby="ms-title">

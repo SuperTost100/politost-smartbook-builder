@@ -9,7 +9,7 @@ import { Icon } from '../../components/Icon';
 import { ExamSplit, SplitFound } from './ExamSplit';
 import { LinkRow } from './LinkRow';
 import { ROLES, type SourceActions } from './data';
-import { count, hasText, isRead, numberRuns, pageState, readingStarted, retryTime, unitOf, type PageState } from './model';
+import { count, hasText, inBook, isRead, numberRuns, pageState, readingStarted, retryTime, unitOf, type PageState } from './model';
 
 const KIND: Record<Resource['kind'], string> = { pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint', md: 'Markdown', url: 'Web page' };
 const STATE_LABEL: Record<PageState, string> = { read: 'read', ai: 'read with AI', garbled: 'text garbled', image: 'needs AI reading', reading: 'reading with AI', failed: 'reading with AI failed' };
@@ -68,7 +68,7 @@ function PagesSection({ pid, r, pages, unit, actions }: { pid: string; r: Resour
   const Unit = unit === 'slide' ? 'Slide' : 'Page';
   let line: string;
   if (reading.length) line = `Reading ${count(reading.length, unit)} with AI. ${read} of ${pages.length} are read so far.`;
-  else if (read === pages.length) line = `All ${count(pages.length, unit)} read.`;
+  else if (read === pages.length) line = pages.length === 1 ? `The ${unit} is read.` : `All ${count(pages.length, unit)} read.`;
   else line = `${read} of ${count(pages.length, unit)} read. ${count(pages.length - read, unit)} can't be used yet.`;
   const legend = (['read', 'garbled', 'image', 'reading', 'failed'] as const)
     .map((s) => ({ s, n: s === 'read' ? states.filter(isRead).length : nums(s).length }))
@@ -94,8 +94,9 @@ function PagesSection({ pid, r, pages, unit, actions }: { pid: string; r: Resour
             <li key={pg.idx}>
               <b>{Unit} {pg.label}: reading with AI failed.</b> {pg.reading?.error}{pg.reading?.retryAt ? ` The builder retries by itself at ${retryTime(pg.reading.retryAt)}.` : ''}
               <div className="so-actions">
-                <button type="button" className="ui-btn ui-btn--sm" disabled={actions.readPages.isPending} onClick={() => actions.readPages.mutate({ rid: r.id, pages: [pg.idx] })}>{pg.reading?.retryAt ? 'Retry now' : 'Read it again'}</button>
+                <button type="button" className="ui-btn ui-btn--sm" disabled={actions.readPages.isPending || !inBook(r)} onClick={() => actions.readPages.mutate({ rid: r.id, pages: [pg.idx] })}>{pg.reading?.retryAt ? 'Retry now' : 'Read it again'}</button>
                 <Link className="ui-btn ui-btn--link" to={`/books/${pid}/sources/${r.id}/${unit}s/${pg.idx + 1}`}>Open {unit} {pg.label}</Link>
+                {!inBook(r) && <span className="ui-muted">The file is left out of the book, so nothing is sent.</span>}
               </div>
             </li>
           ))}

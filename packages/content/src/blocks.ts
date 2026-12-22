@@ -214,6 +214,20 @@ export function lineRoles(lines: string[], stray?: number[], loose?: number[]): 
   return out;
 }
 
+/**
+ * What is wrong with the ::: lines of a text: a block that is never closed, or a closing ::: with no block open and its line
+ * (1-based). Null when they pair up. The editor warns with it while a block is typed.
+ */
+export function fenceProblem(markdown: string): { kind: 'open' } | { kind: 'stray'; line: number } | null {
+  if (!markdown.includes(':::')) return null;
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const stray: number[] = [];
+  // One more ::: than the text has: when it closes something, a block was still open.
+  const roles = lineRoles([...lines, ':::'], stray);
+  if (stray[0] !== undefined && stray[0] < lines.length) return { kind: 'stray', line: stray[0] + 1 };
+  return stray.length || roles.at(-1) === 'code' ? null : { kind: 'open' };
+}
+
 /** Directives whose ::: closes them. An indented box line is printed as text, but box-indented reports it, not its closer. */
 const BLOCK_NAMES = new RegExp(`^:::(?:formula|exercise|hint|solution|${BOX_NAMES.join('|')})(?![\\w-])`);
 

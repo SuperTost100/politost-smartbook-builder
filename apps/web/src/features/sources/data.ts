@@ -1,7 +1,7 @@
 // Data the Sources screen and the slide screen share: the pages of each file, the model a role runs on, and the
 // mutations on links and pages.
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
-import type { PageLight, Resource, ResourceRole, Role } from '@smartbuilder/domain';
+import type { PageLight, Resource, ResourceLink, ResourceRole, Role } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk, useConnections, useSettings } from '../../lib/queries';
 import { useToast } from '../../components/Toast';
@@ -57,12 +57,23 @@ function useRefresh(pid: string) {
 
 export function useSourceActions(pid: string) {
   const toast = useToast();
+  const qc = useQueryClient();
   const refresh = useRefresh(pid);
   const fail = (e: unknown) => toast(errorText(e), { tone: 'danger' });
   const opts = { onSuccess: refresh, onError: fail };
   return {
     refresh,
-    tick: useMutation({ mutationFn: (v: { id: string; ticked: boolean }) => api('PATCH /api/links/:lid', { params: { lid: v.id }, body: { ticked: v.ticked } }), ...opts }),
+    tick: useMutation({
+      mutationFn: (v: { id: string; ticked: boolean }) => api('PATCH /api/links/:lid', { params: { lid: v.id }, body: { ticked: v.ticked } }),
+      // The box shows the new tick at once. It used to keep the old one until the list came back, so a quick second click asked
+      // for the same tick again, and a list asked for before the click could put the old tick back.
+      onMutate: async (v) => {
+        await qc.cancelQueries({ queryKey: qk.links(pid) });
+        qc.setQueryData<ResourceLink[]>(qk.links(pid), (old) => old?.map((l) => (l.id === v.id ? { ...l, ticked: v.ticked } : l)));
+      },
+      onSettled: refresh,
+      onError: fail,
+    }),
     readLinks: useMutation({ mutationFn: (linkIds: string[]) => api('POST /api/projects/:id/links/read', { params: { id: pid }, body: { linkIds } }), ...opts }),
     archive: useMutation({ mutationFn: (id: string) => api('POST /api/links/:lid/archive', { params: { lid: id } }), ...opts }),
     document: useMutation({ mutationFn: (v: { id: string; choice: 'named' | 'whole' | 'none' }) => api('POST /api/links/:lid/document', { params: { lid: v.id }, body: { choice: v.choice } }), ...opts }),

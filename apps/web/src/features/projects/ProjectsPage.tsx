@@ -44,7 +44,7 @@ export function ProjectsPage() {
 
       {!isLoading && !error && live.length === 0 && (
         <div className="ui-empty">
-          <p className="ui-empty__text">A book starts from your course notes and past exams; add your first one to begin.</p>
+          <p className="ui-empty__text">{archived.length > 0 ? 'All your books are archived. Show them below to restore one, or start a new book.' : 'A book starts from your course notes and past exams; add your first one to begin.'}</p>
           <button type="button" className="ui-btn ui-btn--accent" onClick={() => navigate('/new')}><Icon name="plus" />New book</button>
         </div>
       )}

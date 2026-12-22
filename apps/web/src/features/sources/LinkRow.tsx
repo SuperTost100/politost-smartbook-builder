@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { Resource, ResourceLink, ResourceRole } from '@smartbuilder/domain';
-import { causeOf, count, linkPlace, linkView, longDate, shortAddress } from './model';
+import { causeOf, count, isMail, linkPlace, linkView, longDate, shortAddress, unitOf } from './model';
 import { ROLES, type SourceActions } from './data';
 
 /** The address as the row prints it: the repaired one once read, the garbled print while it can't be opened. */
@@ -24,6 +25,7 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
       <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => fileInput.current?.click()}>{actions.attach.isPending ? <><span className="ui-spinner" />Adding…</> : 'Add the saved PDF'}</button>
     </>
   );
+  const readAgain = <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.readLinks.mutate([l.id])}>Read this link again</button>;
   const openPage = l.address && <a className="ui-btn ui-btn--sm" href={l.address} target="_blank" rel="noreferrer noopener">Open the page</a>;
 
   if (view === 'choose') {
@@ -77,10 +79,11 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
           <p><b>Why:</b> {l.reason ? causeOf(l.reason) : 'The page no longer exists.'}</p>
           {l.archive
             ? <p><b>What you can do:</b> an archived copy from {longDate(l.archive.capturedAt)} exists on the Internet Archive. Use it?</p>
-            : <p><b>What you can do:</b> the Internet Archive has no copy of it. Add a saved copy of the page if you have one.</p>}
+            : <p><b>What you can do:</b> read the link again in case the page is back, or add a saved copy of it if you have one.</p>}
           <div className="so-actions">
             {l.archive && <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.archive.mutate(l.id)}>Use the archived copy</button>}
             {l.archive && <a className="ui-btn ui-btn--sm" href={l.archive.url} target="_blank" rel="noreferrer noopener">Look at it first</a>}
+            {readAgain}
             {!l.archive && addFile}
             {leaveOut}
           </div>
@@ -94,9 +97,9 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
           <Address l={l} />
           <p><b>Why:</b> {l.reason ?? 'The builder could not read it.'}</p>
           <div className="so-actions">
-            {/* Without an address, reading again would only read the same slide image. */}
-            {l.address && <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.readLinks.mutate([l.id])}>Read this link again</button>}
-            {addFile}{leaveOut}
+            {/* Without an address, reading again would only read the same slide image, and a mail address has no page at all. */}
+            {l.address && !isMail(l) && readAgain}
+            {!isMail(l) && addFile}{leaveOut}
           </div>
         </>
       );
@@ -187,6 +190,7 @@ function ReadRow({ l, child, unit, actions, busy }: { l: ResourceLink; child?: R
       <div className="so-link__body">
         <Address l={l} />
         <KeptChoice l={l} />
+        {child?.status === 'ready' && <p><Link className="ui-btn ui-btn--link" to={`/books/${child.projectId}/sources/${child.id}/${unitOf(child)}s/1`}>Open the text the builder read</Link></p>}
         {l.repaired && <p className="ui-muted">The address was garbled in the PDF text (<span className="ui-mono">{l.printed}</span>), so the builder repaired it from the {unit} image.</p>}
         {from}
         {changing && offer && <OfferChoice l={l} unit={unit} actions={actions} busy={busy} onDone={() => setChanging(false)} />}

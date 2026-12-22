@@ -1,0 +1,194 @@
+// Fixes from the 0.8.0-alpha release check. The books are built through the API; the states that need a run or a link use the mock.
+import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test';
+import { mockApi, mockData } from './mocks';
+
+const H = { 'x-smartbuilder': '1' };
+const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+
+const outline = {
+  chapters: [{ id: 'c1', slug: 'limiti', title: 'Limiti', sections: [{ id: 's1', title: 'Definizione di limite', topicIds: [], depth: 'standard', objectives: [], subsections: [] }] }],
+  exclusions: [],
+  notation: '',
+};
+
+let n = 0;
+/** A book with one drafted section. Returns its id. */
+async function makeBook(request: APIRequestContext, markdown: string, approve = true): Promise<string> {
+  n += 1;
+  const created = await request.post('/api/projects', { headers: H, data: { title: `Small items ${n}`, subject: 'Analisi', slug: `small-items-${Date.now()}-${n}`, authors: ['Tost'], language: 'it' } });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const id = (await created.json()).id as string;
+  const o = await request.put(`/api/projects/${id}/outline`, { headers: H, data: { outline, baseRevId: null } });
+  expect(o.ok(), await o.text()).toBeTruthy();
+  if (approve) {
+    const a = await request.post(`/api/projects/${id}/outline/approve`, { headers: H, data: { revId: (await o.json()).id } });
+    expect(a.ok(), await a.text()).toBeTruthy();
+  }
+  const sec = await request.put(`/api/projects/${id}/sections/s1`, { headers: H, data: { markdown, baseRevId: null } });
+  expect(sec.ok(), await sec.text()).toBeTruthy();
+  return id;
+}
+
+test.describe('Export', () => {
+  test('a refused draft names the section and the line of its own text, in English', async ({ page, request }) => {
+    const book = await makeBook(request, 'Testo.\n\n:::example\nUn esempio.\n\n:::solution\n:::\n:::');
+    await page.goto(`/books/${book}/export`);
+    await page.getByRole('button', { name: 'Export draft' }).click();
+    const toast = page.locator('.ui-toast--danger');
+    await expect(toast).toContainText('The draft was not exported, because the reader could not open it. Definizione di limite, line 6: The :::solution block of this example is empty.');
+    await expect(toast).not.toContainText('Riga');
+  });
+
+  test('an export says which book format it wrote, on the message and in the list', async ({ page, request }) => {
+    const book = await makeBook(request, 'Il limite di una funzione.');
+    await page.goto(`/books/${book}/export`);
+    await page.getByRole('button', { name: 'Export draft' }).click();
+    await expect(page.locator('.ui-toast')).toContainText(/Draft exported in book format \d+\.\d+/);
+    await expect(page.locator('.ex2-item__meta').first()).toContainText(/book format \d+\.\d+/);
+  });
+
+  test('a book whose outline was never approved says so before Approve and export is pressed', async ({ page, request }) => {
+    const book = await makeBook(request, 'Il limite di una funzione.', false);
+    await page.goto(`/books/${book}/export`);
+    await expect(page.locator('#ex2-why')).toHaveText('Approve and export is off: the outline is not approved yet. Open outline');
+    await expect(page.getByRole('button', { name: 'Approve and export' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Export draft' })).toBeEnabled();
+  });
+});
+
+test('saving over an approved outline says that it needs approval again and what the book follows meanwhile', async ({ page, request }) => {
+  const book = await makeBook(request, 'Il limite di una funzione.');
+  await page.goto(`/books/${book}/outline`);
+  await page.getByLabel('Title of section 1.1').fill('Che cos\'è un limite');
+  await expect(page.getByText('The outline needs your approval again once they are saved.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('.ui-toast')).toContainText('Outline saved, not approved yet. The book keeps the approved outline until you approve this one.');
+  await expect(page.locator('.ui-lede')).toContainText('The book keeps the outline you approved before until you approve this one.');
+});
+
+test.describe('Manuscript', () => {
+  test('the highlight of a block leaves the same space on both sides, and the text stays on the column of the page', async ({ page, request }) => {
+    const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna, così che il bordo destro del testo si possa confrontare con quello della selezione.');
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/books/${book}/manuscript/s1`);
+      const block = page.locator('.ms-block').first();
+      await expect(block).toBeVisible();
+      const gap = await block.evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        const p = el.querySelector('p')!.getBoundingClientRect();
+        return { left: Math.round(p.left - b.left), right: Math.round(b.right - p.right), indent: Math.round(p.left - el.parentElement!.getBoundingClientRect().left) };
+      });
+      expect(gap.left).toBeGreaterThan(0);
+      expect(gap.right).toBe(gap.left);
+      expect(gap.indent).toBe(0);
+    }
+  });
+
+  test('a ::: block that lost its closing line says so while it is edited', async ({ page, request }) => {
+    const book = await makeBook(request, ':::definition\nUn intorno di un punto.\n:::');
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').first().focus();
+    await page.keyboard.press('Enter');
+    const field = page.locator('.ms-edit .cm-content');
+    await expect(field).toBeVisible();
+    await expect(page.locator('.ms-edit__fence')).toHaveCount(0);
+    await field.fill(':::definition\nUn intorno di un punto.\n:');
+    await expect(page.locator('.ms-edit__fence')).toContainText('A ::: block here is never closed');
+    await field.fill(':::definition\nUn intorno di un punto.\n:::');
+    await expect(page.locator('.ms-edit__fence')).toHaveCount(0);
+  });
+
+  test('an unknown section offers the first one and no action on a section that is not there', async ({ page, request }) => {
+    const book = await makeBook(request, 'Il limite di una funzione.');
+    await page.goto(`/books/${book}/manuscript/nope`);
+    await expect(page.getByText('This section is not in the outline.')).toBeVisible();
+    await expect(page).toHaveTitle('Section not found · Smart Builder');
+    for (const name of ['History', 'Regenerate section', 'Add figures with AI']) await expect(page.getByRole('button', { name })).toBeDisabled();
+    await page.getByRole('link', { name: 'Open the first section' }).click();
+    await expect(page.locator('.ms-block').first()).toContainText('Il limite di una funzione.');
+  });
+});
+
+test('the row that opens a proof stays on one line on a phone', async ({ page, request }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const book = await makeBook(request, ':::theorem\nOgni successione convergente è limitata.\n:::\n\n:::proof{title="richiesta all\'esame"}\nSi prende l\'intorno di raggio uno.\n:::');
+  await page.goto(`/books/${book}/preview/c1`);
+  const row = page.locator('.sb-box summary').first();
+  await expect(row).toContainText('richiesta all\'esame');
+  const lines = await row.evaluate((el) => { const s = getComputedStyle(el.querySelector('.sb-box-fold-qual')!); return el.querySelector('.sb-box-fold-qual')!.getBoundingClientRect().height / parseFloat(s.lineHeight); });
+  expect(Math.round(lines)).toBe(1);
+});
+
+test('a book list with only archived books does not say there are none', async ({ page }) => {
+  await mockApi(page);
+  await page.route(/\/api\/projects$/, (route) => answer(route, [{ ...mockData().projects[0], archivedAt: ago(900), activeRun: null }]));
+  await page.goto('/');
+  await expect(page.getByText('All your books are archived.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show 1 archived book' })).toBeVisible();
+});
+
+test('the Run page has its own title', async ({ page }) => {
+  await mockApi(page);
+  await page.goto('/books/p1/sources');
+  await expect(page).toHaveTitle('Sources · Smart Builder');
+  await page.goto('/books/p1/run');
+  await expect(page).toHaveTitle('Run · Smart Builder');
+});
+
+test('a review that waits for a missing model says why and does not say Reviewing', async ({ page }) => {
+  await mockApi(page);
+  const run = { id: 'r7', projectId: 'p1', kind: 'review', status: 'waiting', createdAt: ago(4), finishedAt: null, counts: { waiting: 1 }, waiting: { taskId: 't', reason: 'Codex is not signed in.', action: 'Run codex login in a terminal, then press Continue.', kind: 'author', retryAt: null }, warnings: [] };
+  await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: run }));
+  await page.goto('/books/p1/review');
+  const banner = page.getByRole('status').filter({ hasText: 'The review is waiting for you.' });
+  await expect(banner).toContainText('Codex is not signed in. Run codex login in a terminal, then press Continue.');
+  await expect(page.getByText('Reviewing…')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Run review' }).first()).toBeDisabled();
+  await banner.getByRole('link', { name: 'Open run' }).click();
+  await expect(page).toHaveURL(/\/books\/p1\/run$/);
+});
+
+test.describe('Sources', () => {
+  const deck = (over: Record<string, unknown> = {}) => ({
+    id: 'rsDeck', projectId: 'p1', kind: 'pdf', role: 'theory', filename: 'lezione-3.pdf', url: null, sha256: 'a'.repeat(64), size: 2_000_000, included: true, inBook: true, status: 'ready', error: null, pageCount: 3, slides: true,
+    pagesNeedingVision: 0, pagesTranscribed: 0, splitSessions: null, splitQuestions: null, splitWarning: null, linkedFrom: null, fromLink: false, createdAt: ago(90), ...over,
+  });
+  const link = (id: string, over: Record<string, unknown> = {}) => ({
+    id, projectId: 'p1', resourceId: 'rsDeck', page: 0, pageLabel: '1', origin: 'annotation', address: `https://example.org/${id}`, printed: '', anchor: `page ${id}`, ticked: true, guess: '', state: 'found', reason: null, httpStatus: null,
+    repaired: false, archive: null, offer: null, childId: null, readFrom: null, needsLogin: false, public: false, publicUrl: null, updatedAt: ago(1), ...over,
+  });
+  async function open(page: Page, files: unknown[], links: unknown[], readings: unknown[] = []) {
+    await mockApi(page);
+    await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, files));
+    await page.route(/\/api\/resources\/rsDeck\/pages$/, (route) => answer(route, [0, 1, 2].map((i) => ({ id: `sp${i}`, idx: i, label: String(i + 1), quality: readings[i] ? 'empty' : 'good', transcribed: false, reading: readings[i] ?? null }))));
+    await page.route(/\/api\/projects\/p1\/links$/, (route) => answer(route, links));
+    await page.goto('/books/p1/sources');
+  }
+
+  test('with every slide read, only the links are called unread', async ({ page }) => {
+    await open(page, [deck()], [link('uno'), link('due'), link('letto', { state: 'dead', httpStatus: 404, reason: 'The page no longer exists (error 404).' })]);
+    await expect(page.getByText('All 3 slides read.')).toBeVisible();
+    const end = page.getByRole('region', { name: 'What happens next' });
+    await expect(end).toContainText('2 links are still unread.');
+    await expect(end).toContainText('Map topics comes next, once every ticked link is read or unticked.');
+  });
+
+  test('a slide of a file left out of the book cannot be sent again, and the row says why', async ({ page }) => {
+    await open(page, [deck({ included: false, inBook: false })], [], [null, { state: 'failed', error: 'The model did not answer.', retryAt: null }]);
+    await expect(page.getByRole('button', { name: 'Read it again' })).toBeDisabled();
+    await expect(page.getByText('The file is left out of the book, so nothing is sent.')).toBeVisible();
+  });
+
+  test('a page that no longer exists can be tried again, and a mail address can only be left out', async ({ page }) => {
+    await open(page, [deck()], [
+      link('morto', { state: 'dead', httpStatus: 404, reason: 'The page no longer exists (error 404), and the Internet Archive has no copy of it.' }),
+      link('posta', { state: 'failed', address: 'mailto:docente@example.org', reason: 'This is a mail address, not a page to read.' }),
+    ]);
+    const dead = page.locator('.so-link').filter({ hasText: 'example.org/morto' });
+    await expect(dead.getByRole('button', { name: 'Read this link again' })).toBeVisible();
+    const mail = page.locator('.so-link').filter({ hasText: 'mailto:' });
+    await expect(mail.getByRole('button')).toHaveText(['Leave it out']);
+  });
+});

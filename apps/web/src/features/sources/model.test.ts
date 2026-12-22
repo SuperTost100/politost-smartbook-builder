@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ResourceLink, RunSummary } from '@smartbuilder/domain';
-import { causeOf, goesWithFile, hasText, linkPlace, linkView, mapTopicsState, modelsPhrase, numberRuns, pagesPhrase, pageState, readingStarted } from './model.ts';
+import { causeOf, goesWithFile, hasText, linkPlace, linkView, modelsPhrase, numberRuns, pagesPhrase, pageState, readingStarted, runState, isMail, pageNumber, beforeMapTopics } from './model.ts';
 
 test('a page shows what happened to it, a reading first', () => {
   assert.equal(pageState({ quality: 'good', transcribed: false, reading: null }), 'read');
@@ -67,12 +67,12 @@ test('the models a button sends to include the fallback that answers when the fi
 
 test('Sources says what an unfinished Map topics run is doing, and why it waits', () => {
   const run = (status: RunSummary['status'], waiting: RunSummary['waiting'] = null) => ({ status, waiting }) as RunSummary;
-  assert.deepEqual(mapTopicsState(run('running')), { title: 'Map topics is running.', moving: true });
+  assert.deepEqual(runState('Map topics', run('running')), { title: 'Map topics is running.', moving: true });
   const author = { taskId: 't', kind: 'author', reason: 'Antigravity CLI is not installed.', action: 'Install the CLI or pick another model in Settings, then press Continue.', retryAt: null } as const;
-  assert.deepEqual(mapTopicsState(run('waiting', author)), { title: 'Map topics is waiting for you.', detail: 'Antigravity CLI is not installed. Install the CLI or pick another model in Settings, then press Continue.', moving: false });
-  assert.deepEqual(mapTopicsState(run('paused')), { title: 'Map topics is paused.', moving: false });
-  assert.deepEqual(mapTopicsState(run('pausing')), { title: 'Map topics is pausing.', detail: 'The tasks under way finish first.', moving: true });
-  assert.deepEqual(mapTopicsState(run('cancelling')), { title: 'Map topics is stopping.', moving: false });
+  assert.deepEqual(runState('Map topics', run('waiting', author)), { title: 'Map topics is waiting for you.', detail: 'Antigravity CLI is not installed. Install the CLI or pick another model in Settings, then press Continue.', moving: false });
+  assert.deepEqual(runState('Map topics', run('paused')), { title: 'Map topics is paused.', moving: false });
+  assert.deepEqual(runState('Map topics', run('pausing')), { title: 'Map topics is pausing.', detail: 'The tasks under way finish first.', moving: true });
+  assert.deepEqual(runState('Map topics', run('cancelling')), { title: 'Map topics is stopping.', moving: false });
 });
 
 test('deleting a file names the sources read from its links that go with it', () => {
@@ -86,4 +86,28 @@ test('deleting a file names the sources read from its links that go with it', ()
   // Another file's link still uses "shared", and the author added "mine" himself: both stay.
   assert.deepEqual(goesWithFile('deck', links, resources).map((r) => r.id), ['wiki', 'saved']);
   assert.deepEqual(goesWithFile('other', links, resources), []);
+});
+
+test('a run waiting for a provider\'s limit does not wait for the author', () => {
+  const quota = { taskId: 't', reason: 'Claude reached its limit.', action: '', kind: 'quota' as const, retryAt: null };
+  assert.deepEqual(runState('The review', { status: 'waiting', waiting: quota }), { title: 'The review is waiting for quota.', detail: 'Claude reached its limit.', moving: false });
+});
+
+test('a mail address is told from a page', () => {
+  assert.equal(isMail({ address: 'mailto:docente@example.org' }), true);
+  assert.equal(isMail({ address: 'https://example.org/mailto:x' }), false);
+  assert.equal(isMail({ address: null }), false);
+});
+
+test('a page is numbered by its printed label only when that is a number', () => {
+  assert.equal(pageNumber('xii', 12), 'xii');
+  assert.equal(pageNumber('104', 3), '104');
+  assert.equal(pageNumber('Filtri del primo ordine', 1), '1');
+  assert.equal(pageNumber(undefined, 2), '2');
+});
+
+test('what Map topics waits for names only what is unread', () => {
+  assert.equal(beforeMapTopics([], 2), 'every ticked link is read or unticked');
+  assert.equal(beforeMapTopics([{ slides: true }], 0), 'every slide is read');
+  assert.equal(beforeMapTopics([{ slides: true }, { slides: false }], 1), 'every slide and page is read and every ticked link is read or unticked');
 });
