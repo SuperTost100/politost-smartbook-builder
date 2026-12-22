@@ -530,7 +530,8 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   let head = headRevision(ctx, projectId, nodeId);
   if (!head) return { skipped: 'no text yet' };
   const project = loadProject(ctx, projectId);
-  const outline = loadOutline(ctx, projectId);
+  // The outline the Manuscript shows, as the route that files the issue uses: the approved one, else the latest.
+  const outline = loadOutline(ctx, projectId, true);
   const issueIds = (t.task.input.issueIds as string[] | undefined) ?? [];
   const loaded = issueIds.length ? ctx.db.all<{ id: string; quote: string; message: string; suggestion: string; severity: string; category: string; source: string; status: string; resolution: string }>(`SELECT id, quote, message, suggestion, severity, category, source, status, resolution FROM review_issues WHERE id IN (${issueIds.map(() => '?').join(',')}) AND node_id = ?`, ...issueIds, nodeId) : [];
   // A retry runs by itself, possibly after a wait for a login or a quota: an issue the author accepted, dismissed or fixed meanwhile is theirs.

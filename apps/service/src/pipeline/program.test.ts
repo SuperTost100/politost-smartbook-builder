@@ -1294,6 +1294,15 @@ describe('fixes for program issues may add material', () => {
     assert.equal(ctx.db.get<{ status: string }>(`SELECT status FROM review_issues WHERE id = 'i1'`)!.status, 'fixed');
   });
 
+  test('a fix of a section in an outline not approved yet stores the new text as a section, not a chapter introduction', async () => {
+    ctx.db.run('UPDATE projects SET outline_rev_id = NULL WHERE id = ?', P);
+    issue('i1', 'program-thin');
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 1, text: `Seconda.\n\n${longAdd}` }] }), answer(checkGood([1])));
+    const r = await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', issueIds: ['i1'] }));
+    assert.equal(r.status, 'current');
+    assert.equal(ctx.db.get<{ kind: string }>(`SELECT kind FROM content_revisions WHERE node_id = 's1' AND status = 'current'`)!.kind, 'section');
+  });
+
   test('the check sees a long added proof whole, so it never rejects it as cut off', async () => {
     issue('i1', 'program-proof');
     const proof = `Dimostrazione. ${'Passaggio della dimostrazione con tutti i dettagli. '.repeat(80)}Fine della dimostrazione.`;
