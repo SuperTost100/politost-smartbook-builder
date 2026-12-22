@@ -152,6 +152,39 @@ test.describe('Manuscript', () => {
     await expect.poll(async () => (await section()).markdown).toBe(':::example\nUn esempio.\n:::\n\nSecondo paragrafo.\n\nScritto altrove.');
   });
 
+  test('text typed while Keep my version is saving does not undo what changed elsewhere, above or below', async ({ page, request }) => {
+    const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
+    const section = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current as { id: string; markdown: string };
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').first().focus();
+    await page.keyboard.press('Enter');
+    const field = page.locator('.ms-edit .cm-content');
+    await field.fill('Primo paragrafo, mio.');
+    const other = await request.put(`/api/projects/${book}/sections/s1`, { headers: H, data: { markdown: 'Aggiunto sopra.\n\nPrimo paragrafo.\n\nSecondo paragrafo, rivisto.', baseRevId: (await section()).id } });
+    expect(other.ok(), await other.text()).toBeTruthy();
+    let release = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    await page.route(`**/api/projects/${book}/sections/s1`, async (route) => { if (route.request().method() === 'PUT') await held; await route.fallback(); });
+    await page.getByRole('button', { name: 'Keep my version' }).click();
+    await field.fill('Primo paragrafo, mio e più lungo.');
+    release();
+    await expect.poll(async () => (await section()).markdown, { timeout: 12_000 }).toBe('Aggiunto sopra.\n\nPrimo paragrafo, mio e più lungo.\n\nSecondo paragrafo, rivisto.');
+  });
+
+  test('Report a problem moves away when the evidence column opens beside it', async ({ page, request }) => {
+    const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna, così che il pulsante stia accanto al testo.');
+    await page.goto(`/books/${book}/manuscript/s1`);
+    const block = page.locator('.ms-block').first();
+    await block.focus();
+    await block.locator('p').evaluate((el) => { const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!; const r = document.createRange(); r.setStart(text, 0); r.setEnd(text, 12); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
+    const button = page.getByRole('button', { name: 'Report a problem' });
+    await expect(button).toBeVisible();
+    await page.keyboard.press('Space');
+    const evidence = page.locator('.ms-ev');
+    await expect(evidence).toBeVisible();
+    await expect.poll(async () => { const b = (await button.boundingBox())!; return b.x + b.width <= (await evidence.boundingBox())!.x; }).toBe(true);
+  });
+
   test('an unknown section offers the first one and no action on a section that is not there', async ({ page, request }) => {
     const book = await makeBook(request, 'Il limite di una funzione.');
     await page.goto(`/books/${book}/manuscript/nope`);
@@ -209,7 +242,7 @@ test('an empty file in an upload does not keep the others out', async ({ page, r
     { name: 'vuoto.md', mimeType: 'text/markdown', buffer: Buffer.from('') },
     { name: 'appunti.md', mimeType: 'text/markdown', buffer: Buffer.from('# Limiti\n\nAppunti del corso.') },
   ]);
-  await expect(page.locator('.ui-toast--danger')).toContainText('1 file was not added. "vuoto.md" is empty. The other file was added.');
+  await expect(page.locator('.ui-toast--danger')).toContainText('1 file was not added. "vuoto.md" is empty. 1 file was added.');
   await expect(page.locator('.so-file').filter({ hasText: 'appunti.md' })).toBeVisible();
 });
 
@@ -253,6 +286,19 @@ test.describe('Sources', () => {
     await expect(dead.getByRole('button', { name: 'Read this link again' })).toBeVisible();
     const mail = page.locator('.so-link').filter({ hasText: 'mailto:' });
     await expect(mail.getByRole('button')).toHaveText(['Leave it out']);
+  });
+
+  test('a tick that could not be saved goes back to what it was', async ({ page }) => {
+    let down = false;
+    await open(page, [deck()], [link('uno')]);
+    await page.route(/\/api\/projects\/p1\/links$/, (route) => (down ? route.abort() : route.fallback()));
+    await page.route(/\/api\/links\/uno$/, (route) => route.abort());
+    const box = page.locator('.so-link').getByRole('checkbox');
+    await expect(box).toBeChecked();
+    down = true;
+    await box.click();
+    await expect(page.locator('.ui-toast--danger')).toBeVisible();
+    await expect(box).toBeChecked();
   });
 
   test('a mail address found on a slide cannot be ticked for reading', async ({ page }) => {

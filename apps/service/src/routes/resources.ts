@@ -75,8 +75,9 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
       const [{ error }] = refused;
       if (files.length === 1) throw error;
       const why = refused.map((r) => (r.error.message.startsWith(`"${r.filename}"`) ? r.error.message : `"${r.filename}": ${r.error.message}`)).join(' ');
-      const others = files.length - refused.length;
-      const rest = !others ? '' : others === 1 ? ' The other file was added.' : ` The other ${others} files were added.`;
+      const added = stored.filter((r) => !r.duplicate).length;
+      const already = stored.filter((r) => r.duplicate).map((r) => r.filename);
+      const rest = `${added ? ` ${added === 1 ? '1 file was' : `${added} files were`} added.` : ''}${already.length ? ` Already in the book: ${already.join(', ')}.` : ''}`;
       throw new HttpError(error.status, error.code, `${refused.length === 1 ? '1 file was' : `${refused.length} files were`} not added. ${why}${rest}`);
     }
     return stored;

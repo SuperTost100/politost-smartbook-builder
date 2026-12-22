@@ -154,4 +154,6 @@ test('fenceProblem: a block left open and a closing line with nothing to close, 
   assert.deepEqual(fenceProblem(':::example\nX.\n\n:::solution\nY.\n:::'), { kind: 'open' });
   assert.deepEqual(fenceProblem(':::formula{id="a" label="b"}\n$$x$$'), { kind: 'open' });
   assert.deepEqual(fenceProblem('X.\n\n:::'), { kind: 'stray', line: 3 });
+  assert.deepEqual(fenceProblem(':::definition\nX.\n```'), { kind: 'open' }, 'a code block left open inside a box');
+  assert.equal(fenceProblem('X.\n\n```\n:::definition'), null, 'only the code is open');
 });

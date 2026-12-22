@@ -69,10 +69,15 @@ export function useSourceActions(pid: string) {
       // for the same tick again, and a list asked for before the click could put the old tick back.
       onMutate: async (v) => {
         await qc.cancelQueries({ queryKey: qk.links(pid) });
+        const before = qc.getQueryData<ResourceLink[]>(qk.links(pid))?.find((l) => l.id === v.id)?.ticked;
         qc.setQueryData<ResourceLink[]>(qk.links(pid), (old) => old?.map((l) => (l.id === v.id ? { ...l, ticked: v.ticked } : l)));
+        return before;
       },
       onSettled: refresh,
-      onError: fail,
+      onError: (e, v, before) => {
+        if (before !== undefined) qc.setQueryData<ResourceLink[]>(qk.links(pid), (old) => old?.map((l) => (l.id === v.id ? { ...l, ticked: before } : l)));
+        fail(e);
+      },
     }),
     readLinks: useMutation({ mutationFn: (linkIds: string[]) => api('POST /api/projects/:id/links/read', { params: { id: pid }, body: { linkIds } }), ...opts }),
     archive: useMutation({ mutationFn: (id: string) => api('POST /api/links/:lid/archive', { params: { lid: id } }), ...opts }),

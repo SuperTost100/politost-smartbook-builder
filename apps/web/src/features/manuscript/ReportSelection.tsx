@@ -33,6 +33,7 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
   const blocksNow = useRef(blocks);
   blocksNow.current = blocks;
   const spotRef = useRef<HTMLDivElement>(null);
+  const readAgain = useRef(() => {});
 
   useEffect(() => {
     const read = () => {
@@ -82,6 +83,7 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
     document.addEventListener('pointercancel', up, true);
     document.addEventListener('selectionchange', changed);
     window.addEventListener('resize', resized);
+    readAgain.current = resized;
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener('pointerdown', down, true);
@@ -105,6 +107,11 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
     const beside = from + el.offsetWidth + 10 <= end;
     el.classList.toggle('is-docked', !beside);
     el.style.left = beside ? `${from - list.getBoundingClientRect().left}px` : '';
+    // The evidence column narrows the text when it opens, and no resize or selection event tells.
+    const width = list.clientWidth;
+    const watch = new ResizeObserver(() => { if (list.clientWidth !== width) readAgain.current(); });
+    watch.observe(list);
+    return () => watch.disconnect();
   }, [spot, listRef]);
 
   const close = useCallback(() => {

@@ -225,7 +225,9 @@ export function fenceProblem(markdown: string): { kind: 'open' } | { kind: 'stra
   // One more ::: than the text has: when it closes something, a block was still open.
   const roles = lineRoles([...lines, ':::'], stray);
   if (stray[0] !== undefined && stray[0] < lines.length) return { kind: 'stray', line: stray[0] + 1 };
-  return stray.length || roles.at(-1) === 'code' ? null : { kind: 'open' };
+  // Code left open hides the ::: added above, so what stands before the code answers.
+  if (roles.at(-1) === 'code') return fenceProblem(lines.slice(0, roles.findLastIndex((r) => r !== 'code') + 1).join('\n'));
+  return stray.length ? null : { kind: 'open' };
 }
 
 /** Directives whose ::: closes them. An indented box line is printed as text, but box-indented reports it, not its closer. */

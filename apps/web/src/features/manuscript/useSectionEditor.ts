@@ -60,7 +60,8 @@ export function applyDraft(latest: Block[], at: number, text: string, below: Blo
   return [...latest.slice(0, Math.max(0, at)), ...(text ? [{ kind: 'paragraph' as const, text }] : []), ...below];
 }
 
-interface SaveVars { nodeId: string; markdown: string; baseRevId: string | null; draftId?: number; text?: string; auto?: boolean }
+/** `place`: where the draft went when it was saved over a newer text, for a draft that stays open after it. */
+interface SaveVars { nodeId: string; markdown: string; baseRevId: string | null; draftId?: number; text?: string; auto?: boolean; place?: Pick<Draft, 'index' | 'below'> }
 
 /**
  * Block-level editing on top of "PUT the whole section".
@@ -142,7 +143,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
         const d = all[saved.nodeId];
         const copy = { ...all };
         if (d && saved.text !== undefined && d.id === saved.draftId && (saved.auto || d.text !== saved.text) && (here || d.text !== saved.text)) {
-          copy[saved.nodeId] = { ...d, baseText: saved.text, baseRevId: sv.current?.id ?? null, baseMarkdown: sv.current?.markdown ?? '', span: splitBlocks(saved.text).length, saved: true };
+          copy[saved.nodeId] = { ...d, ...saved.place, baseText: saved.text, baseRevId: sv.current?.id ?? null, baseMarkdown: sv.current?.markdown ?? '', span: splitBlocks(saved.text).length, saved: true };
         } else delete copy[saved.nodeId];
         return copy;
       });
@@ -276,7 +277,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
       const fresh = await qc.fetchQuery({ queryKey: qk.section(pid, nodeId), queryFn: () => api('GET /api/projects/:id/sections/:nodeId', { params: { id: pid, nodeId } }), staleTime: 0 });
       const blocks = splitBlocks(fresh.current?.markdown ?? '');
       const at = locateDraft(draft, blocks);
-      mutate({ nodeId, markdown: joinBlocks(applyDraft(blocks, at.index, draft.text, at.below)), baseRevId: fresh.current?.id ?? null, draftId: draft.id, text: draft.text });
+      mutate({ nodeId, markdown: joinBlocks(applyDraft(blocks, at.index, draft.text, at.below)), baseRevId: fresh.current?.id ?? null, draftId: draft.id, text: draft.text, place: { index: at.index, below: at.below } });
     } catch (e) { toast(errorText(e), { tone: 'danger' }); }
   }, [draft, qc, pid, nodeId, mutate, toast]);
 
@@ -296,7 +297,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     if (saving) {
       const sv = await saving.done.catch(() => null);
       if (!sv?.current || saving.vars.nodeId !== nodeId || saving.vars.draftId !== draft.id || saving.vars.text === undefined) throw new Error('The section was being saved. Try adding the figure again.');
-      d = { ...draft, baseText: saving.vars.text, baseRevId: sv.current.id, span: splitBlocks(saving.vars.text).length };
+      d = { ...draft, ...saving.vars.place, baseText: saving.vars.text, baseRevId: sv.current.id, span: splitBlocks(saving.vars.text).length };
       revId = sv.current.id;
       blocks = splitBlocks(sv.current.markdown);
     }

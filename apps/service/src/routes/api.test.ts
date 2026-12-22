@@ -305,7 +305,10 @@ describe('resources', () => {
     const res = await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers);
     restore();
     assert.equal(res.status, 400);
-    assert.equal(res.body.error.message, '3 files were not added. "bad.pdf": This file is damaged. "vuoto.md" is empty. "nota.txt" is not a supported file type. The other 2 files were added.');
+    assert.equal(res.body.error.message, '3 files were not added. "bad.pdf": This file is damaged. "vuoto.md" is empty. "nota.txt" is not a supported file type. 2 files were added.');
+    const again = multipart({}, [file('vuoto.md', ''), file('one.pdf', 'one')]);
+    const second = await t.req('POST', `/api/projects/${p.id}/resources`, again.payload, again.headers);
+    assert.equal(second.body.error.message, '1 file was not added. "vuoto.md" is empty. Already in the book: one.pdf.');
     assert.deepEqual((await t.req('GET', `/api/projects/${p.id}/resources`)).body.map((r: { filename: string }) => r.filename).sort(), ['one.pdf', 'two.pdf']);
     assert.equal(fakes.calls.extractFiles.length, before + 1);
   });
