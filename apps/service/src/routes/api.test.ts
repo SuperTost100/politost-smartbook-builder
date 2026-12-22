@@ -1,3 +1,4 @@
+import { ExtractError } from '../extract/errors.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -288,24 +289,24 @@ describe('resources', () => {
     } finally { restore(); }
   });
 
-  it('reads the files stored before one in the same upload was refused', async () => {
+  // Release check of 0.8.0-alpha: one refused file kept the ones after it out of the book, and the message named only that file.
+  it('adds the good files of an upload and names each refused one', async () => {
     const { body: p } = await t.req('POST', '/api/projects', projectBody('uploads-partial'));
     const store = deps.storeResource;
     const restore = overrideDeps({
       storeResource: async (ctx, projectId, input) => {
-        if ('filename' in input && input.filename === 'bad.pdf') throw new HttpError(400, 'unsupported_type', 'Not a PDF.');
+        if ('filename' in input && input.filename === 'bad.pdf') throw new ExtractError('This file is damaged.');
         return store(ctx, projectId, input);
       },
     });
     const before = fakes.calls.extractFiles.length;
-    const up = multipart({}, [
-      { name: 'file', filename: 'good.pdf', type: 'application/pdf', data: 'good' },
-      { name: 'file', filename: 'bad.pdf', type: 'application/pdf', data: 'bad' },
-    ]);
+    const file = (filename: string, data: string) => ({ name: 'file', filename, type: 'application/pdf', data });
+    const up = multipart({}, [file('bad.pdf', 'bad'), file('vuoto.md', ''), file('one.pdf', 'one'), file('nota.txt', 'x'), file('two.pdf', 'two')]);
     const res = await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers);
     restore();
     assert.equal(res.status, 400);
-    assert.equal((await t.req('GET', `/api/projects/${p.id}/resources`)).body.length, 1);
+    assert.equal(res.body.error.message, '3 files were not added. "bad.pdf": This file is damaged. "vuoto.md" is empty. "nota.txt" is not a supported file type. The other 2 files were added.');
+    assert.deepEqual((await t.req('GET', `/api/projects/${p.id}/resources`)).body.map((r: { filename: string }) => r.filename).sort(), ['one.pdf', 'two.pdf']);
     assert.equal(fakes.calls.extractFiles.length, before + 1);
   });
 

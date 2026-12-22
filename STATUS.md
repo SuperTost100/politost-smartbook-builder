@@ -218,6 +218,8 @@ Slide decks often link to material that is also part of the exam. Sources follow
   - **Export:** a refused draft names the section and the line in the author's own text, in English. Each export says which book format it wrote, a finding is listed once, and Approve and export is off with the reason until an outline is approved.
   - **Sources:** the last card names what is still unread. A link that no longer exists can be read again, a mail address can only be left out, a page read from a link opens its text, and a damaged PDF, Word or PowerPoint file is called damaged. A Word or PowerPoint file deleted while it is converted leaves no PDF behind.
   - **Manuscript:** the highlight of a block has the same space on both sides, a `:::` block left open says so while it is edited, and Report a problem stands beside the text or at the bottom of the window.
+  - **Autosave:** a `:::` block or a formula that was saved on a pause before its closing line was typed no longer takes the text below it away. The next save used to replace that text too, and only History had it. This went back to the first autosave (#15).
+  - **Uploads:** one refused file no longer keeps the others of the same upload out, and the message names each file that was not added.
   - **Outline and Review:** saving over an approved outline says that it needs approval again. A review that waits says what for.
   - **Pages for a book, chapter or section that does not exist** have their own title and a way back.
 
@@ -273,7 +275,7 @@ Small shortcuts, each with a comment in the code that says how to upgrade it: a 
 
 ## Tests and CI
 
-`npm test` runs 392 content tests (390 pass and 2 are skipped because they need two real books that are not in the repository), 1,346 service tests (in CI, 7 are skipped because they need LibreOffice or real course files) and 61 web tests. `npm run test:e2e` runs 307 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
+`npm test` runs 392 content tests (390 pass and 2 are skipped because they need two real books that are not in the repository), 1,346 service tests (in CI, 7 are skipped because they need LibreOffice or real course files) and 61 web tests. `npm run test:e2e` runs 313 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
 
 The figure renderers have a snapshot test, and every code block in the drawing cheat sheets is compiled by a test, so a sheet cannot go stale.
 

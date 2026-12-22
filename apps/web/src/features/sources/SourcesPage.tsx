@@ -127,8 +127,9 @@ function Dropzone({ pid, first, role, setRole, onAddLink, onAdded }: { pid: stri
       for (const f of files) form.append('file', f, f.name);
       return api('POST /api/projects/:id/resources', { params: { id: pid }, form });
     },
-    onSuccess: (r) => { toast(addedText(r)); onAdded(); },
+    onSuccess: (r) => toast(addedText(r)),
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
+    onSettled: onAdded, // a refused file does not keep the others out
   });
   const addFiles = (list: FileList | File[] | null) => {
     const files = [...(list ?? [])];

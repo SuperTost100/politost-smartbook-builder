@@ -24,6 +24,8 @@ export function useSection(pid: string, nodeId: string | undefined) {
  * component and not under the revision id, so a refetch never replaces it.
  * baseRevId / baseMarkdown / baseText record what the author started from (after an autosave: what was saved last).
  * span is how many blocks of the latest text baseText covers; it is above 1 once a saved draft contains blank lines.
+ * below is the text under the draft's block. It is kept from when the block was opened, because an autosave can store a block
+ * or a formula that is not closed yet: the text below then reads as part of it, and replacing the draft's blocks would drop it.
  */
 export interface Draft {
   id: number;
@@ -33,30 +35,29 @@ export interface Draft {
   baseRevId: string | null;
   baseMarkdown: string;
   span: number;
+  below: Block[];
   /** Saved at least once while the editor stayed open: Save block then just closes it. */
   saved?: boolean;
 }
 
-/** Where the draft's block sits in the latest text. found=false: the block itself was changed or removed meanwhile. */
-export function locateDraft(draft: Draft, latest: Block[]): { index: number; found: boolean } {
+/** Where the draft's block sits in the latest text, and the text under it. found=false: the block itself was changed or removed meanwhile. */
+export function locateDraft(draft: Draft, latest: Block[]): { index: number; found: boolean; below: Block[] } {
   let best = -1;
+  let rest = '';
   const want = joinBlocks(splitBlocks(draft.baseText));
   latest.forEach((_, i) => {
-    if (joinBlocks(latest.slice(i, i + draft.span)) === want && (best < 0 || Math.abs(i - draft.index) < Math.abs(best - draft.index))) best = i;
+    const here = joinBlocks(latest.slice(i, i + draft.span));
+    // Longer than the draft: a block it left open took in the text below it.
+    if ((here === want || here.startsWith(`${want}\n\n`)) && (best < 0 || Math.abs(i - draft.index) < Math.abs(best - draft.index))) { best = i; rest = here.slice(want.length).trimStart(); }
   });
-  if (best >= 0) return { index: best, found: true };
-  return { index: Math.min(draft.index, latest.length - 1), found: false };
+  if (best >= 0) return { index: best, found: true, below: [...(rest ? [{ kind: 'other' as const, text: rest }] : []), ...latest.slice(best + draft.span)] };
+  const index = Math.min(draft.index, latest.length - 1);
+  return { index, found: false, below: latest.slice(index + draft.span) };
 }
 
-/** The latest text with the draft applied: replaces the located block(s), or appends when there is none. */
-export function applyDraft(latest: Block[], at: number, text: string, remove = false, span = 1): Block[] {
-  const out = latest.map((b) => ({ ...b }));
-  if (at >= 0 && at < out.length) {
-    if (remove) out.splice(at, span); else out.splice(at, span, { ...out[at], text });
-  } else if (!remove) {
-    out.push({ kind: 'paragraph', text });
-  }
-  return out;
+/** The latest text with the draft in place of its block: what is above it, the draft (nothing when it is removed) and what is below. */
+export function applyDraft(latest: Block[], at: number, text: string, below: Block[]): Block[] {
+  return [...latest.slice(0, Math.max(0, at)), ...(text ? [{ kind: 'paragraph' as const, text }] : []), ...below];
 }
 
 interface SaveVars { nodeId: string; markdown: string; baseRevId: string | null; draftId?: number; text?: string; auto?: boolean }
@@ -92,7 +93,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const newerHead = !!draft && !!section && draft.baseRevId !== currentId;
   // Only text the author typed needs protecting; an untouched editor just follows the new head (effect below).
   const changedElsewhere = newerHead && draft!.text !== draft!.baseText;
-  const located = useMemo(() => (draft && newerHead ? locateDraft(draft, latestBlocks) : draft ? { index: draft.index, found: true } : null), [draft, newerHead, latestBlocks]);
+  const located = useMemo(() => (draft && newerHead ? locateDraft(draft, latestBlocks) : draft ? { index: draft.index, found: true, below: draft.below } : null), [draft, newerHead, latestBlocks]);
   const editing = located && located.index >= 0 ? located.index : null;
 
   // Nothing typed yet: there is nothing to lose, so follow the new head silently.
@@ -103,7 +104,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
       const d = all[nodeId];
       if (!d || d.text !== d.baseText || d.baseRevId === currentId) return all;
       const t = latestBlocks[at].text;
-      return { ...all, [nodeId]: { ...d, index: at, text: t, baseText: t, baseRevId: currentId, baseMarkdown: latestMarkdown, span: 1 } };
+      return { ...all, [nodeId]: { ...d, index: at, text: t, baseText: t, baseRevId: currentId, baseMarkdown: latestMarkdown, span: 1, below: latestBlocks.slice(at + 1) } };
     });
   }, [draft, section, newerHead, located, nodeId, currentId, latestBlocks, latestMarkdown]);
 
@@ -165,7 +166,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const { mutate } = write;
 
   const submit = useCallback((nid: string, d: Draft, blocks: Block[], auto: boolean) => {
-    mutate({ nodeId: nid, markdown: joinBlocks(applyDraft(blocks, d.index, d.text, false, d.span)), baseRevId: d.baseRevId, draftId: d.id, text: d.text, auto });
+    mutate({ nodeId: nid, markdown: joinBlocks(applyDraft(blocks, d.index, d.text, d.below)), baseRevId: d.baseRevId, draftId: d.id, text: d.text, auto });
   }, [mutate]);
 
   const dirty = !!draft && draft.text !== draft.baseText;
@@ -198,7 +199,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const openAt = useCallback((index: number, blocks: Block[]) => {
     const t = blocks[index]?.text;
     if (t === undefined) return;
-    setDraft({ id: nextId.current++, index, text: t, baseText: t, baseRevId: currentId, baseMarkdown: latestMarkdown, span: 1 });
+    setDraft({ id: nextId.current++, index, text: t, baseText: t, baseRevId: currentId, baseMarkdown: latestMarkdown, span: 1, below: blocks.slice(index + 1) });
   }, [currentId, latestMarkdown, setDraft]);
 
   // Carry out what the author asked for once their text is safe: save first when needed, then close or move on.
@@ -262,11 +263,11 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const removeDraftBlock = useCallback(() => {
     if (!draft) return;
     if (changedElsewhere) { blocked(); return; }
-    mutate({ nodeId, markdown: joinBlocks(applyDraft(latestBlocks, draft.index, '', true, draft.span)), baseRevId: draft.baseRevId });
+    mutate({ nodeId, markdown: joinBlocks(applyDraft(latestBlocks, draft.index, '', draft.below)), baseRevId: draft.baseRevId });
   }, [draft, changedElsewhere, latestBlocks, mutate, blocked, nodeId]);
 
   /** What "Keep my version" would save: the latest text with the draft in place of its block. */
-  const merged = useMemo(() => (draft && located ? joinBlocks(applyDraft(latestBlocks, located.index, draft.text, false, draft.span)) : null), [draft, located, latestBlocks]);
+  const merged = useMemo(() => (draft && located ? joinBlocks(applyDraft(latestBlocks, located.index, draft.text, located.below)) : null), [draft, located, latestBlocks]);
 
   /** The author chose to keep their text: save it over the latest head, read fresh at this moment. */
   const keepMine = useCallback(async () => {
@@ -275,7 +276,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
       const fresh = await qc.fetchQuery({ queryKey: qk.section(pid, nodeId), queryFn: () => api('GET /api/projects/:id/sections/:nodeId', { params: { id: pid, nodeId } }), staleTime: 0 });
       const blocks = splitBlocks(fresh.current?.markdown ?? '');
       const at = locateDraft(draft, blocks);
-      mutate({ nodeId, markdown: joinBlocks(applyDraft(blocks, at.index, draft.text, false, draft.span)), baseRevId: fresh.current?.id ?? null, draftId: draft.id, text: draft.text });
+      mutate({ nodeId, markdown: joinBlocks(applyDraft(blocks, at.index, draft.text, at.below)), baseRevId: fresh.current?.id ?? null, draftId: draft.id, text: draft.text });
     } catch (e) { toast(errorText(e), { tone: 'danger' }); }
   }, [draft, qc, pid, nodeId, mutate, toast]);
 
@@ -302,7 +303,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     if (d.text !== d.baseText) {
       if (!d.text.trim()) throw new Error('This block is empty. Write its text, or delete it, before adding a figure.');
       if (d.index >= blocks.length) throw new Error('This block is no longer in the section.');
-      const sv = await write.mutateAsync({ nodeId, markdown: joinBlocks(applyDraft(blocks, d.index, d.text, false, d.span)), baseRevId: d.baseRevId, draftId: d.id, text: d.text, auto: true });
+      const sv = await write.mutateAsync({ nodeId, markdown: joinBlocks(applyDraft(blocks, d.index, d.text, d.below)), baseRevId: d.baseRevId, draftId: d.id, text: d.text, auto: true });
       revId = sv.current?.id ?? null;
     }
     if (!revId) throw new Error('This section has no text yet.');

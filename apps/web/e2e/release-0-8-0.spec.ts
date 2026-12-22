@@ -100,6 +100,58 @@ test.describe('Manuscript', () => {
     await expect(page.locator('.ms-edit__fence')).toHaveCount(0);
   });
 
+  // A block still open when the edit is saved on a pause takes in the text below it. The next save used to replace that text too.
+  for (const [what, open, close] of [
+    ['a ::: block', ':::example\nUn esempio nuovo.', '\n:::'],
+    ['a formula', '$$\nx = 1', '\n$$'],
+    ['a code block', '```\nx = 1', '\n```'],
+  ]) {
+    test(`${what} saved on a pause before it is closed does not take the text below it away`, async ({ page, request }) => {
+      const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.\n\n$$\ny = 2\n$$\n\nUltimo paragrafo.');
+      const saved = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current.markdown as string;
+      await page.goto(`/books/${book}/manuscript/s1`);
+      await page.locator('.ms-block').first().focus();
+      await page.keyboard.press('Enter');
+      const field = page.locator('.ms-edit .cm-content');
+      await field.fill(`Primo paragrafo.\n\n${open}`);
+      await expect.poll(saved, { timeout: 10_000 }).toContain(open);
+      await field.fill(`Primo paragrafo.\n\n${open}${close}`);
+      await page.getByRole('button', { name: 'Save block' }).click();
+      await expect(field).toHaveCount(0);
+      expect(await saved()).toBe(`Primo paragrafo.\n\n${open}${close}\n\nSecondo paragrafo.\n\n$$\ny = 2\n$$\n\nUltimo paragrafo.`);
+    });
+  }
+
+  test('Delete block removes only the open block, not the text it took in when it was saved on a pause', async ({ page, request }) => {
+    const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
+    const saved = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current.markdown as string;
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').first().focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.ms-edit .cm-content').fill(':::example\nUn esempio.');
+    await expect.poll(saved, { timeout: 10_000 }).toContain(':::example');
+    await page.getByRole('button', { name: 'Delete block' }).click();
+    await page.getByRole('button', { name: 'Remove block' }).click();
+    await expect.poll(saved).toBe('Secondo paragrafo.');
+  });
+
+  test('Keep my version, after the section changed elsewhere, keeps the text an open block took in', async ({ page, request }) => {
+    const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
+    const section = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current as { id: string; markdown: string };
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').first().focus();
+    await page.keyboard.press('Enter');
+    const field = page.locator('.ms-edit .cm-content');
+    await field.fill(':::example\nUn esempio.');
+    await expect.poll(async () => (await section()).markdown, { timeout: 10_000 }).toContain(':::example');
+    await field.fill(':::example\nUn esempio.\n:::');
+    const head = await section();
+    const other = await request.put(`/api/projects/${book}/sections/s1`, { headers: H, data: { markdown: `${head.markdown}\n\nScritto altrove.`, baseRevId: head.id } });
+    expect(other.ok(), await other.text()).toBeTruthy();
+    await page.getByRole('button', { name: 'Keep my version' }).click();
+    await expect.poll(async () => (await section()).markdown).toBe(':::example\nUn esempio.\n:::\n\nSecondo paragrafo.\n\nScritto altrove.');
+  });
+
   test('an unknown section offers the first one and no action on a section that is not there', async ({ page, request }) => {
     const book = await makeBook(request, 'Il limite di una funzione.');
     await page.goto(`/books/${book}/manuscript/nope`);
@@ -148,6 +200,17 @@ test('a review that waits for a missing model says why and does not say Reviewin
   await expect(page.getByRole('button', { name: 'Run review' }).first()).toBeDisabled();
   await banner.getByRole('link', { name: 'Open run' }).click();
   await expect(page).toHaveURL(/\/books\/p1\/run$/);
+});
+
+test('an empty file in an upload does not keep the others out', async ({ page, request }) => {
+  const book = await makeBook(request, 'Il limite di una funzione.');
+  await page.goto(`/books/${book}/sources`);
+  await page.getByTestId('source-file-input').setInputFiles([
+    { name: 'vuoto.md', mimeType: 'text/markdown', buffer: Buffer.from('') },
+    { name: 'appunti.md', mimeType: 'text/markdown', buffer: Buffer.from('# Limiti\n\nAppunti del corso.') },
+  ]);
+  await expect(page.locator('.ui-toast--danger')).toContainText('1 file was not added. "vuoto.md" is empty. The other file was added.');
+  await expect(page.locator('.so-file').filter({ hasText: 'appunti.md' })).toBeVisible();
 });
 
 test.describe('Sources', () => {
