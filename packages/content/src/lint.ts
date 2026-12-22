@@ -652,7 +652,7 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
   for (const l of lines) {
     const t = l.raw;
     if (l.kind === 'code-fence') {
-      const [, marker, rest] = /^(`{3,}|~{3,})(.*)$/.exec(t.trim())!;
+      const [, marker, rest] = /^(`{3,}|~{3,})([\s\S]*)$/.exec(t.trim())!;
       if (codeFence === null) {
         if (!rest.includes('`')) codeFence = marker;
         add(mk('code-fence', file, 'Code fences are not supported by the reader.', l.n, t));

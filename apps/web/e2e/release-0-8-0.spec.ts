@@ -313,10 +313,10 @@ test.describe('Manuscript', () => {
     await expect.poll(() => page.evaluate(() => innerHeight - document.querySelector('.ms-report')!.getBoundingClientRect().bottom)).toBeLessThan(40);
   });
 
-  test('restoring a version without the block being edited closes the editor instead of opening another block in it', async ({ page, request }) => {
+  for (const [what, second] of [['and with another change', 'Secondo paragrafo, rivisto.'], ['and nothing else changed', 'Secondo paragrafo.']] as const) test(`restoring a version without the block being edited closes the editor instead of opening another block in it, ${what}`, async ({ page, request }) => {
     const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
     const section = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current as { id: string; markdown: string };
-    const longer = await request.put(`/api/projects/${book}/sections/s1`, { headers: H, data: { markdown: 'Primo paragrafo.\n\nSecondo paragrafo, rivisto.\n\nTerzo paragrafo.', baseRevId: (await section()).id } });
+    const longer = await request.put(`/api/projects/${book}/sections/s1`, { headers: H, data: { markdown: `Primo paragrafo.\n\n${second}\n\nTerzo paragrafo.`, baseRevId: (await section()).id } });
     expect(longer.ok(), await longer.text()).toBeTruthy();
     await page.goto(`/books/${book}/manuscript/s1`);
     await page.locator('.ms-block').nth(2).focus();

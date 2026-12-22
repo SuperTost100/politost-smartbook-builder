@@ -66,9 +66,9 @@ export function locateDraft(draft: Draft, latest: Block[]): DraftPlace {
     const rest = here(at).slice(want.length).trimStart();
     return { index: at, above: latest.slice(0, at), below: [...(rest ? [{ kind: 'other' as const, text: rest }] : []), ...latest.slice(at + draft.span)], fit: 'found' };
   }
-  // The block was changed or removed. With everything around it as it was, what stands in its place is the changed block.
+  // The block was changed or removed. With everything around it as it was, what stands in its place, if anything, is the changed block.
   const [above, below] = [latest.slice(0, draft.index), latest.slice(draft.index + draft.span)];
-  if (joinBlocks(above) === joinBlocks(base.slice(0, draft.index)) && joinBlocks(below) === joinBlocks(draft.below)) return { index: Math.min(draft.index, latest.length - 1), above, below, fit: 'replaces' };
+  if (draft.index < latest.length && joinBlocks(above) === joinBlocks(base.slice(0, draft.index)) && joinBlocks(below) === joinBlocks(draft.below)) return { index: draft.index, above, below, fit: 'replaces' };
   // Otherwise the draft goes under the nearest block above it that is still there.
   let from = 0;
   for (let b = draft.index - 1; b >= 0; b--) {
