@@ -409,6 +409,24 @@ test('a formula wider than a phone fades at the edge it scrolls towards, and one
   expect(await page.locator('.content-flow-inline .katex-display').evaluate((el) => getComputedStyle(el).getPropertyValue('--scroll-fade-end'))).toBe('32px');
 });
 
+test('the highlight of a box starts at the box, a wide formula stays in its card of History, and the header line crosses the window', async ({ page, request }) => {
+  const wide = `$$\nH(s) = ${Array.from({ length: 6 }, (_, i) => `\\frac{1}{1 + ${i + 2}sRC}`).join(' + ')} + \\qquad\\qquad K\n$$`;
+  const book = await makeBook(request, `${wide}\n\nTesto.\n\n:::definition{title="Una"}\nUn testo.\n:::`);
+  await page.setViewportSize({ width: 812, height: 375 });
+  await page.goto(`/books/${book}/manuscript/s1`);
+  const box = page.locator('.ms-block').nth(2);
+  await box.focus();
+  await page.keyboard.press('Space');
+  await expect(box).toHaveClass(/is-selected/);
+  expect(await box.evaluate((el) => el.querySelector('.sb-box')!.getBoundingClientRect().top - el.getBoundingClientRect().top)).toBeLessThan(10);
+  expect(await page.locator('.sh-tabs-row').evaluate((el) => el.getBoundingClientRect().right)).toBe(812);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'History' }).click();
+  await expect(page.locator('.hi-snippet .katex-display')).toBeVisible();
+  expect(await page.locator('.hi-snippet .katex-display').evaluate((el) => el.scrollWidth - el.clientWidth), 'the formula is wider than the card').toBeGreaterThan(0);
+  expect(await page.locator('.hi-item').first().evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
 test('Practice names an exercise as the export and the reader do', async ({ page, request }) => {
   const book = await makeBook(request, 'Il limite di una funzione.');
   for (const statement of ['Calcola il primo limite.', 'Calcola il secondo limite.', '']) {

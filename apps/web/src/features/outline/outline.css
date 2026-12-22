@@ -37,6 +37,7 @@
 .ol-src[open] > summary::before { content: '▾'; }
 /* Objectives grow with their text where the browser can size fields to content; elsewhere rows follow the line count. */
 .ol-lines { field-sizing: content; min-height: 3lh; }
+.ol-src > .ol-hint { margin: 0; padding: 4px 10px 10px; }
 .ol-tree { list-style: none; margin: 0; padding: 4px 10px 10px; font-size: 13px; display: flex; flex-direction: column; gap: 3px; max-height: 320px; overflow: auto; }
 
 .ol-prog { display: flex; flex-direction: column; gap: 10px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }

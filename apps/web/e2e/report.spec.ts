@@ -182,9 +182,16 @@ test.describe('report a problem', () => {
     const b = await button.boundingBox();
     expect(b!.x).toBeGreaterThanOrEqual(0);
     expect(b!.x + b!.width).toBeLessThanOrEqual(390);
-    // No margin on a phone: the button is at the bottom of the window, whatever line is selected.
-    expect(b!.y + b!.height).toBeGreaterThan(800);
-    expect(b!.y + b!.height).toBeLessThanOrEqual(844);
+    // No margin on a phone. This line is where the button would stand at the bottom of the window, so the button is below the toolbar.
+    const line = await page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().bottom);
+    expect(line).toBeGreaterThan(844 - 16 - b!.height);
+    expect(b!.y).toBeGreaterThan(await page.locator('.ms-toolbar').evaluate((el) => el.getBoundingClientRect().bottom));
+    expect(b!.y + b!.height).toBeLessThan(300);
+    // With the line higher up it is at the bottom.
+    await page.mouse.move(195, 500);
+    await page.mouse.wheel(0, 200);
+    await expect.poll(async () => { const at = await button.boundingBox(); return at!.y + at!.height; }).toBeGreaterThan(800);
+    expect((await button.boundingBox())!.y + b!.height).toBeLessThanOrEqual(844);
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Report a problem' });
     await expect(dialog.locator('.fn-quote')).toHaveText('Il resto segue dal teorema.');

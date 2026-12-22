@@ -48,6 +48,9 @@
 .ms-block.is-selected { background: var(--accent-soft); }
 .ms-block.is-editing { background: transparent; padding-right: 0; }
 .ms-block:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 3px; }
+/* The space above a box stays outside the highlight, which used to show as an empty strip over the box. */
+.ms-block:not(.is-editing):has(.sb-box) { margin-top: 26px; }
+.ms-block:not(.is-editing) .sb-box { margin-top: 0; }
 .ms-content { min-width: 0; padding-left: 0; }
 .ms-block .content-flow p.content-paragraph:last-child { margin-bottom: 0; }
 .ms-block .content-flow h3.content-subheading { margin-top: 0.4em; font-size: 1.15rem; }
