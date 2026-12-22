@@ -279,6 +279,21 @@ test.describe('Manuscript', () => {
     await expect.poll(off).toBeLessThan(4);
   });
 
+  test('Report a problem does not cover the selected line at the bottom of a phone', async ({ page, request }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const book = await makeBook(request, 'Un paragrafo lungo, che riempie lo schermo di un telefono dall\'alto al basso. '.repeat(30).trim());
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block p').first().waitFor();
+    // One word on a line behind the place of the button, then one in the middle of the screen.
+    for (const y of [812 - 34, 400]) {
+      await page.evaluate((at) => { const r = document.caretRangeFromPoint(190, at)!; r.setEnd(r.startContainer, r.startOffset + 6); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); }, y);
+      await page.waitForTimeout(300);
+      await expect(page.locator('.ms-report.is-docked')).toBeVisible();
+      const gap = await page.evaluate(() => { const line = [...getSelection()!.getRangeAt(0).getClientRects()].at(-1)!; const b = document.querySelector('.ms-report')!.getBoundingClientRect(); return Math.max(line.top - b.bottom, b.top - line.bottom); });
+      expect(gap).toBeGreaterThan(0);
+    }
+  });
+
   test('Report a problem moves away when the evidence column opens beside it', async ({ page, request }) => {
     const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna, così che il pulsante stia accanto al testo.');
     await page.goto(`/books/${book}/manuscript/s1`);

@@ -110,6 +110,8 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, evidenceOpen,
     const end = Math.min(page.right, evidence);
     const beside = from + el.offsetWidth + 10 <= end;
     el.classList.toggle('is-docked', !beside);
+    // A line at the bottom of the window would be under the button, which then stands below the toolbar.
+    el.classList.toggle('is-high', !beside && list.getBoundingClientRect().top + spot.top > window.innerHeight - 96);
     // At the bottom it is centred on the page, or on the part of it the evidence leaves free when the button fits there.
     const free = end - page.left >= el.offsetWidth + 20 ? end : page.right;
     el.style.left = `${beside ? from - list.getBoundingClientRect().left : (page.left + free) / 2}px`;
