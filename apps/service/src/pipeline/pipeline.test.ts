@@ -1741,7 +1741,8 @@ describe('4c. one extraction call per exam session', () => {
     const task = startTask('chapter.practice', { chapterId: 'c1' });
     await chapterPractice(ctx, task);
     const keys = taskKeys(task.task.runId);
-    assert.deepEqual(keys.filter((k) => /^(import|verify):|^session/.test(k) || k.startsWith('question')), []);
+    assert.deepEqual(keys.filter((k) => /^(import|verify|import-session):/.test(k)), []);
+    assert.deepEqual(ctx.db.all<{ kind: string }>(`SELECT kind FROM tasks WHERE run_id = ? AND kind LIKE 'question.%'`, task.task.runId), []);
     assert.deepEqual(keys.filter((k) => k.startsWith('generate:')).sort(), ['generate:c1:exam', 'generate:c1:exercise']);
   });
 
