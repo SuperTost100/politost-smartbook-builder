@@ -212,6 +212,73 @@ test.describe('Manuscript', () => {
     await expect.poll(async () => (await section()).markdown).toBe('Alfa.\n\nBeta, mio.\n\nGamma.');
   });
 
+  // Two blocks with the same text: the one being edited is told by what stands around it, not by the nearest number.
+  for (const [what, before, at, elsewhere, after] of [
+    ['with a block added above', 'Pari.\n\nMezzo.\n\nPari.', 2, 'Sopra.\n\nPari.\n\nMezzo.\n\nPari.', 'Sopra.\n\nPari.\n\nMezzo.\n\nPari, mio.'],
+    ['with a block added between them', 'Pari.\n\nPari.', 1, 'Pari.\n\nMezzo.\n\nPari.', 'Pari.\n\nMezzo.\n\nPari, mio.'],
+    ['with the edited one gone', 'Pari.\n\nMezzo.\n\nPari.', 2, 'Sopra.\n\nPari.\n\nSotto.', 'Sopra.\n\nPari.\n\nPari, mio.\n\nSotto.'],
+  ] as const) {
+    test(`Keep my version edits the right one of two equal blocks, ${what}`, async ({ page, request }) => {
+      const book = await makeBook(request, before);
+      const section = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current as { id: string; markdown: string };
+      await page.goto(`/books/${book}/manuscript/s1`);
+      await page.locator('.ms-block').nth(at).focus();
+      await page.keyboard.press('Enter');
+      await page.locator('.ms-edit .cm-content').fill('Pari, mio.');
+      const other = await request.put(`/api/projects/${book}/sections/s1`, { headers: H, data: { markdown: elsewhere, baseRevId: (await section()).id } });
+      expect(other.ok(), await other.text()).toBeTruthy();
+      await page.getByRole('button', { name: 'Keep my version' }).click();
+      await expect.poll(async () => (await section()).markdown).toBe(after);
+    });
+  }
+
+  test('Space opens the evidence of a block and closes it again, with the focus still on the block', async ({ page, request }) => {
+    const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
+    await page.goto(`/books/${book}/manuscript/s1`);
+    const [first, second] = [page.locator('.ms-block').first(), page.locator('.ms-block').nth(1)];
+    await first.focus();
+    await page.keyboard.press('Space');
+    await expect(page.locator('.ms-ev')).toBeVisible();
+    await page.keyboard.press('ArrowDown');
+    await expect(second).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(second).toHaveAttribute('aria-current', 'true');
+    await page.keyboard.press('Space');
+    await expect(page.locator('.ms-ev')).toHaveCount(0);
+    await expect(second).toBeFocused();
+  });
+
+  test('a phone shows no keyboard hints', async ({ page, request }) => {
+    const book = await makeBook(request, 'Primo paragrafo.');
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await expect(page.locator('.ms-keys')).toContainText('Select text to report a problem');
+    await expect(page.locator('.ms-keys .ui-kbd').first()).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(page.locator('.ms-keys')).toBeVisible();
+    await expect(page.locator('.ui-kbd').filter({ visible: true })).toHaveCount(0);
+    await page.locator('.ms-block').first().focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.ms-edit__keys')).toHaveText(/Edits save when you pause\.$/);
+    await expect(page.locator('.ui-kbd').filter({ visible: true })).toHaveCount(0);
+  });
+
+  test('Report a problem follows its line when the evidence closes and the text wraps again', async ({ page, request }) => {
+    const book = await makeBook(request, 'Un paragrafo lungo, che occupa molte righe quando la colonna si stringe. '.repeat(8).trim());
+    await page.goto(`/books/${book}/manuscript/s1`);
+    const block = page.locator('.ms-block').first();
+    await block.focus();
+    await page.keyboard.press('Space');
+    await expect(page.locator('.ms-ev')).toBeVisible();
+    // The last words of the paragraph, whose line moves most when the column widens.
+    await block.locator('p').evaluate((el) => { const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!; const n = text.textContent!.length; const r = document.createRange(); r.setStart(text, n - 12); r.setEnd(text, n); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
+    const off = () => page.evaluate(() => { const line = [...getSelection()!.getRangeAt(0).getClientRects()].at(-1)!; const b = document.querySelector('.ms-report')!.getBoundingClientRect(); return Math.round(Math.abs((b.top + b.bottom) / 2 - (line.top + line.bottom) / 2)); });
+    await expect(page.locator('.ms-report')).toBeVisible();
+    await page.getByRole('button', { name: 'Close evidence' }).evaluate((el: HTMLElement) => el.click());
+    await expect(page.locator('.ms-ev')).toHaveCount(0);
+    await expect(page.locator('.ms-report:not(.is-docked)')).toBeVisible();
+    await expect.poll(off).toBeLessThan(4);
+  });
+
   test('Report a problem moves away when the evidence column opens beside it', async ({ page, request }) => {
     const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna, così che il pulsante stia accanto al testo.');
     await page.goto(`/books/${book}/manuscript/s1`);
@@ -263,6 +330,36 @@ test('the row that opens a proof stays on one line on a phone', async ({ page, r
   await expect(row).toContainText('richiesta all\'esame');
   const lines = await row.evaluate((el) => { const s = getComputedStyle(el.querySelector('.sb-box-fold-qual')!); return el.querySelector('.sb-box-fold-qual')!.getBoundingClientRect().height / parseFloat(s.lineHeight); });
   expect(Math.round(lines)).toBe(1);
+});
+
+test('a formula wider than a phone fades at the edge it scrolls towards, and one that fits does not', async ({ page, request }) => {
+  const wide = `$$\n${Array.from({ length: 14 }, (_, i) => `a_{${i}}x^{${i}}`).join(' + ')} = 0\n$$`;
+  const book = await makeBook(request, `Testo.\n\n${wide}\n\n:::formula{key="lunga" label="Una formula lunga"}\n${wide}\n:::\n\n$$\nx = 1\n$$`);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(`/books/${book}/preview/c1`);
+  const fades = (at: number) => page.locator('.content-math, .sb-formula-math').nth(at).evaluate((el) => { const s = getComputedStyle(el); return [s.maskImage.includes('gradient'), parseFloat(s.getPropertyValue('--scroll-fade-start')), parseFloat(s.getPropertyValue('--scroll-fade-end'))]; });
+  for (const i of [0, 1]) {
+    await expect.poll(() => fades(i)).toEqual([true, 0, 32]);
+    await page.locator('.content-math, .sb-formula-math').nth(i).evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+    await expect.poll(() => fades(i)).toEqual([true, 32, 0]);
+  }
+  expect((await fades(2)).slice(1)).toEqual([0, 0]);
+});
+
+test('Practice names an exercise as the export and the reader do', async ({ page, request }) => {
+  const book = await makeBook(request, 'Il limite di una funzione.');
+  for (const statement of ['Calcola il primo limite.', 'Calcola il secondo limite.', '']) {
+    const q = await request.post(`/api/projects/${book}/questions`, { headers: H, data: { kind: 'exercise', origin: 'adapted', statement, hint: '', solution: statement && 'Zero.', difficulty: 'medio', topicIds: [], chapterId: statement ? 'c1' : null } });
+    expect(q.ok(), await q.text()).toBeTruthy();
+  }
+  await page.goto(`/books/${book}/export`);
+  await expect(page.getByText('Exercise E1.1 has no hint.')).toBeVisible();
+  await expect(page.getByText('Exercise E1.2 has no hint.')).toBeVisible();
+  await page.goto(`/books/${book}/practice`);
+  await expect(page.locator('.pr-item__id')).toHaveCount(3);
+  expect((await page.locator('.pr-item__id').allTextContents()).sort()).toEqual(['E1.1', 'E1.2', 'No number yet']);
+  await page.locator('.pr-item').filter({ hasText: 'E1.2' }).click();
+  await expect(page.getByRole('region', { name: 'Question editor' }).getByRole('heading', { level: 2 })).toHaveText('Question E1.2');
 });
 
 test('a book list with only archived books does not say there are none', async ({ page }) => {
@@ -328,6 +425,18 @@ test.describe('Sources', () => {
     const end = page.getByRole('region', { name: 'What happens next' });
     await expect(end).toContainText('2 links are still unread.');
     await expect(end).toContainText('Map topics comes next, once every ticked link is read or unticked.');
+  });
+
+  test('an address with a slide that does not exist says so instead of opening the nearest one', async ({ page }) => {
+    await open(page, [deck()], []);
+    for (const n of ['99', '0', 'abc', '1.5']) {
+      await page.goto(`/books/p1/sources/rsDeck/slides/${n}`);
+      await expect(page.getByText(`There is no slide "${n}" in this file, which has 3 slides.`)).toBeVisible();
+      await expect(page).toHaveTitle(/^Slide not found/);
+      await expect(page.locator('.so-slide__state')).toHaveCount(0);
+    }
+    await page.getByRole('link', { name: 'Open slide 1' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Slide 1 of 3');
   });
 
   test('a slide of a file left out of the book cannot be sent again, and the row says why', async ({ page }) => {

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, apiUrl, errorText } from '../../lib/api';
 import { qk, useLinks, useResources } from '../../lib/queries';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
+import { plural } from '../../lib/format';
 import { ContentFlow } from '../../reader/ContentFlow';
 import { formulaMap, prepareSnippet } from '../../reader/render';
 import { LinkRow } from './LinkRow';
@@ -25,13 +26,15 @@ export default function SlidePage() {
   const Unit = unit === 'slide' ? 'Slide' : 'Page';
   const pages = useQuery({ queryKey: qk.pages(rid), queryFn: () => api('GET /api/resources/:rid/pages', { params: { rid } }), enabled: r?.status === 'ready' });
   const total = pages.data?.length ?? r?.pageCount ?? 0;
+  // Known only once the pages are: until then the address is taken at its word.
+  const missing = !!pages.data?.length && !(/^\d+$/.test(n) && Number(n) >= 1 && Number(n) <= total);
   const num = Math.max(1, Math.min(Number(n) || 1, Math.max(1, total)));
   const idx = num - 1;
-  const light = pages.data?.[idx];
+  const light = missing ? undefined : pages.data?.[idx];
   const page = useQuery({ queryKey: qk.page(rid, idx), queryFn: () => api('GET /api/resources/:rid/pages/:idx', { params: { rid, idx } }), enabled: !!light });
   const readBy = useModelLabel(page.data?.transcriptModel);
   const [imgFailed, setImgFailed] = useState(false);
-  useDocumentTitle(r ? `${Unit} ${num} · ${r.filename}` : 'Sources');
+  useDocumentTitle(missing ? `${Unit} not found` : r ? `${Unit} ${num} · ${r.filename}` : 'Sources');
   useEffect(() => setImgFailed(false), [rid, idx]);
 
   // A page read from a link has no card of its own in Sources: it shows under the file whose slide links it.
@@ -40,6 +43,7 @@ export default function SlidePage() {
   // Arrow keys move between slides when no field has the focus. An element made focusable with tabindex, such as a display
   // formula wide enough to scroll, uses the arrows to scroll itself.
   useEffect(() => {
+    if (missing) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable) return;
@@ -61,6 +65,18 @@ export default function SlidePage() {
     return (
       <div className="ui-page so-slide">
         <div className="ui-empty"><p className="ui-empty__text">This file is no longer in the book.</p><Link className="ui-btn" to={`/books/${pid}/sources`}>Back to Sources</Link></div>
+      </div>
+    );
+  }
+
+  if (missing) {
+    return (
+      <div className="ui-page so-slide">
+        <div className="ui-empty">
+          <p className="ui-empty__text">There is no {unit} "{n}" in this file, which has {plural(total, unit)}.</p>
+          <p className="ui-muted ui-wrap">{r.filename}</p>
+          <div className="ui-row"><Link className="ui-btn" to={to(1)}>Open {unit} 1</Link><Link className="ui-btn" to={back}>Back to Sources</Link></div>
+        </div>
       </div>
     );
   }

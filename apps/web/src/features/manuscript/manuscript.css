@@ -138,4 +138,6 @@
   .ms-toolbar .ui-btn { padding: 0 9px; flex: none; }
   .ms-crumb { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
+/* Keyboard hints are for a keyboard: not on a touch screen, nor where the window is as narrow as a phone. */
+@media (max-width: 720px), (hover: none) and (pointer: coarse) { .ms-kbd { display: none; } }
 .ms-edit__confirm { display: contents; }

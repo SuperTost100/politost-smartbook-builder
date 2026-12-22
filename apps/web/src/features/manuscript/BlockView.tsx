@@ -49,6 +49,8 @@ interface Props {
   figure?: FigureInfo;
   onEditFigure?: (index: number, opener: HTMLElement) => void;
   onSelect: (index: number, note?: string) => void;
+  /** Closes the evidence of the selected block. */
+  onDeselect: () => void;
   onEdit: (index: number) => void;
   onRegenerate: (index: number) => void;
   onFocusBlock: (index: number) => void;
@@ -76,7 +78,8 @@ export const BlockView = memo(function BlockView(p: Props) {
       case 'End': e.preventDefault(); p.onFocusBlock(p.total - 1); break;
       // On a figure block Enter opens the figure dialog; the markup behind it stays behind its own button.
       case 'Enter': e.preventDefault(); if (p.figure && p.onEditFigure) p.onEditFigure(block.index, e.currentTarget as HTMLElement); else p.onEdit(block.index); break;
-      case ' ': e.preventDefault(); p.onSelect(block.index); break;
+      // A key held down repeats, and would open and close the evidence in turn.
+      case ' ': e.preventDefault(); if (!e.repeat) { if (selected) p.onDeselect(); else p.onSelect(block.index); } break;
     }
   };
 
@@ -161,7 +164,7 @@ function BlockEditor({ block, edit, resolveAsset }: { block: MappedBlock; edit: 
         <button type="button" className="ui-btn ui-btn--accent ui-btn--sm" onClick={edit.onSave} disabled={saving || empty || (unchanged && !edit.saved) || blocked} aria-describedby={blocked ? whyId : undefined}>{saving ? <><span className="ui-spinner" />Saving…</> : 'Save block'}</button>
         <button type="button" className="ui-btn ui-btn--sm" onClick={edit.onCancel}>Close</button>
         {edit.addFigure && <AddFigure {...edit.addFigure} />}
-        <span className="ui-muted ms-edit__keys"><kbd className="ui-kbd">Ctrl</kbd> <kbd className="ui-kbd">Enter</kbd> saves and closes, <kbd className="ui-kbd">Esc</kbd> closes. Edits save when you pause.</span>
+        <span className="ui-muted ms-edit__keys"><span className="ms-kbd"><kbd className="ui-kbd">Ctrl</kbd> <kbd className="ui-kbd">Enter</kbd> saves and closes, <kbd className="ui-kbd">Esc</kbd> closes. </span>Edits save when you pause.</span>
         <span className="ui-grow" />
         {deleteAsk.asking ? (
           <span className="ms-edit__confirm">

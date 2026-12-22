@@ -4,8 +4,8 @@ import { renderedSelection, sentenceForSelection, textKey } from '../../lib/sent
 import { Icon } from '../../components/Icon';
 import { FindingDialog, type FindingTarget } from '../review/FindingDialog';
 
-/** Where the selection is (`top`: the middle of its last line, in the list) and what it can file: a sentence, or a note that says why it cannot. */
-interface Spot { block: number; top: number; target: FindingTarget | null; note: string }
+/** Where the selection is (`top`: the middle of its last line, in the list when it is `width` wide) and what it can file: a sentence, or a note that says why it cannot. */
+interface Spot { block: number; top: number; width: number; target: FindingTarget | null; note: string }
 
 const NOTE = {
   figure: 'This is a figure, so there is no sentence to report here. Select words of a sentence instead.',
@@ -69,7 +69,7 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, evidenceOpen,
       const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
       const end = rects.at(-1) ?? range.getBoundingClientRect();
       const base = list.getBoundingClientRect();
-      setSpot({ block: block.index, top: (end.top + end.bottom) / 2 - base.top, target, note });
+      setSpot({ block: block.index, top: (end.top + end.bottom) / 2 - base.top, width: list.clientWidth, target, note });
     };
 
     let pointer = false;
@@ -113,9 +113,9 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, evidenceOpen,
     // At the bottom it is centred on the page, or on the part of it the evidence leaves free when the button fits there.
     const free = end - page.left >= el.offsetWidth + 20 ? end : page.right;
     el.style.left = `${beside ? from - list.getBoundingClientRect().left : (page.left + free) / 2}px`;
-    // A text that got narrower wraps again, so the selection is on another line, and no resize or selection event tells.
-    const width = list.clientWidth;
-    const watch = new ResizeObserver(() => { if (list.clientWidth !== width) readAgain.current(); });
+    // A column that got narrower or wider wraps again, so the selection is on another line, and no resize or selection event tells.
+    // The observer also calls when it starts, which finds a width that changed together with the evidence.
+    const watch = new ResizeObserver(() => { if (list.clientWidth !== spot.width) readAgain.current(); });
     watch.observe(list);
     return () => watch.disconnect();
   }, [spot, listRef, evidenceOpen]);

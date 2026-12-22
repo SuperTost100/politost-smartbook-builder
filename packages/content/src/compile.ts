@@ -6,6 +6,7 @@ import type { BookInput, ChapterInput, CompiledBook, LintFinding } from './types
 import { FORMULA_IN_LINK, formulaKeysIn, lintCompiled, lintQuestionText, lintSection, langOf, UNRESOLVED_MESSAGE, unresolvedFormulaRefLines } from './lint.ts';
 import { boxOpening, hasBox, hasExampleSolution, lineRoles, type LineRole } from './blocks.ts';
 import { lintGraph, lintKey } from './graphLint.ts';
+import { numberQuestions } from './questionIds.ts';
 import { dropUnclosedDisplay, maskMath, parseAttrs, scan, type FormulaBlock } from './scan.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -634,17 +635,8 @@ export function headingsToBold(text: string): string {
   }).join('\n');
 }
 
-const natural = new Intl.Collator('en', { numeric: true });
-const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-
 function cleanInline(s: string): string {
   return s.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
-}
-
-interface QuestionOut {
-  q: Question;
-  id: string;
-  chapter: number | null;
 }
 
 function compileQuestions(
@@ -656,36 +648,10 @@ function compileQuestions(
   knownKeys: Set<string>,
   findings: LintFinding[],
 ): string {
-  const items = questions.filter((q) => q.kind === kind);
-  const chapterOf = (q: Question) => (q.chapterId ? chapterNumberById.get(q.chapterId) ?? null : null);
-  const chap = (q: Question) => chapterOf(q) ?? Number.POSITIVE_INFINITY;
-  if (kind === 'exercise') {
-    items.sort((a, b) => chap(a) - chap(b) || natural.compare(a.id, b.id));
-  } else {
-    items.sort((a, b) => cmp(a.examDate ?? '9999', b.examDate ?? '9999') || chap(a) - chap(b) || natural.compare(a.number ?? '', b.number ?? '') || natural.compare(a.id, b.id));
+  const outs = numberQuestions(kind, questions, chapterNumberById);
+  for (const { q, chapter } of outs) {
+    if (q.chapterId && chapter === null) findings.push(finding('book-structure', 'minor', `question:${q.id}`, `Question refers to unknown chapter "${q.chapterId}".`));
   }
-
-  const counters = new Map<string, number>();
-  const nextN = (k: string) => {
-    const n = (counters.get(k) ?? 0) + 1;
-    counters.set(k, n);
-    return n;
-  };
-  const used = new Set<string>();
-  const outs: QuestionOut[] = items.map((q) => {
-    const chapter = chapterOf(q);
-    if (q.chapterId && chapter === null) {
-      findings.push(finding('book-structure', 'minor', `question:${q.id}`, `Question refers to unknown chapter "${q.chapterId}".`));
-    }
-    let id: string;
-    if (kind === 'exercise') id = `E${chapter ?? 0}.${nextN(`E${chapter ?? 0}`)}`;
-    else {
-      const year = /^(\d{4})/.exec(q.examDate ?? '')?.[1];
-      id = year ? `X${year}-${nextN(`X${year}`)}` : `X${nextN('X')}`;
-    }
-    used.add(id);
-    return { q, id, chapter };
-  });
 
   const lang = langOf(language);
   const blocks = outs.map(({ q, id, chapter }) => {

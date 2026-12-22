@@ -194,6 +194,8 @@ export default function ManuscriptPage() {
   const report = useReportSelection({ pid, nodeId, blocks, listRef: blocksRef, evidenceOpen: sel !== null, onClosed: focusBlock });
 
   const select = useCallback((i: number, note?: string) => { setSel(i); setFocusIdx(i); setFocusNote(note); }, []);
+  // Space on the selected block: the focus is on the block already.
+  const deselect = useCallback(() => { setSel(null); setFocusNote(undefined); }, []);
   const closeEvidence = useCallback(() => {
     const was = sel;
     setSel(null); setFocusNote(undefined);
@@ -383,7 +385,7 @@ export default function ManuscriptPage() {
 
             {blocks.length > 0 && (
               <>
-                <p className="ms-keys ui-muted"><span className="ui-kbd">↑</span> <span className="ui-kbd">↓</span> move between blocks · <span className="ui-kbd">Space</span> evidence · <span className="ui-kbd">Enter</span> edit · select text to report a problem</p>
+                <p className="ms-keys ui-muted">Select text to report a problem<span className="ms-kbd"> · <span className="ui-kbd">↑</span> <span className="ui-kbd">↓</span> move between blocks · <span className="ui-kbd">Space</span> evidence · <span className="ui-kbd">Enter</span> edit</span></p>
                 <div className="ms-blocks" role="list" aria-label="Section blocks" ref={blocksRef}>
                   {blocks.map((b) => (
                     // The edited block keeps its identity (the draft id) when blocks shift around it, and no key
@@ -401,6 +403,7 @@ export default function ManuscriptPage() {
                       tabbable={focusIdx === b.index}
                       edit={editingIdx === b.index ? editProps : undefined}
                       onSelect={select}
+                      onDeselect={deselect}
                       onEdit={editBlock}
                       onRegenerate={onRegenerate}
                       onFocusBlock={focusBlock}

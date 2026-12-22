@@ -52,14 +52,21 @@ export function locateDraft(draft: Draft, latest: Block[]): DraftPlace {
   const nearest = (index: number, is: (i: number) => boolean) => latest.reduce((best, _, i) => (is(i) && (best < 0 || Math.abs(i - index) < Math.abs(best - index)) ? i : best), -1);
   const want = joinBlocks(splitBlocks(draft.baseText));
   const here = (i: number) => joinBlocks(latest.slice(i, i + draft.span));
+  const base = splitBlocks(draft.baseMarkdown);
   // Longer than the draft: a block it left open took in the text below it.
-  const at = nearest(draft.index, (i) => here(i) === want || here(i).startsWith(`${want}\n\n`));
+  const is = (i: number) => here(i) === want || here(i).startsWith(`${want}\n\n`);
+  // Of blocks with the same text, the draft's is the one with the most unchanged blocks right above and below it.
+  const run = (a: Block[], b: Block[]) => { let k = 0; while (k < a.length && a[k].text === b[k]?.text) k++; return k + (k === a.length && k === b.length ? 1 : 0); };
+  const around = latest.map((_, i) => (is(i) ? run(latest.slice(0, i).reverse(), base.slice(0, draft.index).reverse()) + run(latest.slice(i + draft.span), draft.below) : -1));
+  const most = Math.max(-1, ...around);
+  // With nothing around it as it was, a text that was there twice does not tell which of the two this is.
+  const twice = most === 0 && base.filter((b) => b.text === draft.baseText).length > 1;
+  const at = twice ? -1 : nearest(draft.index, (i) => most >= 0 && around[i] === most);
   if (at >= 0) {
     const rest = here(at).slice(want.length).trimStart();
     return { index: at, above: latest.slice(0, at), below: [...(rest ? [{ kind: 'other' as const, text: rest }] : []), ...latest.slice(at + draft.span)], fit: 'found' };
   }
   // The block was changed or removed. With everything around it as it was, what stands in its place is the changed block.
-  const base = splitBlocks(draft.baseMarkdown);
   const [above, below] = [latest.slice(0, draft.index), latest.slice(draft.index + draft.span)];
   if (joinBlocks(above) === joinBlocks(base.slice(0, draft.index)) && joinBlocks(below) === joinBlocks(draft.below)) return { index: Math.min(draft.index, latest.length - 1), above, below, fit: 'replaces' };
   // Otherwise the draft goes under the nearest block above it that is still there.

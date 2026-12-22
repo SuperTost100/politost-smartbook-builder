@@ -39,6 +39,28 @@ button.sb-link, .smartbook-ref.sb-link { display: inline; padding: 0; border: 0;
 .sb-formula-num { font: 400 13px/18px var(--font-mono); color: var(--primary-text); background: var(--primary-soft); padding: 2px var(--space-2); border-radius: var(--radius-sm); }
 .sb-formula-label { grid-column: 1 / -1; margin-top: calc(-1 * var(--space-2)); text-align: center; font: italic 400 14px/20px var(--font-serif); font-variation-settings: 'opsz' 14; color: var(--ink-muted); }
 
+/* A formula wider than its box scrolls sideways: the edge it can still scroll towards fades out, and the fade goes once that end
+   is reached, as in the reader's ds.css. A scroll timeline is active only on a box that can scroll, so a formula that fits looks
+   the same. The mask cuts what is outside the box, so the focus ring is drawn inside it. */
+@property --scroll-fade-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --scroll-fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes sb-scroll-fade {
+  0% { --scroll-fade-start: 0px; --scroll-fade-end: 32px; }
+  6% { --scroll-fade-start: 32px; }
+  94% { --scroll-fade-end: 32px; }
+  100% { --scroll-fade-start: 32px; --scroll-fade-end: 0px; }
+}
+.sb-formula-math:focus-visible, .sb-prose .content-math:focus-visible { outline-offset: -2px; }
+@supports (animation-timeline: scroll()) {
+  .sb-formula-math, .sb-fref-pop-math, .sb-prose .content-math {
+    animation-name: sb-scroll-fade;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: scroll(self inline);
+    mask-image: linear-gradient(to right, transparent, #000 var(--scroll-fade-start), #000 calc(100% - var(--scroll-fade-end)), transparent);
+  }
+}
+
 /* FormulaRef: the reader uses an antd Popover; here a positioned panel with the same look. */
 .sb-fref { position: relative; display: inline; white-space: nowrap; }
 .sb-fref-chip { display: inline-flex; align-items: center; padding: 0 6px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--link); font: 400 0.8em/1.6 var(--font-mono); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; vertical-align: baseline; }

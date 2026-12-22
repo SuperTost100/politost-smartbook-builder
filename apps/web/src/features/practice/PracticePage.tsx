@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { renderInlineFragment } from '@politost/content-core';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { numberQuestions } from '@smartbuilder/content/questionIds';
 import type { Difficulty, Question, QuestionKind, QuestionOrigin, QuestionStatus, Topic } from '@smartbuilder/domain';
 import { api, errorText, isConflict } from '../../lib/api';
 import { qk, useManuscript, useProject, useQuestions, useTopics } from '../../lib/queries';
@@ -55,6 +56,13 @@ export default function PracticePage() {
   const ofTab = all.filter((q) => q.kind === tab);
   const shown = ofTab.filter((q) => (!chapter || q.chapterId === chapter) && (!topic || q.topicIds.includes(topic)) && (!origin || q.origin === origin) && (!status || q.status === status));
   const selected = all.find((q) => q.id === selectedId);
+  // The number each question has in the exported book, which is what Export and the reader call it. As in the export, the book
+  // holds the questions with a text whose chapter has text.
+  const bookIds = useMemo(() => {
+    const chapters = new Map((manuscript.data ?? []).filter((c) => c.intro?.markdown.trim() || c.sections.some((s) => s.current?.markdown.trim())).map((c) => [c.chapterId, c.number]));
+    const inBook = (questions.data ?? []).filter((q) => q.chapterId && chapters.has(q.chapterId) && q.statement.trim());
+    return new Map((['exercise', 'exam'] as const).flatMap((kind) => numberQuestions(kind, inBook, chapters)).map((x) => [x.q.id, x.id]));
+  }, [manuscript.data, questions.data]);
   const topicList = topics.data ?? [];
   const opts = project.data?.options;
 
@@ -141,7 +149,7 @@ export default function PracticePage() {
                 <li key={q.id}>
                   <button type="button" className="pr-item" data-qid={q.id} aria-current={q.id === selectedId} onClick={() => select(q.id)}>
                     <span className="pr-item__top">
-                      <span className="ui-mono pr-item__id">{q.number ? `#${q.number}` : q.id.slice(0, 6)}</span>
+                      <span className="ui-mono pr-item__id">{bookIds.get(q.id) ?? 'No number yet'}{q.number ? ` · #${q.number}` : ''}</span>
                       <span className={`ui-badge ui-badge--${STATUS_TONE[q.status] || 'neutral'}`}>{q.status}</span>
                       <span className="ui-badge">{q.origin}</span>
                       <DifficultyTag level={q.difficulty} />
@@ -155,7 +163,7 @@ export default function PracticePage() {
             })}
           </ul>
         </div>
-        {selected && <QuestionEditor key={selected.id} q={selected} reveal={opened.current === selected.id ? openings : 0} pid={pid} topics={topicList} chapters={manuscript.data ?? []} onClose={() => select(null)} />}
+        {selected && <QuestionEditor key={selected.id} q={selected} bookId={bookIds.get(selected.id)} reveal={opened.current === selected.id ? openings : 0} pid={pid} topics={topicList} chapters={manuscript.data ?? []} onClose={() => select(null)} />}
       </div>
     </div>
   );
@@ -189,7 +197,7 @@ function Coverage({ questions, topics, tab, target, onPick, active }: { question
 
 type Field = 'statement' | 'hint' | 'solution';
 
-function QuestionEditor({ q, reveal, pid, topics, chapters, onClose }: { q: Question; /** Changes each time the author opens this question; 0 when the address opened it. */ reveal: number; pid: string; topics: Topic[]; chapters: { chapterId: string; number: number; title: string }[]; onClose: () => void }) {
+function QuestionEditor({ q, bookId, reveal, pid, topics, chapters, onClose }: { q: Question; /** Its number in the exported book, or undefined while it has none. */ bookId: string | undefined; /** Changes each time the author opens this question; 0 when the address opened it. */ reveal: number; pid: string; topics: Topic[]; chapters: { chapterId: string; number: number; title: string }[]; onClose: () => void }) {
   // Below 1100 px the editor sits under the whole list (practice.css), so opening a question scrolls to it and puts focus on
   // its heading. Beside the list there is nothing to move. The scroll jumps: under a list of hundreds of questions a smooth
   // scroll runs for a second or more, and a touch on a phone stops it halfway down the list.
@@ -242,7 +250,7 @@ function QuestionEditor({ q, reveal, pid, topics, chapters, onClose }: { q: Ques
       <header className="pr-editor__head">
         <div className="ui-grow">
           <div className="ui-meta">{q.kind === 'exam' ? 'Exam question' : 'Exercise'}{q.examGroup ? ` · ${q.examGroup}` : ''}</div>
-          <h2 ref={heading} tabIndex={-1} className="ui-panel-title">{q.number ? `Question ${q.number}` : 'Question'}</h2>
+          <h2 ref={heading} tabIndex={-1} className="ui-panel-title">{q.number || bookId ? `Question ${q.number || bookId}` : 'Question'}</h2>
         </div>
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label="Close editor" onClick={onClose}><Icon name="x" /></button>
       </header>
