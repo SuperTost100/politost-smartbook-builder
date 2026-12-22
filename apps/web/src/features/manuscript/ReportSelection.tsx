@@ -103,10 +103,14 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
     if (!el || !list || !spot) return;
     const chips = list.querySelector(`[data-block="${spot.block}"] .ms-chips`);
     const from = Math.max(list.getBoundingClientRect().right, chips?.getBoundingClientRect().right ?? 0) + 10;
-    const end = Math.min(list.closest('.ms-center')?.getBoundingClientRect().right ?? window.innerWidth, document.querySelector('.ms-ev')?.getBoundingClientRect().left ?? Infinity);
+    const page = list.closest('.ms-center')?.getBoundingClientRect() ?? { left: 0, right: window.innerWidth };
+    const evidence = document.querySelector('.ms-ev')?.getBoundingClientRect().left ?? Infinity;
+    const end = Math.min(page.right, evidence);
     const beside = from + el.offsetWidth + 10 <= end;
     el.classList.toggle('is-docked', !beside);
-    el.style.left = beside ? `${from - list.getBoundingClientRect().left}px` : '';
+    // At the bottom it is centred on the page, or on the part of it the evidence leaves free when the button fits there.
+    const free = end - page.left >= el.offsetWidth + 20 ? end : page.right;
+    el.style.left = `${beside ? from - list.getBoundingClientRect().left : (page.left + free) / 2}px`;
     // The evidence column narrows the text when it opens, and no resize or selection event tells.
     const width = list.clientWidth;
     const watch = new ResizeObserver(() => { if (list.clientWidth !== width) readAgain.current(); });

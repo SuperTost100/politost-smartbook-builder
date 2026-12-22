@@ -40,24 +40,43 @@ export interface Draft {
   saved?: boolean;
 }
 
-/** Where the draft's block sits in the latest text, and the text under it. found=false: the block itself was changed or removed meanwhile. */
-export function locateDraft(draft: Draft, latest: Block[]): { index: number; found: boolean; below: Block[] } {
-  let best = -1;
-  let rest = '';
+/**
+ * Where a draft goes in the latest text: `above` it and `below` it is what the text keeps. index: the block the editor shows in.
+ * fit: 'found', the block is as the draft knew it; 'replaces', it was changed meanwhile and is replaced; 'adds', it cannot be told
+ * apart from what was added around it, so the draft is added and nothing goes.
+ */
+export interface DraftPlace { index: number; above: Block[]; below: Block[]; fit: 'found' | 'replaces' | 'adds' }
+
+export function locateDraft(draft: Draft, latest: Block[]): DraftPlace {
+  /** The block nearest to `index` that `is` true for, or -1. */
+  const nearest = (index: number, is: (i: number) => boolean) => latest.reduce((best, _, i) => (is(i) && (best < 0 || Math.abs(i - index) < Math.abs(best - index)) ? i : best), -1);
   const want = joinBlocks(splitBlocks(draft.baseText));
-  latest.forEach((_, i) => {
-    const here = joinBlocks(latest.slice(i, i + draft.span));
-    // Longer than the draft: a block it left open took in the text below it.
-    if ((here === want || here.startsWith(`${want}\n\n`)) && (best < 0 || Math.abs(i - draft.index) < Math.abs(best - draft.index))) { best = i; rest = here.slice(want.length).trimStart(); }
-  });
-  if (best >= 0) return { index: best, found: true, below: [...(rest ? [{ kind: 'other' as const, text: rest }] : []), ...latest.slice(best + draft.span)] };
-  const index = Math.min(draft.index, latest.length - 1);
-  return { index, found: false, below: latest.slice(index + draft.span) };
+  const here = (i: number) => joinBlocks(latest.slice(i, i + draft.span));
+  // Longer than the draft: a block it left open took in the text below it.
+  const at = nearest(draft.index, (i) => here(i) === want || here(i).startsWith(`${want}\n\n`));
+  if (at >= 0) {
+    const rest = here(at).slice(want.length).trimStart();
+    return { index: at, above: latest.slice(0, at), below: [...(rest ? [{ kind: 'other' as const, text: rest }] : []), ...latest.slice(at + draft.span)], fit: 'found' };
+  }
+  // The block was changed or removed: its place is between the nearest blocks around it that are still there.
+  const base = splitBlocks(draft.baseMarkdown);
+  let from = 0;
+  for (let b = draft.index - 1; b >= 0; b--) {
+    const i = nearest(b, (k) => latest[k].text === base[b]?.text);
+    if (i >= 0) { from = i + 1; break; }
+  }
+  let to = latest.length;
+  for (const b of draft.below) {
+    const i = latest.findIndex((l, k) => k >= from && l.text === b.text);
+    if (i >= 0) { to = i; break; }
+  }
+  const replaces = to - from === draft.span;
+  return { index: Math.min(from, latest.length - 1), above: latest.slice(0, from), below: latest.slice(replaces ? to : from), fit: replaces ? 'replaces' : 'adds' };
 }
 
-/** The latest text with the draft in place of its block: what is above it, the draft (nothing when it is removed) and what is below. */
-export function applyDraft(latest: Block[], at: number, text: string, below: Block[]): Block[] {
-  return [...latest.slice(0, Math.max(0, at)), ...(text ? [{ kind: 'paragraph' as const, text }] : []), ...below];
+/** The text with the draft in its place: what is above it, the draft (nothing when it is removed) and what is below. */
+export function applyDraft(above: Block[], text: string, below: Block[]): string {
+  return joinBlocks([...above, ...(text ? [{ kind: 'paragraph' as const, text }] : []), ...below]);
 }
 
 /** `place`: where the draft went when it was saved over a newer text, for a draft that stays open after it. */
@@ -94,7 +113,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const newerHead = !!draft && !!section && draft.baseRevId !== currentId;
   // Only text the author typed needs protecting; an untouched editor just follows the new head (effect below).
   const changedElsewhere = newerHead && draft!.text !== draft!.baseText;
-  const located = useMemo(() => (draft && newerHead ? locateDraft(draft, latestBlocks) : draft ? { index: draft.index, found: true, below: draft.below } : null), [draft, newerHead, latestBlocks]);
+  const located = useMemo<DraftPlace | null>(() => (draft && newerHead ? locateDraft(draft, latestBlocks) : draft ? { index: draft.index, above: latestBlocks.slice(0, draft.index), below: draft.below, fit: 'found' } : null), [draft, newerHead, latestBlocks]);
   const editing = located && located.index >= 0 ? located.index : null;
 
   // Nothing typed yet: there is nothing to lose, so follow the new head silently.
@@ -167,7 +186,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const { mutate } = write;
 
   const submit = useCallback((nid: string, d: Draft, blocks: Block[], auto: boolean) => {
-    mutate({ nodeId: nid, markdown: joinBlocks(applyDraft(blocks, d.index, d.text, d.below)), baseRevId: d.baseRevId, draftId: d.id, text: d.text, auto });
+    mutate({ nodeId: nid, markdown: applyDraft(blocks.slice(0, d.index), d.text, d.below), baseRevId: d.baseRevId, draftId: d.id, text: d.text, auto });
   }, [mutate]);
 
   const dirty = !!draft && draft.text !== draft.baseText;
@@ -264,11 +283,11 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const removeDraftBlock = useCallback(() => {
     if (!draft) return;
     if (changedElsewhere) { blocked(); return; }
-    mutate({ nodeId, markdown: joinBlocks(applyDraft(latestBlocks, draft.index, '', draft.below)), baseRevId: draft.baseRevId });
+    mutate({ nodeId, markdown: applyDraft(latestBlocks.slice(0, draft.index), '', draft.below), baseRevId: draft.baseRevId });
   }, [draft, changedElsewhere, latestBlocks, mutate, blocked, nodeId]);
 
   /** What "Keep my version" would save: the latest text with the draft in place of its block. */
-  const merged = useMemo(() => (draft && located ? joinBlocks(applyDraft(latestBlocks, located.index, draft.text, located.below)) : null), [draft, located, latestBlocks]);
+  const merged = useMemo(() => (draft && located ? applyDraft(located.above, draft.text, located.below) : null), [draft, located, latestBlocks]);
 
   /** The author chose to keep their text: save it over the latest head, read fresh at this moment. */
   const keepMine = useCallback(async () => {
@@ -277,7 +296,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
       const fresh = await qc.fetchQuery({ queryKey: qk.section(pid, nodeId), queryFn: () => api('GET /api/projects/:id/sections/:nodeId', { params: { id: pid, nodeId } }), staleTime: 0 });
       const blocks = splitBlocks(fresh.current?.markdown ?? '');
       const at = locateDraft(draft, blocks);
-      mutate({ nodeId, markdown: joinBlocks(applyDraft(blocks, at.index, draft.text, at.below)), baseRevId: fresh.current?.id ?? null, draftId: draft.id, text: draft.text, place: { index: at.index, below: at.below } });
+      mutate({ nodeId, markdown: applyDraft(at.above, draft.text, at.below), baseRevId: fresh.current?.id ?? null, draftId: draft.id, text: draft.text, place: { index: at.above.length, below: at.below } });
     } catch (e) { toast(errorText(e), { tone: 'danger' }); }
   }, [draft, qc, pid, nodeId, mutate, toast]);
 
@@ -304,7 +323,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     if (d.text !== d.baseText) {
       if (!d.text.trim()) throw new Error('This block is empty. Write its text, or delete it, before adding a figure.');
       if (d.index >= blocks.length) throw new Error('This block is no longer in the section.');
-      const sv = await write.mutateAsync({ nodeId, markdown: joinBlocks(applyDraft(blocks, d.index, d.text, d.below)), baseRevId: d.baseRevId, draftId: d.id, text: d.text, auto: true });
+      const sv = await write.mutateAsync({ nodeId, markdown: applyDraft(blocks.slice(0, d.index), d.text, d.below), baseRevId: d.baseRevId, draftId: d.id, text: d.text, auto: true });
       revId = sv.current?.id ?? null;
     }
     if (!revId) throw new Error('This section has no text yet.');

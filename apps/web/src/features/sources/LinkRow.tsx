@@ -13,7 +13,8 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
   const view = linkView(l, started);
   const fileInput = useRef<HTMLInputElement>(null);
   const tickId = useId();
-  const busy = actions.tick.isPending || actions.readLinks.isPending || actions.archive.isPending || actions.document.isPending || actions.attach.isPending;
+  const working = actions.readLinks.isPending || actions.archive.isPending || actions.document.isPending || actions.attach.isPending;
+  const busy = working || actions.tick.isPending;
   const garbledNote = l.state === 'unreadable' && (
     <p className="ui-muted">The address is garbled in the PDF text. The builder repairs it from the {unit} image when it reads this link.</p>
   );
@@ -32,7 +33,7 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
     return (
       <li className="so-link">
         <div className="so-link__top so-link__top--check">
-          <input id={tickId} type="checkbox" checked={l.ticked} disabled={busy || (isMail(l) && !l.ticked)} onChange={(e) => actions.tick.mutate({ id: l.id, ticked: e.target.checked })} />
+          <input id={tickId} type="checkbox" checked={l.ticked} disabled={working || (isMail(l) && !l.ticked)} onChange={(e) => actions.tick.mutate({ id: l.id, ticked: e.target.checked })} />
           <label htmlFor={tickId} className="so-link__name">{linkPlace(l, unit)}</label>
         </div>
         <div className="so-link__body is-indented">

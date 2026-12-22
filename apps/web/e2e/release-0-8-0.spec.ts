@@ -171,6 +171,20 @@ test.describe('Manuscript', () => {
     await expect.poll(async () => (await section()).markdown, { timeout: 12_000 }).toBe('Aggiunto sopra.\n\nPrimo paragrafo, mio e più lungo.\n\nSecondo paragrafo, rivisto.');
   });
 
+  test('Keep my version drops nothing when the block was changed elsewhere and another was added above it', async ({ page, request }) => {
+    const book = await makeBook(request, 'Primo paragrafo.\n\n$$\ny = 2\n$$\n\nSecondo paragrafo.\n\nUltimo paragrafo.');
+    const section = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current as { id: string; markdown: string };
+    const elsewhere = async (markdown: string) => { const r = await request.put(`/api/projects/${book}/sections/s1`, { headers: H, data: { markdown, baseRevId: (await section()).id } }); expect(r.ok(), await r.text()).toBeTruthy(); };
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').nth(2).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.ms-edit .cm-content').fill('Secondo paragrafo, mio.');
+    await elsewhere('Primo paragrafo.\n\n$$\ny = 2\n$$\n\nAggiunto.\n\nSecondo paragrafo, altrui.\n\nUltimo paragrafo.');
+    await page.getByRole('button', { name: 'Keep my version' }).click();
+    await expect.poll(async () => (await section()).markdown).toContain('Secondo paragrafo, mio.');
+    for (const kept of ['Primo paragrafo.', 'y = 2', 'Aggiunto.', 'Secondo paragrafo, altrui.', 'Ultimo paragrafo.']) expect((await section()).markdown).toContain(kept);
+  });
+
   test('Report a problem moves away when the evidence column opens beside it', async ({ page, request }) => {
     const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna, così che il pulsante stia accanto al testo.');
     await page.goto(`/books/${book}/manuscript/s1`);
@@ -183,6 +197,10 @@ test.describe('Manuscript', () => {
     const evidence = page.locator('.ms-ev');
     await expect(evidence).toBeVisible();
     await expect.poll(async () => { const b = (await button.boundingBox())!; return b.x + b.width <= (await evidence.boundingBox())!.x; }).toBe(true);
+    // Too narrow for the margin: at the bottom of the window, still beside the evidence.
+    await page.setViewportSize({ width: 800, height: 900 });
+    await expect(page.locator('.ms-report.is-docked')).toBeVisible();
+    await expect.poll(async () => { const b = (await button.boundingBox())!; return b.x >= 0 && b.x + b.width <= (await evidence.boundingBox())!.x; }).toBe(true);
   });
 
   test('an unknown section offers the first one and no action on a section that is not there', async ({ page, request }) => {
@@ -286,6 +304,29 @@ test.describe('Sources', () => {
     await expect(dead.getByRole('button', { name: 'Read this link again' })).toBeVisible();
     const mail = page.locator('.so-link').filter({ hasText: 'mailto:' });
     await expect(mail.getByRole('button')).toHaveText(['Leave it out']);
+  });
+
+  test('a link ticked and unticked many times quickly ends as the last click left it, on the screen and in the book', async ({ page }) => {
+    let stored = false;
+    const sent: boolean[] = [];
+    await open(page, [deck()], []);
+    await page.route(/\/api\/projects\/p1\/links$/, (route) => answer(route, [link('uno', { ticked: stored })]));
+    await page.route(/\/api\/links\/uno$/, async (route) => {
+      const { ticked } = route.request().postDataJSON() as { ticked: boolean };
+      sent.push(ticked);
+      await new Promise((r) => setTimeout(r, 80));
+      stored = ticked;
+      await answer(route, link('uno', { ticked }));
+    });
+    await page.reload();
+    const box = page.locator('.so-link').getByRole('checkbox');
+    await expect(box).not.toBeChecked();
+    await box.evaluate(async (el: HTMLInputElement) => { for (let i = 0; i < 7; i++) { el.click(); await new Promise((r) => setTimeout(r, 20)); } });
+    await expect(box).toBeChecked();
+    await expect.poll(() => sent.length).toBe(7);
+    await expect.poll(() => stored).toBe(true);
+    await page.reload();
+    await expect(box).toBeChecked();
   });
 
   test('a tick that could not be saved goes back to what it was', async ({ page }) => {

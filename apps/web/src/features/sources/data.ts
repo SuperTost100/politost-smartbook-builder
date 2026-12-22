@@ -64,6 +64,9 @@ export function useSourceActions(pid: string) {
   return {
     refresh,
     tick: useMutation({
+      // Quick clicks are saved one after the other, in order, and only the last one asks for the list again.
+      mutationKey: ['tick', pid],
+      scope: { id: `tick ${pid}` },
       mutationFn: (v: { id: string; ticked: boolean }) => api('PATCH /api/links/:lid', { params: { lid: v.id }, body: { ticked: v.ticked } }),
       // The box shows the new tick at once. It used to keep the old one until the list came back, so a quick second click asked
       // for the same tick again, and a list asked for before the click could put the old tick back.
@@ -73,7 +76,7 @@ export function useSourceActions(pid: string) {
         qc.setQueryData<ResourceLink[]>(qk.links(pid), (old) => old?.map((l) => (l.id === v.id ? { ...l, ticked: v.ticked } : l)));
         return before;
       },
-      onSettled: refresh,
+      onSettled: () => { if (qc.isMutating({ mutationKey: ['tick', pid] }) === 1) refresh(); },
       onError: (e, v, before) => {
         if (before !== undefined) qc.setQueryData<ResourceLink[]>(qk.links(pid), (old) => old?.map((l) => (l.id === v.id ? { ...l, ticked: before } : l)));
         fail(e);

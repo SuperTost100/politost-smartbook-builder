@@ -351,8 +351,8 @@ export default function ManuscriptPage() {
                   <span className="ui-banner__title">The section changed while you were editing</span>
                   <span>
                     Your unsaved text is still in the editor and nothing was overwritten.{' '}
-                    {editor.located?.found === false
-                      ? 'The block you were editing was changed as well, so keeping your version replaces the block now at that position.'
+                    {editor.located?.fit === 'replaces' ? 'The block you were editing was changed as well, so keeping your version replaces it.'
+                      : editor.located?.fit === 'adds' ? 'The text around your block was changed as well, so keeping your version adds your block and removes nothing. Check for text that is now there twice.'
                       : 'Keeping your version saves your block into the latest text and keeps the other changes.'}
                     {editor.conflict ? ` ${editor.conflict}` : ''}
                   </span>
