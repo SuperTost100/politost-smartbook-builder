@@ -34,6 +34,15 @@ export function zipEntryNames(buf: Buffer): string[] | null {
   return names;
 }
 
+/** Why the bytes are no source: a file named as one of the supported types is damaged, and any other is of a type the builder does not read. */
+function unreadable(filename: string): ExtractError {
+  const ext = /\.(pdf|docx|pptx)$/i.exec(filename)?.[0] ?? '';
+  const type = { '.pdf': 'PDF', '.docx': 'Word file', '.pptx': 'PowerPoint file' }[ext.toLowerCase()];
+  return new ExtractError(type
+    ? `This file is not a ${type} the builder can read, although its name ends in ${ext}. It may be damaged or only partly downloaded. Open it, save it again and add the new copy.`
+    : UNSUPPORTED);
+}
+
 /** Decide the resource kind from content, never from the extension alone. Throws ExtractError for anything unsupported. */
 export function detectKind(filename: string, bytes: Buffer): ResourceKind {
   if (!bytes.length) throw new ExtractError('The file is empty.');
@@ -43,13 +52,13 @@ export function detectKind(filename: string, bytes: Buffer): ResourceKind {
     if (zip.includes('[Content_Types].xml') && zip.some((n) => n.startsWith('word/'))) return 'docx';
     if (zip.includes('[Content_Types].xml') && zip.some((n) => n.startsWith('ppt/'))) return 'pptx';
     if (zip.some((n) => n.startsWith('xl/'))) throw new ExtractError('Excel files are not supported. Export the sheet as PDF and upload that.');
-    throw new ExtractError(UNSUPPORTED);
+    throw unreadable(filename);
   }
   if (/\.(md|markdown)$/i.test(filename)) {
     if (!isUtf8Text(bytes)) throw new ExtractError('This Markdown file is not valid UTF-8 text. Save it as UTF-8 and upload it again.');
     return 'md';
   }
-  throw new ExtractError(UNSUPPORTED);
+  throw unreadable(filename);
 }
 
 function isUtf8Text(bytes: Buffer): boolean {

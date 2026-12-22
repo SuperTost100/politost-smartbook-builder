@@ -1,16 +1,17 @@
+import { ExtractError } from '../extract/errors.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { assertSafeSvg, countUnresolvedBlockers, holdSources, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
+import { assertSafeSvg, svgFormatReason, countUnresolvedBlockers, holdSources, insertProposal, saveHuman, usageForRun } from '../repo/index.ts';
 import { newId, now } from '../db/db.ts';
 import { json } from '../db/db.ts';
 import { paths, resolveDataPath } from '../config.ts';
 import { deps, overrideDeps } from './deps.ts';
 import { HttpError } from '../server.ts';
 import { extractResource, renderPageImage, storeResource } from '../extract/index.ts';
-import { compileBook } from '@smartbuilder/content';
+import { compileBook, packPtsb, readBackPtsb } from '@smartbuilder/content';
 import { regenerateSpecs } from '../pipeline/runs.ts';
-import { cleanBook, installFakes, multipart, projectBody, projectWithOutline, startApp, type TestApp } from './testkit.ts';
+import { cleanBook, installFakes, multipart, projectBody, projectWithOutline, sampleOutline, startApp, type TestApp } from './testkit.ts';
 
 let t: TestApp;
 let fakes: ReturnType<typeof installFakes>;
@@ -109,6 +110,9 @@ describe('projects', () => {
 
     const archived = await t.req('POST', `/api/projects/${id}/archive`);
     assert.ok(archived.body.archivedAt);
+    const back = await t.req('POST', `/api/projects/${id}/unarchive`);
+    assert.equal(back.body.archivedAt, null);
+    assert.equal((await t.req('GET', `/api/projects/${id}`)).body.archivedAt, null);
 
     const bad = await t.req('POST', '/api/projects', { title: '', subject: 'x', slug: 'Bad Slug' });
     assert.equal(bad.status, 400);
@@ -285,24 +289,27 @@ describe('resources', () => {
     } finally { restore(); }
   });
 
-  it('reads the files stored before one in the same upload was refused', async () => {
+  // Release check of 0.8.0-alpha: one refused file kept the ones after it out of the book, and the message named only that file.
+  it('adds the good files of an upload and names each refused one', async () => {
     const { body: p } = await t.req('POST', '/api/projects', projectBody('uploads-partial'));
     const store = deps.storeResource;
     const restore = overrideDeps({
       storeResource: async (ctx, projectId, input) => {
-        if ('filename' in input && input.filename === 'bad.pdf') throw new HttpError(400, 'unsupported_type', 'Not a PDF.');
+        if ('filename' in input && input.filename === 'bad.pdf') throw new ExtractError('This file is damaged.');
         return store(ctx, projectId, input);
       },
     });
     const before = fakes.calls.extractFiles.length;
-    const up = multipart({}, [
-      { name: 'file', filename: 'good.pdf', type: 'application/pdf', data: 'good' },
-      { name: 'file', filename: 'bad.pdf', type: 'application/pdf', data: 'bad' },
-    ]);
+    const file = (filename: string, data: string) => ({ name: 'file', filename, type: 'application/pdf', data });
+    const up = multipart({}, [file('bad.pdf', 'bad'), file('vuoto.md', ''), file('one.pdf', 'one'), file('nota.txt', 'x'), file('two.pdf', 'two')]);
     const res = await t.req('POST', `/api/projects/${p.id}/resources`, up.payload, up.headers);
     restore();
     assert.equal(res.status, 400);
-    assert.equal((await t.req('GET', `/api/projects/${p.id}/resources`)).body.length, 1);
+    assert.equal(res.body.error.message, '3 files were not added. "bad.pdf": This file is damaged. "vuoto.md" is empty. "nota.txt" is not a supported file type. 2 files were added.');
+    const again = multipart({}, [file('vuoto.md', ''), file('one.pdf', 'one')]);
+    const second = await t.req('POST', `/api/projects/${p.id}/resources`, again.payload, again.headers);
+    assert.equal(second.body.error.message, '1 file was not added. "vuoto.md" is empty. Already in the book: one.pdf.');
+    assert.deepEqual((await t.req('GET', `/api/projects/${p.id}/resources`)).body.map((r: { filename: string }) => r.filename).sort(), ['one.pdf', 'two.pdf']);
     assert.equal(fakes.calls.extractFiles.length, before + 1);
   });
 
@@ -502,6 +509,16 @@ describe('filing a finding from outside', () => {
     assert.equal((await t.req('PATCH', `/api/issues/${minor.body.id}`, { status: 'dismissed' })).body.status, 'dismissed');
   });
 
+  it('takes a finding on a section of an outline that is not approved, as the Manuscript shows it', async () => {
+    // Release check of 0.8.0-alpha: "Report a problem" said "This section is not in this book" when the outline was not approved.
+    const p = (await t.req('POST', '/api/projects', projectBody('filed-issue-unapproved'))).body;
+    await t.req('PUT', `/api/projects/${p.id}/outline`, { outline: sampleOutline, baseRevId: null });
+    saveHuman(t.ctx, p.id, 's1', 'Ogni successione convergente è limitata.', null);
+    const filed = await t.req('POST', `/api/projects/${p.id}/issues`, { nodeId: 's1', quote: 'Ogni successione convergente è limitata.', message: 'm' });
+    assert.equal(filed.status, 201);
+    assert.equal((await t.req('POST', `/api/projects/${p.id}/issues`, { nodeId: 'nope', quote: 'Ogni successione convergente è limitata.', message: 'm' })).status, 404);
+  });
+
   it('refuses a node of another book, a quote that is not in the section, and a category the review does not use', async () => {
     const { projectId } = await projectWithOutline(t, 'filed-issue-refused');
     const other = (await t.req('POST', '/api/projects', projectBody('filed-issue-other'))).body.id as string;
@@ -668,6 +685,24 @@ describe('assets', () => {
     assert.doesNotThrow(() => assertSafeSvg(svg('<g>'.repeat(199) + '<rect width="1" height="1"/>' + '</g>'.repeat(199))), '200 levels, the svg element included, pass');
     assert.doesNotThrow(() => assertSafeSvg(svg('<defs><linearGradient id="g"/></defs><rect fill="url(#g)"/><use href="#g"/><text>depends on x=1</text>')));
   });
+
+  it('gives the book format\'s refusals in English, whole', () => {
+    const reason = (s: string) => { try { assertSafeSvg(s); } catch (e) { return (e as Error).message; } return 'accepted'; };
+    const cases: [string, RegExp][] = [
+      ['<!DOCTYPE svg>' + svg('<rect/>'), /because it has a DOCTYPE\.$/],
+      ['<?xml-stylesheet href="#s"?>' + svg('<rect/>'), /instruction other than the XML declaration\.$/],
+      [svg('<rect>'), /is not well-formed XML\.$/],
+      [svg('<a href="#r"><rect id="r"/></a>'), /has an <a> element, which a book image cannot contain\.$/],
+      [svg('<set attributeName="x" to="1"/>'), /has a <set> element/],
+      [svg('<rect fill="a\\62 "/>'), /has a CSS escape \(\\\) in fill=\.$/],
+    ];
+    for (const [s, re] of cases) {
+      const m = reason(s);
+      assert.match(m, re, s);
+      assert.doesNotMatch(m, /\b(ha|un|senza|elemento)\b/, `no Italian left: ${m}`);
+    }
+    assert.equal(svgFormatReason('una regola nuova'), 'breaks a rule of the book format ("una regola nuova")');
+  });
 });
 
 describe('exports', () => {
@@ -725,6 +760,41 @@ describe('exports', () => {
       assert.equal(validate.body.errors.length, 1);
     } finally {
       blocker.restore();
+      fakes = installFakes();
+    }
+  });
+
+  it('refuses a draft the reader cannot open with the problem Validate lists: its section, its line and in English', async () => {
+    // Release check of 0.8.0-alpha: the refusal quoted content-core, in Italian and with the line of the chapter file.
+    const { projectId } = await projectWithOutline(t, 'exports-refused-draft');
+    saveHuman(t.ctx, projectId, 's1', 'Un paragrafo.\n\n:::example{title="Carico"}\nCalcola il carico massimo.\n\n:::solution\n:::\n:::', null);
+    const real = installFakes({ compileBook, packPtsb, readBackPtsb });
+    try {
+      const refused = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: false });
+      assert.equal(refused.status, 409);
+      assert.match(refused.body.error.message, /^The draft was not exported, because the reader could not open it\. Definizione, line 6: The :::solution block of this example is empty\./);
+      assert.doesNotMatch(refused.body.error.message, /Riga|vuoto|readPtsb/);
+      assert.equal((await t.req('GET', `/api/projects/${projectId}/exports`)).body.length, 0);
+    } finally {
+      real.restore();
+      fakes = installFakes();
+    }
+  });
+
+  it('lists each warning of the package once, and says which book format the file has', async () => {
+    // Release check of 0.8.0-alpha: "hint mancante" was in the report of an export twice as a warning and once as lint.
+    const { projectId } = await projectWithOutline(t, 'exports-once');
+    saveHuman(t.ctx, projectId, 's1', 'Un paragrafo.\n\n:::example{title="Carico"}\nCalcola il carico massimo.\n\n:::solution\nIl carico vale $2$.\n:::\n:::', null);
+    await t.req('POST', `/api/projects/${projectId}/questions`, { kind: 'exercise', origin: 'generated', chapterId: 'c1', statement: 'Calcola $1+1$.', solution: '$2$', difficulty: 'facile' });
+    const real = installFakes({ compileBook, packPtsb, readBackPtsb });
+    try {
+      const draft = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: false });
+      assert.equal(draft.status, 200);
+      assert.deepEqual(draft.body.report.warnings.filter((w: { message: string }) => /hint/.test(w.message)), [{ file: 'esercizi.md', message: 'Exercise E1.1 has no hint.' }]);
+      assert.equal(draft.body.report.format, '1.5');
+      assert.equal((await t.req('GET', `/api/projects/${projectId}/exports`)).body[0].report.format, '1.5');
+    } finally {
+      real.restore();
       fakes = installFakes();
     }
   });

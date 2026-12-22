@@ -1,7 +1,7 @@
 // Data the Sources screen and the slide screen share: the pages of each file, the model a role runs on, and the
 // mutations on links and pages.
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
-import type { PageLight, Resource, ResourceRole, Role } from '@smartbuilder/domain';
+import type { PageLight, Resource, ResourceLink, ResourceRole, Role } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk, useConnections, useSettings } from '../../lib/queries';
 import { useToast } from '../../components/Toast';
@@ -9,23 +9,28 @@ import { useToast } from '../../components/Toast';
 /** Files whose pages the screen shows: read, and of a kind that has page images. */
 export const hasPages = (r: Resource) => r.status === 'ready' && (r.kind === 'pdf' || r.kind === 'docx' || r.kind === 'pptx');
 
-/** The page lists of these files, by file id. A file still loading is missing from the map. */
-export function usePages(files: Resource[]): { pages: Map<string, PageLight[]>; loading: boolean; error: unknown } {
+/**
+ * The page lists of these files, by file id (a file still loading is missing from the map), and whether the lists of the
+ * files `of` keeps are still loading or failed.
+ */
+export function usePages(files: Resource[], of: (r: Resource) => boolean): { pages: Map<string, PageLight[]>; loading: boolean; error: unknown } {
   const results = useQueries({
     queries: files.map((r) => ({ queryKey: qk.pages(r.id), queryFn: () => api('GET /api/resources/:rid/pages', { params: { rid: r.id } }) })),
   });
   const pages = new Map<string, PageLight[]>();
   results.forEach((q, i) => { if (q.data) pages.set(files[i].id, q.data); });
-  return { pages, loading: results.some((q) => q.isLoading), error: results.find((q) => q.error)?.error ?? null };
+  const kept = results.filter((_, i) => of(files[i]));
+  return { pages, loading: kept.some((q) => q.isLoading), error: kept.find((q) => q.error)?.error ?? null };
 }
 
 /**
  * The model a role runs on, as the person reads it: "Codex (GPT-6 Luna)". Falls back to the ids while Connections
  * loads. Null while the settings load.
  */
-export function useRouteLabel(role: Role): string | null {
-  const route = useSettings().data?.routes[role]?.primary;
-  return useModelLabel(route ? `${route.provider}/${route.model}` : null);
+export function useRouteLabel(role: Role): { primary: string | null; fallback: string | null } {
+  const routes = useSettings().data?.routes[role];
+  const id = (r: { provider: string; model: string } | undefined) => (r ? `${r.provider}/${r.model}` : null);
+  return { primary: useModelLabel(id(routes?.primary)), fallback: useModelLabel(id(routes?.fallback)) };
 }
 
 /** "Codex (GPT-6-Luna)" for "codex/gpt-6-luna", the way a run records the model it used; the ids until the connections are known. */
@@ -52,12 +57,31 @@ function useRefresh(pid: string) {
 
 export function useSourceActions(pid: string) {
   const toast = useToast();
+  const qc = useQueryClient();
   const refresh = useRefresh(pid);
   const fail = (e: unknown) => toast(errorText(e), { tone: 'danger' });
   const opts = { onSuccess: refresh, onError: fail };
   return {
     refresh,
-    tick: useMutation({ mutationFn: (v: { id: string; ticked: boolean }) => api('PATCH /api/links/:lid', { params: { lid: v.id }, body: { ticked: v.ticked } }), ...opts }),
+    tick: useMutation({
+      // Quick clicks are saved one after the other, in order, and only the last one asks for the list again.
+      mutationKey: ['tick', pid],
+      scope: { id: `tick ${pid}` },
+      mutationFn: (v: { id: string; ticked: boolean }) => api('PATCH /api/links/:lid', { params: { lid: v.id }, body: { ticked: v.ticked } }),
+      // The box shows the new tick at once. It used to keep the old one until the list came back, so a quick second click asked
+      // for the same tick again, and a list asked for before the click could put the old tick back.
+      onMutate: async (v) => {
+        await qc.cancelQueries({ queryKey: qk.links(pid) });
+        const before = qc.getQueryData<ResourceLink[]>(qk.links(pid))?.find((l) => l.id === v.id)?.ticked;
+        qc.setQueryData<ResourceLink[]>(qk.links(pid), (old) => old?.map((l) => (l.id === v.id ? { ...l, ticked: v.ticked } : l)));
+        return before;
+      },
+      onSettled: () => { if (qc.isMutating({ mutationKey: ['tick', pid] }) === 1) refresh(); },
+      onError: (e, v, before) => {
+        if (before !== undefined) qc.setQueryData<ResourceLink[]>(qk.links(pid), (old) => old?.map((l) => (l.id === v.id ? { ...l, ticked: before } : l)));
+        fail(e);
+      },
+    }),
     readLinks: useMutation({ mutationFn: (linkIds: string[]) => api('POST /api/projects/:id/links/read', { params: { id: pid }, body: { linkIds } }), ...opts }),
     archive: useMutation({ mutationFn: (id: string) => api('POST /api/links/:lid/archive', { params: { lid: id } }), ...opts }),
     document: useMutation({ mutationFn: (v: { id: string; choice: 'named' | 'whole' | 'none' }) => api('POST /api/links/:lid/document', { params: { lid: v.id }, body: { choice: v.choice } }), ...opts }),

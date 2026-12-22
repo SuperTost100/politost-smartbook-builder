@@ -44,7 +44,7 @@ export function ProjectsPage() {
 
       {!isLoading && !error && live.length === 0 && (
         <div className="ui-empty">
-          <p className="ui-empty__text">A book starts from your course notes and past exams; add your first one to begin.</p>
+          <p className="ui-empty__text">{archived.length > 0 ? 'All your books are archived. Show them below to restore one, or start a new book.' : 'A book starts from your course notes and past exams; add your first one to begin.'}</p>
           <button type="button" className="ui-btn ui-btn--accent" onClick={() => navigate('/new')}><Icon name="plus" />New book</button>
         </div>
       )}
@@ -78,6 +78,11 @@ function ProjectCard({ p, lead }: { p: ProjectSummary; lead: boolean }) {
   const archive = useMutation({
     mutationFn: () => api('POST /api/projects/:id/archive', { params: { id: p.id } }),
     onSuccess: () => { toast('Book archived'); refresh(); },
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+  });
+  const unarchive = useMutation({
+    mutationFn: () => api('POST /api/projects/:id/unarchive', { params: { id: p.id } }),
+    onSuccess: () => { toast('Book restored'); refresh(); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
   const remove = useMutation({
@@ -129,6 +134,7 @@ function ProjectCard({ p, lead }: { p: ProjectSummary; lead: boolean }) {
         <div className="ui-row pj-secondary">
           <Link className="ui-btn ui-btn--ghost ui-btn--sm" to={`/books/${p.id}/settings`}>Setup</Link>
           {!p.archivedAt && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => archive.mutate()} disabled={archive.isPending}>Archive</button>}
+          {p.archivedAt && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => unarchive.mutate()} disabled={unarchive.isPending}>Restore</button>}
           {p.archivedAt && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--danger" onClick={() => setConfirmDelete(true)}>Delete</button>}
         </div>
       </div>

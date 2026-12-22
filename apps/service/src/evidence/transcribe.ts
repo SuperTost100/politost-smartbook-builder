@@ -4,6 +4,7 @@ import { TaskError } from '../queue/queue.ts';
 import type { AppContext } from '../context.ts';
 import { now } from '../db/db.ts';
 import { repairLinksOnPage } from '../repo/links.ts';
+import { inBookSql } from '../repo/util.ts';
 import { deps } from './deps.ts';
 
 interface PageRow { id: string; rowid: number; resource_id: string; idx: number; label: string; text: string; quality: string; transcript: string | null; transcript_model: string | null; project_id: string; language: string }
@@ -50,7 +51,13 @@ async function transcribe(ctx: AppContext, resourceId: string, idx: number, opts
   if (!row) throw new TaskError(`Page ${idx + 1} of resource ${resourceId} does not exist.`, 'input');
   if (!opts.force && row.transcript && row.transcript.trim()) return toPage(row);
 
+  // Every caller (the author's reading, drafting, exam import, link repair) goes through here, so the page of a file left out
+  // of the book is refused here, before the render and again after it: the author can exclude the file while it renders.
+  const excluded = () => !ctx.db.get<{ inBook: number }>(`SELECT ${inBookSql('r')} AS inBook FROM resources r WHERE r.id = ?`, resourceId)?.inBook;
+  const refusal = () => new TaskError(`Page ${idx + 1} belongs to a file left out of the book, so it is not sent to the vision model.`, 'input');
+  if (excluded()) throw refusal();
   const png = await deps.renderPageImage(ctx, resourceId, idx, { scale: 2 });
+  if (excluded()) throw refusal();
   const out = await deps.runRole(ctx, {
     role: 'vision',
     system: SYSTEM,
@@ -69,12 +76,22 @@ async function transcribe(ctx: AppContext, resourceId: string, idx: number, opts
   // are written only if the page read is still there under the same row id, which a page added since could have reused.
   const stored = ctx.db.tx(() => {
     if (ctx.db.get<{ rowid: number }>('SELECT rowid FROM pages WHERE id = ?', row.id)?.rowid !== row.rowid) return false;
-    ctx.db.run('UPDATE pages SET transcript = ?, transcript_model = ?, transcript_at = ? WHERE id = ?', transcript, model, now(), row.id);
+    // A reading of this page that failed before is settled by this one, whichever caller made it (link repair reads pages too).
+    // Its retry timer then finds no failure and does nothing. A reading queued or under way keeps its state.
+    ctx.db.run(
+      `UPDATE pages SET transcript = ?, transcript_model = ?, transcript_at = ?,
+         vision_error = CASE WHEN vision_state = 'failed' THEN NULL ELSE vision_error END,
+         vision_retry_at = CASE WHEN vision_state = 'failed' THEN NULL ELSE vision_retry_at END,
+         vision_state = CASE WHEN vision_state = 'failed' THEN NULL ELSE vision_state END
+       WHERE id = ?`,
+      transcript, model, now(), row.id,
+    );
     const res = ctx.db.run('UPDATE pages_fts SET transcript = ? WHERE rowid = ?', transcript, row.rowid);
     if (Number(res.changes) === 0) ctx.db.run('INSERT INTO pages_fts (rowid, text, transcript) VALUES (?, ?, ?)', row.rowid, row.text, transcript);
     return true;
   });
   if (!stored) throw new TaskError(`Page ${idx + 1} was removed while the vision model read it.`, 'input');
+  ctx.events.emit('resource.state', { resourceId, page: idx, transcribed: true }, { projectId: row.project_id });
   // An address the PDF text garbled can be read from the image: the page's unreadable links become normal links.
   repairLinksOnPage(ctx, resourceId, idx, transcript);
   return toPage(load()!);

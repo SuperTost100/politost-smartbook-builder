@@ -45,6 +45,21 @@ test('code with camelCase names and digits inside names stays good', () => {
   assert.equal(classifyPages([page, page, page])[0].quality, 'good');
 });
 
+test('code whose identifiers hold digits other than 2, or member access between dots, stays good', () => {
+  const page = [
+    PROSE,
+    'const utf8encode = encoder;',
+    'const utf8decode = decoder;',
+    'const sha1digest = hasher;',
+    'const input = data;',
+    'const output = input;',
+    'const width = frame.x.length;',
+  ].join('\n');
+  assert.equal(classifyPage(page).quality, 'good');
+  // A word broken by the font is still found next to the code.
+  assert.equal(classifyPage(`${page}\nIl se%ore e i se%ori delle imprese.`).quality, 'garbled');
+});
+
 test('a function name written twice in prose stays good, and one capital in two different words is garbled', () => {
   const named = `${PROSE}\nLa rete si allena con trainNetwork, che riceve i dati e le opzioni.\nAlla fine trainNetwork restituisce la rete allenata.`;
   assert.equal(classifyPage(named).quality, 'good');

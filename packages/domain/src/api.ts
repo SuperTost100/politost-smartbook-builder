@@ -72,6 +72,8 @@ export interface ValidationReport {
   warnings: { file: string; message: string }[];
   lint: { file: string; rule: string; message: string; line?: number }[];
   files?: Record<string, ReportFile>;
+  /** The version of the book format the exported file is written in, such as "1.5". Missing in a Validate report and in exports made before it was recorded. */
+  format?: string;
 }
 
 export interface ExportRow { id: string; createdAt: string; approved: boolean; sha256: string; size: number; report: ValidationReport; filename: string }
@@ -117,6 +119,7 @@ export interface Api {
   'GET /api/projects/:id': { res: ProjectSummary };
   'PATCH /api/projects/:id': { body: Partial<Omit<ProjectInput, 'options'>> & { options?: BookOptionsPatch }; res: Project };
   'POST /api/projects/:id/archive': { res: Project };
+  'POST /api/projects/:id/unarchive': { res: Project };
   'DELETE /api/projects/:id': { res: { ok: true } };
 
   /** multipart/form-data: file (repeatable), role. `duplicate` marks a file whose content the book already had: its existing row is returned. */

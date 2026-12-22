@@ -97,7 +97,8 @@
 .so-topics { grid-column: 1 / -1; margin: 0; padding: 10px 0 0 18px; border-top: 1px solid var(--border); columns: 2 260px; font-size: 14px; }
 
 .so-index { border-top: 1px solid var(--border); padding-top: 10px; font-size: 14px; }
-.so-index > summary { cursor: pointer; font-weight: 600; }
+.so-index > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.so-group__head .ui-btn--link { min-height: 24px; }
 .so-index__list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 240px; overflow: auto; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 
 /* One slide on its own screen. */
@@ -109,6 +110,8 @@
 .so-slide__state { padding: 14px 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 14px; line-height: 21px; }
 .so-slide__state .so-bar { align-self: stretch; }
 .so-slide__cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+/* A web page or a Markdown file has no page image. */
+.so-slide__cols.is-text { grid-template-columns: minmax(0, 1fr); }
 .so-slide__image { margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .so-slide__image img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; }
 .so-slide__text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

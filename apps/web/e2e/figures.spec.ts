@@ -57,7 +57,7 @@ test.describe('Extras, Figures tab', () => {
     await expect(page.locator('.ex-card')).toHaveCount(1);
     const card = page.locator('.ex-card');
     await expect(card).toContainText('Seconda didascalia nuova.');
-    await expect(card).toContainText('Fig. 1.2 in 1. Definizione di limite');
+    await expect(card).toContainText('Fig. 1.2 in 1.1 Definizione di limite');
     await expect(page.getByRole('button', { name: 'Save figure' })).toHaveCount(0);
     await expect(page.getByLabel('Caption')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Import file' })).toHaveCount(0);

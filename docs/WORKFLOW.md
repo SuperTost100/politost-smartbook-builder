@@ -6,10 +6,12 @@ The steps are Sources, Course program, Outline, Drafting, Figures, Review, Align
 
 ## 1. Sources
 
-Add notes, textbooks, exercise collections and past exams, and mark each as Theory, Exercises, Exams or Mixed. Adding a file only reads it on this computer: the builder splits it into pages, marks the pages whose text layer is garbled or empty (math in LaTeX-made PDFs, handwriting, scans, fonts that store letters as other glyphs) and finds the links it holds. Nothing goes to an AI model or to NotebookLM until you click a button that says what it sends:
+Add notes, textbooks, exercise collections and past exams, and mark each as Theory, Exercises, Exams or Mixed. Adding a file only reads it on this computer: the builder splits it into pages, marks the pages whose text layer is garbled or empty (math in LaTeX-made PDFs, handwriting, scans, fonts that store letters as other glyphs) and finds the links it holds. Nothing goes to an AI model or to NotebookLM until you click one of these buttons, or until a later step such as drafting a section reads the sources, as the paragraph after the list says:
 
 - the read button, named after what it reads (**Read 15 slides and 3 links**), sends the images of the garbled and empty pages to the model of the vision role and opens the links you ticked. Each page and link then shows whether it was read, or why it could not be, and a page stopped by a usage limit is tried again by itself at the time the provider gives;
 - **Map topics** is the step below. A linked page read after it is used by the next Map topics, never by a run that starts by itself.
+
+Later steps send what is in the book when they run, including files added after the last Map topics. **Split with AI** on an exam file runs Map topics again, and drafting a section whose evidence has not been gathered yet uploads to NotebookLM, when evidence is read there, every file of the book that is not in the notebook yet. Leave a file out of the book to keep it out of these steps.
 
 **Map topics** then:
 
@@ -351,9 +353,11 @@ Removing a section writes a new outline revision, rewrites the links and formula
 
 A formula reference that is still symbolic in the compiled text (`{{formula:@key}}`), where the reader reads references, is a blocker of rule `formula-unresolved`, whatever left it there, because the reader would show it as raw text. It is reported on the section that wrote it, with its place in the compiled file, and `npm run validate-all` checks published books for it too.
 
-**Approve and export** is available when no blocker is left. **Export draft** always works and is named `-draft`. Every export is reopened and compared with what was compiled before it is offered for download.
+**Approve and export** is available when no blocker is left. **Export draft** works with blockers left and is named `-draft`. Every export is reopened and compared with what was compiled before it is offered for download, so a draft that the reader would refuse to open, such as one with an empty `:::solution`, is not offered: the message names the problem, and Validate lists it.
 
 `npm run publish-book -- --project <id> --books <politost-books checkout>` publishes the book into `books/<slug>/` of that checkout. It compiles the book through the same checks as **Approve and export**, so a book with a failed check or an open review blocker is refused, stores the result as an approved export, and writes its files with a `.builder.json` that names the export and lists the sha256 of each file. It does not commit or push. The book's version becomes the one after the version in the folder's `smartbook.json`, or the one given with `--version`, and the export is compiled with it. Before it writes, it compares each file of the folder with the export named in its `.builder.json`, as the builder stored it, and with the new export: a file that matches neither was edited in the books repo, and writing over it would undo that fix, so the command stops and prints the back-port dry run to run first. A folder with no `.builder.json` is published with a notice, since edits made there cannot be told apart. `--dry-run` runs every check and lists the files that would change, and stores and writes nothing. A real run takes the data folder's lock, so stop the service first. `npm run validate-all -- --books <checkout>` lints every book the builder published there with the current rules and lists, for each book, the blocker and major findings it did not have when it was published. CI runs it against politost-books `main` as a job that does not block a merge.
+
+A book whose examples have a `:::solution` block is compiled as format 1.5 (`specVersion` "1.5"), and a reader older than content-core 0.9.0 refuses such a `.ptsb` whole. Publish a book with solutions only after the reader built with content-core 0.9.0 is live on the books site. A book with no solution keeps `specVersion` 1.3 (with boxes) or 1.1, so it opens in an older reader too.
 
 The export holds only chapters with text. Chapters keep their outline numbers, so formulas stay `6.x` as more chapters are written, and links into chapters not yet written become plain text with a minor warning.
 

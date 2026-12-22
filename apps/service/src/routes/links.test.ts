@@ -70,6 +70,8 @@ const RESPONSES: Record<string, () => FetchedPage> = {
   'https://latecover.example.org/doc.pdf': () => page(REPORT, 'application/pdf'),
   'https://public.example.org/a': () => page(html('Pagina pubblica', prose('pubblica'))),
   'https://merge.example.org/x': () => page(html('Approfondimento', prose('unito'))),
+  // A short address that redirects to a video.
+  'https://short.example.org/v': () => ({ ...page(html('Video - YouTube', prose('menu'))), finalUrl: 'https://www.youtube.com/watch?v=abc' }),
 };
 const ERRORS: Record<string, number> = {
   'https://stats.example.eu/gone': 404, 'https://portal.example.edu/login': 401, 'https://slow.example.org/articolo': 429, 'https://blocked.example.org/p': 403,
@@ -102,7 +104,8 @@ before(async () => {
     if (ERRORS[url]) throw new HttpStatusError(ERRORS[url]);
     const r = RESPONSES[url];
     if (!r) throw new Error(`unexpected fetch of ${url}`);
-    return { ...r(), finalUrl: url };
+    const answer = r();
+    return { ...answer, finalUrl: answer.finalUrl || url };
   };
   setEvidenceDeps(VISION);
   projectId = (await projectWithOutline(t, 'links')).projectId;
@@ -204,6 +207,28 @@ describe('links found in a deck', () => {
 
     const login = await byAddress('portal.example.edu');
     assert.deepEqual([login.state, login.needsLogin], ['blocked', true]);
+  });
+
+  it('does not read a video the author picks: its page has a player and the site\'s menus, not what the video says', async () => {
+    const id = newId();
+    t.ctx.db.insert('resource_links', { id, project_id: projectId, resource_id: deckId, page: 0, key: 'video', origin: 'annotation', address: 'https://www.youtube.com/watch?v=abc', ticked: 0, state: 'found', created_at: now(), updated_at: now() });
+    const before = fetched.length;
+    await t.req('POST', `/api/projects/${projectId}/links/read`, { linkIds: [id] });
+    await linksIdle(projectId);
+    const video = (await links()).find((l) => l.id === id)!;
+    assert.deepEqual([video.state, video.childId], ['failed', null]);
+    assert.match(video.reason!, /a video, and the builder reads only text/);
+    assert.equal(fetched.length, before, 'nothing was fetched');
+    t.ctx.db.run('DELETE FROM resource_links WHERE id = ?', id);
+
+    const short = newId();
+    t.ctx.db.insert('resource_links', { id: short, project_id: projectId, resource_id: deckId, page: 0, key: 'short', origin: 'annotation', address: 'https://short.example.org/v', ticked: 0, state: 'found', created_at: now(), updated_at: now() });
+    await t.req('POST', `/api/projects/${projectId}/links/read`, { linkIds: [short] });
+    await linksIdle(projectId);
+    const redirected = (await links()).find((l) => l.id === short)!;
+    assert.deepEqual([redirected.state, redirected.childId], ['failed', null], 'a redirect to a video is not read either');
+    assert.match(redirected.reason!, /a video/);
+    t.ctx.db.run('DELETE FROM resource_links WHERE id = ?', short);
   });
 
   it('reads an archived copy only once the author accepts it, and the references show the archive address', async () => {
@@ -460,6 +485,24 @@ describe('links that share a source, late results and the owner\'s choices', () 
     assert.deepEqual([a.address, a.state, a.ticked], ['https://www.youtube.com/watch?v=abc123', 'found', false]);
     assert.match(a.guess, /video site/);
     assert.deepEqual([b.address, b.ticked], ['https://www.youtube.com/watch?v=def456', true]);
+  });
+
+  it('a link that failed because its address could not be read becomes a normal link when a later reading repairs it', async () => {
+    const deck = await addDeck('Fallito.pdf', makeDeck([{ lines: ['Video', 'h#ps://www.youtube.com/watch?v=xyz789'] }]));
+    const [l] = await linksOf(deck);
+    t.ctx.db.run(`UPDATE resource_links SET state = 'failed', reason = 'The address is garbled.' WHERE id = ?`, l.id);
+    repairLinksOnPage(t.ctx, deck, 0, 'Video\nhttps://www.youtube.com/watch?v=xyz789');
+    const [after] = await linksOf(deck);
+    assert.deepEqual([after.address, after.state, after.reason], ['https://www.youtube.com/watch?v=xyz789', 'found', null]);
+  });
+
+  it('asks to replace a file whose reading failed, instead of waiting for it, before finding its links', async () => {
+    const deck = await addDeck('Rotto.pdf', makeDeck([{ lines: ['Pagina', 'https://broken.example.org/a'] }]));
+    t.ctx.db.run(`UPDATE resources SET status = 'failed' WHERE id = ?`, deck);
+    const res = await t.req('POST', `/api/resources/${deck}/links/scan`);
+    assert.equal(res.status, 409);
+    assert.match(res.body.error.message, /could not be read/);
+    assert.match(res.body.error.action, /add the file again/);
   });
 
   it('a garbled address that turns out to be another link of the slide is read through that link', async () => {

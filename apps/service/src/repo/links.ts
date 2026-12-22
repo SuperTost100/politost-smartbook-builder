@@ -202,7 +202,8 @@ export function repairLinksOnPage(ctx: AppContext, resourceId: string, idx: numb
     updateLink(ctx, r.id, {
       address, needsLogin: tick.needsLogin, details: { repaired: true },
       ...(r.child_id ? {} : { defaults: { ticked: tick.ticked, guess: tick.guess } }),
-      ...(r.state === 'unreadable' ? { state: 'found' as const, reason: null } : {}),
+      // A link that failed because its address could not be read becomes a normal link too. One being read keeps its state.
+      ...(r.state === 'unreadable' || r.state === 'failed' ? { state: 'found' as const, reason: null } : {}),
     });
   }
   return repaired;

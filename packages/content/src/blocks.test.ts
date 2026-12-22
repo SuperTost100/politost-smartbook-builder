@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { figureNumber, imageFilename, joinBlocks, proseLines, splitBlocks, boxOpening, hasBox, hasExampleSolution, lineRoles } from './blocks.ts';
+import { fenceProblem, figureNumber, imageFilename, joinBlocks, proseLines, splitBlocks, boxOpening, hasBox, hasExampleSolution, lineRoles } from './blocks.ts';
 
 const NESTED = `Testo introduttivo.
 
@@ -142,4 +142,18 @@ test('lineRoles: the :::solution of an example has fences of its own and a prose
   // An example after a box that is not one gets its solution too, and code inside the solution stays code.
   assert.deepEqual(lineRoles(':::remark\nA.\n:::\n:::example\nB.\n:::solution\n```\n:::\n```\n:::\n:::'.split('\n')),
     ['box-open', 'prose', 'box-close', 'box-open', 'prose', 'solution-open', 'code', 'code', 'code', 'solution-close', 'box-close']);
+});
+
+test('fenceProblem: a block left open and a closing line with nothing to close, and nothing for text that pairs up', () => {
+  assert.equal(fenceProblem('Solo testo.'), null);
+  assert.equal(fenceProblem(':::example\nX.\n\n:::solution\nY.\n:::\n:::'), null);
+  assert.equal(fenceProblem(':::image{src="assets/a.png" alt="a" caption="c"}\n:::'), null);
+  assert.equal(fenceProblem('```\n:::definition\n```'), null, 'inside code');
+  // Release check of 0.8.0-alpha: the last ::: lost while a box was edited, saved on the pause without a word.
+  assert.deepEqual(fenceProblem(':::definition\nX.\n:'), { kind: 'open' });
+  assert.deepEqual(fenceProblem(':::example\nX.\n\n:::solution\nY.\n:::'), { kind: 'open' });
+  assert.deepEqual(fenceProblem(':::formula{id="a" label="b"}\n$$x$$'), { kind: 'open' });
+  assert.deepEqual(fenceProblem('X.\n\n:::'), { kind: 'stray', line: 3 });
+  assert.deepEqual(fenceProblem(':::definition\nX.\n```'), { kind: 'open' }, 'a code block left open inside a box');
+  assert.equal(fenceProblem('X.\n\n```\n:::definition'), null, 'only the code is open');
 });

@@ -155,6 +155,10 @@ test.describe('Pages for a book or chapter that does not exist', () => {
     await expect(page.getByText(/project/i)).toHaveCount(0);
     await expect(page.getByText(/Reload the page/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Switch book' })).not.toContainText('Loading…');
+    // The bar offers nothing that belongs to a book.
+    await expect(page).toHaveTitle('Book not found · Smart Builder');
+    await expect(page.locator('.sh-tab')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Open run panel' })).toHaveCount(0);
     await main.getByRole('link', { name: 'All books' }).click();
     await expect(page).toHaveURL(/\/$/);
   });
@@ -165,6 +169,7 @@ test.describe('Pages for a book or chapter that does not exist', () => {
     await expect(page.getByText('This chapter is not in the outline.')).toBeVisible();
     await expect(page.getByText(/Reload the page/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Cap\. \d/ })).toHaveCount(0);
+    await expect(page).toHaveTitle('Chapter not found · Smart Builder');
     await page.getByRole('link', { name: 'Back to editing' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/manuscript/);
   });

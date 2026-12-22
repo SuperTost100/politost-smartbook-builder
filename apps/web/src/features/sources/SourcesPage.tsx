@@ -11,7 +11,7 @@ import { Dialog, ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { FileCard } from './FileCard';
 import { ROLES, hasPages, useEvidenceMode, usePages, useRouteLabel, useSourceActions, type SourceActions } from './data';
-import { count, inBook, isRead, linkView, listAnd, ownedByLink, pageState, pagesPhrase, readingStarted, waitsForReading, waitsToOpen } from './model';
+import { beforeMapTopics, count, goesWithFile, hasText, inBook, linkView, listAnd, modelsPhrase, ownedByLink, pageState, pagesPhrase, readingStarted, runState, waitsForReading, waitsToOpen } from './model';
 import './sources.css';
 
 const ACCEPT = '.pdf,.docx,.pptx,.md,.markdown,application/pdf';
@@ -51,9 +51,13 @@ export default function SourcesPage() {
   const files = list.filter((r) => !ownedByLink(r));
   const children = useMemo(() => new Map(list.filter((r) => r.linkedFrom).map((r) => [r.id, r])), [list]);
   const withPages = files.filter(hasPages);
-  const pageLists = usePages(withPages);
+  // Every file's cards show its pages, while the next step waits only for the lists of the files in the book: a file left
+  // out whose list failed does not hold back the others.
+  const pageLists = usePages(withPages, inBook);
   const { pages } = pageLists;
   const linksOf = (id: string) => (links.data ?? []).filter((l) => l.resourceId === id);
+  // Without the list of links, the dialog cannot name them, so it says only that they go.
+  const going = toDelete && links.data ? goesWithFile(toDelete.id, links.data, list) : null;
 
   // Opened as /sources/<file>: bring that file into view.
   const target = !!rid && files.some((r) => r.id === rid);
@@ -101,7 +105,7 @@ export default function SourcesPage() {
       <ConfirmDialog
         open={!!toDelete}
         title="Delete source"
-        message={<>Delete <strong className="ui-wrap">{toDelete?.filename}</strong>? Evidence drawn from it will no longer be available in the book.{' Any questions read from it are removed too, except those whose text you edited or that a chapter already uses: they stay as your own. A changed difficulty or topic alone does not keep a question.'}</>}
+        message={<>Delete <strong className="ui-wrap">{toDelete?.filename}</strong>? Evidence drawn from it will no longer be available in the book.{' Any questions read from it are removed too, except those whose text you edited or that a chapter already uses: they stay as your own. A changed difficulty or topic alone does not keep a question.'}{!going && ' Any sources read from its links go too.'}{going && going.length > 0 && <> The {going.length === 1 ? 'source' : `${going.length} sources`} read from its links {going.length === 1 ? 'goes' : 'go'} too, including any file you added to a link: <strong className="ui-wrap">{listAnd(going.map((r) => r.filename))}</strong>.</>}</>}
         confirmLabel="Delete source"
         danger
         busy={remove.isPending}
@@ -123,8 +127,9 @@ function Dropzone({ pid, first, role, setRole, onAddLink, onAdded }: { pid: stri
       for (const f of files) form.append('file', f, f.name);
       return api('POST /api/projects/:id/resources', { params: { id: pid }, form });
     },
-    onSuccess: (r) => { toast(addedText(r)); onAdded(); },
+    onSuccess: (r) => toast(addedText(r)),
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
+    onSettled: onAdded, // a refused file does not keep the others out
   });
   const addFiles = (list: FileList | File[] | null) => {
     const files = [...(list ?? [])];
@@ -144,7 +149,7 @@ function Dropzone({ pid, first, role, setRole, onAddLink, onAdded }: { pid: stri
     >
       <h2 id="so-drop-title" className="so-drop__title"><Icon name="upload" size={18} />{first ? 'Add your course material' : 'Add more material'}</h2>
       <p>Notes, slides and past exams as PDF, DOCX, PPTX or Markdown. Drop them here or choose them.</p>
-      <p className="so-notice">Adding a file reads its text and finds its links on this computer. Nothing is sent to an AI model or to NotebookLM until you click a button that says so.</p>
+      <p className="so-notice">Adding a file reads its text and finds its links on this computer, and sends nothing. Map topics, Split with AI and drafting a section send the files that are in the book when they run, including files added since: their text goes to the AI models, and the files go to NotebookLM when evidence is read there. Leave a file out of the book to keep it out of those steps.</p>
       <div className="so-drop__actions">
         <label className="so-inline" htmlFor="so-role">Role of new files</label>
         <select id="so-role" className="ui-select ui-select--sm" value={role} onChange={(e) => setRole(e.target.value as ResourceRole)}>
@@ -226,27 +231,32 @@ function EndBlock({ pid, files, pages, links, linked, actions, loading, loadErro
     buttons = <button type="button" className="ui-btn" disabled>Reading</button>;
   } else if (todo.length || toOpen.length) {
     const pagesText = pagesPhrase(todo.map((f) => ({ slides: f.slides, n: f.idx.length })));
-    const label = `Read ${listAnd([pagesText, toOpen.length ? count(toOpen.length, 'link') : ''])}`;
+    const unread = listAnd([pagesText, toOpen.length ? count(toOpen.length, 'link') : '']);
+    const unreadOne = todo.reduce((n, f) => n + f.idx.length, toOpen.length) === 1;
+    const label = `Read ${unread}`;
     const sends = listAnd([
-      todo.length ? `sends the images of ${pagesText} to ${vision ?? 'the vision model'}` : '',
+      todo.length ? `sends the images of ${pagesText} to ${modelsPhrase([vision]) || 'the vision model'}` : '',
       toOpen.length ? `opens the ${count(toOpen.length, 'ticked link')}` : '',
     ]);
     const garbledAddress = toOpen.some((l) => l.state === 'unreadable') ? ` A garbled address is read from its slide image by the same model.` : '';
     const untouched = perFile.every((f) => !f.states.some((s) => s === 'ai' || s === 'failed')) && !links.some((l) => !['found', 'unreadable'].includes(l.state)) && !prepareRuns.length;
     body = (
       <>
-        <p><b>{untouched ? `${filesPhrase} added. Nothing has left this computer.` : 'Some material is still unread.'}</b></p>
-        <p>The button {sends}.{garbledAddress} Nothing goes to NotebookLM yet.</p>
+        <p><b>{untouched ? `${filesPhrase} added. Nothing has left this computer.` : `${unread} ${unreadOne ? 'is' : 'are'} still unread.`}</b></p>
+        <p>The button {sends}.{garbledAddress} Nothing goes to NotebookLM yet. Map topics comes next, once {beforeMapTopics(todo.map((f) => ({ slides: f.slides })), toOpen.length)}.</p>
       </>
     );
     buttons = <button type="button" className="ui-btn ui-btn--accent" disabled={read.isPending} onClick={() => read.mutate()}>{read.isPending ? <><span className="ui-spinner" />Starting…</> : label}</button>;
   } else if (active) {
-    body = <><p role="status"><b>Map topics is running.</b> It reads {sentPhrase}.</p><div className="so-bar" role="progressbar" aria-label="Map topics is running" /></>;
-    buttons = <><button type="button" className="ui-btn" disabled>Map topics is running</button><Link className="ui-btn ui-btn--link" to={`/books/${pid}/run`}>Open run</Link></>;
+    const state = runState('Map topics', active);
+    body = state.moving
+      ? <><p role="status"><b>{state.title}</b> It reads {sentPhrase}.</p><div className="so-bar" role="progressbar" aria-label={state.title} /></>
+      : <p role="status"><b>{state.title}</b> {state.detail ?? `It reads ${sentPhrase}.`}</p>;
+    buttons = <><button type="button" className="ui-btn" disabled>{state.title.slice(0, -1)}</button><Link className="ui-btn ui-btn--link" to={`/books/${pid}/run`}>Open run</Link></>;
   } else {
     const open = openPoints(perFile.map((f) => f.states), fileLinks);
     const allPages = perFile.reduce((s, f) => s + f.states.length, 0);
-    const readPages = perFile.reduce((s, f) => s + f.states.filter(isRead).length, 0);
+    const readPages = perFile.reduce((s, f) => s + f.pages.filter(hasText).length, 0);
     const unitWord = perFile.every((f) => f.r.slides) ? 'slides' : 'pages';
     const failedLinks = fileLinks.filter((l) => ['blocked', 'dead', 'failed'].includes(linkView(l, true))).length;
     const notChosen = fileLinks.filter((l) => linkView(l, readingStarted(links.filter((x) => x.resourceId === l.resourceId))) === 'not-chosen').length;
@@ -257,7 +267,7 @@ function EndBlock({ pid, files, pages, links, linked, actions, loading, loadErro
       fileLinks.length ? `${readLinks} of ${count(fileLinks.length, 'link')} read${failedLinks ? `, ${failedLinks} could not be read` : ''}${notChosen ? `, ${notChosen} not chosen` : ''}.` : '',
       waiting ? `${count(waiting, 'document waits', 'documents wait')} for your choice.` : '',
     ].filter(Boolean).join(' ');
-    const models = listAnd([...new Set([editor, bulk].filter((x): x is string => !!x))]);
+    const models = modelsPhrase([editor, bulk]);
     const sends = evidence === 'notebooklm'
       ? `It sends their text to ${models || 'the AI models'} and uploads the files to NotebookLM.`
       : evidence === 'local'

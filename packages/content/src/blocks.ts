@@ -160,7 +160,7 @@ export type LineRole = 'prose' | 'code' | 'block' | 'box-open' | 'box-close' | '
 /** The opening line of an example's worked solution, as content-core reads it: `:::solution` alone on its line, without attributes. */
 export const SOLUTION_OPEN = /^:::solution[ \t\r]*$/;
 
-export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
+export function lineRoles(lines: string[], stray?: number[], loose?: number[]): LineRole[] {
   const out: LineRole[] = [];
   /** The fence that is open: its character and its length. */
   let code: { char: string; len: number } | null = null;
@@ -192,6 +192,9 @@ export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
       solution = false;
       out.push('solution-close');
     } else if (/^:::[A-Za-z]/.test(t)) {
+      // A :::solution outside every box and block: content-core reads it as no block, so the reader prints it as text.
+      // `loose` collects these lines.
+      if (depth === 0 && boxes === 0 && /^:::solution(?![\w-])/.test(t)) loose?.push(i);
       out.push('block');
       // A figure is :::image{...} plus its closing ::: on the next line (see scan.ts).
       if (/^:::image\b/.test(t)) {
@@ -209,6 +212,22 @@ export function lineRoles(lines: string[], stray?: number[]): LineRole[] {
     } else out.push('prose');
   }
   return out;
+}
+
+/**
+ * What is wrong with the ::: lines of a text: a block that is never closed, or a closing ::: with no block open and its line
+ * (1-based). Null when they pair up. The editor warns with it while a block is typed.
+ */
+export function fenceProblem(markdown: string): { kind: 'open' } | { kind: 'stray'; line: number } | null {
+  if (!markdown.includes(':::')) return null;
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const stray: number[] = [];
+  // One more ::: than the text has: when it closes something, a block was still open.
+  const roles = lineRoles([...lines, ':::'], stray);
+  if (stray[0] !== undefined && stray[0] < lines.length) return { kind: 'stray', line: stray[0] + 1 };
+  // Code left open hides the ::: added above, so what stands before the code answers.
+  if (roles.at(-1) === 'code') return fenceProblem(lines.slice(0, roles.findLastIndex((r) => r !== 'code') + 1).join('\n'));
+  return stray.length ? null : { kind: 'open' };
 }
 
 /** Directives whose ::: closes them. An indented box line is printed as text, but box-indented reports it, not its closer. */

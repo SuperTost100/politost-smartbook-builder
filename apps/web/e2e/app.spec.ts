@@ -70,7 +70,7 @@ test('create a book', async ({ page }) => {
   await expect(page).toHaveURL(/\/books\/[^/]+\/sources/);
   bookId = new URL(page.url()).pathname.split('/')[2];
   await expect(page.getByRole('heading', { name: 'Sources', level: 1 })).toBeVisible();
-  await expect(page.getByText('Adding a file reads its text and finds its links on this computer. Nothing is sent to an AI model or to NotebookLM until you click a button that says so.')).toBeVisible();
+  await expect(page.getByText('Adding a file reads its text and finds its links on this computer, and sends nothing. Map topics, Split with AI and drafting a section send the files that are in the book when they run, including files added since: their text goes to the AI models, and the files go to NotebookLM when evidence is read there. Leave a file out of the book to keep it out of those steps.')).toBeVisible();
 });
 
 test('upload fixtures/sample.md and see it in Sources', async ({ page }) => {
@@ -218,6 +218,16 @@ test('the Run pill opens the run panel', async ({ page }) => {
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText(/No runs yet|tasks finished/)).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});
+
+test('a link in the run panel closes the panel', async ({ page }) => {
+  await page.route(`**/api/projects/${bookId}/runs`, (route) => route.request().method() === 'GET' ? route.fulfill({ json: [] }) : route.fallback());
+  await page.goto(`/books/${bookId}/outline`);
+  await page.getByRole('button', { name: /Idle|Drafting|Paused|Waiting|Preparing|Planning/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Run' });
+  await dialog.getByRole('link', { name: 'Go to Sources' }).click();
+  await expect(page).toHaveURL(new RegExp(`/books/${bookId}/sources$`));
   await expect(dialog).toBeHidden();
 });
 

@@ -6,6 +6,7 @@ import type { BookInput, ChapterInput, CompiledBook, LintFinding } from './types
 import { FORMULA_IN_LINK, formulaKeysIn, lintCompiled, lintQuestionText, lintSection, langOf, UNRESOLVED_MESSAGE, unresolvedFormulaRefLines } from './lint.ts';
 import { boxOpening, hasBox, hasExampleSolution, lineRoles, type LineRole } from './blocks.ts';
 import { lintGraph, lintKey } from './graphLint.ts';
+import { numberQuestions } from './questionIds.ts';
 import { dropUnclosedDisplay, maskMath, parseAttrs, scan, type FormulaBlock } from './scan.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -634,17 +635,8 @@ export function headingsToBold(text: string): string {
   }).join('\n');
 }
 
-const natural = new Intl.Collator('en', { numeric: true });
-const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-
 function cleanInline(s: string): string {
   return s.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
-}
-
-interface QuestionOut {
-  q: Question;
-  id: string;
-  chapter: number | null;
 }
 
 function compileQuestions(
@@ -656,36 +648,10 @@ function compileQuestions(
   knownKeys: Set<string>,
   findings: LintFinding[],
 ): string {
-  const items = questions.filter((q) => q.kind === kind);
-  const chapterOf = (q: Question) => (q.chapterId ? chapterNumberById.get(q.chapterId) ?? null : null);
-  const chap = (q: Question) => chapterOf(q) ?? Number.POSITIVE_INFINITY;
-  if (kind === 'exercise') {
-    items.sort((a, b) => chap(a) - chap(b) || natural.compare(a.id, b.id));
-  } else {
-    items.sort((a, b) => cmp(a.examDate ?? '9999', b.examDate ?? '9999') || chap(a) - chap(b) || natural.compare(a.number ?? '', b.number ?? '') || natural.compare(a.id, b.id));
+  const outs = numberQuestions(kind, questions, chapterNumberById);
+  for (const { q, chapter } of outs) {
+    if (q.chapterId && chapter === null) findings.push(finding('book-structure', 'minor', `question:${q.id}`, `Question refers to unknown chapter "${q.chapterId}".`));
   }
-
-  const counters = new Map<string, number>();
-  const nextN = (k: string) => {
-    const n = (counters.get(k) ?? 0) + 1;
-    counters.set(k, n);
-    return n;
-  };
-  const used = new Set<string>();
-  const outs: QuestionOut[] = items.map((q) => {
-    const chapter = chapterOf(q);
-    if (q.chapterId && chapter === null) {
-      findings.push(finding('book-structure', 'minor', `question:${q.id}`, `Question refers to unknown chapter "${q.chapterId}".`));
-    }
-    let id: string;
-    if (kind === 'exercise') id = `E${chapter ?? 0}.${nextN(`E${chapter ?? 0}`)}`;
-    else {
-      const year = /^(\d{4})/.exec(q.examDate ?? '')?.[1];
-      id = year ? `X${year}-${nextN(`X${year}`)}` : `X${nextN('X')}`;
-    }
-    used.add(id);
-    return { q, id, chapter };
-  });
 
   const lang = langOf(language);
   const blocks = outs.map(({ q, id, chapter }) => {
@@ -935,6 +901,20 @@ export function tooDeepSvgs(files: Record<string, string | Uint8Array>): string[
     .map(([p]) => p);
 }
 
+/** The validator's warnings about a question that any exercise can have, in the words of the other findings. */
+const QUESTION_WARNINGS: Record<string, string> = { 'hint mancante': 'has no hint', 'solution mancante': 'has no solution', 'domanda vuota': 'has no text' };
+
+/** A message of content-core as a finding says it: the file it names, as a path of the package, and what is wrong there. */
+export function readValidatorMessage(msg: string): { file: string; message: string } {
+  const m = /^([\w.-]+\.(?:md|json))(\[\d+\])?:\s*([\s\S]*)$/.exec(msg);
+  if (!m) return { file: 'smartbook.json', message: msg };
+  const file = /^(esercizi|esami)\.md$/.test(m[1]) || m[1].endsWith('.json') ? m[1] : `chapters/${m[1]}`;
+  const message = m[2] ? `${m[2]} ${m[3]}` : m[3];
+  const q = /^(esercizi|esami)\.md$/.test(file) ? /^(\S+): (.+)$/.exec(message) : null;
+  const says = q && QUESTION_WARNINGS[q[2]];
+  return { file, message: says ? `${file === 'esami.md' ? 'Exam question' : 'Exercise'} ${q[1]} ${says}.` : message };
+}
+
 function runContentCore(config: Record<string, unknown>, files: Record<string, string | Uint8Array>, assetNames: Set<string>, haveRules: Set<string>): LintFinding[] {
   const text = (p: string) => (typeof files[p] === 'string' ? (files[p] as string) : undefined);
   const chapterFiles: Record<string, string> = {};
@@ -965,13 +945,7 @@ function runContentCore(config: Record<string, unknown>, files: Record<string, s
 
   const out: LintFinding[] = [];
   const map = (msg: string, severity: LintFinding['severity']) => {
-    const m = /^([\w.-]+\.(?:md|json))(\[\d+\])?:\s*([\s\S]*)$/.exec(msg);
-    let file = 'smartbook.json';
-    let rest = msg;
-    if (m) {
-      file = /^(esercizi|esami)\.md$/.test(m[1]) || m[1].endsWith('.json') ? m[1] : `chapters/${m[1]}`;
-      rest = m[2] ? `${m[2]} ${m[3]}` : m[3];
-    }
+    const { file, message: rest } = readValidatorMessage(msg);
     const cover = COVERED_BY_LINT.find((c) => c.re.test(rest));
     if (cover && severity === 'blocker' && haveRules.has(cover.rule)) return; // reported (with positions) by the builder's own rule
     const line = /^Riga (\d+):/.exec(rest)?.[1];

@@ -22,7 +22,8 @@ export function loadProject(ctx: AppContext, projectId: string): Project {
 export function loadOutline(ctx: AppContext, projectId: string, allowUnapproved = false): { revId: string; outline: Outline } | null {
   const p = ctx.db.get<{ outline_rev_id: string | null }>('SELECT outline_rev_id FROM projects WHERE id = ?', projectId);
   let row = p?.outline_rev_id ? ctx.db.get<{ id: string; outline: string }>('SELECT id, outline FROM outline_revisions WHERE id = ?', p.outline_rev_id) : undefined;
-  if (!row && allowUnapproved) row = ctx.db.get('SELECT id, outline FROM outline_revisions WHERE project_id = ? ORDER BY created_at DESC LIMIT 1', projectId);
+  // The latest by insertion order, as latestOutlineRevision and the Manuscript pick it: two revisions can share a timestamp.
+  if (!row && allowUnapproved) row = ctx.db.get('SELECT id, outline FROM outline_revisions WHERE project_id = ? ORDER BY rowid DESC LIMIT 1', projectId);
   return row ? { revId: row.id, outline: outlineSchema.parse(json(row.outline, { chapters: [] })) } : null;
 }
 

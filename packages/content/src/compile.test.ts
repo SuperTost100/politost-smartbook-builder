@@ -226,7 +226,7 @@ test('content-core validators run on the compiled output', () => {
   assert.ok(book.findings.some((f) => f.rule === 'content-core' && f.severity === 'blocker' && f.file === 'ide.json'));
   // Warnings map to minor.
   const warn = compileBook(fixtureBook({ questions: [question({ id: 'q', kind: 'exercise', chapterId: 'ch-cin', hint: '' })] }));
-  assert.ok(warn.findings.some((f) => f.rule === 'content-core' && f.severity === 'minor' && /hint mancante/.test(f.message)));
+  assert.ok(warn.findings.some((f) => f.rule === 'content-core' && f.severity === 'minor' && f.message === 'Exercise E1.1 has no hint.'), 'in English, like the rest of the report');
 });
 
 test('lab titles and descriptions lose Markdown backticks, which the reader would print; the code keeps them', () => {

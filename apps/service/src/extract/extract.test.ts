@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { htmlLimits, htmlToMarkdownInWorker, htmlWorkers } from './html-runner.ts';
@@ -40,6 +41,10 @@ test('detectKind: content decides, unsupported input is rejected with a clear me
   assert.throws(() => detectKind('a.xlsx', makeZip({ '[Content_Types].xml': '<Types/>', 'xl/workbook.xml': '<w/>' })), /Excel/);
   assert.throws(() => detectKind('a.zip', makeZip({ 'readme.txt': 'hi' })), ExtractError);
   assert.throws(() => detectKind('a.pdf', Buffer.alloc(0)), /empty/);
+  // Release check of 0.7.1-alpha: a damaged PDF was refused as an unsupported file type, although the message lists PDF.
+  assert.throws(() => detectKind('pagina.PDF', Buffer.from('\u0000\u0001 half a download')), /^ExtractError: This file is not a PDF the builder can read, although its name ends in \.PDF\. It may be damaged/i);
+  assert.throws(() => detectKind('tesi.docx', Buffer.from('PK\u0003\u0004 cut short')), /not a Word file the builder can read/);
+  assert.throws(() => detectKind('lezione.pptx', makeZip({ 'readme.txt': 'hi' })), /not a PowerPoint file the builder can read/);
   assert.throws(() => detectKind('a.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), /not supported/);
 });
 
@@ -423,6 +428,31 @@ test('DOCX without LibreOffice fails with the install message', async () => {
   const row = ctx.db.get<{ status: string; error: string }>('SELECT status, error FROM resources WHERE id = ?', id)!;
   assert.equal(row.status, 'failed');
   assert.equal(row.error, 'LibreOffice is needed to read Word and PowerPoint files. Install it, then retry.');
+});
+
+test('a Word file deleted while it is converted leaves no PDF behind', { skip: process.platform === 'win32' }, async () => {
+  const { ctx, projectId } = makeCtx();
+  const id = await storeResource(ctx, projectId, { filename: 'a.docx', bytes: makeDocx(['Ciao']), role: 'theory' });
+  const dir = paths.resources(ctx.config, projectId);
+  // Stands in for LibreOffice: it writes the PDF and waits until the test has deleted the source.
+  const bin = mkdtempSync(join(tmpdir(), 'fake-soffice-'));
+  const [started, go] = [join(bin, 'started'), join(bin, 'go')];
+  writeFileSync(join(bin, 'soffice'), `#!/bin/sh\nfor a in "$@"; do prev="$out"; out="$last"; last="$a"; done\nprintf '%%PDF-1.4' > "$out/$(basename "$last" .docx).pdf"\n: > '${started}'\nwhile [ ! -e '${go}' ]; do sleep 0.02; done\n`, { mode: 0o755 });
+  const saved = process.env.PATH;
+  process.env.PATH = `${bin}:${saved}`;
+  try {
+    const reading = extractResource(ctx, id, signal());
+    const refused = assert.rejects(reading, /was not found/);
+    while (!existsSync(started)) await new Promise((r) => setTimeout(r, 10));
+    ctx.db.run('DELETE FROM resources WHERE id = ?', id);
+    for (const f of readdirSync(dir)) rmSync(join(dir, f));
+    writeFileSync(go, '');
+    await refused;
+    assert.deepEqual(readdirSync(dir), []);
+  } finally {
+    process.env.PATH = saved;
+    rmSync(bin, { recursive: true, force: true });
+  }
 });
 
 test('DOCX with LibreOffice: converted, kind kept, text searchable, pages renderable', { skip: !hasSoffice, timeout: 150_000 }, async () => {

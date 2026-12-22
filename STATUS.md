@@ -1,6 +1,6 @@
 # Status
 
-Smart Builder 0.7.1 alpha, as of 3 December 2026.
+Smart Builder 0.8.0 alpha, as of 22 December 2026.
 
 ## What works today
 
@@ -164,19 +164,11 @@ Fixes to the lint, the compiler and the text tools (#171):
 - **A proposition and a theorem with the same old number** both become boxes. `convert-boxes` and the `box` note now tell box ids apart by kind, as the compiler does with references, so "Proposizione 8.1" and "Teorema 8.1" each follow their own box.
 - **`normalize-text --chemistry`** turns chemical formulas written with plain digits into maths in prose and into Unicode in figure captions and alt text (see [How a book is made](docs/WORKFLOW.md)). On a copy of the live data it changes 100 formulas in prose and 130 in figure attributes in 38 sections of Chimica di base, with no wrong conversion found by reading all of them.
 
-## Since 0.7.1 (not released)
+## What 0.8.0 added
 
-- **The graph check no longer drops a correct graph by chance.** On the live Chimica book three full `check-graphs` runs each failed one correct graph, a different one each time. A failed derivation is now confirmed by a second checker call made from scratch, and the graph fails only when both fail. A later derivation clears a trace whose data differed only when it compares that trace and matches, and a third call decides when the second compares nothing. The comparison also skips a single point where the checker's curve is undefined between two where it is defined (0/0, or log 0 at the equivalence point of a titration), and it holds a trace that fills a small part of the y window to 2% of its own values, so oil drawn with ρ = 900 beside mercury is caught. On a copy of the live data, Chimica, Fisica 1 and Analisi 2 (56 graphs):
+The writer teaches before it states and puts the solution of each worked example in its own block, which the reader folds, the builder reads the links on a deck's slides, Sources shows what the builder really got from each file, and the bugs found by the UX audit of 15 December and the quality audit of 17 December are fixed. The chapter-writing changes are in this release as merged on 11 December (#181), with the solution block of 21 December (#199). The shorter sections tried in quality rounds 4 and 5 are not: only their word counter is (#194).
 
-  | | Before | After |
-  |---|---|---|
-  | Correct graphs failed | 2 of 280 checks in 5 full runs (a bond-length bar graph and the limits in the Gibbs graph) | 0 of 168 checks in 3 full runs |
-  | Planted errors caught (15 errors in real graphs, 3 runs each) | 42 of 45: oil drawn with ρ = 900 passed every time | 45 of 45, each failed by both derivations |
-
-  The bond-length graph of Chimica shows values its section does not state, so the check cannot verify them: 8 derivations in 9 answer "nothing to compare", and the ninth is overturned by its second derivation.
-- **`normalize-text` leaves alone a section taken out of the outline**, in every pass including `--chemistry`. It used to rewrite such a section, and the lint then opened an issue on it that nobody could fix, because the editor refuses to save a section that is not in the outline.
-
-## Next version: teaching, not just stating (in progress)
+### Teaching, not just stating (#177, #181)
 
 An outside council of three models read three published chapters and found them correct but hard to learn from: formalism before the problem, examples that skip the steps students fail on, caveats inside the main sentence, mistake boxes that preach, and chapters that repeat examples and drift in notation. These changes answer it. [How a book is made](docs/WORKFLOW.md) describes each one.
 
@@ -185,8 +177,71 @@ An outside council of three models read three published chapters and found them 
 - **A student pass after the self-check**: a cheap model reads the section knowing only its prerequisites and lists where it gets stuck, and the writer is asked to fix only those places. The patch goes through the self-check's guards, and one that keeps the paragraph count but replaces more than half the words of a paragraph the student did not flag is refused. Smaller edits to other paragraphs pass, and so does any change to a paragraph of fewer than four words (a formula or a label). New role `student` and book option `studentCheck`, on by default.
 - **A minor lint rule**, `example-handwave`, for phrases that skip steps inside a worked example.
 - **The register of a university textbook** (prompt version 28). The first version of the teaching rules (prompt version 27) asked for sentences of about 35 words at most, and the prose came out choppy and school-like: on 16 test sections it averaged 12 words per sentence, against 30 in the published books and 34 in professors' notes. The writer is now asked for the connected sentences, precise terms and full hypotheses of a university text, with no word count. The student reader's `dense` kind means a passage whose logic cannot be followed, not a long one, its patch no longer splits sentences, and the lint rule `sentence-long` is gone.
-- **The solution of a worked example in its own block** (content format 1.5, content-core 0.9.0, prompt version 29). An example that sets a problem gives the statement first and ends with the worked solution in a `:::solution` block, which the reader folds under a "Svolgimento" row. An example that only illustrates an idea has none. The preview folds proofs and solutions the same way. The lint, the formatter, the compiler and the guards of fixes read the solution's text as the rest of the box, a fix that takes a solution out of its block is refused, and a book with a solution declares `specVersion` 1.5.
-- **`npm run redraft`** writes chosen sections again on a copy of a data folder and saves the text and the task results, for comparing a prompt change with the published book. It also reports each section's words of prose (`budgetWords`) next to the upper figure of its depth's range, as information: the builder does not shorten sections, because the two quality rounds that held sections to that figure (rounds 4 and 5) lost rigour the juries noticed.
+- **`npm run redraft`** writes chosen sections again on a copy of a data folder and saves the text and the task results, for comparing a prompt change with the published book.
+
+### Worked solutions in their own block (#199)
+
+- **The solution of a worked example in its own block** (content format 1.5, content-core 0.9.0, prompt version 29). An example that sets a problem gives the statement first and ends with the worked solution in a `:::solution` block, which the reader folds under a "Svolgimento" row. An example that only illustrates an idea has none. The lint, the formatter, the compiler and the guards of fixes read the solution's text as the rest of the box, and a fix that takes a solution out of its block is refused.
+- **The preview folds proofs and solutions** as the reader does: closed at first under "Dimostrazione" or "Svolgimento", opened with Mostra. In the Manuscript a click on the folded row opens the fold and not the evidence.
+- **`specVersion` 1.5 only where needed.** A book with at least one solution declares 1.5, a book with boxes and no solution keeps 1.3, and any other book 1.1.
+- **Publish the reader first.** A reader older than content-core 0.9.0 refuses a `.ptsb` of format 1.5 whole, not just its solutions. So the reader built with content-core 0.9.0 must be live on the books site before any book with a `:::solution` is published there. Books published before this release have no solution and keep their old `specVersion`, so they open in either reader.
+
+### Slide links and the new Sources screen (#185, #186)
+
+Slide decks often link to material that is also part of the exam. Sources follows wireframe round 1, direction A (`mockups/ux-1/`), approved on 15 December.
+
+- **Links on each slide.** When a PDF, Word or PowerPoint file is read, its link annotations and the addresses printed on each page are stored, with no model call and nothing fetched (migration 13). A rule ticks printed addresses and leaves out mail addresses, social and video sites, login pages, course platforms, home pages and links hidden behind words. The owner ticks the ones to read.
+- **A read link is a source.** It becomes a theory source tied to its deck and slide, so Prepare, evidence and the writer use it like any other file. A cover page that offers a PDF offers the document, and the owner picks the pages the slide names, the whole document or neither. A dead link offers its copy at the Internet Archive, a blocked site accepts the owner's saved PDF, and a failed link can be read again.
+- **Adding a file no longer starts a run.** The file is stored, its text read and its links found on this computer. AI work starts only from a button that says first what goes to which model: "Read N slides and M links" and "Map topics", the one name for the step that turns sources into topics.
+- **What was read, slide by slide.** Each file is a card with a grid of its slides or pages: read, text garbled, image only, reading, could not be read, read with AI. A slide opens on its own screen with its image, text and links. Text broken by substituted glyphs is now detected, and `npm run eval:garbled` measures that check on a labelled set.
+- **References** show the address of a read link when the link is marked public. A page read from the web is marked public unless the builder found a login wall, and the owner can clear the mark for each link.
+
+### Fixes
+
+- **Seven bugs from the UX audit** (#183). The Outline asks before unsaved edits are lost and offers no second start while it is being planned. On a phone, Practice jumps to the editor. Add link starts in Address and adds `https://` to a bare address. Uploading a file the book already has says so and starts nothing. An unknown book links back to All books. The books list counts only sections still in the outline.
+- **The quality audit of 17 December** (#187 to #191, #193). A run cancelled while Retry or Resume was pressed no longer shows "Running" with nothing happening. Deleting an exercise deletes its review issues, so export is not blocked by a question that is gone. A forced chapter introduction that becomes a proposal keeps the lint issues of the author's text. A redraw that runs again after a restart reports the drawing it already made. Web pages are converted in a worker thread stopped after 10 s, so a broken page cannot freeze the service. `npm run backup` keeps a backup taken while the service writes, and always removes its snapshot. A book or source cannot be deleted while a task works on it. Web research refuses every MCP tool.
+- **Found by the release check's testers.** Sources says "Printed on the slide" for an address the slide prints, names the model a run moves to when the first cannot answer, and says when Map topics waits for the author. A link to a video site is not read: its page holds only a player and the site's menus. Deleting a file names the sources read from its links that go with it. The book format's reasons for refusing an SVG are shown in English and in full. An archived book can be restored from All books. The Run review button in Review's empty state no longer starts a second review while one is under way.
+- **Eight findings of CodeRabbit's catch-up review of 0.7.1** (#176).
+- **The graph check no longer drops a correct graph by chance** (#175). On the live Chimica book three full `check-graphs` runs each failed one correct graph, a different one each time. A failed derivation is now confirmed by a second checker call made from scratch, and the graph fails only when both fail. A later derivation clears a trace whose data differed only when it compares that trace and matches, and a third call decides when the second compares nothing. The comparison also skips a single point where the checker's curve is undefined between two where it is defined (0/0, or log 0 at the equivalence point of a titration), and it holds a trace that fills a small part of the y window to 2% of its own values, so oil drawn with ρ = 900 beside mercury is caught. On a copy of the live data, Chimica, Fisica 1 and Analisi 2 (56 graphs):
+
+  | | Before | After |
+  |---|---|---|
+  | Correct graphs failed | 2 of 280 checks in 5 full runs (a bond-length bar graph and the limits in the Gibbs graph) | 0 of 168 checks in 3 full runs |
+  | Planted errors caught (15 errors in real graphs, 3 runs each) | 42 of 45: oil drawn with ρ = 900 passed every time | 45 of 45, each failed by both derivations |
+
+  The bond-length graph of Chimica shows values its section does not state, so the check cannot verify them: 8 derivations in 9 answer "nothing to compare", and the ninth is overturned by its second derivation.
+- **`normalize-text` leaves alone a section taken out of the outline** (#175), in every pass including `--chemistry`. It used to rewrite such a section, and the lint then opened an issue on it that nobody could fix, because the editor refuses to save a section that is not in the outline.
+- **The catch-up review of the Sources screen** (#198). A page of a file left out of the book never goes to the vision model, even when the file is left out while its page renders. The docs say which steps upload files to NotebookLM and send page images to the AI tools. A later reading clears an old page or link failure, a cancelled Map topics stops waiting, and identifiers in code no longer count as broken words. A slide whose reading with AI failed says so, and the advice is to delete the file and add it again.
+- **Found by the release check of 0.8.0.** Report a problem works on a book whose outline was never approved, because it looks the section up in the outline the Manuscript shows, as Validate's labels now do. A `:::solution` outside any example is a lint blocker, because the reader prints it as plain text.
+- **Found by CodeRabbit's review of the release.** A chapter's practice leaves out the exam questions it holds from a source excluded since, so the refused page reading no longer fails the run. A fix of a section in an outline not approved yet stores the text as a section, not as a chapter introduction.
+- **Small items of the release check.** These were fixed after the first preview:
+  - **Export:** a refused draft names the section and the line in the author's own text, in English. Each export says which book format it wrote, a finding is listed once, and Approve and export is off with the reason until an outline is approved.
+  - **Sources:** the last card names what is still unread. A link that no longer exists can be read again, a mail address can only be left out, a page read from a link opens its text, and a damaged PDF, Word or PowerPoint file is called damaged. A Word or PowerPoint file deleted while it is converted leaves no PDF behind.
+  - **Manuscript:** the highlight of a block has the same space on both sides, a `:::` block left open says so while it is edited, and Report a problem stands beside the text or at the bottom of the window.
+  - **Autosave:** a `:::` block or a formula that was saved on a pause before its closing line was typed no longer takes the text below it away. The next save used to replace that text too, and only History had it. This went back to the first autosave (#15).
+  - **Keep my version**, when the section changed in another tab: a block that was changed there too is replaced only when it is the only change. Otherwise the draft is added and nothing is removed.
+  - **Uploads:** one refused file no longer keeps the others of the same upload out, and the message names each file that was not added.
+  - **Outline and Review:** saving over an approved outline says that it needs approval again. A review that waits says what for.
+  - **Pages for a book, chapter, section or slide that does not exist** have their own title and a way back.
+  - **Numbers of questions:** Practice names an exercise E1.1 and an exam question X2025-1, as Export and the reader do. Extras gives the number of the section a figure is in (#103).
+  - **Two equal blocks:** Keep my version picks the one with the same blocks around it. When that does not tell them apart, the draft is added and nothing is removed.
+  - **The open editor:** a block saved as two is not shown a second time under it, and the editor closes when a restored version no longer has its block. An emptied block says that it is not saved, and the markup of a figure says that its caption is changed in Edit figure.
+  - **Report a problem** follows its line when the evidence closes or the page scrolls, and never covers it.
+  - **Wide formulas** fade at the edge they scroll towards, as in the reader, and stay inside their card in History and Review.
+  - **Phones and keyboard:** a phone shows no keyboard hints, the open tab stays in view, and Space closes the evidence it opened.
+  - **Code in the text** counts as one error in Export for each block, not two.
+
+### Dependencies and checks (#195, #199)
+
+- **content-core 0.9.0** (content format 1.5) adds the `:::solution` block above. The rollout rule is in the same section.
+- **content-core 0.8.0** (content format 1.4, no new syntax) checks every SVG figure. The builder runs the same check when a figure is uploaded or drawn, so the author learns it then and not at export, and it refuses an uploaded SVG nested more than 200 levels deep before that check parses it. Figures keep their name in `<title>` only, because a backslash in an attribute (a SMILES stereo bond, a LaTeX plot title) is refused. All 372 SVG files in the owner's data pass the new check.
+- **cli-funnel 1.1.0.** Web research starts none of the owner's MCP servers (`strictMcp`), on top of refusing their tools.
+- **Node.** jsdom, which content-core needs in Node, supports 24.15 or a newer 24, 22.22.2 or a newer 22, or 26 and up. `npm run doctor` checks the version before it loads anything else.
+
+### Tools
+
+- **An evaluation harness** (#178, #180) compares book sections blind against other versions and against texts written by people.
+- **A word counter** (#194). `npm run redraft` reports each section's words of prose (`budgetWords`) next to the upper figure of its depth's range, as information. The builder does not shorten sections, because the two quality rounds that held sections to that figure (rounds 4 and 5) lost rigour the juries noticed. The evaluation harness keeps the code and reports of those rounds.
 
 ## Decisions that still explain the design
 
@@ -228,7 +283,7 @@ Small shortcuts, each with a comment in the code that says how to upgrade it: a 
 
 ## Tests and CI
 
-`npm test` runs 373 content tests (371 pass and 2 are skipped because they need two real books that are not in the repository) and 1,165 service tests and 43 web tests. `npm run test:e2e` runs 264 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
+`npm test` runs 392 content tests (390 pass and 2 are skipped because they need two real books that are not in the repository), 1,346 service tests (in CI, 7 are skipped because they need LibreOffice or real course files) and 61 web tests. `npm run test:e2e` runs 343 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
 
 The figure renderers have a snapshot test, and every code block in the drawing cheat sheets is compiled by a test, so a sheet cannot go stale.
 

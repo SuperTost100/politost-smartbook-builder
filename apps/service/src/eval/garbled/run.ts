@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { classifyPages } from '../../extract/quality.ts';
-import { tallyDocument, type Tally } from './score.ts';
+import { labelledCopy, tallyDocument, type Tally } from './score.ts';
 
 interface LabelledDoc { sha: string; kind: string; garbled: number[]; clean: number[] }
 type Verdict = (page: number) => boolean;
@@ -45,7 +45,7 @@ const absent: string[] = [];
 let missingDocs = 0;
 
 for (const doc of labels.documents) {
-  const res = db.prepare('SELECT id, kind FROM resources WHERE sha256 LIKE ? LIMIT 1').get(`${doc.sha}%`) as { id: string; kind: string } | undefined;
+  const res = labelledCopy(db, doc.sha);
   if (!res) { missingDocs++; console.warn(`not in this database: ${doc.sha} (${doc.kind})`); continue; }
   const pages = db.prepare('SELECT idx, text, quality FROM pages WHERE resource_id = ? ORDER BY idx').all(res.id) as { idx: number; text: string; quality: string }[];
   const classified = ['pdf', 'docx', 'pptx'].includes(res.kind);

@@ -1,13 +1,8 @@
 import { useId, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import type { Resource, ResourceLink, ResourceRole } from '@smartbuilder/domain';
-import { causeOf, count, linkView, longDate, shortAddress } from './model';
+import { causeOf, count, isMail, linkPlace, linkView, longDate, shortAddress, unitOf } from './model';
 import { ROLES, type SourceActions } from './data';
-
-/** Where the link sits on its slide, as the row names it. */
-function where(l: ResourceLink, unit: string): string {
-  if (l.anchor) return `Behind the words "${l.anchor}"`;
-  return l.origin === 'text' ? `Printed on the ${unit}` : `A link on the ${unit}`;
-}
 
 /** The address as the row prints it: the repaired one once read, the garbled print while it can't be opened. */
 function Address({ l }: { l: ResourceLink }) {
@@ -18,7 +13,8 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
   const view = linkView(l, started);
   const fileInput = useRef<HTMLInputElement>(null);
   const tickId = useId();
-  const busy = actions.tick.isPending || actions.readLinks.isPending || actions.archive.isPending || actions.document.isPending || actions.attach.isPending;
+  const working = actions.readLinks.isPending || actions.archive.isPending || actions.document.isPending || actions.attach.isPending;
+  const busy = working || actions.tick.isPending;
   const garbledNote = l.state === 'unreadable' && (
     <p className="ui-muted">The address is garbled in the PDF text. The builder repairs it from the {unit} image when it reads this link.</p>
   );
@@ -30,14 +26,15 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
       <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => fileInput.current?.click()}>{actions.attach.isPending ? <><span className="ui-spinner" />Adding…</> : 'Add the saved PDF'}</button>
     </>
   );
+  const readAgain = <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.readLinks.mutate([l.id])}>Read this link again</button>;
   const openPage = l.address && <a className="ui-btn ui-btn--sm" href={l.address} target="_blank" rel="noreferrer noopener">Open the page</a>;
 
   if (view === 'choose') {
     return (
       <li className="so-link">
         <div className="so-link__top so-link__top--check">
-          <input id={tickId} type="checkbox" checked={l.ticked} disabled={busy} onChange={(e) => actions.tick.mutate({ id: l.id, ticked: e.target.checked })} />
-          <label htmlFor={tickId} className="so-link__name">{where(l, unit)}</label>
+          <input id={tickId} type="checkbox" checked={l.ticked} disabled={working || (isMail(l) && !l.ticked)} onChange={(e) => actions.tick.mutate({ id: l.id, ticked: e.target.checked })} />
+          <label htmlFor={tickId} className="so-link__name">{linkPlace(l, unit)}</label>
         </div>
         <div className="so-link__body is-indented">
           <Address l={l} />
@@ -54,7 +51,9 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
   switch (view) {
     case 'not-chosen':
       tag = { text: 'Not chosen', tone: 'dash' };
-      body = <><Address l={l} />{garbledNote}<div className="so-actions"><button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.readLinks.mutate([l.id])}>Read this link</button></div></>;
+      body = <><Address l={l} />{garbledNote}{isMail(l)
+        ? <p className="ui-muted">A mail address has no page to read.</p>
+        : <div className="so-actions"><button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.readLinks.mutate([l.id])}>Read this link</button></div>}</>;
       break;
     case 'left-out':
       tag = { text: 'Left out', tone: 'dash' };
@@ -83,10 +82,11 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
           <p><b>Why:</b> {l.reason ? causeOf(l.reason) : 'The page no longer exists.'}</p>
           {l.archive
             ? <p><b>What you can do:</b> an archived copy from {longDate(l.archive.capturedAt)} exists on the Internet Archive. Use it?</p>
-            : <p><b>What you can do:</b> the Internet Archive has no copy of it. Add a saved copy of the page if you have one.</p>}
+            : <p><b>What you can do:</b> read the link again in case the page is back, or add a saved copy of it if you have one.</p>}
           <div className="so-actions">
             {l.archive && <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.archive.mutate(l.id)}>Use the archived copy</button>}
             {l.archive && <a className="ui-btn ui-btn--sm" href={l.archive.url} target="_blank" rel="noreferrer noopener">Look at it first</a>}
+            {readAgain}
             {!l.archive && addFile}
             {leaveOut}
           </div>
@@ -100,9 +100,9 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
           <Address l={l} />
           <p><b>Why:</b> {l.reason ?? 'The builder could not read it.'}</p>
           <div className="so-actions">
-            {/* Without an address, reading again would only read the same slide image. */}
-            {l.address && <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.readLinks.mutate([l.id])}>Read this link again</button>}
-            {addFile}{leaveOut}
+            {/* Without an address, reading again would only read the same slide image, and a mail address has no page at all. */}
+            {l.address && !isMail(l) && readAgain}
+            {!isMail(l) && addFile}{leaveOut}
           </div>
         </>
       );
@@ -114,7 +114,7 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
   }
   return (
     <li className="so-link">
-      <div className="so-link__top"><span className={`so-tag so-tag--${tag.tone}`}>{tag.text}</span><span className="so-link__name">{where(l, unit)}</span></div>
+      <div className="so-link__top"><span className={`so-tag so-tag--${tag.tone}`}>{tag.text}</span><span className="so-link__name">{linkPlace(l, unit)}</span></div>
       <div className="so-link__body">{body}</div>
     </li>
   );
@@ -155,11 +155,19 @@ function OfferChoice({ l, unit, actions, busy, onDone }: { l: ResourceLink; unit
   );
 }
 
+/**
+ * Why the last choice or file for the link was not applied. The service keeps the earlier state and stores the reason,
+ * after the request already succeeded, so no error toast says it.
+ */
+function KeptChoice({ l }: { l: ResourceLink }) {
+  return l.reason ? <p className="so-error" role="alert">{l.reason}</p> : null;
+}
+
 function OfferRow({ l, unit, actions, busy }: { l: ResourceLink; unit: string; actions: SourceActions; busy: boolean }) {
   return (
     <li className="so-link">
-      <div className="so-link__top"><span className="so-tag so-tag--warning">Waits for your choice</span><span className="so-link__name ui-wrap">{l.offer?.linkText || where(l, unit)}</span></div>
-      <div className="so-link__body"><Address l={l} />{l.offer && <OfferChoice l={l} unit={unit} actions={actions} busy={busy} />}</div>
+      <div className="so-link__top"><span className="so-tag so-tag--warning">Waits for your choice</span><span className="so-link__name ui-wrap">{l.offer?.linkText || linkPlace(l, unit)}</span></div>
+      <div className="so-link__body"><Address l={l} /><KeptChoice l={l} />{l.offer && <OfferChoice l={l} unit={unit} actions={actions} busy={busy} />}</div>
     </li>
   );
 }
@@ -174,7 +182,7 @@ function ReadRow({ l, child, unit, actions, busy }: { l: ResourceLink; child?: R
   else if (l.readFrom === 'document' && offer) {
     from = <p>{offer.choice === 'named' ? `Read from the document: ${offer.parts.map((p) => p.number).join(', ')}, ${offer.namedPages} of ${offer.pageCount ?? '?'} pages.` : `Read from the document: the whole of it, ${count(offer.pageCount ?? 0, 'page')}.`} <button type="button" className="ui-btn ui-btn--link" onClick={() => setChanging(true)}>Change</button></p>;
   } else if (l.readFrom === 'cover') from = <p>The document it offers was left out. <button type="button" className="ui-btn ui-btn--link" onClick={() => setChanging(true)}>Choose again</button></p>;
-  const title = child?.filename ?? l.offer?.linkText ?? where(l, unit);
+  const title = child?.filename ?? l.offer?.linkText ?? linkPlace(l, unit);
   return (
     <li className="so-link">
       <div className="so-link__top">
@@ -184,6 +192,8 @@ function ReadRow({ l, child, unit, actions, busy }: { l: ResourceLink; child?: R
       </div>
       <div className="so-link__body">
         <Address l={l} />
+        <KeptChoice l={l} />
+        {child?.status === 'ready' && <p><Link className="ui-btn ui-btn--link" to={`/books/${child.projectId}/sources/${child.id}/${unitOf(child)}s/1`}>Open the text the builder read</Link></p>}
         {l.repaired && <p className="ui-muted">The address was garbled in the PDF text (<span className="ui-mono">{l.printed}</span>), so the builder repaired it from the {unit} image.</p>}
         {from}
         {changing && offer && <OfferChoice l={l} unit={unit} actions={actions} busy={busy} onDone={() => setChanging(false)} />}

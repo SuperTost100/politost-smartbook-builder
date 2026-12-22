@@ -4,10 +4,10 @@ import { createReadStream, existsSync, mkdirSync, renameSync, rmSync, statSync, 
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { placeQuote, sameQuote, splitBlocks, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
+import { placeQuote, readValidatorMessage, sameQuote, splitBlocks, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
 import { GRAPH_NOTE_CATEGORIES, isGraphNote, type ExportRow, type ReportFile, type ValidationReport } from '@smartbuilder/domain';
 import { newId, now } from '../db/db.ts';
-import { loadOutline } from '../pipeline/util.ts';
+import { effectiveOutline } from '../repo/outline.ts';
 import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
@@ -33,7 +33,8 @@ export function buildReport(compiled: CompiledBook): ValidationReport {
  * written by anyone (the package, a chapter's generated exam page) have no target.
  */
 function locateFiles(ctx: AppContext, projectId: string, files: string[]): Record<string, ReportFile> {
-  const chapters = loadOutline(ctx, projectId)?.outline.chapters ?? [];
+  // The outline the compiler used: the approved one, else the latest, so a book whose outline was saved again still names its sections.
+  const chapters = effectiveOutline(ctx, projectId)?.revision.outline.chapters ?? [];
   const out: Record<string, ReportFile> = {};
   for (const file of new Set(files)) {
     if (file.startsWith('question:')) {
@@ -184,13 +185,31 @@ export function prepareExport(ctx: AppContext, projectId: string, opts: { approv
     }
   }
 
+  const config = compiled.files['smartbook.json'];
+  const format = typeof config === 'string' ? (JSON.parse(config) as { specVersion?: string }).specVersion : undefined;
+  if (format) report.format = format;
   const bytes = deps.packPtsb(compiled);
   const back = deps.readBackPtsb(bytes, compiled);
   // A book the approval already refuses keeps that refusal: its errors are usually why the package does not read back.
   if (!back.ok && !blocked) {
+    // The reader's own check found what the compile already reports. Its message is in Italian and counts the lines of the
+    // chapter file, so the refusal gives the finding, as Validate lists it.
+    const first = back.errors.some((e) => e.startsWith('readPtsb failed:')) ? compiled.findings.find((f) => f.severity === 'blocker') : undefined;
+    if (first) {
+      const where = `${locateFiles(ctx, projectId, [first.file])[first.file]?.label ?? first.file}${first.line === undefined ? '' : `, line ${first.line}`}`;
+      const others = report.errors.length - 1;
+      throw new HttpError(
+        409, 'export_invalid', `The draft was not exported, because the reader could not open it. ${where}: ${first.message}`,
+        others ? `Validate lists ${plural(others, 'more error', 'more errors')}. Fix them all, then export again.` : 'Fix it, then export again.',
+      );
+    }
     throw new HttpError(500, 'export_unreadable', `The exported file did not pass the read-back check: ${back.errors.slice(0, 3).join('; ')}.`, 'Run validation and fix the problems it lists, then export again.');
   }
-  for (const w of back.warnings) report.warnings.push({ file: 'package', message: w });
+  // The reader's check is the one the compile ran, so its warnings are in the report already; only a new one is added.
+  for (const w of back.warnings) {
+    const seen = readValidatorMessage(w);
+    if (!report.warnings.some((r) => r.file === seen.file && r.message === seen.message)) report.warnings.push({ file: 'package', message: w });
+  }
   return { input, compiled, bytes, report, approved, blocked };
 }
 
@@ -250,7 +269,8 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
       severity: z.enum(['blocker', 'major', 'minor']).optional(),
       category: z.enum(FILED_CATEGORIES).optional(),
     }), req.body);
-    const chapters = loadOutline(ctx, projectId)?.outline.chapters ?? [];
+    // The outline the Manuscript shows: saving the outline again drops its approval, and the sections are still there.
+    const chapters = effectiveOutline(ctx, projectId)?.revision.outline.chapters ?? [];
     if (!chapters.some((c) => c.id === body.nodeId || c.sections.some((s) => s.id === body.nodeId))) {
       throw new HttpError(404, 'not_found', 'This section is not in this book.', 'Use the id of a section or chapter introduction of this book.', 'nodeId');
     }

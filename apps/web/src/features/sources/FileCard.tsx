@@ -9,10 +9,10 @@ import { Icon } from '../../components/Icon';
 import { ExamSplit, SplitFound } from './ExamSplit';
 import { LinkRow } from './LinkRow';
 import { ROLES, type SourceActions } from './data';
-import { count, isRead, numberRuns, pageState, readingStarted, retryTime, unitOf, type PageState } from './model';
+import { count, hasText, inBook, isRead, numberRuns, pageState, readingStarted, retryTime, unitOf, type PageState } from './model';
 
 const KIND: Record<Resource['kind'], string> = { pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint', md: 'Markdown', url: 'Web page' };
-const STATE_LABEL: Record<PageState, string> = { read: 'read', ai: 'read with AI', garbled: 'text garbled', image: 'needs AI reading', reading: 'reading with AI', failed: 'could not be read' };
+const STATE_LABEL: Record<PageState, string> = { read: 'read', ai: 'read with AI', garbled: 'text garbled', image: 'needs AI reading', reading: 'reading with AI', failed: 'reading with AI failed' };
 
 export function FileCard(p: {
   pid: string; r: Resource; pages?: PageLight[]; links: ResourceLink[]; linked: Map<string, Resource>;
@@ -44,7 +44,7 @@ export function FileCard(p: {
       )}
       {r.status === 'failed' && (
         <div className="ui-banner ui-banner--danger" role="alert">
-          <Icon name="alert" /><div><b>This file could not be read.</b> {r.error ?? ''} Delete it, or add the file again as PDF.</div>
+          <Icon name="alert" /><div><b>This file could not be read.</b> {r.error ?? ''} Delete it, then add the file again. A Word or PowerPoint file can go in as PDF instead.</div>
         </div>
       )}
       <SplitFound r={r} />
@@ -60,7 +60,7 @@ export function FileCard(p: {
 function PagesSection({ pid, r, pages, unit, actions }: { pid: string; r: Resource; pages: PageLight[]; unit: string; actions: SourceActions }) {
   const states = pages.map(pageState);
   const nums = (s: PageState) => states.flatMap((x, i) => (x === s ? [i + 1] : []));
-  const read = states.filter(isRead).length;
+  const read = pages.filter(hasText).length;
   const reading = nums('reading');
   const image = nums('image');
   const garbled = nums('garbled');
@@ -68,12 +68,12 @@ function PagesSection({ pid, r, pages, unit, actions }: { pid: string; r: Resour
   const Unit = unit === 'slide' ? 'Slide' : 'Page';
   let line: string;
   if (reading.length) line = `Reading ${count(reading.length, unit)} with AI. ${read} of ${pages.length} are read so far.`;
-  else if (read === pages.length) line = `All ${count(pages.length, unit)} read.`;
+  else if (read === pages.length) line = pages.length === 1 ? `The ${unit} is read.` : `All ${count(pages.length, unit)} read.`;
   else line = `${read} of ${count(pages.length, unit)} read. ${count(pages.length - read, unit)} can't be used yet.`;
   const legend = (['read', 'garbled', 'image', 'reading', 'failed'] as const)
-    .map((s) => ({ s, n: s === 'read' ? read : nums(s).length }))
+    .map((s) => ({ s, n: s === 'read' ? states.filter(isRead).length : nums(s).length }))
     .filter((x) => x.n > 0);
-  const legendText: Record<string, string> = { read: 'Read', garbled: 'Text garbled', image: 'Image, needs AI reading', reading: 'Reading with AI', failed: 'Could not be read' };
+  const legendText: Record<string, string> = { read: 'Read', garbled: 'Text garbled', image: 'Image, needs AI reading', reading: 'Reading with AI', failed: 'Reading with AI failed' };
   return (
     <section className="so-sub" aria-label={`${Unit}s of ${r.filename}`}>
       <h3 className="so-sub__title">{Unit}s</h3>
@@ -92,10 +92,11 @@ function PagesSection({ pid, r, pages, unit, actions }: { pid: string; r: Resour
           {garbled.length > 0 && <li><b>{count(garbled.length, `${unit} has`, `${unit}s have`)} garbled text</b> ({numberRuns(garbled)}). The PDF stores the letters wrongly, so the text can't be used as it is.</li>}
           {failed.map((pg) => (
             <li key={pg.idx}>
-              <b>{Unit} {pg.label} could not be read:</b> {pg.reading?.error}{pg.reading?.retryAt ? ` The builder retries by itself at ${retryTime(pg.reading.retryAt)}.` : ''}
+              <b>{Unit} {pg.label}: reading with AI failed.</b> {pg.reading?.error}{pg.reading?.retryAt ? ` The builder retries by itself at ${retryTime(pg.reading.retryAt)}.` : ''}
               <div className="so-actions">
-                <button type="button" className="ui-btn ui-btn--sm" disabled={actions.readPages.isPending} onClick={() => actions.readPages.mutate({ rid: r.id, pages: [pg.idx] })}>{pg.reading?.retryAt ? 'Retry now' : 'Read it again'}</button>
+                <button type="button" className="ui-btn ui-btn--sm" disabled={actions.readPages.isPending || !inBook(r)} onClick={() => actions.readPages.mutate({ rid: r.id, pages: [pg.idx] })}>{pg.reading?.retryAt ? 'Retry now' : 'Read it again'}</button>
                 <Link className="ui-btn ui-btn--link" to={`/books/${pid}/sources/${r.id}/${unit}s/${pg.idx + 1}`}>Open {unit} {pg.label}</Link>
+                {!inBook(r) && <span className="ui-muted">The file is left out of the book, so nothing is sent.</span>}
               </div>
             </li>
           ))}
@@ -114,7 +115,9 @@ function LinksSection({ pid, r, links, linked, unit, actions }: { pid: string; r
     <section className="so-sub" aria-label={`Links found in ${r.filename}`}>
       <h3 className="so-sub__title">Links found in this {r.slides ? 'deck' : 'file'} ({links.length})</h3>
       <p className="ui-muted">
-        {started
+        {!inBook(r)
+          ? `The file is left out of the book, ${started ? 'and so are the pages read from its links, except those another file in the book links to' : 'so its links are not read. The ticks stay as they are for when you include it'}.`
+          : started
           ? 'Each page that was read is a source of its own, tied to the slide that links it. Links inside these pages are not followed.'
           : 'Tick the links the builder should read. The ones that look like study material are ticked already, and nothing is opened before you confirm. Links inside the linked pages are not followed.'}
       </p>

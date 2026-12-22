@@ -5,6 +5,7 @@ import { SourceEditor, LivePreview } from '../../components/SourceEditor';
 import { ContentFlow } from '../../reader/ContentFlow';
 import { ExerciseCard } from '../../reader/ExerciseCard';
 import { exercisesIn, formulaMap, prepareSnippet, previewSource } from '../../reader/render';
+import { fenceProblem } from '@smartbuilder/content/blocks';
 import { BLOCK_LABEL, type MappedBlock } from '../../lib/blocks';
 import { useInlineConfirm } from '../../lib/hooks';
 import { CiteMark } from '../../components/CiteMark';
@@ -32,7 +33,11 @@ export interface BlockEdit {
 }
 
 /** What a figure block needs on top of a plain block: the badge for its kind and the dialog entry. */
-export interface FigureInfo { badge: { label: string; accent: boolean } | null }
+export interface FigureInfo {
+  badge: { label: string; accent: boolean } | null;
+  /** The caption or alt text saved with the figure, which the book takes over those of the markup. */
+  ownWords: boolean;
+}
 
 interface Props {
   block: MappedBlock;
@@ -48,6 +53,8 @@ interface Props {
   figure?: FigureInfo;
   onEditFigure?: (index: number, opener: HTMLElement) => void;
   onSelect: (index: number, note?: string) => void;
+  /** Closes the evidence of the selected block. */
+  onDeselect: () => void;
   onEdit: (index: number) => void;
   onRegenerate: (index: number) => void;
   onFocusBlock: (index: number) => void;
@@ -75,7 +82,8 @@ export const BlockView = memo(function BlockView(p: Props) {
       case 'End': e.preventDefault(); p.onFocusBlock(p.total - 1); break;
       // On a figure block Enter opens the figure dialog; the markup behind it stays behind its own button.
       case 'Enter': e.preventDefault(); if (p.figure && p.onEditFigure) p.onEditFigure(block.index, e.currentTarget as HTMLElement); else p.onEdit(block.index); break;
-      case ' ': e.preventDefault(); p.onSelect(block.index); break;
+      // A key held down repeats, and would open and close the evidence in turn.
+      case ' ': e.preventDefault(); if (!e.repeat) { if (selected) p.onDeselect(); else p.onSelect(block.index); } break;
     }
   };
 
@@ -103,7 +111,7 @@ export const BlockView = memo(function BlockView(p: Props) {
       {rule === 'issue' && <span className="ms-tick" aria-hidden="true" />}
 
       {edit ? (
-        <BlockEditor block={block} edit={edit} resolveAsset={p.resolveAsset} />
+        <BlockEditor block={block} edit={edit} resolveAsset={p.resolveAsset} figureWords={!!p.figure?.ownWords} />
       ) : (
         <>
           <div className="ms-content">
@@ -132,23 +140,37 @@ export const BlockView = memo(function BlockView(p: Props) {
   );
 });
 
-function BlockEditor({ block, edit, resolveAsset }: { block: MappedBlock; edit: BlockEdit; resolveAsset?: (src: string) => string | undefined }) {
+function BlockEditor({ block, edit, resolveAsset, figureWords }: { block: MappedBlock; edit: BlockEdit; resolveAsset?: (src: string) => string | undefined; figureWords: boolean }) {
   const { text, saving, blocked } = edit;
   const deleteAsk = useInlineConfirm();
   const empty = !text.trim();
   const unchanged = text === edit.baseText;
   const whyId = `ms-edit-why-${block.index}`;
+  // The editor saves on a pause, so a ::: line lost while typing is in the section before Validate can report it.
+  const fence = fenceProblem(text);
   return (
     <div className="ms-edit" onClick={(e) => e.stopPropagation()}>
       <div className="ui-meta">Editing block {block.index + 1} · {BLOCK_LABEL[block.kind]} · source</div>
       <SourceEditor value={text} onChange={edit.onChange} onSave={() => { if (!empty) edit.onSave(); }} onCancel={edit.onCancel} label={`Source of block ${block.index + 1}`} autoFocus minRows={3} />
       <LivePreview source={text} resolveAsset={resolveAsset} />
+      <div role="status">
+        {figureWords && <p className="ui-muted">Change the caption and the alt text in Edit figure. The ones saved there replace the ones written here.</p>}
+        {empty && <p className="ui-muted">An empty block is not saved. Delete block removes it from the section, and Close brings its text back.</p>}
+        {fence && (
+          <p className="ms-edit__fence">
+            <Icon name="alert" size={16} />
+            <span>{fence.kind === 'open'
+              ? 'A ::: block here is never closed, so the text after it in the section is read as part of it. Add a line with ::: where the block ends.'
+              : `Line ${fence.line} has a ::: that closes no block, so the reader prints it. Remove the line, or add the one that opens the block.`}</span>
+          </p>
+        )}
+      </div>
       {/* While "Remove this block?" asks, Escape anywhere in this row answers Keep, as in the figure dialog. */}
       <div className="ms-edit__actions" onKeyDown={(e) => { if (e.key === 'Escape' && deleteAsk.asking) { e.stopPropagation(); deleteAsk.dismiss(); } }}>
         <button type="button" className="ui-btn ui-btn--accent ui-btn--sm" onClick={edit.onSave} disabled={saving || empty || (unchanged && !edit.saved) || blocked} aria-describedby={blocked ? whyId : undefined}>{saving ? <><span className="ui-spinner" />Saving…</> : 'Save block'}</button>
         <button type="button" className="ui-btn ui-btn--sm" onClick={edit.onCancel}>Close</button>
         {edit.addFigure && <AddFigure {...edit.addFigure} />}
-        <span className="ui-muted ms-edit__keys"><kbd className="ui-kbd">Ctrl</kbd> <kbd className="ui-kbd">Enter</kbd> saves and closes, <kbd className="ui-kbd">Esc</kbd> closes. Edits save when you pause.</span>
+        <span className="ui-muted ms-edit__keys"><span className="ms-kbd"><kbd className="ui-kbd">Ctrl</kbd> <kbd className="ui-kbd">Enter</kbd> saves and closes, <kbd className="ui-kbd">Esc</kbd> closes. </span>Edits save when you pause.</span>
         <span className="ui-grow" />
         {deleteAsk.asking ? (
           <span className="ms-edit__confirm">

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { parseChapterMarkdown, type FormulaRef } from '@politost/content-core';
 import type { SectionView } from '@smartbuilder/domain';
-import { api, errorText } from '../../lib/api';
+import { api, describeError, errorText, isNotFound } from '../../lib/api';
 import { resolveAssetFrom } from '../../lib/assets';
 import { qk, useAssets, useIssues, useManuscript, useProject, useResources, useRun } from '../../lib/queries';
 import { OPEN_ISSUE, QUOTE_NOTE, blockOfIssue, figureNumber, imageFilename, mapSection, quoteState } from '../../lib/blocks';
@@ -75,7 +75,9 @@ export default function ManuscriptPage() {
   const sectionQ = useSection(pid, nodeId);
   const section: SectionView | undefined = sectionQ.data;
   const editor = useSectionEditor(pid, nodeId ?? '', section);
-  useDocumentTitle(section?.title ?? 'Manuscript');
+  // An address that names no section of the outline: there is nothing to preview, to illustrate or to bring back with a reload.
+  const missing = isNotFound(sectionQ.error);
+  useDocumentTitle(section?.title ?? (missing ? 'Section not found' : 'Manuscript'));
 
   useEffect(() => { setSel(null); setFocusIdx(0); setFocusNote(undefined); setFigureAt(null); }, [nodeId]);
 
@@ -106,7 +108,7 @@ export default function ManuscriptPage() {
       if (b.kind !== 'image') continue;
       const a = byFile.get(imageFilename(b.source) ?? '');
       const drawn = !!a && a.origin === 'generated-svg' && (a.spec as { kind?: string } | null)?.kind === 'drawing';
-      out.set(b.index, { badge: drawn ? { label: 'Drawn', accent: true } : a?.origin === 'stock' ? { label: 'Photo', accent: false } : a?.origin === 'imported' ? { label: 'Image', accent: false } : null });
+      out.set(b.index, { badge: drawn ? { label: 'Drawn', accent: true } : a?.origin === 'stock' ? { label: 'Photo', accent: false } : a?.origin === 'imported' ? { label: 'Image', accent: false } : null, ownWords: !!(a?.caption?.trim() || a?.alt?.trim()) });
     }
     return out;
   }, [blocks, assetsQ.data]);
@@ -183,22 +185,28 @@ export default function ManuscriptPage() {
     }
   }, [issueParam, section?.sectionId, blocks.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A block the open editor holds already is not shown a second time under it.
+  const { editing: editingIdx, covered } = editor;
+  const inEditor = useCallback((i: number) => editingIdx !== null && i > editingIdx && i <= editingIdx + covered, [editingIdx, covered]);
   const focusBlock = useCallback((i: number) => {
-    const n = Math.max(0, Math.min(blocks.length - 1, i));
+    const at = Math.max(0, Math.min(blocks.length - 1, i));
+    const n = inEditor(at) ? editingIdx! : at;
     setFocusIdx(n);
     requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${n}"]`)?.focus());
-  }, [blocks.length]);
+  }, [blocks.length, inEditor, editingIdx]);
 
-  const report = useReportSelection({ pid, nodeId, blocks, listRef: blocksRef, onClosed: focusBlock });
+  const report = useReportSelection({ pid, nodeId, blocks, listRef: blocksRef, evidenceOpen: sel !== null, onClosed: focusBlock });
 
   const select = useCallback((i: number, note?: string) => { setSel(i); setFocusIdx(i); setFocusNote(note); }, []);
+  // Space on the selected block: the focus is on the block already.
+  const deselect = useCallback(() => { setSel(null); setFocusNote(undefined); }, []);
   const closeEvidence = useCallback(() => {
     const was = sel;
     setSel(null); setFocusNote(undefined);
     if (was !== null) requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${was}"]`)?.focus());
   }, [sel]);
 
-  const { startEdit: beginEdit, cancelEdit, editing: editingIdx, draft, changeText, saveDraft, removeDraftBlock, saving } = editor;
+  const { startEdit: beginEdit, cancelEdit, draft, changeText, saveDraft, removeDraftBlock, saving } = editor;
   const startEdit = useCallback((i: number) => { setFocusIdx(i); beginEdit(i); }, [beginEdit]);
   // Focus returns to the block once the editor has closed (effect below), which can be after a save.
   const endEdit = cancelEdit;
@@ -309,15 +317,25 @@ export default function ManuscriptPage() {
             ? (loc.index >= 0 ? `${loc.chapter.number}.${loc.index + 1}` : `Ch. ${loc.chapter.number} · Intro`)
             : `Chapter ${loc.chapter.number}${loc.index >= 0 ? ` · Section ${loc.chapter.number}.${loc.index + 1}` : ' · Introduction'}`) : ''}</span>
           <span className="ui-grow" />
-          <Link className="ui-btn ui-btn--sm" aria-label="Reader preview" title="Reader preview" to={`/books/${pid}/preview/${loc?.chapter.chapterId ?? ''}`} state={{ from: nodeId }}><Icon name="eye" /><span className="ms-tb-label">Reader preview</span></Link>
-          <button type="button" className="ui-btn ui-btn--sm" aria-label="History" title="History" onClick={() => setHistoryOpen(true)} disabled={!nodeId}><Icon name="history" /><span className="ms-tb-label">History</span></button>
+          {loc
+            ? <Link className="ui-btn ui-btn--sm" aria-label="Reader preview" title="Reader preview" to={`/books/${pid}/preview/${loc.chapter.chapterId}`} state={{ from: nodeId }}><Icon name="eye" /><span className="ms-tb-label">Reader preview</span></Link>
+            : <button type="button" className="ui-btn ui-btn--sm" aria-label="Reader preview" title="Reader preview" disabled><Icon name="eye" /><span className="ms-tb-label">Reader preview</span></button>}
+          <button type="button" className="ui-btn ui-btn--sm" aria-label="History" title="History" onClick={() => setHistoryOpen(true)} disabled={!nodeId || missing}><Icon name="history" /><span className="ms-tb-label">History</span></button>
           <button type="button" className="ui-btn ui-btn--sm" aria-label="Regenerate section" title="Regenerate section" onClick={() => setRegen({})} disabled={!section?.current}><Icon name="sparkle" /><span className="ms-tb-label">Regenerate section</span></button>
-          {project.data?.options.figures && <button type="button" className="ui-btn ui-btn--sm" aria-label="Add figures with AI" title="Adds figures to this section, this chapter or the whole book" onClick={() => setFiguresOpen(true)} aria-haspopup="dialog"><Icon name="image" /><span className="ms-tb-label">Add figures with AI</span></button>}
+          {project.data?.options.figures && <button type="button" className="ui-btn ui-btn--sm" aria-label="Add figures with AI" title="Adds figures to this section, this chapter or the whole book" onClick={() => setFiguresOpen(true)} disabled={!loc} aria-haspopup="dialog"><Icon name="image" /><span className="ms-tb-label">Add figures with AI</span></button>}
           {project.data?.options.outsideMaterial && <button type="button" className="ui-btn ui-btn--sm" aria-label="Find outside sources" title="Find outside sources" onClick={() => research.mutate()} disabled={!section?.current || research.isPending}><Icon name="globe" /><span className="ms-tb-label">Find outside sources</span></button>}
         </div>
 
         {sectionQ.isLoading && <div className="ms-sheet"><div className="ui-skeleton" style={{ height: 36, width: '60%' }} /><div className="ui-skeleton" style={{ height: 220, marginTop: 24 }} /></div>}
-        {sectionQ.error && <div className="ms-sheet"><div className="ui-banner ui-banner--danger" role="alert">{errorText(sectionQ.error)}</div></div>}
+        {missing && (
+          <div className="ms-sheet">
+            <div className="ui-empty">
+              <p className="ui-empty__text">{describeError(sectionQ.error).message}</p>
+              <div className="ui-row"><Link className="ui-btn" to={`/books/${pid}/manuscript`}>Open the first section</Link><Link className="ui-btn" to="/">All books</Link></div>
+            </div>
+          </div>
+        )}
+        {sectionQ.error && !missing && <div className="ms-sheet"><div className="ui-banner ui-banner--danger" role="alert">{errorText(sectionQ.error)}</div></div>}
 
         {section && (
           <article className="ms-sheet" aria-labelledby="ms-title">
@@ -339,8 +357,8 @@ export default function ManuscriptPage() {
                   <span className="ui-banner__title">The section changed while you were editing</span>
                   <span>
                     Your unsaved text is still in the editor and nothing was overwritten.{' '}
-                    {editor.located?.found === false
-                      ? 'The block you were editing was changed as well, so keeping your version replaces the block now at that position.'
+                    {editor.located?.fit === 'replaces' ? 'The block you were editing was changed as well, so keeping your version replaces it.'
+                      : editor.located?.fit === 'adds' ? 'The text around your block was changed as well, so keeping your version adds your block and removes nothing. Check for text that is now there twice.'
                       : 'Keeping your version saves your block into the latest text and keeps the other changes.'}
                     {editor.conflict ? ` ${editor.conflict}` : ''}
                   </span>
@@ -371,13 +389,13 @@ export default function ManuscriptPage() {
 
             {blocks.length > 0 && (
               <>
-                <p className="ms-keys ui-muted"><span className="ui-kbd">↑</span> <span className="ui-kbd">↓</span> move between blocks · <span className="ui-kbd">Space</span> evidence · <span className="ui-kbd">Enter</span> edit · select text to report a problem</p>
+                <p className="ms-keys ui-muted">Select text to report a problem<span className="ms-kbd"> · <span className="ui-kbd">↑</span> <span className="ui-kbd">↓</span> move between blocks · <span className="ui-kbd">Space</span> evidence · <span className="ui-kbd">Enter</span> edit</span></p>
                 <div className="ms-blocks" role="list" aria-label="Section blocks" ref={blocksRef}>
                   {blocks.map((b) => (
                     // The edited block keeps its identity (the draft id) when blocks shift around it, and no key
                     // contains the revision id, so a newer revision never remounts the editor.
                     <Fragment key={editingIdx === b.index && draft ? `edit-${draft.id}` : `block-${b.index}`}>
-                    <BlockView
+                    {!inEditor(b.index) && <BlockView
                       block={b}
                       total={blocks.length}
                       chapterNumber={loc?.chapter.number ?? 0}
@@ -389,12 +407,13 @@ export default function ManuscriptPage() {
                       tabbable={focusIdx === b.index}
                       edit={editingIdx === b.index ? editProps : undefined}
                       onSelect={select}
+                      onDeselect={deselect}
                       onEdit={editBlock}
                       onRegenerate={onRegenerate}
                       onFocusBlock={focusBlock}
                       figure={figureOf.get(b.index)}
                       onEditFigure={onEditFigure}
-                    />
+                    />}
                     {report.block === b.index && report.node}
                     {drawing && drawing.nodeId === nodeId && drawing.afterBlock === b.index && (
                       <div role="listitem"><DrawGhost key={drawing.runId} pid={pid} nodeId={nodeId!} runId={drawing.runId} afterBlock={drawing.afterBlock} onDone={() => setDrawing(null)} /></div>

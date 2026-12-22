@@ -52,11 +52,11 @@
 @media (max-width: 1360px) {
   .sh-bar { flex-wrap: wrap; gap: 0 var(--space-4); }
   .sh-brand, .sh-menu, .sh-right { height: var(--header-height); display: flex; align-items: center; }
-  .sh-tabs-row { order: 10; flex-basis: 100%; height: 52px; margin: 0 calc(-1 * var(--space-6)); padding: 0 var(--space-6); border-top: 1px solid var(--border); }
+  .sh-tabs-row { order: 10; flex-basis: calc(100% + 2 * var(--space-6)); height: 52px; margin: 0 calc(-1 * var(--space-6)); padding: 0 var(--space-6); border-top: 1px solid var(--border); }
 }
 @media (max-width: 720px) {
   .sh-bar { padding: 0 var(--space-4); }
-  .sh-tabs-row { margin: 0 calc(-1 * var(--space-4)); padding: 0 var(--space-4); }
+  .sh-tabs-row { flex-basis: calc(100% + 2 * var(--space-4)); margin: 0 calc(-1 * var(--space-4)); padding: 0 var(--space-4); }
   .sh-brand__word { display: none; }
   .sh-menu { flex: 1 1 0; min-width: 0; }
   .sh-menu .sh-switch { max-width: 100%; }

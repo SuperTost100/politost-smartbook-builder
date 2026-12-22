@@ -96,7 +96,13 @@ test.describe('report a problem', () => {
     await select(page, list, 'e troviamo');
     const button = page.getByRole('button', { name: 'Report a problem' });
     await expect(button).toBeVisible();
-    // The button floats over the page: no block moved, and the click that ended the selection did not open the evidence.
+    // The button stands in the margin beside the text: it covers no block, no block moved, and the click that ended the
+    // selection did not open the evidence.
+    const at = (await button.boundingBox())!;
+    const text = (await list.boundingBox())!;
+    expect(at.x).toBeGreaterThanOrEqual(text.x + text.width);
+    expect(at.y + at.height / 2).toBeGreaterThan(text.y);
+    expect(at.y + at.height / 2).toBeLessThan(text.y + text.height);
     expect(await tops(page)).toBe(before);
     await expect(page.locator('.ms-ev')).toHaveCount(0);
 
@@ -176,6 +182,16 @@ test.describe('report a problem', () => {
     const b = await button.boundingBox();
     expect(b!.x).toBeGreaterThanOrEqual(0);
     expect(b!.x + b!.width).toBeLessThanOrEqual(390);
+    // No margin on a phone. This line is where the button would stand at the bottom of the window, so the button is below the toolbar.
+    const line = await page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().bottom);
+    expect(line).toBeGreaterThan(844 - 16 - b!.height);
+    expect(b!.y).toBeGreaterThan(await page.locator('.ms-toolbar').evaluate((el) => el.getBoundingClientRect().bottom));
+    expect(b!.y + b!.height).toBeLessThan(300);
+    // With the line higher up it is at the bottom.
+    await page.mouse.move(195, 500);
+    await page.mouse.wheel(0, 200);
+    await expect.poll(async () => { const at = await button.boundingBox(); return at!.y + at!.height; }).toBeGreaterThan(800);
+    expect((await button.boundingBox())!.y + b!.height).toBeLessThanOrEqual(844);
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Report a problem' });
     await expect(dialog.locator('.fn-quote')).toHaveText('Il resto segue dal teorema.');

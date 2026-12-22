@@ -4,8 +4,9 @@ import { z } from 'zod';
 import type { Resource, ResourceRole } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
+import { ExtractError } from '../extract/errors.ts';
 import {
-  claimResource, deleteResource, getPage, getResource, getSourceIndex, listPages, listResources, runActive, sourceBusy, updateResource,
+  claimResource, deleteResource, getPage, getResource, getSourceIndex, listPages, listResources, notReady, runActive, sourceBusy, updateResource,
 } from '../repo/index.ts';
 import { computePriorities } from '../pipeline/prepare.ts';
 import { workedOnQuestions } from '../pipeline/examSplit.ts';
@@ -45,25 +46,39 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
     }
     const role: ResourceRole = parse(roleSchema, roleRaw ?? 'mixed');
     if (!files.length) throw new HttpError(400, 'no_files', 'No file was received.', 'Choose at least one file.');
-    for (const f of files) {
-      if (!SUPPORTED.has(extname(f.filename).toLowerCase())) {
-        throw new HttpError(400, 'unsupported_type', `"${f.filename}" is not a supported file type.`, 'Use PDF, Word (.docx), PowerPoint (.pptx) or Markdown (.md) files.', f.filename);
-      }
-      if (!f.bytes.length) throw new HttpError(400, 'empty_file', `"${f.filename}" is empty.`, 'Check the file and upload it again.', f.filename);
-    }
     const known = knownResourceIds(ctx, projectId);
     const stored: (Resource & { duplicate: boolean })[] = [];
+    // A refused file does not keep the others out: they are added, and the answer says which ones were not.
+    const refused: { filename: string; error: HttpError | ExtractError }[] = [];
     try {
       for (const f of files) {
-        const id = await deps.storeResource(ctx, projectId, { filename: f.filename, bytes: f.bytes, role });
-        claimResource(ctx, id);
-        if (!stored.some((r) => r.id === id)) stored.push({ ...getResource(ctx, id), duplicate: known.has(id) });
+        try {
+          if (!SUPPORTED.has(extname(f.filename).toLowerCase())) {
+            throw new HttpError(400, 'unsupported_type', `"${f.filename}" is not a supported file type.`, 'Use PDF, Word (.docx), PowerPoint (.pptx) or Markdown (.md) files.', f.filename);
+          }
+          if (!f.bytes.length) throw new HttpError(400, 'empty_file', `"${f.filename}" is empty.`, 'Check the file and upload it again.', f.filename);
+          const id = await deps.storeResource(ctx, projectId, { filename: f.filename, bytes: f.bytes, role });
+          claimResource(ctx, id);
+          if (!stored.some((r) => r.id === id)) stored.push({ ...getResource(ctx, id), duplicate: known.has(id) });
+        } catch (error) {
+          if (!(error instanceof HttpError || error instanceof ExtractError)) throw error;
+          refused.push({ filename: f.filename, error });
+        }
       }
     } finally {
-      // Files stored before one was refused are kept, so they are read like the others. A file already in the book is not
-      // read again. Reading stays on this computer: nothing goes to a model or NotebookLM until the author asks.
+      // The stored files are read whatever happened to the others. A file already in the book is not read again. Reading stays
+      // on this computer: nothing goes to a model or NotebookLM until the author asks.
       const fresh = stored.filter((r) => !r.duplicate).map((r) => r.id);
       if (fresh.length) deps.extractFiles(ctx, projectId, fresh);
+    }
+    if (refused.length) {
+      const [{ error }] = refused;
+      if (files.length === 1) throw error;
+      const why = refused.map((r) => (r.error.message.startsWith(`"${r.filename}"`) ? r.error.message : `"${r.filename}": ${r.error.message}`)).join(' ');
+      const added = stored.filter((r) => !r.duplicate).length;
+      const already = stored.filter((r) => r.duplicate).map((r) => r.filename);
+      const rest = `${added ? ` ${added === 1 ? '1 file was' : `${added} files were`} added.` : ''}${already.length ? ` Already in the book: ${already.join(', ')}.` : ''}`;
+      throw new HttpError(error.status, error.code, `${refused.length === 1 ? '1 file was' : `${refused.length} files were`} not added. ${why}${rest}`);
     }
     return stored;
   });
@@ -96,7 +111,7 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/resources/:rid/split', async (req) => {
     const r = getResource(ctx, idParam(req, 'rid'));
     if (r.role !== 'exams') throw new HttpError(409, 'not_an_exam', 'Only a source marked as Exams can be split this way.', 'Mark the source as Exams, then try again.');
-    if (r.status !== 'ready') throw new HttpError(409, 'not_ready', 'This source has not been read yet.', 'Wait until its text is read, then try again.');
+    if (r.status !== 'ready') throw notReady(r.status, 'it cannot be split');
     if (workedOnQuestions(ctx, r.id)) throw new HttpError(409, 'questions_in_use', 'Some questions of this source were edited or checked already, and a new split would replace them.', 'Delete those questions first, or keep the split as it is.');
     return deps.startRun(ctx, r.projectId, 'prepare', { splitResourceId: r.id });
   });

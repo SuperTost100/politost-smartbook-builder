@@ -102,8 +102,9 @@ export async function chapterPractice(ctx: AppContext, t: TaskContext) {
   // Candidates come only from sources that are still included and can hold questions.
   const counted = new Set(ctx.db.all<{ id: string }>(`SELECT id FROM questions WHERE project_id = ? AND ${COUNTED_QUESTION_SQL}`, projectId).map((r) => r.id));
 
-  // Authentic exam questions whose main topic belongs to this chapter.
-  let authentic = all.filter((q) => q.kind === 'exam' && q.origin === 'authentic' && q.chapterId === chapterId);
+  // Authentic exam questions whose main topic belongs to this chapter. One the chapter already holds from a source excluded
+  // since is left out too: reading it again would ask the vision model for a page of that source, which is refused.
+  let authentic = all.filter((q) => q.kind === 'exam' && q.origin === 'authentic' && q.chapterId === chapterId && counted.has(q.id));
   if (!authentic.length) {
     const candidates = all
       .filter((q) => counted.has(q.id))

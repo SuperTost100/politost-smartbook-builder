@@ -621,6 +621,11 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
     }
   }
 
+  // a worked solution outside its example: content-core reports none, and the reader prints the block as text ------------
+  if (o.mode === 'source' || o.mode === 'chapter') {
+    for (const n of fenceProblems(markdown).loose) add(mk('box', file, 'This :::solution is not inside an example, so the reader shows its ::: lines and its text as plain text. Move it to the end of the :::example whose problem it solves, just before the ::: that closes the example, or remove its two ::: lines.', n, lines[n - 1]?.raw ?? '', 'blocker'));
+  }
+
   // boxes: content-core's own checks, on the section read as a chapter of one paragraph -----------------
   if (o.mode === 'source') {
     for (const b of boxProblems(markdown)) add(mk('box', file, b.message, b.line, lines[b.line - 1]?.raw ?? '', b.severity));
@@ -642,10 +647,16 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
   }
 
   // line rules -----------------------------------------------------------------------------
+  // The marker of the block of code that is open, closed as in lineRoles. The block is one finding, on its opening line.
+  let codeFence: string | null = null;
   for (const l of lines) {
     const t = l.raw;
     if (l.kind === 'code-fence') {
-      add(mk('code-fence', file, 'Code fences are not supported by the reader.', l.n, t));
+      const [, marker, rest] = /^(`{3,}|~{3,})([\s\S]*)$/.exec(t.trim())!;
+      if (codeFence === null) {
+        if (!rest.includes('`')) codeFence = marker;
+        add(mk('code-fence', file, 'Code fences are not supported by the reader.', l.n, t));
+      } else if (marker.startsWith(codeFence) && !rest.trim()) codeFence = null;
       continue;
     }
     // A placeholder a model wrote instead of the symbol it meant ($[?]$, ???); it is checked in math too.
@@ -1063,15 +1074,16 @@ function boxCuts(markdown: string): number[] {
  * before ::: (content-core requires the fence at the start of the line, so it is text), and a closing ::: with no block open.
  * Lines in code are not fences.
  */
-function fenceProblems(markdown: string): { indented: number[]; stray: number[] } {
+function fenceProblems(markdown: string): { indented: number[]; stray: number[]; loose: number[] } {
   const raw = markdown.replace(/\r\n?/g, '\n').split('\n');
   const stray: number[] = [];
-  const roles = lineRoles(raw, stray);
+  const loose: number[] = [];
+  const roles = lineRoles(raw, stray, loose);
   const indented: number[] = [];
   raw.forEach((line, i) => {
     if (roles[i] !== 'code' && /^[ \t]+:::/.test(line) && boxOpening(line.trimStart())) indented.push(i + 1);
   });
-  return { indented, stray: stray.map((i) => i + 1) };
+  return { indented, stray: stray.map((i) => i + 1), loose: loose.map((i) => i + 1) };
 }
 
 /** Group consecutive lines of the given kinds (a block ends at any other kind). */

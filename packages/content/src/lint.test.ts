@@ -297,6 +297,15 @@ test('code-fence', () => {
   assert.equal(f.line, 3);
   assert.ok(has('~~~\ncodice\n~~~', 'code-fence'));
   assert.ok(!has('Il comando `ls` e il carattere ` non sono fence.', 'code-fence'));
+  // One finding per block of code, on its opening line. The other marker inside it is code.
+  const lines = (md: string) => lint(md).filter((x) => x.rule === 'code-fence').map((x) => x.line);
+  // A line separator inside the line is part of it.
+  assert.deepEqual(lines('```js\u2028x\nx\n```\n\n~~~\u2029x\nx\n~~~'), [1, 5]);
+  // A shorter marker, or one with text after it, is a line of the code and does not close it.
+  assert.deepEqual(lines('~~~~\n~~~\n~~~~\n\n```\nx\n```'), [1, 5]);
+  assert.deepEqual(lines('```\n```js\n```\n\n~~~\nx\n~~~'), [1, 5]);
+  assert.deepEqual(lines('```matlab\nx = 1;\n```\n\nTesto.\n\n~~~\n```\n~~~'), [1, 7]);
+  assert.deepEqual(lines('Testo.\n\n```\nmai chiuso'), [3]);
 });
 
 // ---- math-mixed (F-13) -------------------------------------------------------------------
@@ -830,6 +839,13 @@ test('a :::solution that is empty or not last in its example is a blocker, named
   assert.match(String(misplaced[0][2]), /^The reader does not read this :::solution as the solution of the example\./);
   assert.match(String(box(':::example\nX.\n\n:::solution{title="a"}\nY.\n:::\n:::')[0]?.[2]), /without attributes/);
   assert.deepEqual(box(':::example\n\n:::solution\nVale $x = 1$.\n:::\n:::'), [[1, 'blocker', 'This example opens straight with its :::solution block. State the problem first, with every given value and the question, between the :::example line and :::solution.']]);
+});
+
+test('a :::solution outside any example is a blocker, and one inside its example is not', () => {
+  const box = (md: string) => lint(md).filter((f) => f.rule === 'box').map((f) => [f.line, f.severity, f.message]);
+  assert.deepEqual(box('Testo.\n\n:::solution\nVale $x = 1$.\n:::\n\nAltro testo.'), [[3, 'blocker', 'This :::solution is not inside an example, so the reader shows its ::: lines and its text as plain text. Move it to the end of the :::example whose problem it solves, just before the ::: that closes the example, or remove its two ::: lines.']]);
+  assert.deepEqual(box(':::example\nSi calcoli $x$.\n:::\n\n:::solution\nVale $x = 1$.\n:::').map(([line, s]) => [line, s]), [[5, 'blocker']]);
+  assert.deepEqual(box(SOLVED), []);
 });
 
 test('example-handwave also reads the solution of an example', () => {

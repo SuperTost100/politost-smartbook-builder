@@ -1733,6 +1733,19 @@ describe('4c. one extraction call per exam session', () => {
     assert.deepEqual(dep(c), [], 'alone in its session: read on its own, as before');
   });
 
+  test('questions a chapter already holds from a source excluded since are not read again, so the vision refusal cannot fail the chapter', async () => {
+    seedOutline([['c1', ['s1']]], { topicIds: [T] });
+    ctx.db.insert('topics', { id: T, project_id: P, name: 'limiti', aliases: [], description: '', prerequisites: [], sources: [], exam_sessions: 0, priority: 'high' });
+    session({ chapter_id: 'c1' });
+    ctx.db.run(`UPDATE resources SET included = 0 WHERE id = 'r-exam'`);
+    const task = startTask('chapter.practice', { chapterId: 'c1' });
+    await chapterPractice(ctx, task);
+    const keys = taskKeys(task.task.runId);
+    assert.deepEqual(keys.filter((k) => /^(import|verify|import-session):/.test(k)), []);
+    assert.deepEqual(ctx.db.all<{ kind: string }>(`SELECT kind FROM tasks WHERE run_id = ? AND kind LIKE 'question.%'`, task.task.runId), []);
+    assert.deepEqual(keys.filter((k) => k.startsWith('generate:')).sort(), ['generate:c1:exam', 'generate:c1:exercise']);
+  });
+
   test('a question the author edited, or that was already read, is not asked for', async () => {
     const [a, b, c] = session();
     ctx.db.run(`UPDATE questions SET edited_at = '2024-01-01', statement = 'Testo dell''autrice' WHERE id = ?`, a);
@@ -2744,6 +2757,15 @@ describe('12, 13. topic map: labels, fingerprint, mutex, classification; priorit
     assert.equal(outdated(), false, 'left out again, the sources are those of the map');
     updateResource(ctx, 'theory1', { role: 'mixed' });
     assert.equal(outdated(), true, 'a source with another role');
+  });
+
+  test('a file that became ready while Map topics ran, without its own tasks, still shows the topics as out of date', async () => {
+    seedResource(ctx, { projectId: P, id: 'theory1', role: 'theory' });
+    seedResource(ctx, { projectId: P, id: 'late', role: 'theory' });
+    insertIndex('theory1');
+    fake.next(answer(topics()));
+    await topicsMap(ctx, { ...startTask('topics.map', {}), deps: { 'index:theory1': { origin: 'bookmarks' } } });
+    assert.equal(getProjectSummary(ctx, P).topicsOutdated, true);
   });
 
   test('a page read from a link of a deck left out is not sent by Map topics, and the sources list says so', async () => {

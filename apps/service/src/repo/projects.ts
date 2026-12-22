@@ -66,9 +66,9 @@ function outlineSectionIds(ctx: AppContext, p: Project): string[] {
  * The sources a topic map is made from, as one string to compare: every source the book uses that was read, with its role.
  * Map topics stores it with the map, and the book's summary compares it with the sources of now.
  */
-export function topicSourceSet(ctx: AppContext, projectId: string): string {
+export function topicSourceSet(ctx: AppContext, projectId: string, only?: Set<string>): string {
   const rows = ctx.db.all<{ id: string; role: string }>(`SELECT r.id, r.role FROM resources r WHERE r.project_id = ? AND r.status = 'ready' AND ${inBookSql('r')} ORDER BY r.id`, projectId);
-  return JSON.stringify(rows.map((r) => `${r.id}:${r.role}`));
+  return JSON.stringify(rows.filter((r) => !only || only.has(r.id)).map((r) => `${r.id}:${r.role}`));
 }
 
 /** The book has topics, and its sources changed since the map was made. False when the map predates the record of its sources. */
@@ -141,6 +141,12 @@ export function touchProject(ctx: AppContext, id: string) {
 export function archiveProject(ctx: AppContext, id: string): Project {
   getProject(ctx, id);
   ctx.db.update('projects', id, { archived_at: now(), updated_at: now() });
+  return getProject(ctx, id);
+}
+
+export function unarchiveProject(ctx: AppContext, id: string): Project {
+  getProject(ctx, id);
+  ctx.db.update('projects', id, { archived_at: null, updated_at: now() });
   return getProject(ctx, id);
 }
 

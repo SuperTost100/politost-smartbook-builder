@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { bookOptionsSchema, outlineSchema, projectInputSchema, type BookOptionsPatch } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import {
-  approveOutline, archiveProject, createProject, deleteProject, getProjectSummary, getTopic, latestOutlineRevision,
+  approveOutline, archiveProject, unarchiveProject, createProject, deleteProject, getProjectSummary, getTopic, latestOutlineRevision,
   listOutlineHistory, listProjects, listTopics, saveOutline, updateProject, updateTopic,
 } from '../repo/index.ts';
 import { idParam, parse, projectOf } from './util.ts';
@@ -40,6 +40,7 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: AppContext) {
   app.patch('/api/projects/:id', async (req) => updateProject(ctx, projectOf(ctx, req), parse(projectPatchSchema, req.body)));
 
   app.post('/api/projects/:id/archive', async (req) => archiveProject(ctx, idParam(req, 'id')));
+  app.post('/api/projects/:id/unarchive', async (req) => unarchiveProject(ctx, idParam(req, 'id')));
 
   app.delete('/api/projects/:id', async (req) => {
     const { remoteNotebookKept } = deleteProject(ctx, idParam(req, 'id'));

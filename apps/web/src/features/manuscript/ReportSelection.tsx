@@ -4,8 +4,8 @@ import { renderedSelection, sentenceForSelection, textKey } from '../../lib/sent
 import { Icon } from '../../components/Icon';
 import { FindingDialog, type FindingTarget } from '../review/FindingDialog';
 
-/** Where the selection is and what it can file: a sentence, or a note that says why it cannot. */
-interface Spot { block: number; top: number; left: number; target: FindingTarget | null; note: string }
+/** Where the selection is (`top`: the middle of its last line, in the list when it is `width` wide) and what it can file: a sentence, or a note that says why it cannot. */
+interface Spot { block: number; top: number; width: number; target: FindingTarget | null; note: string }
 
 const NOTE = {
   figure: 'This is a figure, so there is no sentence to report here. Select words of a sentence instead.',
@@ -16,14 +16,17 @@ const NOTE = {
 
 /**
  * "Report a problem" from the Manuscript: after a selection in a block's rendered text (mouse, keyboard or a long press), a
- * button below it opens the report dialog with the source sentence that holds the selection. The button is placed after
- * the block in the list, so Tab reaches it from the block, and it floats over the text, so the text does not move.
+ * button opens the report dialog with the source sentence that holds the selection. The button is placed after the block in
+ * the list, so Tab reaches it from the block. It stands in the margin beside the selection's last line, or at the bottom of
+ * the window when the margin is too narrow, so it neither moves the text nor covers the lines around the selection.
  */
-export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
+export function useReportSelection({ pid, nodeId, blocks, listRef, evidenceOpen, onClosed }: {
   pid: string;
   nodeId: string | undefined;
   blocks: MappedBlock[];
   listRef: RefObject<HTMLDivElement | null>;
+  /** The evidence narrows the text or, in a narrow window, lies over it. Either way the button gets out of its way. */
+  evidenceOpen: boolean;
   /** Focus goes back to the block the selection was in. */
   onClosed: (block: number) => void;
 }) {
@@ -32,6 +35,7 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
   const blocksNow = useRef(blocks);
   blocksNow.current = blocks;
   const spotRef = useRef<HTMLDivElement>(null);
+  const readAgain = useRef(() => {});
 
   useEffect(() => {
     const read = () => {
@@ -65,7 +69,7 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
       const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
       const end = rects.at(-1) ?? range.getBoundingClientRect();
       const base = list.getBoundingClientRect();
-      setSpot({ block: block.index, top: end.bottom - base.top + 6, left: end.left - base.left, target, note });
+      setSpot({ block: block.index, top: (end.top + end.bottom) / 2 - base.top, width: list.clientWidth, target, note });
     };
 
     let pointer = false;
@@ -81,6 +85,7 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
     document.addEventListener('pointercancel', up, true);
     document.addEventListener('selectionchange', changed);
     window.addEventListener('resize', resized);
+    readAgain.current = resized;
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener('pointerdown', down, true);
@@ -93,13 +98,36 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
 
   useEffect(() => { setSpot(null); }, [nodeId]);
 
-  // Kept inside the column of text: the button is measured once it is drawn.
+  // Whether the margin has room is known once the button is drawn: it ends where the page column or the evidence begins.
   useLayoutEffect(() => {
     const el = spotRef.current;
     const list = listRef.current;
     if (!el || !list || !spot) return;
-    el.style.left = `${Math.max(0, Math.min(spot.left, list.clientWidth - el.offsetWidth))}px`;
-  }, [spot, listRef]);
+    const chips = list.querySelector(`[data-block="${spot.block}"] .ms-chips`);
+    const from = Math.max(list.getBoundingClientRect().right, chips?.getBoundingClientRect().right ?? 0) + 10;
+    const page = list.closest('.ms-center')?.getBoundingClientRect() ?? { left: 0, right: window.innerWidth };
+    const evidence = document.querySelector('.ms-ev')?.getBoundingClientRect().left ?? Infinity;
+    const end = Math.min(page.right, evidence);
+    const beside = from + el.offsetWidth + 10 <= end;
+    el.classList.toggle('is-docked', !beside);
+    // A line at the bottom of the window would be under the button, which then stands below the bars. A scroll moves the line.
+    const toolbar = list.closest('.ms-center')?.querySelector('.ms-toolbar');
+    const place = () => {
+      el.classList.toggle('is-high', !beside && list.getBoundingClientRect().top + spot.top > window.innerHeight - 96);
+      const bars = Math.max(toolbar?.getBoundingClientRect().bottom ?? 0, document.querySelector('.sh-bar')?.getBoundingClientRect().bottom ?? 0);
+      el.style.setProperty('--ms-report-top', `${bars + 8}px`);
+    };
+    place();
+    window.addEventListener('scroll', place, { passive: true });
+    // At the bottom it is centred on the page, or on the part of it the evidence leaves free when the button fits there.
+    const free = end - page.left >= el.offsetWidth + 20 ? end : page.right;
+    el.style.left = `${beside ? from - list.getBoundingClientRect().left : (page.left + free) / 2}px`;
+    // A column that got narrower or wider wraps again, so the selection is on another line, and no resize or selection event tells.
+    // The observer also calls when it starts, which finds a width that changed together with the evidence.
+    const watch = new ResizeObserver(() => { if (list.clientWidth !== spot.width) readAgain.current(); });
+    watch.observe(list);
+    return () => { watch.disconnect(); window.removeEventListener('scroll', place); };
+  }, [spot, listRef, evidenceOpen]);
 
   const close = useCallback(() => {
     const at = report?.block;
@@ -110,7 +138,7 @@ export function useReportSelection({ pid, nodeId, blocks, listRef, onClosed }: {
   }, [report, onClosed]);
 
   const node = spot && (
-    <div role="listitem" className="ms-report" ref={spotRef} style={{ top: spot.top, left: spot.left }}>
+    <div role="listitem" className="ms-report" ref={spotRef} style={{ top: spot.top }}>
       {spot.target ? (
         <button
           type="button"

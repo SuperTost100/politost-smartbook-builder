@@ -9,6 +9,7 @@ import { formulaNumbers, readable } from '../../lib/readable';
 import { OPEN_ISSUE, QUOTE_NOTE, mapSection, quoteState } from '../../lib/blocks';
 import { plural, timeAgo } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
+import { runState } from '../sources/model';
 import { Icon } from '../../components/Icon';
 import { useToast } from '../../components/Toast';
 import { MathText } from '../../components/MathText';
@@ -77,6 +78,9 @@ export default function ReviewPage() {
   const minorAllPickable = minor.every((i) => i.status !== 'open' || selectable(i));
   const serious = open.filter((i) => i.severity !== 'minor');
   const runActive = project.data?.activeRun?.kind === 'review' && !['completed', 'failed', 'cancelled'].includes(project.data.activeRun.status);
+  // A review that is paused or waits (a missing model, a provider's limit) reads nothing, so the button must not say it does.
+  const reviewState = runActive ? runState('The review', project.data!.activeRun!) : null;
+  const reviewLabel = reviewState?.moving ? <><span className="ui-spinner" />Reviewing…</> : 'Run review';
   // The service says whether every chapter was reviewed at its current text with nothing serious open (`review` in the project summary).
   // Never "ready to export" before the issues and that standing are known, or while a review is running.
   const reviewedClear = !!issuesQ.data && !runActive && project.data?.review?.clean === true;
@@ -191,9 +195,19 @@ export default function ReviewPage() {
         <div className="ui-page__actions">
           <button type="button" className="ui-btn" onClick={() => setAdding(true)} aria-haspopup="dialog"><Icon name="plus" />Add a finding</button>
           <button type="button" className="ui-btn" onClick={() => setConfirmFull(true)} disabled={review.isPending || runActive}>Full review</button>
-          <button type="button" className="ui-btn" onClick={runReview} disabled={review.isPending || runActive}>{runActive ? <><span className="ui-spinner" />Reviewing…</> : 'Run review'}</button>
+          <button type="button" className="ui-btn" onClick={runReview} disabled={review.isPending || runActive}>{reviewLabel}</button>
         </div>
       </div>
+
+      {reviewState && !reviewState.moving && (
+        <div className="ui-banner ui-banner--warning" role="status">
+          <div className="ui-banner__body">
+            <span className="ui-banner__title">{reviewState.title}</span>
+            {reviewState.detail && <span>{reviewState.detail}</span>}
+            <div className="ui-banner__actions"><Link className="ui-btn ui-btn--sm" to={`/books/${pid}/run`}>Open run</Link></div>
+          </div>
+        </div>
+      )}
 
       <AlignmentPanel pid={pid} />
 
@@ -208,7 +222,7 @@ export default function ReviewPage() {
 
       {issuesQ.isLoading && <div className="ui-skeleton" style={{ height: 160 }} />}
       {issuesQ.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(issuesQ.error)}</div>}
-      {issuesQ.data && all.length === 0 && <div className="ui-empty"><p className="ui-empty__text">Nothing to review yet. Run a review after drafting and the issues land here.</p><button type="button" className="ui-btn ui-btn--accent" onClick={runReview} disabled={review.isPending}>Run review</button></div>}
+      {issuesQ.data && all.length === 0 && <div className="ui-empty"><p className="ui-empty__text">Nothing to review yet. Run a review after drafting and the issues land here.</p><button type="button" className="ui-btn ui-btn--accent" onClick={runReview} disabled={review.isPending || runActive}>{reviewLabel}</button></div>}
       {all.length > 0 && shown.length === 0 && <p className="ui-muted">No issues match these filters.</p>}
 
       {main.length > 0 && <ul className="rv-list" aria-label="Blockers and major issues">{main.map((i) => card(i))}</ul>}

@@ -8,6 +8,7 @@ import { transcribePage } from '../evidence/index.ts';
 import { TaskError } from '../queue/queue.ts';
 import { HttpError } from '../server.ts';
 import { getResource, listPages } from '../repo/resources.ts';
+import { notReady } from '../repo/errors.ts';
 import { inBookSql } from '../repo/util.ts';
 
 /** Collaborator that tests replace: the vision model. */
@@ -35,11 +36,14 @@ export async function readingIdle(projectId: string): Promise<void> {
   while (chains.has(projectId)) await chains.get(projectId);
 }
 
-/** The pages "Read with AI" takes when the author names none: garbled or empty, not read yet, or failed before. */
+/**
+ * The pages "Read with AI" takes when the author names none: garbled or empty and not read yet, or failed before, whatever
+ * their quality (the author can ask for a page with good text by name, and its failure is retried like any other).
+ */
 export function pagesToRead(ctx: AppContext, resourceId: string): number[] {
   return ctx.db.all<{ idx: number }>(
-    `SELECT idx FROM pages WHERE resource_id = ? AND quality IN ('garbled', 'empty')
-       AND ((transcript IS NULL AND vision_state IS NULL) OR vision_state = 'failed') ORDER BY idx`, resourceId,
+    `SELECT idx FROM pages WHERE resource_id = ?
+       AND ((quality IN ('garbled', 'empty') AND transcript IS NULL AND vision_state IS NULL) OR vision_state = 'failed') ORDER BY idx`, resourceId,
   ).map((r) => Number(r.idx));
 }
 
@@ -47,7 +51,7 @@ export function pagesToRead(ctx: AppContext, resourceId: string): number[] {
 export function readPages(ctx: AppContext, resourceId: string, pages?: number[]): PageLight[] {
   const r = getResource(ctx, resourceId);
   if (!r.inBook) throw new HttpError(409, 'excluded', 'This file is left out of the book, so its pages are not sent to a model.', 'Include the file, then read its pages.');
-  if (r.status !== 'ready') throw new HttpError(409, 'not_ready', 'This file has not been read yet.', 'Wait until its text is read, then try again.');
+  if (r.status !== 'ready') throw notReady(r.status, 'its pages cannot be read with AI');
   const wanted = pages ?? pagesToRead(ctx, resourceId);
   const known = new Set(listPages(ctx, resourceId).map((p) => p.idx));
   for (const idx of wanted) if (!known.has(idx)) throw new HttpError(404, 'not_found', `Page ${idx + 1} does not exist in this file.`);
@@ -67,16 +71,17 @@ function queuePage(ctx: AppContext, projectId: string, resourceId: string, idx: 
 }
 
 async function readOne(ctx: AppContext, projectId: string, resourceId: string, idx: number): Promise<void> {
-  const row = ctx.db.get<{ vision_state: string | null; included: number }>(
+  const load = () => ctx.db.get<{ vision_state: string | null; included: number }>(
     `SELECT p.vision_state, ${inBookSql('r')} AS included FROM pages p JOIN resources r ON r.id = p.resource_id WHERE p.resource_id = ? AND p.idx = ?`, resourceId, idx,
   );
-  // The file was deleted, read again or left out while the page waited.
-  if (!row || row.vision_state !== 'queued') return;
-  if (!row.included) {
+  const cancel = () => {
     ctx.db.run('UPDATE pages SET vision_state = NULL WHERE resource_id = ? AND idx = ?', resourceId, idx);
     emit(ctx, projectId, resourceId, idx, 'cancelled');
-    return;
-  }
+  };
+  const row = load();
+  // The file was deleted, read again or left out while the page waited.
+  if (!row || row.vision_state !== 'queued') return;
+  if (!row.included) return cancel();
   ctx.db.run(`UPDATE pages SET vision_state = 'reading' WHERE resource_id = ? AND idx = ?`, resourceId, idx);
   emit(ctx, projectId, resourceId, idx, 'reading');
   try {
@@ -84,6 +89,9 @@ async function readOne(ctx: AppContext, projectId: string, resourceId: string, i
     ctx.db.run('UPDATE pages SET vision_state = NULL, vision_error = NULL, vision_retry_at = NULL WHERE resource_id = ? AND idx = ?', resourceId, idx);
     emit(ctx, projectId, resourceId, idx, 'read');
   } catch (err) {
+    // The transcription refuses the page of a file left out while its image was rendered: the reading is cancelled, not failed.
+    const now = load();
+    if (now && !now.included) return cancel();
     const message = err instanceof Error ? err.message : String(err);
     const quota = err instanceof TaskError && err.kind === 'quota';
     const retryAt = quota ? new Date(Date.now() + (err.retryAfterMs ?? DEFAULT_RETRY_MS)) : null;

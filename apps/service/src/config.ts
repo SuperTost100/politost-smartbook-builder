@@ -55,7 +55,7 @@ export function parseArgs(argv: string[]): Config {
     port: Number(value('port') ?? process.env.PORT ?? 5300),
     dev: flag('dev'),
     webDist: resolve(import.meta.dirname, '../../web/dist'),
-    version: '0.7.1-alpha',
+    version: '0.8.0-alpha',
   };
 }
 

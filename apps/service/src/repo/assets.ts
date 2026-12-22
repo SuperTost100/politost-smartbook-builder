@@ -30,7 +30,8 @@ export function safeFilename(name: string): string {
  * javascript: URLs, links to anything but "#fragment", foreignObject, and embedded documents.
  */
 export function assertSafeSvg(svg: string): void {
-  const reject = (why: string) => badInput(`This SVG was refused because it ${why}.`, 'Export a plain drawing without scripts or external links and upload it again.');
+  const reject = (why: string, action = 'Export a plain drawing without scripts or external links and upload it again.') => badInput(`This SVG was refused because it ${why}.`, action);
+  const plain = 'Export the drawing again as a plain SVG, without a DOCTYPE, links, animation or deep nesting, and upload it again.';
   if (!/<svg[\s>]/i.test(svg)) throw badInput('This file is not a valid SVG image.', 'Export the drawing as SVG again.');
   // XML allows almost any letter in an element name or its prefix ("<é:script>"), and real SVG files use none outside ASCII. Such a name is
   // refused outright, so the checks below only have to know ASCII names. The name ends at XML's own white space, not at JavaScript's "\s".
@@ -62,10 +63,33 @@ export function assertSafeSvg(svg: string): void {
   }
   // The book format's own rules, which export applies: refused here too, so the author learns it now and not at export.
   // Before the parser below, whose time grows with the square of the depth (see MAX_SVG_DEPTH).
-  if (svgDepth(svg) > MAX_SVG_DEPTH) throw reject(`nests elements more than ${MAX_SVG_DEPTH} levels deep`);
-  // Its messages are in Italian, the language of the reader's checks, and start with the path given here.
+  if (svgDepth(svg) > MAX_SVG_DEPTH) throw reject(`nests elements more than ${MAX_SVG_DEPTH} levels deep`, plain);
   const [formatError] = svgAssetErrors('', Buffer.from(svg, 'utf8'));
-  if (formatError) throw badInput(`The book format refuses this SVG ("${formatError.trim()}").`, 'Export a plain SVG drawing, without a DOCTYPE, links or embedded content, and upload it again.');
+  if (formatError) throw reject(svgFormatReason(formatError.trim()), plain);
+}
+
+/**
+ * The book format's reasons are in Italian, the language of the reader's checks; the builder's screens are in English.
+ * Each reason content-core 0.8.0 gives, as the end of "This SVG was refused because it …". One it adds later is shown as it is.
+ */
+const FORMAT_REASONS: [RegExp, (m: RegExpMatchArray) => string][] = [
+  [/^ha un DOCTYPE/, () => 'has a DOCTYPE'],
+  [/^ha un'istruzione <\?/, () => 'has a <?…?> instruction other than the XML declaration'],
+  [/^non è XML ben formato/, () => 'is not well-formed XML'],
+  [/^deve cominciare con <svg/, () => 'does not start with an <svg> element in the SVG namespace'],
+  [/^ha un elemento <([^>]*)>/, (m) => `has ${/^[aeiou]/i.test(m[1]) ? 'an' : 'a'} <${m[1]}> element, which a book image cannot contain`],
+  [/^ha un gestore di eventi \((.*)\)$/, (m) => `has an event handler (${m[1]})`],
+  [/^ha un escape CSS \(\\\) in (.*)$/, (m) => `has a CSS escape (\\) in ${m[1]}`],
+  [/^punta fuori dal file \((.*)\)$/, (m) => `points outside the file (${m[1]})`],
+  [/^carica un foglio di stile o un'immagine \(@import o image-set\) in (.*)$/, (m) => `loads a style sheet or an image (@import or image-set) in ${m[1]}`],
+];
+
+export function svgFormatReason(italian: string): string {
+  for (const [re, english] of FORMAT_REASONS) {
+    const m = italian.match(re);
+    if (m) return english(m);
+  }
+  return `breaks a rule of the book format ("${italian}")`;
 }
 
 export function assetPath(ctx: AppContext, r: { path: string; project_id: string }): string {

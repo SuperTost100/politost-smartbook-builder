@@ -34,6 +34,8 @@ export default function OutlinePage() {
   const initial = useRef<Outline | null>(null);
 
   const dirty = !!draft && !same(draft, initial.current);
+  /** Some version of the outline was approved: the Manuscript, drafting and exports follow it until a newer one is approved. */
+  const approvedBefore = !!current?.approvedAt || (outlineQ.data?.history ?? []).some((h) => h.approvedAt);
 
   // Unsaved edits are not dropped without a question, as in the figure dialog: the browser asks on a reload or a closed
   // tab, and a move to another screen of the app waits for the author's answer.
@@ -82,7 +84,7 @@ export default function OutlinePage() {
       setConflict(null);
       setNewer(false);
       qc.setQueryData(qk.outline(pid), (old: typeof outlineQ.data) => (old ? { ...old, current: rev } : old));
-      toast('Outline saved');
+      toast(approvedBefore ? 'Outline saved, not approved yet. The book keeps the approved outline until you approve this one.' : 'Outline saved');
       refresh();
     },
     onError: (e) => { if (isConflict(e)) setConflict(errorText(e)); else toast(errorText(e), { tone: 'danger' }); },
@@ -123,7 +125,7 @@ export default function OutlinePage() {
         <div>
           <h1 className="ui-screen-title">Outline</h1>
           <p className="ui-lede">
-            {current ? (approved ? `Approved ${timeAgo(current.approvedAt)}. Drafting follows this outline.` : dirty ? 'You have unsaved changes.' : 'Not approved yet. Drafting waits for your approval.') : 'The common index of the book, built from your sources.'}
+            {current ? (approved ? `Approved ${timeAgo(current.approvedAt)}. Drafting follows this outline.` : dirty ? `You have unsaved changes.${approvedBefore ? ' The outline needs your approval again once they are saved.' : ''}` : approvedBefore ? 'Saved, not approved yet. The book keeps the outline you approved before until you approve this one.' : 'Not approved yet. Drafting waits for your approval.') : 'The common index of the book, built from your sources.'}
           </p>
         </div>
         <div className="ui-page__actions">

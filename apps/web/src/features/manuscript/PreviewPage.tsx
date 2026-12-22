@@ -21,9 +21,10 @@ export default function PreviewPage() {
   const chapters = ms.data ?? [];
   const idx = chapters.findIndex((c) => c.chapterId === chapterId);
   const chapter = chapters[idx];
-  useDocumentTitle(chapter ? `Preview: ${chapter.title}` : 'Reader preview');
 
   const q = useQuery({ queryKey: qk.preview(pid, chapterId ?? ''), queryFn: () => api('GET /api/projects/:id/chapters/:chapterId/preview', { params: { id: pid, chapterId: chapterId! } }), enabled: !!chapterId });
+  const missing = isNotFound(q.error);
+  useDocumentTitle(chapter ? `Preview: ${chapter.title}` : missing ? 'Chapter not found' : 'Reader preview');
   const parsed = useMemo(() => (q.data ? parseCompiledChapter(q.data.markdown, q.data.number) : null), [q.data]);
   const assets = q.data?.assets;
 
@@ -57,15 +58,21 @@ export default function PreviewPage() {
           <div className="ui-meta">Reader preview</div>
         </div>
         <div className="ui-page__actions">
-          {back === null
+          {missing ? null : back === null
             ? <button type="button" className="ui-btn" disabled><Icon name="edit" />Back to editing</button>
             : <Link className="ui-btn" to={`/books/${pid}/manuscript/${back ?? ''}`}><Icon name="edit" />Back to editing</Link>}
         </div>
       </div>
 
       {q.isLoading && <div className="ui-skeleton" style={{ height: 300, width: '100%', maxWidth: 'calc(var(--reading-width) + 2 * var(--space-12))', margin: '0 auto' }} />}
-      {/* A chapter that is not in the outline does not come back with a reload, so only the message is shown; Back to editing leads to the book. */}
-      {q.error && <div className="ui-banner ui-banner--danger" role="alert">{isNotFound(q.error) ? describeError(q.error).message : errorText(q.error)}</div>}
+      {/* A chapter that is not in the outline does not come back with a reload, so the page offers the ways out instead. */}
+      {missing && (
+        <div className="ui-empty">
+          <p className="ui-empty__text">{describeError(q.error).message}</p>
+          <div className="ui-row"><Link className="ui-btn" to={`/books/${pid}/manuscript/${origin ?? ''}`}>Back to editing</Link><Link className="ui-btn" to="/">All books</Link></div>
+        </div>
+      )}
+      {q.error && !missing && <div className="ui-banner ui-banner--danger" role="alert">{errorText(q.error)}</div>}
 
       {parsed && (
         <article className="reader-preview" aria-label="Chapter as in the reader">
@@ -74,9 +81,9 @@ export default function PreviewPage() {
             <h1>{chapter?.title}</h1>
           </header>
           {parsed.chapter.paragraphs.length === 0 && <p className="ui-muted">This chapter has no compiled text yet.</p>}
-          {parsed.chapter.paragraphs.map((para) => (
+          {parsed.chapter.paragraphs.map((para, i) => (
             <section key={para.id} id={para.id} className="paragraph-section">
-              <h2 className="sb-phead"><span className="sb-phead-num">{para.id}</span><span>{para.title}</span></h2>
+              <h2 className="sb-phead"><span className="sb-phead-num">{`${q.data!.number}.${i + 1}`}</span><span>{para.title}</span></h2>
               <div className="paragraph-body">
                 <ContentFlow content={preprocessContent(para.content)} formulaIndex={parsed.index} resolveAsset={(src) => resolveAssetFrom(assets, src)} onRefClick={onRefClick} />
               </div>
