@@ -1733,6 +1733,18 @@ describe('4c. one extraction call per exam session', () => {
     assert.deepEqual(dep(c), [], 'alone in its session: read on its own, as before');
   });
 
+  test('questions a chapter already holds from a source excluded since are not read again, so the vision refusal cannot fail the chapter', async () => {
+    seedOutline([['c1', ['s1']]], { topicIds: [T] });
+    ctx.db.insert('topics', { id: T, project_id: P, name: 'limiti', aliases: [], description: '', prerequisites: [], sources: [], exam_sessions: 0, priority: 'high' });
+    session({ chapter_id: 'c1' });
+    ctx.db.run(`UPDATE resources SET included = 0 WHERE id = 'r-exam'`);
+    const task = startTask('chapter.practice', { chapterId: 'c1' });
+    await chapterPractice(ctx, task);
+    const keys = taskKeys(task.task.runId);
+    assert.deepEqual(keys.filter((k) => /^(import|verify):|^session/.test(k) || k.startsWith('question')), []);
+    assert.deepEqual(keys.filter((k) => k.startsWith('generate:')).sort(), ['generate:c1:exam', 'generate:c1:exercise']);
+  });
+
   test('a question the author edited, or that was already read, is not asked for', async () => {
     const [a, b, c] = session();
     ctx.db.run(`UPDATE questions SET edited_at = '2024-01-01', statement = 'Testo dell''autrice' WHERE id = ?`, a);
