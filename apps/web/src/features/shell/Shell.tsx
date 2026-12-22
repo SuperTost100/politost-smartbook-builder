@@ -75,11 +75,14 @@ function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean
   }, []);
   const openIssues = (issues.data ?? []).filter((i) => i.status === 'open').length;
   // Tabs that don't fit scroll sideways: bring the open one into view and mark the side that has more.
-  // The Review badge widens its tab when the issue count arrives, so that count re-runs the check too.
+  // The Review badge widens its tab when the issue count arrives, so that count re-runs both. Tabs the author scrolled meanwhile stay.
   const tabs = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
+  const touched = useRef(false);
+  const touch = () => { touched.current = true; };
+  useEffect(() => { touched.current = false; }, [pathname, bookId]);
   useEffect(() => {
-    tabs.current?.querySelector('.sh-tab.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    if (!touched.current) tabs.current?.querySelector('.sh-tab.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   }, [pathname, bookId, issues.isSuccess]);
   // A link inside the Run drawer (Go to Sources, a section) leads to another screen, which the drawer must not cover.
   useEffect(() => setRunOpen(false), [pathname]);
@@ -116,7 +119,7 @@ function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean
 
       {bookId && !missing && (
         <div className="sh-tabs-row">
-          <nav ref={tabs} className="sh-tabs ui-more" aria-label="Book sections">
+          <nav ref={tabs} onPointerDown={touch} onWheel={touch} onFocus={touch} className="sh-tabs ui-more" aria-label="Book sections">
             {TABS.map((t) => (
               <NavLink key={t.to} to={`/books/${bookId}/${t.to}`} className="sh-tab">
                 {t.label}

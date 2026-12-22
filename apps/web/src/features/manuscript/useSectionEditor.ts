@@ -59,9 +59,9 @@ export function locateDraft(draft: Draft, latest: Block[]): DraftPlace {
   const run = (a: Block[], b: Block[]) => { let k = 0; while (k < a.length && a[k].text === b[k]?.text) k++; return k + (k === a.length && k === b.length ? 1 : 0); };
   const around = latest.map((_, i) => (is(i) ? run(latest.slice(0, i).reverse(), base.slice(0, draft.index).reverse()) + run(latest.slice(i + draft.span), draft.below) : -1));
   const most = Math.max(-1, ...around);
-  // With nothing around it as it was, a text that was there twice does not tell which of the two this is.
-  const twice = most === 0 && base.filter((b) => b.text === draft.baseText).length > 1;
-  const at = twice ? -1 : nearest(draft.index, (i) => most >= 0 && around[i] === most);
+  // Two that fit equally well, or a text that was there twice with nothing around it as it was, do not tell which one is the draft's.
+  const unclear = around.filter((k) => k === most).length > 1 || (most === 0 && base.filter((b) => b.text === draft.baseText).length > 1);
+  const at = most < 0 || unclear ? -1 : around.indexOf(most);
   if (at >= 0) {
     const rest = here(at).slice(want.length).trimStart();
     return { index: at, above: latest.slice(0, at), below: [...(rest ? [{ kind: 'other' as const, text: rest }] : []), ...latest.slice(at + draft.span)], fit: 'found' };

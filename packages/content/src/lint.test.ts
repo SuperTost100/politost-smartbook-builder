@@ -299,6 +299,9 @@ test('code-fence', () => {
   assert.ok(!has('Il comando `ls` e il carattere ` non sono fence.', 'code-fence'));
   // One finding per block of code, on its opening line. The other marker inside it is code.
   const lines = (md: string) => lint(md).filter((x) => x.rule === 'code-fence').map((x) => x.line);
+  // A shorter marker, or one with text after it, is a line of the code and does not close it.
+  assert.deepEqual(lines('~~~~\n~~~\n~~~~\n\n```\nx\n```'), [1, 5]);
+  assert.deepEqual(lines('```\n```js\n```\n\n~~~\nx\n~~~'), [1, 5]);
   assert.deepEqual(lines('```matlab\nx = 1;\n```\n\nTesto.\n\n~~~\n```\n~~~'), [1, 7]);
   assert.deepEqual(lines('Testo.\n\n```\nmai chiuso'), [3]);
 });

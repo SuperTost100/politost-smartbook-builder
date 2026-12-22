@@ -216,6 +216,7 @@ test.describe('Manuscript', () => {
   for (const [what, before, at, elsewhere, after] of [
     ['with a block added above', 'Pari.\n\nMezzo.\n\nPari.', 2, 'Sopra.\n\nPari.\n\nMezzo.\n\nPari.', 'Sopra.\n\nPari.\n\nMezzo.\n\nPari, mio.'],
     ['with a block added between them', 'Pari.\n\nPari.', 1, 'Pari.\n\nMezzo.\n\nPari.', 'Pari.\n\nMezzo.\n\nPari, mio.'],
+    ['with both copies in the same surroundings', 'Pari.\n\nMezzo.\n\nPari.', 2, 'Pari.\n\nMezzo.\n\nPari.\n\nMezzo.\n\nPari.', 'Pari.\n\nMezzo.\n\nPari, mio.\n\nPari.\n\nMezzo.\n\nPari.'],
     ['with the edited one gone', 'Pari.\n\nMezzo.\n\nPari.', 2, 'Sopra.\n\nPari.\n\nSotto.', 'Sopra.\n\nPari.\n\nPari, mio.\n\nSotto.'],
   ] as const) {
     test(`Keep my version edits the right one of two equal blocks, ${what}`, async ({ page, request }) => {
@@ -468,6 +469,26 @@ test('on a phone the open tab is in view when the count of open issues arrives l
   await expect(page.locator('.sh-tab__count')).toBeVisible();
   const strip = page.locator('.sh-tabs');
   await expect.poll(async () => { const [t, s] = [await page.locator('.sh-tab.active').boundingBox(), await strip.boundingBox()]; return Math.round(t!.x + t!.width - s!.x - s!.width); }).toBeLessThanOrEqual(0);
+});
+
+test('on a phone the tabs the author scrolled stay where they are when the issues arrive', async ({ page, request }) => {
+  const book = await makeBook(request, 'Testo.');
+  await page.setViewportSize({ width: 375, height: 812 });
+  let answer = () => {};
+  const asked = new Promise<void>((r) => { answer = r; });
+  await page.route(/\/issues$/, async (route) => { await asked; await route.continue(); });
+  await page.goto(`/books/${book}/sources`);
+  const strip = page.locator('.sh-tabs');
+  await expect(strip.locator('.active')).toBeVisible();
+  await strip.hover();
+  await page.mouse.wheel(150, 0);
+  const at = () => strip.evaluate((el) => el.scrollLeft);
+  await expect.poll(at).toBe(150);
+  const came = page.waitForResponse(/\/issues$/);
+  answer();
+  await came;
+  await page.waitForTimeout(300);
+  expect(await at()).toBe(150);
 });
 
 test('Practice names an exercise as the export and the reader do', async ({ page, request }) => {

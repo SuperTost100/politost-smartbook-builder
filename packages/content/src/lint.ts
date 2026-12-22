@@ -647,16 +647,16 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
   }
 
   // line rules -----------------------------------------------------------------------------
-  // The marker of the block of code that is open. The block is one finding, on its opening line.
+  // The marker of the block of code that is open, closed as in lineRoles. The block is one finding, on its opening line.
   let codeFence: string | null = null;
   for (const l of lines) {
     const t = l.raw;
     if (l.kind === 'code-fence') {
-      const marker = t.trim().slice(0, 3);
+      const [, marker, rest] = /^(`{3,}|~{3,})(.*)$/.exec(t.trim())!;
       if (codeFence === null) {
-        codeFence = marker;
+        if (!rest.includes('`')) codeFence = marker;
         add(mk('code-fence', file, 'Code fences are not supported by the reader.', l.n, t));
-      } else if (marker === codeFence) codeFence = null;
+      } else if (marker.startsWith(codeFence) && !rest.trim()) codeFence = null;
       continue;
     }
     // A placeholder a model wrote instead of the symbol it meant ($[?]$, ???); it is checked in math too.
