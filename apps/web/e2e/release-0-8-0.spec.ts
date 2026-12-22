@@ -329,6 +329,37 @@ test.describe('Manuscript', () => {
     await expect(page.locator('.ms-edit')).toHaveCount(0);
   });
 
+  test('a block saved as two while its editor is open is not shown a second time under it', async ({ page, request }) => {
+    const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').first().focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.ms-edit .cm-content').fill('Una parte.\n\nAltra parte.');
+    await expect(page.locator('.ms-save')).toHaveText('Saved', { timeout: 10_000 });
+    await expect(page.locator('.ms-block')).toHaveCount(2);
+    await expect(page.locator('.ms-block').last()).toContainText('Secondo paragrafo.');
+    // The arrow keys go from the block below to the editor's block, not to the one that is not shown.
+    await page.locator('.ms-block').last().focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(page.locator('.ms-block').first()).toBeFocused();
+    await page.getByRole('button', { name: 'Save block' }).click();
+    await expect(page.locator('.ms-block')).toHaveText([/Una parte\./, /Altra parte\./, /Secondo paragrafo\./]);
+  });
+
+  test('the markup of a figure says where its caption is changed', async ({ page, request }) => {
+    const book = await makeBook(request, 'Testo.');
+    const file = { name: 'curva.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0L10 10" stroke="#000"/></svg>') };
+    const asset = await request.post(`/api/projects/${book}/assets`, { headers: { 'x-smartbuilder': '1' }, multipart: { caption: 'Una curva', alt: 'Una curva', nodeId: 's1', file } });
+    expect(asset.ok(), await asset.text()).toBeTruthy();
+    const head = (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current.id as string;
+    const put = await request.put(`/api/projects/${book}/sections/s1`, { headers: H, data: { markdown: 'Testo.\n\n:::image{src="assets/curva.svg" alt="Una curva" caption="Una curva"}\n:::', baseRevId: head } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    await page.goto(`/books/${book}/manuscript/s1`);
+    await page.locator('.ms-block').last().click();
+    await page.locator('.ms-block').last().getByRole('button', { name: 'Edit markup' }).click();
+    await expect(page.locator('.ms-edit')).toContainText('Change the caption and the alt text in Edit figure. The ones saved there replace the ones written here.');
+  });
+
   test('an emptied block says that it is not saved and how to remove it', async ({ page, request }) => {
     const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
     await page.goto(`/books/${book}/manuscript/s1`);
@@ -425,6 +456,18 @@ test('the highlight of a box starts at the box, a wide formula stays in its card
   await expect(page.locator('.hi-snippet .katex-display')).toBeVisible();
   expect(await page.locator('.hi-snippet .katex-display').evaluate((el) => el.scrollWidth - el.clientWidth), 'the formula is wider than the card').toBeGreaterThan(0);
   expect(await page.locator('.hi-item').first().evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
+test('on a phone the open tab is in view when the count of open issues arrives late', async ({ page, request }) => {
+  const book = await makeBook(request, 'Una frase da segnalare.');
+  const issue = await request.post(`/api/projects/${book}/issues`, { headers: H, data: { nodeId: 's1', quote: 'Una frase da segnalare.', message: 'Prova.', severity: 'minor' } });
+  expect(issue.ok(), await issue.text()).toBeTruthy();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.route(/\/issues$/, async (route) => { await new Promise((r) => setTimeout(r, 800)); await route.continue(); });
+  await page.goto(`/books/${book}/export`);
+  await expect(page.locator('.sh-tab__count')).toBeVisible();
+  const strip = page.locator('.sh-tabs');
+  await expect.poll(async () => { const [t, s] = [await page.locator('.sh-tab.active').boundingBox(), await strip.boundingBox()]; return Math.round(t!.x + t!.width - s!.x - s!.width); }).toBeLessThanOrEqual(0);
 });
 
 test('Practice names an exercise as the export and the reader do', async ({ page, request }) => {

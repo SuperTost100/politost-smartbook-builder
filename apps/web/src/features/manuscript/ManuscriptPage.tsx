@@ -108,7 +108,7 @@ export default function ManuscriptPage() {
       if (b.kind !== 'image') continue;
       const a = byFile.get(imageFilename(b.source) ?? '');
       const drawn = !!a && a.origin === 'generated-svg' && (a.spec as { kind?: string } | null)?.kind === 'drawing';
-      out.set(b.index, { badge: drawn ? { label: 'Drawn', accent: true } : a?.origin === 'stock' ? { label: 'Photo', accent: false } : a?.origin === 'imported' ? { label: 'Image', accent: false } : null });
+      out.set(b.index, { badge: drawn ? { label: 'Drawn', accent: true } : a?.origin === 'stock' ? { label: 'Photo', accent: false } : a?.origin === 'imported' ? { label: 'Image', accent: false } : null, ownWords: !!(a?.caption?.trim() || a?.alt?.trim()) });
     }
     return out;
   }, [blocks, assetsQ.data]);
@@ -185,11 +185,15 @@ export default function ManuscriptPage() {
     }
   }, [issueParam, section?.sectionId, blocks.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A block the open editor holds already is not shown a second time under it.
+  const { editing: editingIdx, covered } = editor;
+  const inEditor = useCallback((i: number) => editingIdx !== null && i > editingIdx && i <= editingIdx + covered, [editingIdx, covered]);
   const focusBlock = useCallback((i: number) => {
-    const n = Math.max(0, Math.min(blocks.length - 1, i));
+    const at = Math.max(0, Math.min(blocks.length - 1, i));
+    const n = inEditor(at) ? editingIdx! : at;
     setFocusIdx(n);
     requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${n}"]`)?.focus());
-  }, [blocks.length]);
+  }, [blocks.length, inEditor, editingIdx]);
 
   const report = useReportSelection({ pid, nodeId, blocks, listRef: blocksRef, evidenceOpen: sel !== null, onClosed: focusBlock });
 
@@ -202,7 +206,7 @@ export default function ManuscriptPage() {
     if (was !== null) requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${was}"]`)?.focus());
   }, [sel]);
 
-  const { startEdit: beginEdit, cancelEdit, editing: editingIdx, draft, changeText, saveDraft, removeDraftBlock, saving } = editor;
+  const { startEdit: beginEdit, cancelEdit, draft, changeText, saveDraft, removeDraftBlock, saving } = editor;
   const startEdit = useCallback((i: number) => { setFocusIdx(i); beginEdit(i); }, [beginEdit]);
   // Focus returns to the block once the editor has closed (effect below), which can be after a save.
   const endEdit = cancelEdit;
@@ -391,7 +395,7 @@ export default function ManuscriptPage() {
                     // The edited block keeps its identity (the draft id) when blocks shift around it, and no key
                     // contains the revision id, so a newer revision never remounts the editor.
                     <Fragment key={editingIdx === b.index && draft ? `edit-${draft.id}` : `block-${b.index}`}>
-                    <BlockView
+                    {!inEditor(b.index) && <BlockView
                       block={b}
                       total={blocks.length}
                       chapterNumber={loc?.chapter.number ?? 0}
@@ -409,7 +413,7 @@ export default function ManuscriptPage() {
                       onFocusBlock={focusBlock}
                       figure={figureOf.get(b.index)}
                       onEditFigure={onEditFigure}
-                    />
+                    />}
                     {report.block === b.index && report.node}
                     {drawing && drawing.nodeId === nodeId && drawing.afterBlock === b.index && (
                       <div role="listitem"><DrawGhost key={drawing.runId} pid={pid} nodeId={nodeId!} runId={drawing.runId} afterBlock={drawing.afterBlock} onDone={() => setDrawing(null)} /></div>

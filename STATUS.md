@@ -222,7 +222,14 @@ Slide decks often link to material that is also part of the exam. Sources follow
   - **Keep my version**, when the section changed in another tab: a block that was changed there too is replaced only when it is the only change. Otherwise the draft is added and nothing is removed.
   - **Uploads:** one refused file no longer keeps the others of the same upload out, and the message names each file that was not added.
   - **Outline and Review:** saving over an approved outline says that it needs approval again. A review that waits says what for.
-  - **Pages for a book, chapter or section that does not exist** have their own title and a way back.
+  - **Pages for a book, chapter, section or slide that does not exist** have their own title and a way back.
+  - **Numbers of questions:** Practice names an exercise E1.1 and an exam question X2025-1, as Export and the reader do. Extras gives the number of the section a figure is in (#103).
+  - **Two equal blocks:** Keep my version picks the one with the same blocks around it. When nothing around it is the same, the draft is added and nothing is removed.
+  - **The open editor:** a block saved as two is not shown a second time under it, and the editor closes when a restored version no longer has its block. An emptied block says that it is not saved, and the markup of a figure says that its caption is changed in Edit figure.
+  - **Report a problem** follows its line when the evidence closes or the page scrolls, and never covers it.
+  - **Wide formulas** fade at the edge they scroll towards, as in the reader, and stay inside their card in History and Review.
+  - **Phones and keyboard:** a phone shows no keyboard hints, the open tab stays in view, and Space closes the evidence it opened.
+  - **Code in the text** counts as one error in Export for each block, not two.
 
 ### Dependencies and checks (#195, #199)
 
@@ -276,7 +283,7 @@ Small shortcuts, each with a comment in the code that says how to upgrade it: a 
 
 ## Tests and CI
 
-`npm test` runs 392 content tests (390 pass and 2 are skipped because they need two real books that are not in the repository), 1,346 service tests (in CI, 7 are skipped because they need LibreOffice or real course files) and 61 web tests. `npm run test:e2e` runs 322 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
+`npm test` runs 392 content tests (390 pass and 2 are skipped because they need two real books that are not in the repository), 1,346 service tests (in CI, 7 are skipped because they need LibreOffice or real course files) and 61 web tests. `npm run test:e2e` runs 340 Playwright tests against a real service with no model calls. GitHub CI runs typecheck, unit tests, the web build and the end-to-end tests on the Node version in `.nvmrc` (24).
 
 The figure renderers have a snapshot test, and every code block in the drawing cheat sheets is compiled by a test, so a sheet cannot go stale.
 

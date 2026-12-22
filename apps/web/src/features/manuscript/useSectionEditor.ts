@@ -119,6 +119,14 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const changedElsewhere = newerHead && draft!.text !== draft!.baseText;
   const located = useMemo<DraftPlace | null>(() => (draft && newerHead ? locateDraft(draft, latestBlocks) : draft ? { index: draft.index, above: latestBlocks.slice(0, draft.index), below: draft.below, fit: 'found' } : null), [draft, newerHead, latestBlocks]);
   const editing = located && located.index >= 0 ? located.index : null;
+  // How many blocks under the editor are the draft's own: a draft with blank lines is saved as several blocks.
+  const covered = useMemo(() => {
+    if (!draft || located?.fit !== 'found') return 0;
+    const own = splitBlocks(draft.baseText);
+    let k = 1;
+    while (k < draft.span && own[k]?.text === latestBlocks[located.index + k]?.text) k++;
+    return k - 1;
+  }, [draft, located, latestBlocks]);
 
   // Nothing typed yet: there is nothing to lose, so follow the new head silently. When the block is not in it any more (an older
   // version was restored, say), the editor closes, because it would otherwise go on with another block.
@@ -340,7 +348,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const discard = useCallback(() => { setDraft(null); setConflict(null); setLeave(null); setState({ kind: 'idle' }); }, [setDraft]);
 
   return {
-    editing, draft, located, startEdit, cancelEdit, changeText, saveDraft, removeDraftBlock, state, saving: write.isPending, conflict,
+    editing, covered, draft, located, startEdit, cancelEdit, changeText, saveDraft, removeDraftBlock, state, saving: write.isPending, conflict,
     changedElsewhere, noticeAsks, keepMine, discard, merged, prepareInsert,
   };
 }

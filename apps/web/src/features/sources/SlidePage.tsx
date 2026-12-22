@@ -118,8 +118,8 @@ export default function SlidePage() {
           <p className="ui-muted ui-wrap">{r.filename}</p>
         </div>
         {total !== 1 && <nav className="so-slide__nav" aria-label={`Other ${unit}s`}>
-          {num > 1 ? <Link className="ui-btn ui-btn--sm" to={to(num - 1)}>‹ {Unit} {num - 1}</Link> : <span className="ui-btn ui-btn--sm" aria-disabled="true">‹ {Unit} 1</span>}
-          {num < total ? <Link className="ui-btn ui-btn--sm" to={to(num + 1)}>{Unit} {num + 1} ›</Link> : <span className="ui-btn ui-btn--sm" aria-disabled="true">{Unit} {total} ›</span>}
+          {num > 1 ? <Link className="ui-btn ui-btn--sm" to={to(num - 1)}>‹ {Unit} {num - 1}</Link> : <span className="ui-btn ui-btn--sm" aria-disabled="true">First {unit}</span>}
+          {num < total ? <Link className="ui-btn ui-btn--sm" to={to(num + 1)}>{Unit} {num + 1} ›</Link> : <span className="ui-btn ui-btn--sm" aria-disabled="true">Last {unit}</span>}
         </nav>}
       </div>
 

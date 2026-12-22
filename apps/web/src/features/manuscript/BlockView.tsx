@@ -33,7 +33,11 @@ export interface BlockEdit {
 }
 
 /** What a figure block needs on top of a plain block: the badge for its kind and the dialog entry. */
-export interface FigureInfo { badge: { label: string; accent: boolean } | null }
+export interface FigureInfo {
+  badge: { label: string; accent: boolean } | null;
+  /** The caption or alt text saved with the figure, which the book takes over those of the markup. */
+  ownWords: boolean;
+}
 
 interface Props {
   block: MappedBlock;
@@ -107,7 +111,7 @@ export const BlockView = memo(function BlockView(p: Props) {
       {rule === 'issue' && <span className="ms-tick" aria-hidden="true" />}
 
       {edit ? (
-        <BlockEditor block={block} edit={edit} resolveAsset={p.resolveAsset} />
+        <BlockEditor block={block} edit={edit} resolveAsset={p.resolveAsset} figureWords={!!p.figure?.ownWords} />
       ) : (
         <>
           <div className="ms-content">
@@ -136,7 +140,7 @@ export const BlockView = memo(function BlockView(p: Props) {
   );
 });
 
-function BlockEditor({ block, edit, resolveAsset }: { block: MappedBlock; edit: BlockEdit; resolveAsset?: (src: string) => string | undefined }) {
+function BlockEditor({ block, edit, resolveAsset, figureWords }: { block: MappedBlock; edit: BlockEdit; resolveAsset?: (src: string) => string | undefined; figureWords: boolean }) {
   const { text, saving, blocked } = edit;
   const deleteAsk = useInlineConfirm();
   const empty = !text.trim();
@@ -150,6 +154,7 @@ function BlockEditor({ block, edit, resolveAsset }: { block: MappedBlock; edit: 
       <SourceEditor value={text} onChange={edit.onChange} onSave={() => { if (!empty) edit.onSave(); }} onCancel={edit.onCancel} label={`Source of block ${block.index + 1}`} autoFocus minRows={3} />
       <LivePreview source={text} resolveAsset={resolveAsset} />
       <div role="status">
+        {figureWords && <p className="ui-muted">Change the caption and the alt text in Edit figure. The ones saved there replace the ones written here.</p>}
         {empty && <p className="ui-muted">An empty block is not saved. Delete block removes it from the section, and Close brings its text back.</p>}
         {fence && (
           <p className="ms-edit__fence">
