@@ -32,7 +32,7 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
     return (
       <li className="so-link">
         <div className="so-link__top so-link__top--check">
-          <input id={tickId} type="checkbox" checked={l.ticked} disabled={busy} onChange={(e) => actions.tick.mutate({ id: l.id, ticked: e.target.checked })} />
+          <input id={tickId} type="checkbox" checked={l.ticked} disabled={busy || (isMail(l) && !l.ticked)} onChange={(e) => actions.tick.mutate({ id: l.id, ticked: e.target.checked })} />
           <label htmlFor={tickId} className="so-link__name">{linkPlace(l, unit)}</label>
         </div>
         <div className="so-link__body is-indented">
@@ -50,7 +50,9 @@ export function LinkRow({ link: l, child, unit, started, actions }: { link: Reso
   switch (view) {
     case 'not-chosen':
       tag = { text: 'Not chosen', tone: 'dash' };
-      body = <><Address l={l} />{garbledNote}<div className="so-actions"><button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.readLinks.mutate([l.id])}>Read this link</button></div></>;
+      body = <><Address l={l} />{garbledNote}{isMail(l)
+        ? <p className="ui-muted">A mail address has no page to read.</p>
+        : <div className="so-actions"><button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => actions.readLinks.mutate([l.id])}>Read this link</button></div>}</>;
       break;
     case 'left-out':
       tag = { text: 'Left out', tone: 'dash' };

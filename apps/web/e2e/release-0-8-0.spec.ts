@@ -254,4 +254,10 @@ test.describe('Sources', () => {
     const mail = page.locator('.so-link').filter({ hasText: 'mailto:' });
     await expect(mail.getByRole('button')).toHaveText(['Leave it out']);
   });
+
+  test('a mail address found on a slide cannot be ticked for reading', async ({ page }) => {
+    await open(page, [deck()], [link('uno'), link('posta', { ticked: false, address: 'mailto:docente@example.org', guess: 'The builder\'s guess: a mail address, not a page to read.' })]);
+    await expect(page.locator('.so-link').filter({ hasText: 'mailto:' }).getByRole('checkbox')).toBeDisabled();
+    await expect(page.locator('.so-link').filter({ hasText: 'example.org/uno' }).getByRole('checkbox')).toBeEnabled();
+  });
 });
