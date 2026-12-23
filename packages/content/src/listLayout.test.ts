@@ -84,6 +84,24 @@ test('an "_" that closes after a formula or stands inside a word is not an open 
   }
 });
 
+test('what is in an item stays in that item', () => {
+  for (const md of [
+    '- ```\n  $\\displaystyle a$\n  1. codice\n  ```\n- Poi',
+    '- A\n\n  1. Primo\n\n- B\n\n  2. Secondo',
+    '- A\n  - B:\n\n  $$y$$\n\n- Fine',
+    '1. Passo:\n\n  testo\n\n$$\na\nb\n$$',
+    '- __Vale $x$ con\n  $\\displaystyle a$\n  segue__',
+  ]) assert.equal(layout(md), md);
+  assert.equal(layout('1. Casi:\n\n- Con $x$:\n  $$a$$\n\n2. Fine.'), '1. Casi:\n\n   - Con $x$:\n\n     $$a$$\n\n2. Fine.');
+  assert.equal(layout('- ```\n  codice\n  ```\n\n  $\\displaystyle a$\n- Poi'), '- ```\n  codice\n  ```\n\n  $$a$$\n\n- Poi');
+  assert.equal(layout('### Calcolo\n- Vale $x$:\n\n  $\\displaystyle a$\n- Poi'), '### Calcolo\n- Vale $x$:\n\n  $$a$$\n\n- Poi');
+  assert.equal(layout('-\tSia $x$:\n\t$$a$$\n-\tPoi'), '-   Sia $x$:\n\n    $$a$$\n\n-   Poi');
+});
+
+test('a full stop after "\\\\right." ends the sentence', () => {
+  assert.equal(layout('- Vale $x$:\n\n$$\\left\\{ a \\right.$$.\n\nsegue testo.'), '- Vale $x$:\n\n  $$\\left\\{ a \\right..$$\n\nsegue testo.');
+});
+
 test('the repair of a math note moves no text of a list', () => {
   const steps = '1. Primo.\n\nTesto.\n\n2. Secondo.\n\n';
   assert.equal(formatForRules(`${steps}$$\na\n\nb\n$$`, ['math-blank-line']), `${steps}$$\na\nb\n$$`);

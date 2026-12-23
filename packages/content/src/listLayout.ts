@@ -9,7 +9,24 @@ const FIXED = /^\s*(?:#{1,6}\s|[|>])/;
 const STYLED = /^\s*\$\\displaystyle\s+([^$]+)\$\s*([.,;:]?)\s*$/;
 const DISPLAY = /^\s*\$\$([\s\S]+?)\$\$\s*([.,;:]?)\s*$/;
 
+const HEADING = /^\s*#{1,6}\s/;
+/** Punctuation at the end. The dot of "\\right." is a delimiter. */
+const PUNCTUATED = /(?:[,;:]|(?<!\\right)\.)$/;
+
 const width = (line: string) => /^[ \t]*/.exec(line)![0].length;
+
+/** The lines with the tabs before the text, and around a list marker, as the spaces they stand for. */
+function withoutTabs(lines: string[]): string[] {
+  const prose = proseLines(lines);
+  return lines.map((line, i) => {
+    const lead = /^[ \t]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?/.exec(line)![0];
+    if (!prose[i] || !lead.includes('\t')) return line;
+    return [...lead].reduce((s, c) => s + (c === '\t' ? ' '.repeat(4 - (s.length % 4)) : c), '') + line.slice(lead.length);
+  });
+}
+
+/** The text with the punctuation that followed the formula, unless it has its own. */
+export const punctuate = (tex: string, punctuation = '') => (PUNCTUATED.test(tex) ? tex : tex + punctuation);
 
 /**
  * The text of a list stays under its items, without a model. No word, number or formula changes, and a second run changes nothing.
@@ -22,7 +39,7 @@ const width = (line: string) => /^[ \t]*/.exec(line)![0].length;
  * Headings, tables, quotes, code and ::: blocks stay as they are, and between two steps so does the text in the same gap.
  */
 export function indentLists(markdown: string): string {
-  return indentSentences(indentSteps(markdown.split('\n'))).join('\n');
+  return indentSentences(indentSteps(withoutTabs(markdown.split('\n')))).join('\n');
 }
 
 /** `settled` holds the lines of the $$ blocks that have their layout: moved to the margin, they would leave their item. */
@@ -31,7 +48,7 @@ export interface ListLayout { lines: string[]; settled: Set<number> }
 /** The $$ block of a formula: on one line, or with its rows and the delimiters on lines of their own. */
 function displayBlock(tex: string, punctuation: string, pad: string): string[] {
   const rows = tex.split('\n').filter((l) => l.trim()).map((l) => l.trimEnd());
-  if (!/[.,;:]$/.test(rows.at(-1)!)) rows[rows.length - 1] += punctuation;
+  rows.push(punctuate(rows.pop()!, punctuation));
   if (rows.length === 1) return [`${pad}$$${rows[0].trim()}$$`];
   // A first row on the line of the opening $$ says nothing about the indentation of the others.
   const margin = Math.min(...(/^\s*\n/.test(tex) ? rows : rows.slice(1)).map(width));
@@ -60,17 +77,27 @@ function indentSteps(lines: string[]): string[] {
   lines.forEach((line, i) => {
     if (math[i] || (prose[i] && !line.trim())) return;
     if (!prose[i] || FIXED.test(line)) { steps = []; return; }
+    const item = ITEM.exec(line);
+    // An item further to the left ends the lists inside the item before it.
+    if (item) steps = steps.filter((s) => s.indent <= item[1].length);
     const m = STEP.exec(line);
     if (!m) return;
     const indent = m[1].length;
-    steps = steps.filter((s) => s.indent <= indent);
     const last = steps.find((s) => s.indent === indent);
     if (last && Number(m[2]) === last.n + 1 && m[3] === last.mark) {
       let by = 0;
+      /** The items inside the step, by where their text starts. */
+      let inner: number[] = [];
       for (let k = last.line + 1; k < i; k++) {
         if (!lines[k].trim()) continue;
-        // A paragraph moves as a whole, so a list inside it keeps its shape. The lines right under the marker are the step's own.
-        if (!math[k] && !lines[k - 1].trim()) by = Math.max(0, last.content - width(lines[k]) - shift[k]);
+        // A paragraph moves as a whole, and together with the item it is in, so a list keeps its shape. The lines right under
+        // the marker are the step's own.
+        if (!math[k] && !lines[k - 1].trim()) {
+          inner = inner.filter((content) => width(lines[k]) >= content);
+          if (!inner.length) by = Math.max(0, last.content - width(lines[k]) - shift[k]);
+        }
+        const m = math[k] ? null : ITEM.exec(lines[k]);
+        if (m) inner = [...inner.filter((content) => m[1].length >= content), m[0].length];
         shift[k] += by;
       }
       if (by && lines[i - 1].trim()) blankBefore.add(i);
@@ -80,11 +107,20 @@ function indentSteps(lines: string[]): string[] {
   return lines.flatMap((line, i) => [...(blankBefore.has(i) ? [''] : []), shift[i] ? ' '.repeat(shift[i]) + line : line]);
 }
 
-/** The end of the paragraph that starts at line i: the next blank line outside a formula, or the next line that is not prose. */
+/** The end of the paragraph that starts at line i: the next blank line outside a formula, or the next heading or line that is not prose. */
 function paragraphEnd(lines: string[], { prose, math }: ReturnType<typeof scanLines>, i: number): number {
   let end = i + 1;
-  while (end < lines.length && prose[end] && (math[end] || lines[end].trim())) end++;
+  if (!math[i] && HEADING.test(lines[i])) return end;
+  while (end < lines.length && prose[end] && (math[end] || (lines[end].trim() && !HEADING.test(lines[end])))) end++;
   return end;
+}
+
+/** The items that go on after a line of code or of a block: code can stand in an item, and open on the line of its marker. */
+function itemsAfter(items: number[], line: string): number[] {
+  if (!line.trim()) return items;
+  const m = ITEM.exec(line);
+  const around = items.filter((content) => width(line) >= content);
+  return m && /^(?:`{3}|~{3})/.test(line.slice(m[0].length)) ? [...around, m[0].length] : around;
 }
 
 /** The formula, and the punctuation after it, when the text is a formula and nothing else. */
@@ -99,30 +135,41 @@ const unfinished = (text: string) => !/(?:[!?;]|(?<!\\right)\.)$/.test(text.repl
 function indentSentences(lines: string[]): string[] {
   const scan = scanLines(lines);
   const out = [...lines];
+  /** The list items the current line is in, by where their text starts. */
+  let items: number[] = [];
   /** The item whose sentence is still open, and whether a formula is the last thing in it. */
-  let item: { indent: number; content: number; formula: boolean } | null = null;
+  let item: { content: number; formula: boolean } | null = null;
   let i = 0;
   while (i < lines.length) {
-    if (!scan.prose[i]) item = null;
+    if (!scan.prose[i]) { item = null; items = itemsAfter(items, lines[i]); }
     if (!scan.prose[i] || !lines[i].trim()) { i++; continue; }
     const start = i;
     i = paragraphEnd(lines, scan, i);
     const block = lines.slice(start, i);
-    if (block.some((l, k) => !scan.math[start + k] && FIXED.test(l))) { item = null; continue; }
+    if (block.some((l, k) => !scan.math[start + k] && FIXED.test(l))) { item = null; items = []; continue; }
     const text = block.join('\n');
-    const marker = block.map((l, k) => (scan.math[start + k] ? null : ITEM.exec(l))).findLast((m) => m);
-    const formula = !marker && !!formulaAlone(text);
-    if (marker) item = { indent: marker[1].length, content: marker[0].length, formula };
-    else if (item) {
+    const around = items.filter((content) => width(block[0]) >= content);
+    let marked = false;
+    block.forEach((l, k) => {
+      const m = scan.math[start + k] ? null : ITEM.exec(l);
+      if (!m) return;
+      items = [...(marked ? items : around).filter((content) => m[1].length >= content), m[0].length];
+      marked = true;
+    });
+    const formula = !marked && !!formulaAlone(text);
+    if (marked) item = { content: items.at(-1)!, formula };
+    else if (around.length) {
+      // The text has the indentation of an item, maybe of one around the last: it stays there.
+      items = around;
+      item = { content: around.at(-1)!, formula };
+    } else if (item) {
       // "b) ..." starts a part of its own.
       const goesOn = formula || (item.formula && /^\s*\(?\p{Ll}(?!\))/u.test(text));
-      if (width(block[0]) <= item.indent) {
-        if (!goesOn) { item = null; continue; }
-        const by = ' '.repeat(item.content - width(block[0]));
-        block.forEach((l, k) => { if (l.trim()) out[start + k] = by + l; });
-      }
+      if (!goesOn) { item = null; items = []; continue; }
+      const by = ' '.repeat(item.content - width(block[0]));
+      block.forEach((l, k) => { if (l.trim()) out[start + k] = by + l; });
       item.formula = formula;
-    }
+    } else items = [];
     if (!unfinished(text)) item = null;
   }
   return out;
@@ -132,7 +179,8 @@ function indentSentences(lines: string[]): string[] {
  * A formula alone on its line in a list item becomes a $$ block of its own, indented under the item. So does a line that is only
  * "$\displaystyle ...$", in a list or not: as inline math it wraps on a narrow screen and its rows overlap.
  */
-export function displaysInLists(lines: string[]): ListLayout {
+export function displaysInLists(source: string[]): ListLayout {
+  const lines = withoutTabs(source);
   const scan = scanLines(lines);
   const { prose, math } = scan;
   const out: string[] = [];
@@ -141,14 +189,15 @@ export function displaysInLists(lines: string[]): ListLayout {
   let items: number[] = [];
   let i = 0;
   while (i < lines.length) {
-    if (!prose[i]) items = [];
+    if (!prose[i]) items = itemsAfter(items, lines[i]);
     if (!prose[i] || !lines[i].trim()) { out.push(lines[i++]); continue; }
     const end = paragraphEnd(lines, scan, i);
     const block = lines.slice(i, end);
     const inMath = math.slice(i, end);
     i = end;
     items = items.filter((content) => width(block[0]) >= content);
-    if (block.some((l, k) => !inMath[k] && FIXED.test(l))) { out.push(...block); continue; }
+    if (block.some((l, k) => !inMath[k] && FIXED.test(l))) { out.push(...block); items = []; continue; }
+    const listed = block.some((l, k) => !inMath[k] && ITEM.test(l));
     /** The text of the paragraph so far: a formula is not taken out of an emphasis that is still open. */
     let before = '';
     /** A formula was just written, so what follows starts a paragraph of its own. */
@@ -167,8 +216,8 @@ export function displaysInLists(lines: string[]): ListLayout {
       }
       const text = span.join('\n');
       const pad = ' '.repeat(items.at(-1) ?? 0);
-      // Outside a list a $$ formula is laid out by separateDisplayMath.
-      const m = marker || (!items.length && !STYLED.test(text)) ? null : formulaAlone(text);
+      // Away from every list a $$ formula is laid out by separateDisplayMath.
+      const m = marker || (!items.length && !listed && !STYLED.test(text)) ? null : formulaAlone(text);
       if (m && balanced(before)) {
         if (out.at(-1)?.trim()) out.push('');
         for (const row of displayBlock(m[1], m[2], pad)) {
@@ -190,10 +239,10 @@ export function displaysInLists(lines: string[]): ListLayout {
   return { lines: out, settled };
 }
 
-/** True when the **, * and _ markers outside math and code pair up. An "_" inside a word is not a marker. */
+/** True when the **, *, __ and _ markers outside math and code pair up. An "_" inside a word is not a marker. */
 export function balanced(s: string): boolean {
   // Math and code leave a mark, so that a marker next to them does not look like one next to a space.
   const t = s.replace(/\\[*_]/g, '').replace(/`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, '•');
   return (t.split('**').length - 1) % 2 === 0 && (t.replace(/\*\*/g, '').split('*').length - 1) % 2 === 0
-    && (t.match(/(?<![\p{L}\p{N}_])_(?=[^\s_])|(?<=[^\s_])_(?![\p{L}\p{N}_])/gu) ?? []).length % 2 === 0;
+    && (t.match(/(?<![\p{L}\p{N}_])_{1,3}(?=[^\s_])|(?<=[^\s_])_{1,3}(?![\p{L}\p{N}_])/gu) ?? []).length % 2 === 0;
 }

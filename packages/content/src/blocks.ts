@@ -172,12 +172,14 @@ export function lineRoles(lines: string[], stray?: number[], loose?: number[]): 
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();
     const fence = /^(`{3,}|~{3,})(.*)$/.exec(t);
+    // A fence can open on the line of a list marker ("- ```"), but never closes there.
+    const opening = /^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})(.*)$/.exec(t);
     if (code !== null) {
       // Only the same character, at least as long and with nothing after it closes the fence: "~~~" inside "~~~~" is code.
       if (fence && fence[1][0] === code.char && fence[1].length >= code.len && !fence[2].trim()) code = null;
       out.push('code');
-    } else if (fence && !fence[2].includes('`')) {
-      code = { char: fence[1][0], len: fence[1].length };
+    } else if (opening && !opening[2].includes('`')) {
+      code = { char: opening[1][0], len: opening[1].length };
       out.push('code');
     } else if (depth === 0 && boxOpening(lines[i])) {
       // A box inside a box is invalid; it is read as one more box, as content-core does, so the closing lines still pair up.

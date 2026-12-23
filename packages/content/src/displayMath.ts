@@ -1,5 +1,5 @@
 import { proseLines } from './blocks.ts';
-import { balanced, displaysInLists } from './listLayout.ts';
+import { balanced, displaysInLists, punctuate } from './listLayout.ts';
 import { maskMath } from './scan.ts';
 
 /**
@@ -124,7 +124,7 @@ function fixBlock(lines: string[]): Fixed | null {
       // Punctuation right after the formula moves inside it, as in a printed display, instead of starting the next paragraph.
       const punct = /^[ \t]*([.,;:])/.exec(text.slice(pos));
       if (punct) pos += punct[0].length;
-      pieces.push({ text: cur, display: false }, { text: `$$\n${s.tex}${punct && !/[.,;:]$/.test(s.tex) ? punct[1] : ''}\n$$`, display: true });
+      pieces.push({ text: cur, display: false }, { text: `$$\n${punctuate(s.tex, punct?.[1])}\n$$`, display: true });
       cur = '';
     } else cur += mixed ? inline(s.tex) : tidy(text.slice(s.start, s.end), s.depth);
   }
