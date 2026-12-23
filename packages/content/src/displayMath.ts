@@ -1,23 +1,28 @@
 import { proseLines } from './blocks.ts';
+import { balanced, displaysInLists, punctuate } from './listLayout.ts';
 import { maskMath } from './scan.ts';
 
 /**
  * Fixes the layout of display math ($$) without a model. Code fences and ::: blocks are not touched, except the body of a box,
  * which is text (see lineRoles). Idempotent.
  *
- * - In every block that has both display and inline ($) math, display math moves to blocks of its own, or, inside lists,
- *   tables and quotes, becomes inline "$\displaystyle ...$" (the math-mixed lint).
+ * - A formula alone on its line in a list becomes a block indented under its item (see displaysInLists).
+ * - In every block that has both display and inline ($) math, display math moves to blocks of its own, or, in a line of a
+ *   list and in tables and quotes, becomes inline "$\displaystyle ...$" (the math-mixed lint).
  * - A $$ block has no blank line inside it (the math-blank-line lint), in a list too.
  * - Outside lists, tables and quotes a $$ block opens and closes on lines of its own, with a blank line before and after.
  *   One-line "$$ ... $$" on a line of its own stays as it is, and so does a formula in the middle of a sentence when the
  *   block has no inline math.
+ * - `styled` also makes a block of a line that is only "$\displaystyle ...$", which no lint rule reports.
  * - A $$ that never closes is left alone: the text around it cannot be told apart from the formula.
  */
-export function separateDisplayMath(markdown: string): string {
-  const lines = markdown.split('\n');
+export function separateDisplayMath(markdown: string, styled = true): string {
+  const { lines, settled, inItem } = displaysInLists(markdown.split('\n'), styled);
   const prose = proseLines(lines);
   const out: string[] = [];
   let buf: string[] = [];
+  /** The indentation of the list item the paragraph goes on in. */
+  let pad = '';
   let display = false;
   let changed = false;
   /** The last thing written ends a display block, so the next line needs a blank line before it. */
@@ -26,6 +31,8 @@ export function separateDisplayMath(markdown: string): string {
     // A block that ends with a $$ still open is left as it is: everything up to the next $$ would count as one formula, and
     // laying that out would join the paragraphs in between into it. The lint reports the unclosed $$.
     const fixed = buf.length && !display ? fixBlock(buf) : null;
+    // The lines of a paragraph in a list item keep the indentation that holds them in it.
+    if (fixed && pad) fixed.lines = fixed.lines.map((l) => (l.trim() && !l.startsWith(pad) ? pad + l.trimStart() : l));
     if (fixed) {
       if (fixed.start && out.length && out[out.length - 1].trim()) { out.push(''); changed = true; }
       if (fixed.lines.length !== buf.length || fixed.lines.some((l, i) => l !== buf[i])) changed = true;
@@ -37,18 +44,20 @@ export function separateDisplayMath(markdown: string): string {
   };
   lines.forEach((line, i) => {
     // Blank lines inside an open $$ belong to the display; headings and non-prose lines end a block.
-    if (!prose[i] || (!display && (!line.trim() || /^#{1,6}\s/.test(line)))) {
+    if (!prose[i] || settled.has(i) || (!display && (!line.trim() || /^#{1,6}\s/.test(line)))) {
       flush();
       if (closed && line.trim()) { out.push(''); changed = true; }
       closed = false;
       out.push(line);
       return;
     }
+    // A paragraph with the marker of another item in it keeps its lines as they are.
+    pad = !buf.length || pad ? ' '.repeat(inItem.get(i) ?? 0) : '';
     buf.push(line);
     display = maskMath(line, display).inDisplay;
   });
   flush();
-  return changed ? out.join('\n') : markdown;
+  return changed ? out.join('\n') : lines.join('\n');
 }
 
 const SPAN = /(`[^`\n]*`)|\$\$([\s\S]*?)\$\$/g;
@@ -122,7 +131,7 @@ function fixBlock(lines: string[]): Fixed | null {
       // Punctuation right after the formula moves inside it, as in a printed display, instead of starting the next paragraph.
       const punct = /^[ \t]*([.,;:])/.exec(text.slice(pos));
       if (punct) pos += punct[0].length;
-      pieces.push({ text: cur, display: false }, { text: `$$\n${s.tex}${punct && !/[.,;:]$/.test(s.tex) ? punct[1] : ''}\n$$`, display: true });
+      pieces.push({ text: cur, display: false }, { text: `$$\n${punctuate(s.tex, punct?.[1])}\n$$`, display: true });
       cur = '';
     } else cur += mixed ? inline(s.tex) : tidy(text.slice(s.start, s.end), s.depth);
   }
@@ -140,10 +149,4 @@ function ownLines(text: string, s: Span): boolean {
 function tidy(span: string, depth: number): string {
   const rows = span.split('\n');
   return rows.filter((l, i) => i === 0 || i === rows.length - 1 || !blankRow(l, depth)).join('\n');
-}
-
-/** True when ** and single * markers outside math and code pair up. */
-function balanced(s: string): boolean {
-  const t = s.replace(/\\\*/g, '').replace(/`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, '');
-  return (t.split('**').length - 1) % 2 === 0 && (t.replace(/\*\*/g, '').split('*').length - 1) % 2 === 0;
 }
