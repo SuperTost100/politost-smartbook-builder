@@ -190,8 +190,9 @@ export function displaysInLists(lines: string[]): ListLayout {
   return { lines: out, settled };
 }
 
-/** True when ** and single * markers outside math and code pair up. */
+/** True when the **, * and _ markers outside math and code pair up. An "_" inside a word is not a marker. */
 export function balanced(s: string): boolean {
-  const t = s.replace(/\\\*/g, '').replace(/`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, '');
-  return (t.split('**').length - 1) % 2 === 0 && (t.replace(/\*\*/g, '').split('*').length - 1) % 2 === 0;
+  const t = s.replace(/\\[*_]/g, '').replace(/`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, '');
+  return (t.split('**').length - 1) % 2 === 0 && (t.replace(/\*\*/g, '').split('*').length - 1) % 2 === 0
+    && (t.match(/(?<!\w)_(?=[^\s_])|(?<=[^\s_])_(?!\w)/g) ?? []).length % 2 === 0;
 }

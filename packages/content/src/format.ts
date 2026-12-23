@@ -35,7 +35,8 @@ export function formatModelText(markdown: string, opts: FormatOptions = {}): str
   else if (opts.takenFormulaKeys) text = unwrapFormulaKeys(text, opts.takenFormulaKeys);
   if (opts.kind !== 'question') text = headingsToThree(text);
   // The links go first: a label line can repeat the one above it only once its link is gone.
-  return separateDisplayMath(indentLists(dropRepeatedLabels(unlinkFormulaRefs(text))));
+  // The formulas get blocks of their own first, so that the list pass sees the same paragraphs on a second run.
+  return separateDisplayMath(indentLists(separateDisplayMath(dropRepeatedLabels(unlinkFormulaRefs(text)))));
 }
 
 /**

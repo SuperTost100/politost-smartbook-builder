@@ -58,6 +58,15 @@ test('a formula that goes on the sentence of the last item is indented under it'
   assert.equal(layout('- Vale\n\n$$a$$\n\nb) Seconda parte.'), '- Vale\n\n  $$a$$\n\nb) Seconda parte.');
 });
 
+test('one run is enough when the formula and the text around it share a paragraph', () => {
+  const done = '- Vale $x$:\n\n  $$a$$\n\n  segue testo.';
+  for (const md of [
+    '- Vale $x$:\n$$a$$\n\nsegue testo.',
+    '- Vale $x$:\n\n$\\displaystyle a$\nsegue testo.',
+    '- Vale $x$:\n\n$$a$$\nsegue testo.',
+  ]) assert.equal(layout(md), done);
+});
+
 test('a formula alone on its line in a list becomes a block under its item', () => {
   assert.equal(layout('- Con $x$:\n$$e^x = 1$$\n- Poi'), '- Con $x$:\n\n  $$e^x = 1$$\n\n- Poi');
   assert.equal(layout('- Con $x$:\n  $$\n  a\n  + b\n  $$.\n  dove $y$ è noto\n- Poi'), '- Con $x$:\n\n  $$\n  a\n  + b.\n  $$\n\n  dove $y$ è noto\n- Poi');
@@ -92,5 +101,6 @@ test('a formula in a sentence, a quote, a table or an open emphasis stays inline
     '> Sia\n> $\\displaystyle a$',
     '| $\\displaystyle a$ |\n|---|',
     '1. *Sia $x$ con\n$\\displaystyle a$\ne basta*\n2. Fine',
+    '1. _Sia $x$ con\n$\\displaystyle a$\ne basta_\n2. Fine',
   ]) assert.equal(layout(md), md);
 });
