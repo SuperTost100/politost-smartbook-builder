@@ -13,17 +13,14 @@ const HEADING = /^\s*#{1,6}\s/;
 /** Punctuation at the end. The dot of "\\right." is a delimiter. */
 const PUNCTUATED = /(?:[,;:]|(?<!\\right)\.)$/;
 
-const width = (line: string) => /^[ \t]*/.exec(line)![0].length;
+const width = (line: string) => /^[ \t]*/.exec(line)![0].replace(/\t/g, '    ').length;
 
-/** The lines with the tabs before the text, and around a list marker, as the spaces they stand for. */
-function withoutTabs(lines: string[]): string[] {
-  const prose = proseLines(lines);
-  return lines.map((line, i) => {
-    const lead = /^[ \t]*(?:(?:[-*+]|\d{1,3}[.)])[ \t]+)?/.exec(line)![0];
-    if (!prose[i] || !lead.includes('\t')) return line;
-    return [...lead].reduce((s, c) => s + (c === '\t' ? ' '.repeat(4 - (s.length % 4)) : c), '') + line.slice(lead.length);
-  });
-}
+/**
+ * List forms the layout does not read: a tab before the text or after a marker, a marker alone on its line, two markers on one
+ * line, and code that opens on the line of a marker. A text with one of these keeps its lists as they are.
+ */
+const UNREAD = /^ *(?:\t|(?:[-*+]|\d{1,3}[.)]) *(?:\t|$| (?:[-*+]|\d{1,3}[.)])(?: |$)| (?:`{3}|~{3})))/;
+const unread = (lines: string[], { prose, math }: ReturnType<typeof scanLines>) => lines.some((l, i) => prose[i] && !math[i] && UNREAD.test(l));
 
 /** The text with the punctuation that followed the formula, unless it has its own. */
 export const punctuate = (tex: string, punctuation = '') => (PUNCTUATED.test(tex) ? tex : tex + punctuation);
@@ -39,7 +36,14 @@ export const punctuate = (tex: string, punctuation = '') => (PUNCTUATED.test(tex
  * Headings, tables, quotes, code and ::: blocks stay as they are, and between two steps so does the text in the same gap.
  */
 export function indentLists(markdown: string): string {
-  return indentSentences(indentSteps(withoutTabs(markdown.split('\n')))).join('\n');
+  let lines = markdown.split('\n');
+  if (unread(lines, scanLines(lines))) return markdown;
+  // Moving the text of an outer step can put it between two inner steps, so the pass runs until nothing moves.
+  for (let before = ''; before !== lines.join('\n');) {
+    before = lines.join('\n');
+    lines = indentSteps(lines);
+  }
+  return indentSentences(lines).join('\n');
 }
 
 export interface ListLayout {
@@ -128,13 +132,8 @@ function itemsIn(items: number[], block: string[], inMath: boolean[]): number[] 
   }, items.filter((content) => width(block[0]) >= content));
 }
 
-/** The items that go on after a line of code or of a block: code can stand in an item, and open on the line of its marker. */
-function itemsAfter(items: number[], line: string): number[] {
-  if (!line.trim()) return items;
-  const m = ITEM.exec(line);
-  const around = items.filter((content) => width(line) >= content);
-  return m && /^(?:`{3}|~{3})/.test(line.slice(m[0].length)) ? [...around, m[0].length] : around;
-}
+/** The items that go on after a line of code or of a block, which can stand in an item. */
+const itemsAfter = (items: number[], line: string) => (line.trim() ? items.filter((content) => width(line) >= content) : items);
 
 /** The formula, and the punctuation after it, when the text is a formula and nothing else. */
 function formulaAlone(text: string): RegExpExecArray | null {
@@ -188,9 +187,9 @@ function indentSentences(lines: string[]): string[] {
  * A formula alone on its line in a list item becomes a $$ block of its own, indented under the item. So does a line that is only
  * "$\displaystyle ...$", in a list or not, when `styled` is set: as inline math it wraps on a narrow screen and its rows overlap.
  */
-export function displaysInLists(source: string[], styled: boolean): ListLayout {
-  const lines = withoutTabs(source);
+export function displaysInLists(lines: string[], styled: boolean): ListLayout {
   const scan = scanLines(lines);
+  if (unread(lines, scan)) return { lines, settled: new Set(), inItem: new Map() };
   const { prose, math } = scan;
   const out: string[] = [];
   const settled = new Set<number>();

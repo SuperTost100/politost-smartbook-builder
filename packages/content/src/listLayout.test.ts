@@ -86,7 +86,6 @@ test('an "_" that closes after a formula or stands inside a word is not an open 
 
 test('what is in an item stays in that item', () => {
   for (const md of [
-    '- ```\n  $\\displaystyle a$\n  1. codice\n  ```\n- Poi',
     '- A\n\n  1. Primo\n\n- B\n\n  2. Secondo',
     '- A\n  - B:\n\n  $$y$$\n\n- Fine',
     '1. Passo:\n\n  testo\n\n$$\na\nb\n$$',
@@ -97,9 +96,18 @@ test('what is in an item stays in that item', () => {
   assert.equal(layout('1. A\n\n  1. B\n\n  Testo\n\n  2. C\n\n2. D'), '1. A\n\n   1. B\n\n      Testo\n\n   2. C\n\n2. D');
   assert.equal(layout('1. Primo.\n   $$a$$\n   e vale $$b$$.\n2. Secondo.'), '1. Primo.\n\n   $$a$$\n\n   e vale $$b$$.\n2. Secondo.');
   assert.equal(layout('1. Casi:\n\n- Con $x$:\n  $$a$$\n\n2. Fine.'), '1. Casi:\n\n   - Con $x$:\n\n     $$a$$\n\n2. Fine.');
-  assert.equal(layout('- ```\n  codice\n  ```\n\n  $\\displaystyle a$\n- Poi'), '- ```\n  codice\n  ```\n\n  $$a$$\n\n- Poi');
   assert.equal(layout('### Calcolo\n- Vale $x$:\n\n  $\\displaystyle a$\n- Poi'), '### Calcolo\n- Vale $x$:\n\n  $$a$$\n\n- Poi');
-  assert.equal(layout('-\tSia $x$:\n\t$$a$$\n-\tPoi'), '-   Sia $x$:\n\n    $$a$$\n\n-   Poi');
+  assert.equal(layout('1. A\n\n   1. B\n\n  - Nota\n\n   2. C\n\n2. D'), '1. A\n\n   1. B\n\n      - Nota\n\n   2. C\n\n2. D');
+  assert.equal(layout('- A\n\n  ```\n  codice\n  ```\n\n  $\\displaystyle a$\n- B'), '- A\n\n  ```\n  codice\n  ```\n\n  $$a$$\n\n- B');
+});
+
+test('a text with a list form the layout does not read keeps its lists', () => {
+  for (const md of [
+    '-\tSia $x$:\n\t$\\displaystyle a$\n-\tPoi',
+    '1.\n   $$x$$\n2. Poi',
+    '- - Sia\n\n    $\\displaystyle a$\n- Poi',
+    '- ```\n  $\\displaystyle a$\n  1. codice\n  ```\n- Poi',
+  ]) assert.equal(layout(md), md);
 });
 
 test('a full stop after "\\\\right." ends the sentence', () => {
