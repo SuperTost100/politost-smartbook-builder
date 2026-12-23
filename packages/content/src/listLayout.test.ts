@@ -40,6 +40,21 @@ test('text that is not between two steps of the same list stays at the margin', 
   ]) assert.equal(layout(md), md);
 });
 
+test('a formula that goes on the sentence of the last item is indented under it', () => {
+  assert.equal(
+    layout('4. Fine.\n5. Per ogni $c$,\n\n$$a = b,$$\n\ne viceversa.\n\nTesto dopo.'),
+    '4. Fine.\n5. Per ogni $c$,\n\n   $$a = b,$$\n\n   e viceversa.\n\nTesto dopo.',
+  );
+  assert.equal(layout('- Se $x > 0$, quindi\n\n$$a$$\n\n- Se $x < 0$, quindi\n\n$$b.$$\n\nallora'), '- Se $x > 0$, quindi\n\n  $$a$$\n\n- Se $x < 0$, quindi\n\n  $$b.$$\n\nallora');
+  assert.equal(layout('- A\n  - B vale\n\n$$\\left\\{ a \\right.$$\n\n$$b$$'), '- A\n  - B vale\n\n    $$\\left\\{ a \\right.$$\n\n    $$b$$');
+  for (const md of [
+    '1. Uno.\n2. Due.\n\n$$a$$\n\ncon $b$ noto.',
+    '- Vale $x$ e\n\n### Titolo\n\n$$a$$',
+    '- Uno\n- Due\n\ntesto dopo.',
+  ]) assert.equal(layout(md), md);
+  assert.equal(layout('- Vale\n\n$$a$$\n\nb) Seconda parte.'), '- Vale\n\n  $$a$$\n\nb) Seconda parte.');
+});
+
 test('a formula alone on its line in a list becomes a block under its item', () => {
   assert.equal(layout('- Con $x$:\n$$e^x = 1$$\n- Poi'), '- Con $x$:\n\n  $$e^x = 1$$\n\n- Poi');
   assert.equal(layout('- Con $x$:\n  $$\n  a\n  + b\n  $$.\n  dove $y$ è noto\n- Poi'), '- Con $x$:\n\n  $$\n  a\n  + b.\n  $$\n\n  dove $y$ è noto\n- Poi');

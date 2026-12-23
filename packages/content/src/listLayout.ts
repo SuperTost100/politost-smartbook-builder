@@ -16,13 +16,15 @@ const width = (line: string) => /^[ \t]*/.exec(line)![0].length;
  *
  * - The text between step N and step N+1 of a numbered list is indented under step N. At the margin it would end the list:
  *   the reader prints it outside the steps, and a step on the line right below it becomes part of that paragraph.
+ * - After the last item of a list only the unfinished sentence tells what still belongs to it: a formula that follows an item
+ *   without a full stop, and the text that goes on in lower case after that formula.
  * - A formula alone on its line in a list item becomes a $$ block of its own, indented under the item. So does a line that is
  *   only "$\displaystyle ...$", in a list or not: as inline math it wraps on a narrow screen and its rows overlap.
  *
  * Headings, tables, quotes, code and ::: blocks stay as they are, and so does the text around them in the same gap.
  */
 export function layoutLists(markdown: string): ListLayout {
-  return displaysInLists(indentSteps(markdown.split('\n')));
+  return displaysInLists(indentSentences(indentSteps(markdown.split('\n'))));
 }
 
 /** `settled` holds the lines of the $$ blocks that have their layout: moved to the margin, they would leave their item. */
@@ -80,8 +82,57 @@ function indentSteps(lines: string[]): string[] {
   return lines.flatMap((line, i) => [...(blankBefore.has(i) ? [''] : []), shift[i] ? ' '.repeat(shift[i]) + line : line]);
 }
 
+/** The end of the paragraph that starts at line i: the next blank line outside a formula, or the next line that is not prose. */
+function paragraphEnd(lines: string[], { prose, math }: ReturnType<typeof scanLines>, i: number): number {
+  let end = i + 1;
+  while (end < lines.length && prose[end] && (math[end] || lines[end].trim())) end++;
+  return end;
+}
+
+/** The formula, and the punctuation after it, when the text is a formula and nothing else. */
+function formulaAlone(text: string): RegExpExecArray | null {
+  const m = STYLED.exec(text) ?? DISPLAY.exec(text);
+  return m?.[1].trim() && !m[1].includes('$$') ? m : null;
+}
+
+/** True when the sentence goes on after the text. The dot of "\\right." is a delimiter. */
+const unfinished = (text: string) => !/(?:[!?;]|(?<!\\right)\.)$/.test(text.replace(/[\s$*]+$/, ''));
+
+function indentSentences(lines: string[]): string[] {
+  const scan = scanLines(lines);
+  const out = [...lines];
+  /** The item whose sentence is still open, and whether a formula is the last thing in it. */
+  let item: { indent: number; content: number; formula: boolean } | null = null;
+  let i = 0;
+  while (i < lines.length) {
+    if (!scan.prose[i]) item = null;
+    if (!scan.prose[i] || !lines[i].trim()) { i++; continue; }
+    const start = i;
+    i = paragraphEnd(lines, scan, i);
+    const block = lines.slice(start, i);
+    if (block.some((l, k) => !scan.math[start + k] && FIXED.test(l))) { item = null; continue; }
+    const text = block.join('\n');
+    const marker = block.map((l, k) => (scan.math[start + k] ? null : ITEM.exec(l))).findLast((m) => m);
+    const formula = !marker && !!formulaAlone(text);
+    if (marker) item = { indent: marker[1].length, content: marker[0].length, formula };
+    else if (item) {
+      // "b) ..." starts a part of its own.
+      const goesOn = formula || (item.formula && /^\s*\(?\p{Ll}(?!\))/u.test(text));
+      if (width(block[0]) <= item.indent) {
+        if (!goesOn) { item = null; continue; }
+        const by = ' '.repeat(item.content - width(block[0]));
+        block.forEach((l, k) => { if (l.trim()) out[start + k] = by + l; });
+      }
+      item.formula = formula;
+    }
+    if (!unfinished(text)) item = null;
+  }
+  return out;
+}
+
 function displaysInLists(lines: string[]): ListLayout {
-  const { prose, math } = scanLines(lines);
+  const scan = scanLines(lines);
+  const { prose, math } = scan;
   const out: string[] = [];
   const settled = new Set<number>();
   /** The list items the current line is in, by where their text starts. */
@@ -90,9 +141,7 @@ function displaysInLists(lines: string[]): ListLayout {
   while (i < lines.length) {
     if (!prose[i]) items = [];
     if (!prose[i] || !lines[i].trim()) { out.push(lines[i++]); continue; }
-    // One paragraph: up to the next blank line outside a formula.
-    let end = i + 1;
-    while (end < lines.length && prose[end] && (math[end] || lines[end].trim())) end++;
+    const end = paragraphEnd(lines, scan, i);
     const block = lines.slice(i, end);
     const inMath = math.slice(i, end);
     i = end;
@@ -116,8 +165,9 @@ function displaysInLists(lines: string[]): ListLayout {
       }
       const text = span.join('\n');
       const pad = ' '.repeat(items.at(-1) ?? 0);
-      const m = marker ? null : STYLED.exec(text) ?? (items.length ? DISPLAY.exec(text) : null);
-      if (m?.[1].trim() && !m[1].includes('$$') && balanced(before)) {
+      // Outside a list a $$ formula is laid out by separateDisplayMath.
+      const m = marker || (!items.length && !STYLED.test(text)) ? null : formulaAlone(text);
+      if (m && balanced(before)) {
         if (out.at(-1)?.trim()) out.push('');
         for (const row of displayBlock(m[1], m[2], pad)) {
           settled.add(out.length);
