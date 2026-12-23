@@ -61,7 +61,7 @@ function displayBlock(tex: string, punctuation: string, pad: string): string[] {
   if (rows.length === 1) return [`${pad}$$${rows[0].trim()}$$`];
   // A first row on the line of the opening $$ says nothing about the indentation of the others.
   const margin = Math.min(...(/^\s*\n/.test(tex) ? rows : rows.slice(1)).map(width));
-  return ['$$', ...rows.map((l) => l.slice(Math.min(margin, width(l)))), '$$'].map((l) => pad + l);
+  return ['$$', ...rows.map((l) => l.replace(new RegExp(`^ {0,${margin}}`), '')), '$$'].map((l) => pad + l);
 }
 
 /** For each line, whether it is prose and whether it starts inside an open $$, where nothing is a marker. */
@@ -256,6 +256,7 @@ export function displaysInLists(lines: string[], styled: boolean): ListLayout {
 export function balanced(s: string): boolean {
   // Math and code leave a mark, so that a marker next to them does not look like one next to a space.
   const t = s.replace(/\\[*_]/g, '').replace(/`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, '•');
+  const runs: string[] = t.match(/(?<![\p{L}\p{N}_])_{1,3}(?=[^\s_])|(?<=[^\s_])_{1,3}(?![\p{L}\p{N}_])/gu) ?? [];
   return (t.split('**').length - 1) % 2 === 0 && (t.replace(/\*\*/g, '').split('*').length - 1) % 2 === 0
-    && (t.match(/(?<![\p{L}\p{N}_])_{1,3}(?=[^\s_])|(?<=[^\s_])_{1,3}(?![\p{L}\p{N}_])/gu) ?? []).length % 2 === 0;
+    && runs.length % 2 === 0 && runs.join('').length % 2 === 0;
 }

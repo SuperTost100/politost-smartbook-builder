@@ -89,6 +89,7 @@ test('what is in an item stays in that item', () => {
     '- A\n\n  1. Primo\n\n- B\n\n  2. Secondo',
     '- A\n  - B:\n\n  $$y$$\n\n- Fine',
     '1. Passo:\n\n  testo\n\n$$\na\nb\n$$',
+    '- ___Vale__ con $x$ e\n  $\\displaystyle a$\n  segue_',
     '- __Vale $x$ con\n  $\\displaystyle a$\n  segue__',
   ]) assert.equal(layout(md), md);
   assert.equal(layout('- Casi:\n\n  > Ipotesi.\n\n  $\\displaystyle a$\n\n- Fine.'), '- Casi:\n\n  > Ipotesi.\n\n  $$a$$\n\n- Fine.');
@@ -125,6 +126,7 @@ test('a formula on several rows keeps its rows', () => {
   const rows = (pad: string) => ['$$', '\\begin{aligned}', '  a &= b\\\\', '  c &= d', '\\end{aligned}', '$$'].map((l) => pad + l).join('\n');
   assert.equal(layout(`3. Calcolo:\n\n${rows('')}\n\n4. Verifica.`), `3. Calcolo:\n\n${rows('   ')}\n\n4. Verifica.`);
   assert.equal(layout(`- A\n  - B con $x$:\n${rows('      ')}\n- C`), `- A\n  - B con $x$:\n\n${rows('    ')}\n\n- C`);
+  assert.equal(layout('- Vale:\n  $$\n\tx\n\ty\n  $$'), '- Vale:\n\n  $$\n  \tx\n  \ty\n  $$');
   assert.equal(layout('- A\n  $$a\n  = b$$\n- C'), '- A\n\n  $$\n  a\n  = b\n  $$\n\n- C');
 });
 
