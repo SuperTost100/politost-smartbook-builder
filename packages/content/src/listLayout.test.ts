@@ -78,6 +78,12 @@ test('the marker of a "*" list is not an open emphasis', () => {
   assert.equal(layout('* Con $x$:\n$\\displaystyle a$\n* Poi'), '* Con $x$:\n\n  $$a$$\n\n* Poi');
 });
 
+test('an "_" that closes after a formula or stands inside a word is not an open emphasis', () => {
+  for (const item of ['1. _Sia $x$_', '1. _$x$ vale_', '1. La quantità_totale vale:']) {
+    assert.equal(layout(`${item}\n$\\displaystyle a$\n2. Fine`), `${item}\n\n   $$a$$\n\n2. Fine`);
+  }
+});
+
 test('the repair of a math note moves no text of a list', () => {
   const steps = '1. Primo.\n\nTesto.\n\n2. Secondo.\n\n';
   assert.equal(formatForRules(`${steps}$$\na\n\nb\n$$`, ['math-blank-line']), `${steps}$$\na\nb\n$$`);

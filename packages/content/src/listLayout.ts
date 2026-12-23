@@ -192,7 +192,8 @@ export function displaysInLists(lines: string[]): ListLayout {
 
 /** True when the **, * and _ markers outside math and code pair up. An "_" inside a word is not a marker. */
 export function balanced(s: string): boolean {
-  const t = s.replace(/\\[*_]/g, '').replace(/`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, '');
+  // Math and code leave a mark, so that a marker next to them does not look like one next to a space.
+  const t = s.replace(/\\[*_]/g, '').replace(/`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, '•');
   return (t.split('**').length - 1) % 2 === 0 && (t.replace(/\*\*/g, '').split('*').length - 1) % 2 === 0
-    && (t.match(/(?<!\w)_(?=[^\s_])|(?<=[^\s_])_(?!\w)/g) ?? []).length % 2 === 0;
+    && (t.match(/(?<![\p{L}\p{N}_])_(?=[^\s_])|(?<=[^\s_])_(?![\p{L}\p{N}_])/gu) ?? []).length % 2 === 0;
 }
