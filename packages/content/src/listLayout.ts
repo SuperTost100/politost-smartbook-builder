@@ -42,8 +42,13 @@ export function indentLists(markdown: string): string {
   return indentSentences(indentSteps(withoutTabs(markdown.split('\n')))).join('\n');
 }
 
-/** `settled` holds the lines of the $$ blocks that have their layout: moved to the margin, they would leave their item. */
-export interface ListLayout { lines: string[]; settled: Set<number> }
+export interface ListLayout {
+  lines: string[];
+  /** The lines of the $$ blocks that have their layout. */
+  settled: Set<number>;
+  /** For the lines of a paragraph that goes on in an item, where the item's text starts: further left they would leave it. */
+  inItem: Map<number, number>;
+}
 
 /** The $$ block of a formula: on one line, or with its rows and the delimiters on lines of their own. */
 function displayBlock(tex: string, punctuation: string, pad: string): string[] {
@@ -93,11 +98,11 @@ function indentSteps(lines: string[]): string[] {
         // A paragraph moves as a whole, and together with the item it is in, so a list keeps its shape. The lines right under
         // the marker are the step's own.
         if (!math[k] && !lines[k - 1].trim()) {
-          inner = inner.filter((content) => width(lines[k]) >= content);
+          inner = inner.filter((content) => width(lines[k]) + shift[k] >= content);
           if (!inner.length) by = Math.max(0, last.content - width(lines[k]) - shift[k]);
         }
         const m = math[k] ? null : ITEM.exec(lines[k]);
-        if (m) inner = [...inner.filter((content) => m[1].length >= content), m[0].length];
+        if (m) inner = [...inner.filter((content) => m[1].length + shift[k] >= content), m[0].length + shift[k]];
         shift[k] += by;
       }
       if (by && lines[i - 1].trim()) blankBefore.add(i);
@@ -113,6 +118,14 @@ function paragraphEnd(lines: string[], { prose, math }: ReturnType<typeof scanLi
   if (!math[i] && HEADING.test(lines[i])) return end;
   while (end < lines.length && prose[end] && (math[end] || (lines[end].trim() && !HEADING.test(lines[end])))) end++;
   return end;
+}
+
+/** The items that are open after a paragraph. */
+function itemsIn(items: number[], block: string[], inMath: boolean[]): number[] {
+  return block.reduce((open, line, k) => {
+    const m = inMath[k] ? null : ITEM.exec(line);
+    return m ? [...open.filter((content) => m[1].length >= content), m[0].length] : open;
+  }, items.filter((content) => width(block[0]) >= content));
 }
 
 /** The items that go on after a line of code or of a block: code can stand in an item, and open on the line of its marker. */
@@ -146,19 +159,15 @@ function indentSentences(lines: string[]): string[] {
     const start = i;
     i = paragraphEnd(lines, scan, i);
     const block = lines.slice(start, i);
-    if (block.some((l, k) => !scan.math[start + k] && FIXED.test(l))) { item = null; items = []; continue; }
+    if (block.some((l, k) => !scan.math[start + k] && FIXED.test(l))) { item = null; items = itemsIn(items, block, scan.math.slice(start, i)); continue; }
     const text = block.join('\n');
     const around = items.filter((content) => width(block[0]) >= content);
-    let marked = false;
-    block.forEach((l, k) => {
-      const m = scan.math[start + k] ? null : ITEM.exec(l);
-      if (!m) return;
-      items = [...(marked ? items : around).filter((content) => m[1].length >= content), m[0].length];
-      marked = true;
-    });
+    const marked = block.some((l, k) => !scan.math[start + k] && ITEM.test(l));
     const formula = !marked && !!formulaAlone(text);
-    if (marked) item = { content: items.at(-1)!, formula };
-    else if (around.length) {
+    if (marked) {
+      items = itemsIn(items, block, scan.math.slice(start, i));
+      item = { content: items.at(-1)!, formula };
+    } else if (around.length) {
       // The text has the indentation of an item, maybe of one around the last: it stays there.
       items = around;
       item = { content: around.at(-1)!, formula };
@@ -177,14 +186,15 @@ function indentSentences(lines: string[]): string[] {
 
 /**
  * A formula alone on its line in a list item becomes a $$ block of its own, indented under the item. So does a line that is only
- * "$\displaystyle ...$", in a list or not: as inline math it wraps on a narrow screen and its rows overlap.
+ * "$\displaystyle ...$", in a list or not, when `styled` is set: as inline math it wraps on a narrow screen and its rows overlap.
  */
-export function displaysInLists(source: string[]): ListLayout {
+export function displaysInLists(source: string[], styled: boolean): ListLayout {
   const lines = withoutTabs(source);
   const scan = scanLines(lines);
   const { prose, math } = scan;
   const out: string[] = [];
   const settled = new Set<number>();
+  const inItem = new Map<number, number>();
   /** The list items the current line is in, by where their text starts. */
   let items: number[] = [];
   let i = 0;
@@ -196,7 +206,7 @@ export function displaysInLists(source: string[]): ListLayout {
     const inMath = math.slice(i, end);
     i = end;
     items = items.filter((content) => width(block[0]) >= content);
-    if (block.some((l, k) => !inMath[k] && FIXED.test(l))) { out.push(...block); items = []; continue; }
+    if (block.some((l, k) => !inMath[k] && FIXED.test(l))) { out.push(...block); items = itemsIn(items, block, inMath); continue; }
     const listed = block.some((l, k) => !inMath[k] && ITEM.test(l));
     /** The text of the paragraph so far: a formula is not taken out of an emphasis that is still open. */
     let before = '';
@@ -204,6 +214,8 @@ export function displaysInLists(source: string[]): ListLayout {
     let after = false;
     /** The item has a formula block, so its lines after it need the indentation. */
     let moved = false;
+    /** An item starts in the paragraph. */
+    let marked = false;
     for (let k = 0; k < block.length;) {
       let last = k;
       while (last + 1 < block.length && inMath[last + 1]) last++;
@@ -213,11 +225,12 @@ export function displaysInLists(source: string[]): ListLayout {
         items = [...items.filter((content) => marker[1].length >= content), marker[0].length];
         before = '';
         moved = false;
+        marked = true;
       }
       const text = span.join('\n');
       const pad = ' '.repeat(items.at(-1) ?? 0);
       // Away from every list a $$ formula is laid out by separateDisplayMath.
-      const m = marker || (!items.length && !listed && !STYLED.test(text)) ? null : formulaAlone(text);
+      const m = marker || (STYLED.test(text) ? !styled : !items.length && !listed) ? null : formulaAlone(text);
       if (m && balanced(before)) {
         if (out.at(-1)?.trim()) out.push('');
         for (const row of displayBlock(m[1], m[2], pad)) {
@@ -228,6 +241,7 @@ export function displaysInLists(source: string[]): ListLayout {
       } else {
         if (after) out.push('');
         after = false;
+        if (!marked || moved) for (let n = 0; n < span.length; n++) inItem.set(out.length + n, pad.length);
         out.push(...(moved ? span.map((l) => (width(l) < pad.length ? pad + l.trimStart() : l)) : span));
         // The marker "*" opens no emphasis.
         before += `${text.slice(marker?.[0].length ?? 0)}\n`;
@@ -236,7 +250,7 @@ export function displaysInLists(source: string[]): ListLayout {
     }
     if (after && lines[i]?.trim()) out.push('');
   }
-  return { lines: out, settled };
+  return { lines: out, settled, inItem };
 }
 
 /** True when the **, *, __ and _ markers outside math and code pair up. An "_" inside a word is not a marker. */

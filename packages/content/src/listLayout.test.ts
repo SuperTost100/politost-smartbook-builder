@@ -92,6 +92,10 @@ test('what is in an item stays in that item', () => {
     '1. Passo:\n\n  testo\n\n$$\na\nb\n$$',
     '- __Vale $x$ con\n  $\\displaystyle a$\n  segue__',
   ]) assert.equal(layout(md), md);
+  assert.equal(layout('- Casi:\n\n  > Ipotesi.\n\n  $\\displaystyle a$\n\n- Fine.'), '- Casi:\n\n  > Ipotesi.\n\n  $$a$$\n\n- Fine.');
+  assert.equal(layout('- Sia $x$:\n  $$a$$\n  e vale $$b$$.'), '- Sia $x$:\n\n  $$a$$\n\n  e vale $$b$$.');
+  assert.equal(layout('1. A\n\n  1. B\n\n  Testo\n\n  2. C\n\n2. D'), '1. A\n\n   1. B\n\n      Testo\n\n   2. C\n\n2. D');
+  assert.equal(layout('1. Primo.\n   $$a$$\n   e vale $$b$$.\n2. Secondo.'), '1. Primo.\n\n   $$a$$\n\n   e vale $$b$$.\n2. Secondo.');
   assert.equal(layout('1. Casi:\n\n- Con $x$:\n  $$a$$\n\n2. Fine.'), '1. Casi:\n\n   - Con $x$:\n\n     $$a$$\n\n2. Fine.');
   assert.equal(layout('- ```\n  codice\n  ```\n\n  $\\displaystyle a$\n- Poi'), '- ```\n  codice\n  ```\n\n  $$a$$\n\n- Poi');
   assert.equal(layout('### Calcolo\n- Vale $x$:\n\n  $\\displaystyle a$\n- Poi'), '### Calcolo\n- Vale $x$:\n\n  $$a$$\n\n- Poi');
@@ -105,6 +109,7 @@ test('a full stop after "\\\\right." ends the sentence', () => {
 test('the repair of a math note moves no text of a list', () => {
   const steps = '1. Primo.\n\nTesto.\n\n2. Secondo.\n\n';
   assert.equal(formatForRules(`${steps}$$\na\n\nb\n$$`, ['math-blank-line']), `${steps}$$\na\nb\n$$`);
+  assert.equal(formatForRules('$\\displaystyle a$\n\n$$\nx\n\ny\n$$', ['math-blank-line']), '$\\displaystyle a$\n\n$$\nx\ny\n$$');
   assert.equal(formatForRules(`${steps}- Con $x$:\n  $$a$$`, ['math-mixed']), `${steps}- Con $x$:\n\n  $$a$$`);
 });
 

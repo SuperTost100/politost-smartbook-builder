@@ -48,7 +48,7 @@ export function formatForRules(markdown: string, rules: Iterable<string>, kind: 
   let text = markdown;
   if (kind !== 'question' && names.has('heading-level')) text = headingsToThree(text);
   if (kind === 'question' && names.has('formula-malformed')) text = unwrapFormulaBlocks(text);
-  if (names.has('math-mixed') || names.has('math-blank-line')) text = separateDisplayMath(text);
+  if (names.has('math-mixed') || names.has('math-blank-line')) text = separateDisplayMath(text, false);
   if (names.has('formula-in-link')) text = unlinkFormulaRefs(text);
   if (names.has('label-repeated')) text = dropRepeatedLabels(text);
   return text;

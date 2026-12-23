@@ -13,13 +13,16 @@ import { maskMath } from './scan.ts';
  * - Outside lists, tables and quotes a $$ block opens and closes on lines of its own, with a blank line before and after.
  *   One-line "$$ ... $$" on a line of its own stays as it is, and so does a formula in the middle of a sentence when the
  *   block has no inline math.
+ * - `styled` also makes a block of a line that is only "$\displaystyle ...$", which no lint rule reports.
  * - A $$ that never closes is left alone: the text around it cannot be told apart from the formula.
  */
-export function separateDisplayMath(markdown: string): string {
-  const { lines, settled } = displaysInLists(markdown.split('\n'));
+export function separateDisplayMath(markdown: string, styled = true): string {
+  const { lines, settled, inItem } = displaysInLists(markdown.split('\n'), styled);
   const prose = proseLines(lines);
   const out: string[] = [];
   let buf: string[] = [];
+  /** The indentation of the list item the paragraph goes on in. */
+  let pad = '';
   let display = false;
   let changed = false;
   /** The last thing written ends a display block, so the next line needs a blank line before it. */
@@ -28,6 +31,8 @@ export function separateDisplayMath(markdown: string): string {
     // A block that ends with a $$ still open is left as it is: everything up to the next $$ would count as one formula, and
     // laying that out would join the paragraphs in between into it. The lint reports the unclosed $$.
     const fixed = buf.length && !display ? fixBlock(buf) : null;
+    // The lines of a paragraph in a list item keep the indentation that holds them in it.
+    if (fixed && pad) fixed.lines = fixed.lines.map((l) => (l.trim() && !l.startsWith(pad) ? pad + l.trimStart() : l));
     if (fixed) {
       if (fixed.start && out.length && out[out.length - 1].trim()) { out.push(''); changed = true; }
       if (fixed.lines.length !== buf.length || fixed.lines.some((l, i) => l !== buf[i])) changed = true;
@@ -46,6 +51,8 @@ export function separateDisplayMath(markdown: string): string {
       out.push(line);
       return;
     }
+    // A paragraph with the marker of another item in it keeps its lines as they are.
+    pad = !buf.length || pad ? ' '.repeat(inItem.get(i) ?? 0) : '';
     buf.push(line);
     display = maskMath(line, display).inDisplay;
   });
