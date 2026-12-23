@@ -12,19 +12,17 @@ const DISPLAY = /^\s*\$\$([\s\S]+?)\$\$\s*([.,;:]?)\s*$/;
 const width = (line: string) => /^[ \t]*/.exec(line)![0].length;
 
 /**
- * The layout of lists with formulas, without a model. No word, number or formula changes, and a second run changes nothing.
+ * The text of a list stays under its items, without a model. No word, number or formula changes, and a second run changes nothing.
  *
  * - The text between step N and step N+1 of a numbered list is indented under step N. At the margin it would end the list:
  *   the reader prints it outside the steps, and a step on the line right below it becomes part of that paragraph.
  * - After the last item of a list only the unfinished sentence tells what still belongs to it: a formula that follows an item
  *   without a full stop, and the text that goes on in lower case after that formula.
- * - A formula alone on its line in a list item becomes a $$ block of its own, indented under the item. So does a line that is
- *   only "$\displaystyle ...$", in a list or not: as inline math it wraps on a narrow screen and its rows overlap.
  *
- * Headings, tables, quotes, code and ::: blocks stay as they are, and so does the text around them in the same gap.
+ * Headings, tables, quotes, code and ::: blocks stay as they are, and between two steps so does the text in the same gap.
  */
-export function layoutLists(markdown: string): ListLayout {
-  return displaysInLists(indentSentences(indentSteps(markdown.split('\n'))));
+export function indentLists(markdown: string): string {
+  return indentSentences(indentSteps(markdown.split('\n'))).join('\n');
 }
 
 /** `settled` holds the lines of the $$ blocks that have their layout: moved to the margin, they would leave their item. */
@@ -96,7 +94,7 @@ function formulaAlone(text: string): RegExpExecArray | null {
 }
 
 /** True when the sentence goes on after the text. The dot of "\\right." is a delimiter. */
-const unfinished = (text: string) => !/(?:[!?;]|(?<!\\right)\.)$/.test(text.replace(/[\s$*]+$/, ''));
+const unfinished = (text: string) => !/(?:[!?;]|(?<!\\right)\.)$/.test(text.replace(/[\s$*_"'”’»)\]]+$/, ''));
 
 function indentSentences(lines: string[]): string[] {
   const scan = scanLines(lines);
@@ -130,7 +128,11 @@ function indentSentences(lines: string[]): string[] {
   return out;
 }
 
-function displaysInLists(lines: string[]): ListLayout {
+/**
+ * A formula alone on its line in a list item becomes a $$ block of its own, indented under the item. So does a line that is only
+ * "$\displaystyle ...$", in a list or not: as inline math it wraps on a narrow screen and its rows overlap.
+ */
+export function displaysInLists(lines: string[]): ListLayout {
   const scan = scanLines(lines);
   const { prose, math } = scan;
   const out: string[] = [];
@@ -178,7 +180,8 @@ function displaysInLists(lines: string[]): ListLayout {
         if (after) out.push('');
         after = false;
         out.push(...(moved ? span.map((l) => (width(l) < pad.length ? pad + l.trimStart() : l)) : span));
-        before += `${text}\n`;
+        // The marker "*" opens no emphasis.
+        before += `${text.slice(marker?.[0].length ?? 0)}\n`;
       }
       k = last + 1;
     }

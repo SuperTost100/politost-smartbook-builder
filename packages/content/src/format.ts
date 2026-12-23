@@ -1,6 +1,7 @@
 import { dropRepeatedLabels, proseLines } from './blocks.ts';
 import { FORMULA_IN_LINK, type LintRule } from './lint.ts';
 import { separateDisplayMath } from './displayMath.ts';
+import { indentLists } from './listLayout.ts';
 import { rewriteLatexNames, stripGeneratorMarkup } from './sanitize.ts';
 import { maskMath } from './scan.ts';
 import { unwrapFormulaBlocks, unwrapFormulaKeys } from './patch.ts';
@@ -17,7 +18,8 @@ export interface FormatOptions {
 /**
  * The mechanical fixes for text a model wrote, in one place and in this order: tool-call markup goes, function names KaTeX
  * lacks are rewritten (`\cotan`), formula blocks that reuse another section's key are unwrapped, every heading of a section
- * becomes `###`, a link whose text is a formula reference becomes the reference, and display math gets its layout (see `separateDisplayMath`).
+ * becomes `###`, a link whose text is a formula reference becomes the reference, and lists
+ * and display math get their layout (see `indentLists` and `separateDisplayMath`).
  *
  * It never changes a word, a number or the content of a formula (it only drops a bold label line that repeats the one just
  * above it), leaves code fences and ::: blocks alone, and gives the same
@@ -33,7 +35,7 @@ export function formatModelText(markdown: string, opts: FormatOptions = {}): str
   else if (opts.takenFormulaKeys) text = unwrapFormulaKeys(text, opts.takenFormulaKeys);
   if (opts.kind !== 'question') text = headingsToThree(text);
   // The links go first: a label line can repeat the one above it only once its link is gone.
-  return separateDisplayMath(dropRepeatedLabels(unlinkFormulaRefs(text)));
+  return separateDisplayMath(indentLists(dropRepeatedLabels(unlinkFormulaRefs(text))));
 }
 
 /**

@@ -1,12 +1,12 @@
 import { proseLines } from './blocks.ts';
-import { balanced, layoutLists } from './listLayout.ts';
+import { balanced, displaysInLists } from './listLayout.ts';
 import { maskMath } from './scan.ts';
 
 /**
  * Fixes the layout of display math ($$) without a model. Code fences and ::: blocks are not touched, except the body of a box,
  * which is text (see lineRoles). Idempotent.
  *
- * - Lists get their layout first (see layoutLists): a formula alone on its line becomes a block indented under its item.
+ * - A formula alone on its line in a list becomes a block indented under its item (see displaysInLists).
  * - In every block that has both display and inline ($) math, display math moves to blocks of its own, or, in a line of a
  *   list and in tables and quotes, becomes inline "$\displaystyle ...$" (the math-mixed lint).
  * - A $$ block has no blank line inside it (the math-blank-line lint), in a list too.
@@ -16,7 +16,7 @@ import { maskMath } from './scan.ts';
  * - A $$ that never closes is left alone: the text around it cannot be told apart from the formula.
  */
 export function separateDisplayMath(markdown: string): string {
-  const { lines, settled } = layoutLists(markdown);
+  const { lines, settled } = displaysInLists(markdown.split('\n'));
   const prose = proseLines(lines);
   const out: string[] = [];
   let buf: string[] = [];

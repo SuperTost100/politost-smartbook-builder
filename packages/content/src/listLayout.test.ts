@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { separateDisplayMath } from './displayMath.ts';
+import { formatForRules, formatModelText } from './format.ts';
 
 /** The formatter's layout, which must give the same text again on its own output. */
 const layout = (md: string) => {
-  const out = separateDisplayMath(md);
-  assert.equal(separateDisplayMath(out), out, 'a second run changes nothing');
+  const out = formatModelText(md);
+  assert.equal(formatModelText(out), out, 'a second run changes nothing');
   return out;
 };
 
@@ -51,6 +51,9 @@ test('a formula that goes on the sentence of the last item is indented under it'
     '1. Uno.\n2. Due.\n\n$$a$$\n\ncon $b$ noto.',
     '- Vale $x$ e\n\n### Titolo\n\n$$a$$',
     '- Uno\n- Due\n\ntesto dopo.',
+    '- Scrivi "ciao."\n\n$$a$$',
+    '- (Vale $x$.)\n\n$$a$$',
+    '- _Vale $x$._\n\n$$a$$',
   ]) assert.equal(layout(md), md);
   assert.equal(layout('- Vale\n\n$$a$$\n\nb) Seconda parte.'), '- Vale\n\n  $$a$$\n\nb) Seconda parte.');
 });
@@ -60,6 +63,16 @@ test('a formula alone on its line in a list becomes a block under its item', () 
   assert.equal(layout('- Con $x$:\n  $$\n  a\n  + b\n  $$.\n  dove $y$ è noto\n- Poi'), '- Con $x$:\n\n  $$\n  a\n  + b.\n  $$\n\n  dove $y$ è noto\n- Poi');
   assert.equal(layout('1. Passo:\n$\\displaystyle a = 1$\n$\\displaystyle b = 2$,\ncon $c$ noto.\n2. Fine'), '1. Passo:\n\n   $$a = 1$$\n\n   $$b = 2,$$\n\n   con $c$ noto.\n2. Fine');
   assert.equal(layout('- A\n  - B con $x$:\n    $\\displaystyle y$\n- C'), '- A\n  - B con $x$:\n\n    $$y$$\n\n- C');
+});
+
+test('the marker of a "*" list is not an open emphasis', () => {
+  assert.equal(layout('* Con $x$:\n$\\displaystyle a$\n* Poi'), '* Con $x$:\n\n  $$a$$\n\n* Poi');
+});
+
+test('the repair of a math note moves no text of a list', () => {
+  const steps = '1. Primo.\n\nTesto.\n\n2. Secondo.\n\n';
+  assert.equal(formatForRules(`${steps}$$\na\n\nb\n$$`, ['math-blank-line']), `${steps}$$\na\nb\n$$`);
+  assert.equal(formatForRules(`${steps}- Con $x$:\n  $$a$$`, ['math-mixed']), `${steps}- Con $x$:\n\n  $$a$$`);
 });
 
 test('a formula on several rows keeps its rows', () => {
