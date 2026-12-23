@@ -1,0 +1,68 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { separateDisplayMath } from './displayMath.ts';
+
+/** The formatter's layout, which must give the same text again on its own output. */
+const layout = (md: string) => {
+  const out = separateDisplayMath(md);
+  assert.equal(separateDisplayMath(out), out, 'a second run changes nothing');
+  return out;
+};
+
+test('the text between two steps is indented under the first', () => {
+  assert.equal(
+    layout("1. Dati.\n2. Calcolo:\n\n$$\nx = 1\n$$\n\nl'errore è $y$.\n\n3. Verifica.\n\nFine."),
+    "1. Dati.\n2. Calcolo:\n\n   $$x = 1$$\n\n   l'errore è $y$.\n\n3. Verifica.\n\nFine.",
+  );
+});
+
+test('a step glued to the paragraph above it is a step again', () => {
+  assert.equal(layout('3. Calcolo:\n\nIl risultato è coerente.\n4. Verifica.'), '3. Calcolo:\n\n   Il risultato è coerente.\n\n4. Verifica.');
+});
+
+test('a list inside a step keeps its shape', () => {
+  assert.equal(layout('1. Casi:\n\n- primo\n  - sotto\n- secondo\n\n2. Fine.'), '1. Casi:\n\n   - primo\n     - sotto\n   - secondo\n\n2. Fine.');
+  assert.equal(layout('10. Prima\n\ntesto\n\n11. Dopo'), '10. Prima\n\n    testo\n\n11. Dopo');
+});
+
+test('text that is not between two steps of the same list stays at the margin', () => {
+  for (const md of [
+    '1. Uno.\n2. Due.\n\nTesto dopo.',
+    '1. Uno.\n\nTesto.\n\n1. Altra lista.',
+    '1. Uno.\n\nTesto.\n\n3. Salta un numero.',
+    '1. Uno.\n\nTesto.\n\n2) Altro segno.',
+    '1. Uno.\n\n### Titolo\n\nTesto.\n\n2. Due.',
+    '1. Uno.\n\n:::formula{key="k" label="L"}\n$$x$$\n:::\n\nTesto.\n\n2. Due.',
+    '1. Uno.\n\n| a | b |\n|---|---|\n\n2. Due.',
+    '1. Uno.\n\n> Citazione\n\n2. Due.',
+    '1. Uno.\n\n```\n2. codice\n```\n\n2. Due.',
+    '1. Uno.\n\n$$\na\n2. b\n$$\n\nTesto.',
+  ]) assert.equal(layout(md), md);
+});
+
+test('a formula alone on its line in a list becomes a block under its item', () => {
+  assert.equal(layout('- Con $x$:\n$$e^x = 1$$\n- Poi'), '- Con $x$:\n\n  $$e^x = 1$$\n\n- Poi');
+  assert.equal(layout('- Con $x$:\n  $$\n  a\n  + b\n  $$.\n  dove $y$ è noto\n- Poi'), '- Con $x$:\n\n  $$\n  a\n  + b.\n  $$\n\n  dove $y$ è noto\n- Poi');
+  assert.equal(layout('1. Passo:\n$\\displaystyle a = 1$\n$\\displaystyle b = 2$,\ncon $c$ noto.\n2. Fine'), '1. Passo:\n\n   $$a = 1$$\n\n   $$b = 2,$$\n\n   con $c$ noto.\n2. Fine');
+  assert.equal(layout('- A\n  - B con $x$:\n    $\\displaystyle y$\n- C'), '- A\n  - B con $x$:\n\n    $$y$$\n\n- C');
+});
+
+test('a formula on several rows keeps its rows', () => {
+  const rows = (pad: string) => ['$$', '\\begin{aligned}', '  a &= b\\\\', '  c &= d', '\\end{aligned}', '$$'].map((l) => pad + l).join('\n');
+  assert.equal(layout(`3. Calcolo:\n\n${rows('')}\n\n4. Verifica.`), `3. Calcolo:\n\n${rows('   ')}\n\n4. Verifica.`);
+  assert.equal(layout(`- A\n  - B con $x$:\n${rows('      ')}\n- C`), `- A\n  - B con $x$:\n\n${rows('    ')}\n\n- C`);
+  assert.equal(layout('- A\n  $$a\n  = b$$\n- C'), '- A\n\n  $$\n  a\n  = b\n  $$\n\n- C');
+});
+
+test('a line of display-style inline math outside a list becomes a block at the margin', () => {
+  assert.equal(layout('Si ha $x$ e\n$\\displaystyle \\cos\\theta=\\frac{1}{2}.$\nQuindi $y$.'), 'Si ha $x$ e\n\n$$\\cos\\theta=\\frac{1}{2}.$$\n\nQuindi $y$.');
+});
+
+test('a formula in a sentence, a quote, a table or an open emphasis stays inline', () => {
+  for (const md of [
+    '- Vale $\\displaystyle a$ sempre\n- Poi',
+    '> Sia\n> $\\displaystyle a$',
+    '| $\\displaystyle a$ |\n|---|',
+    '1. *Sia $x$ con\n$\\displaystyle a$\ne basta*\n2. Fine',
+  ]) assert.equal(layout(md), md);
+});

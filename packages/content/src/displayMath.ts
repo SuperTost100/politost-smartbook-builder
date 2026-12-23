@@ -1,12 +1,14 @@
 import { proseLines } from './blocks.ts';
+import { balanced, layoutLists } from './listLayout.ts';
 import { maskMath } from './scan.ts';
 
 /**
  * Fixes the layout of display math ($$) without a model. Code fences and ::: blocks are not touched, except the body of a box,
  * which is text (see lineRoles). Idempotent.
  *
- * - In every block that has both display and inline ($) math, display math moves to blocks of its own, or, inside lists,
- *   tables and quotes, becomes inline "$\displaystyle ...$" (the math-mixed lint).
+ * - Lists get their layout first (see layoutLists): a formula alone on its line becomes a block indented under its item.
+ * - In every block that has both display and inline ($) math, display math moves to blocks of its own, or, in a line of a
+ *   list and in tables and quotes, becomes inline "$\displaystyle ...$" (the math-mixed lint).
  * - A $$ block has no blank line inside it (the math-blank-line lint), in a list too.
  * - Outside lists, tables and quotes a $$ block opens and closes on lines of its own, with a blank line before and after.
  *   One-line "$$ ... $$" on a line of its own stays as it is, and so does a formula in the middle of a sentence when the
@@ -14,7 +16,7 @@ import { maskMath } from './scan.ts';
  * - A $$ that never closes is left alone: the text around it cannot be told apart from the formula.
  */
 export function separateDisplayMath(markdown: string): string {
-  const lines = markdown.split('\n');
+  const { lines, settled } = layoutLists(markdown);
   const prose = proseLines(lines);
   const out: string[] = [];
   let buf: string[] = [];
@@ -37,7 +39,7 @@ export function separateDisplayMath(markdown: string): string {
   };
   lines.forEach((line, i) => {
     // Blank lines inside an open $$ belong to the display; headings and non-prose lines end a block.
-    if (!prose[i] || (!display && (!line.trim() || /^#{1,6}\s/.test(line)))) {
+    if (!prose[i] || settled.has(i) || (!display && (!line.trim() || /^#{1,6}\s/.test(line)))) {
       flush();
       if (closed && line.trim()) { out.push(''); changed = true; }
       closed = false;
@@ -48,7 +50,7 @@ export function separateDisplayMath(markdown: string): string {
     display = maskMath(line, display).inDisplay;
   });
   flush();
-  return changed ? out.join('\n') : markdown;
+  return changed ? out.join('\n') : lines.join('\n');
 }
 
 const SPAN = /(`[^`\n]*`)|\$\$([\s\S]*?)\$\$/g;
@@ -140,10 +142,4 @@ function ownLines(text: string, s: Span): boolean {
 function tidy(span: string, depth: number): string {
   const rows = span.split('\n');
   return rows.filter((l, i) => i === 0 || i === rows.length - 1 || !blankRow(l, depth)).join('\n');
-}
-
-/** True when ** and single * markers outside math and code pair up. */
-function balanced(s: string): boolean {
-  const t = s.replace(/\\\*/g, '').replace(/`[^`\n]*`|\$\$[\s\S]*?\$\$|\$[^$\n]+\$/g, '');
-  return (t.split('**').length - 1) % 2 === 0 && (t.replace(/\*\*/g, '').split('*').length - 1) % 2 === 0;
 }

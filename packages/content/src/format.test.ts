@@ -87,16 +87,18 @@ test('display math outside lists gets lines of its own and blank lines around it
   assert.equal(formatModelText('Prima.\n\n$$x$$\n\nDopo.'), 'Prima.\n\n$$x$$\n\nDopo.', 'a one-line formula on its own line stays');
 });
 
-test('display math in a list or a quote loses its blank lines and stays where it is', () => {
-  assert.equal(formatModelText('- uno\n\n  $$\n\n  c\n  $$\n- due'), '- uno\n\n  $$\n  c\n  $$\n- due');
+test('display math in a list or a quote loses its blank lines and stays in its item or quote', () => {
+  assert.equal(formatModelText('- uno\n\n  $$\n\n  c\n  $$\n- due'), '- uno\n\n  $$c$$\n\n- due');
   assert.equal(formatModelText('> Vale\n> $$\n>\n> c\n> $$'), '> Vale\n> $$\n> c\n> $$');
 });
 
-test('the correct drafts of 3f099707 and 7ee9e029 are left as they are, and the fix model\'s output of 7c33a051 loses only its repeated label', () => {
-  for (const name of ['3f099707-inline-in-list.md', '7ee9e029-clean.md']) assert.equal(formatModelText(fixture(name)), fixture(name), name);
+test('the clean draft 7ee9e029 is left as it is, and in 3f099707 and 7c33a051 the formulas of the steps move under them', () => {
+  assert.equal(formatModelText(fixture('7ee9e029-clean.md')), fixture('7ee9e029-clean.md'));
+  const inline = fixture('3f099707-inline-in-list.md');
+  assert.equal(formatModelText(inline), inline.replace(/\n\$\\displaystyle (.+)\$\n/g, '\n\n   $$$$$1$$$$\n\n'));
   // The fix that wrote this text repeated the "**Metodo.**" line above the list it rewrote.
   const fixed = fixture('7c33a051-display-after-list.md');
-  assert.equal(formatModelText(fixed), fixed.replace('**Metodo.**\n\n**Metodo.**', '**Metodo.**'));
+  assert.equal(formatModelText(fixed), fixed.replace('**Metodo.**\n\n**Metodo.**', '**Metodo.**').replace(/\n\$\$\n(.+)\n\$\$\n/g, '\n   $$$$$1$$$$\n'));
 });
 
 test('a bold label line repeated right after itself is reported and the formatter keeps one', () => {
