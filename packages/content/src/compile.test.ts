@@ -407,6 +407,8 @@ test('a caption keeps its formulas in dollars, and the bare notation around them
   // A reader from before format 1.6 refuses a book with a bare command after "_" or "^".
   assert.equal(captionText('$v_\\theta$, $k_\\mathrm{eff}$, $x^{\\alpha}$'), '$v_{\\theta}$, $k_{\\mathrm{eff}}$, $x^{\\alpha}$');
   assert.equal(captionText('$x_\\frac{1}{2}$, $x_\\frac{a^{2}}{2}$, $x_\\mathbb R$'), '$x_{\\frac{1}{2}}$, $x_{\\frac{a^{2}}{2}}$, $x_{\\mathbb R}$');
+  assert.equal(captionText('$k_\\mathrm{B}{T}$, $x^\\frac12$, $k_\\mathrm {eff}$, $x_\\bar{a}$, $v_\\theta x$'), '$k_{\\mathrm{B}}{T}$, $x^{\\frac12}$, $k_{\\mathrm {eff}}$, $x_{\\bar{a}}$, $v_{\\theta} x$');
+  assert.equal(captionText('$x_\\sqrt[3]{x}$, $x_\\sqrt2$, $x_\\underline{a}$, $x_\\widehat{ab}$, dal file (v_0.svg)'), '$x_{\\sqrt[3]{x}}$, $x_{\\sqrt2}$, $x_{\\underline{a}}$, $x_{\\widehat{ab}}$, dal file (v_0.svg)');
   assert.equal(captionText('$x$$y$'), '$x$$y$', 'two formulas side by side stay two');
 });
 

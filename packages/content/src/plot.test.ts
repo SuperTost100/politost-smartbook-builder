@@ -174,6 +174,41 @@ test('renderPlotSvg: the legend is as wide as its longest label and avoids the c
   assert.ok(x < 300, 'placed away from the top-right corner the curves cross');
 });
 
+const legendOf = (svg: string) => /<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="#FFFFFF" fill-opacity/.exec(svg)!.slice(1).map(Number);
+
+test('renderPlotSvg: labels draw their indices and exponents', () => {
+  const svg = renderPlotSvg({ xRange: [0, 5], yRange: [0, 5], xLabel: 'm2 / m1', yLabel: 'T_f (K)', functions: [{ expr: 'e^(-x)', label: 'v0 e^{-gamma t}' }], points: [{ x: 1, y: 1, label: 't_max' }], asymptotes: [{ kind: 'horizontal', value: 2, label: 'x_bar' }] });
+  assert.doesNotMatch(svg.replace(/<title>.*<\/title>/, ''), /_|\^|gamma|m2|v0/);
+  assertWellFormed(svg);
+});
+
+test('renderPlotSvg: a legend label longer than the plot is drawn smaller, inside the plot', () => {
+  const svg = renderPlotSvg({ xRange: [0, 1], yRange: [0, 1], functions: [{ expr: 'x', label: 'M'.repeat(80) }] });
+  const [x, , w] = legendOf(svg);
+  assert.ok(x >= 58 && x + w <= 616, `${x} + ${w}`);
+  assert.ok(Number(/<g font-size="([\d.]+)" fill="#111827">\n<rect/.exec(svg)![1]) < 12);
+});
+
+test('renderPlotSvg: long tick numbers push the plot to the right, away from the axis title', () => {
+  const plot = (max: number, yLabel?: string) => Number(/<clipPath id="plot-area"><rect x="([\d.]+)"/.exec(renderPlotSvg({ xRange: [0, 1], yRange: [0, max], yLabel, functions: [{ expr: 'x' }] }))![1]);
+  assert.equal(plot(5, 'p (Pa)'), 58);
+  assert.equal(plot(500000), 58);
+  assert.ok(plot(500000, 'p (Pa)') > 70);
+});
+
+test('renderPlotSvg: the label of a vertical line stays in the picture, and the legend and the points keep clear of it', () => {
+  const svg = renderPlotSvg({ xRange: [0, 10], yRange: [0, 10], functions: [{ expr: '1', label: 'f' }], points: [{ x: 9.4, y: 9.2, label: 'punto P' }], asymptotes: [{ kind: 'vertical', value: 9.5, label: 'verticale per P' }] });
+  assert.match(svg, /text-anchor="end" font-size="11" fill="#4B5563">verticale per P</);
+  assert.ok(legendOf(svg)[0] < 300, 'the legend leaves the corner of the line label');
+  assert.ok(Number(/y="([\d.]+)" font-size="12" fill="#111827">punto P</.exec(svg)![1]) > 70, 'the point label goes below its point');
+});
+
+test('renderPlotSvg: the labels of two vertical lines close together are on two rows', () => {
+  const svg = renderPlotSvg({ xRange: [0, 10], yRange: [0, 10], functions: [{ expr: '1' }], asymptotes: [{ kind: 'vertical', value: 8, label: 'primo' }, { kind: 'vertical', value: 9.6, label: 'secondo' }] });
+  const y = (label: string) => Number(new RegExp(`y="([\\d.]+)"[^>]*>${label}<`).exec(svg)![1]);
+  assert.equal(y('secondo') - y('primo'), 14);
+});
+
 // ---------------------------------------------------------------------------------------------
 // Logarithmic axes
 // ---------------------------------------------------------------------------------------------
@@ -283,4 +318,31 @@ test('a title with a backslash, as in LaTeX, keeps the plot within the book form
   const svg = renderPlotSvg({ ...BASIC, title: 'Andamento di \\alpha(t)' });
   assert.deepEqual(svgAssetErrors('plot.svg', new TextEncoder().encode(svg)), []);
   assert.match(svg, /<title>Andamento di \\alpha\(t\)<\/title>/, 'the accessible name stays in <title>');
+});
+
+/** The strokes and the points of each curve, in pixels. */
+const curves = (svg: string) => [...svg.matchAll(/<path d="([^"]+)" stroke="([^"]+)"/g)].map(([, d, stroke]) => ({
+  stroke, parts: d.slice(1).split('M').map((part) => part.split('L').map((q) => q.split(' ').map(Number))) }));
+
+test('renderPlotSvg: a curve is broken at each of its jumps, and a steep curve is not', () => {
+  const draw = (expr: string, more: object = {}) => curves(renderPlotSvg({ xRange: [-4, 4], yRange: [-4, 4], functions: [{ expr }], ...more }))[0].parts;
+  const steps = draw('floor(x)');
+  assert.equal(steps.length, 9, 'eight steps and the point at x = 4');
+  for (const part of steps) assert.equal(new Set(part.map(([, y]) => y)).size, 1, 'a step is horizontal');
+  for (let i = 1; i < 8; i++) assert.ok(Math.abs(steps[i][0][0] - steps[i - 1].at(-1)![0]) < 0.02, 'a step reaches the next one');
+  assert.equal(draw('x - floor(x)', { xRange: [-2.5, 2.5], yRange: [-0.2, 1.2] }).length, 6);
+  assert.equal(draw('4*atan(200*x)/pi').length, 1);
+  assert.equal(draw('sqrt(abs(x))').length, 1);
+  assert.equal(draw('abs(x)^0.02').length, 1);
+  assert.equal(draw('abs(x)^0.01 + 100*abs(x)', { xRange: [-0.5, 0.5], yRange: [-1, 2] }).length, 1);
+  assert.equal(draw('floor(x) - abs(x)^0.02', { xRange: [-0.5, 0.5], yRange: [-3, 1] }).length, 2, 'a jump next to a slow curve');
+  assert.equal(draw('tan(x)', { yRange: [-6, 6] }).length, 3);
+});
+
+test('renderPlotSvg: the unlabelled rest of a curve keeps the colour of the curve', () => {
+  const strokes = (functions: PlotSpec['functions']) => curves(renderPlotSvg({ xRange: [-2, 2], yRange: [-2, 2], functions })).map((c) => c.stroke);
+  const [a, b, c, d] = strokes([{ expr: 'sqrt(1-x^2)', label: 'circonferenza' }, { expr: '-sqrt(1-x^2)' }, { expr: 'x', label: 'retta', style: 'dashed' }, { expr: '0.5' }]);
+  assert.equal(b, a);
+  assert.equal(new Set([a, c, d]).size, 3, 'another style or another label is another curve');
+  assert.equal(new Set(strokes([{ expr: 'x' }, { expr: '1' }])).size, 2, 'curves with no label at all stay apart');
 });

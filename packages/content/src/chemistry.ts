@@ -37,12 +37,12 @@ interface Formula {
 }
 
 /** An arrow of a reaction: a line with one reads "+" between two species as "and", not as a charge. */
-const REACTION = /→|⟶|⇌|⇄|⇆|->|<=>/;
+const REACTION = /→|⟶|⇌|⇄|⇆|->|<=>|\\(?:to|(?:long)?rightarrow|rightleftharpoons)\b/;
 /** A letter, digit or underscore: what may not touch a formula on either side. */
 const WORDISH = /[\p{L}\p{N}_]/u;
 
-/** Reads the formula that starts at `i`, or null. Every symbol must be an element. */
-function readFormula(s: string, i: number): Formula | null {
+/** Reads the formula that starts at `i`, or null. Every symbol must be an element. `reaction`: the text has a reaction arrow. */
+function readFormula(s: string, i: number, reaction: boolean): Formula | null {
   const pieces: Piece[] = [];
   let j = i;
   let depth = 0;
@@ -78,7 +78,7 @@ function readFormula(s: string, i: number): Formula | null {
   // The charge: "^{2-}", "^3-", "^+", a sign right after the formula ("NH4+", "Zn2+"), or " 2-" after a space ("SO4 2-").
   const m = /^\^\{(\d?[+-])\}/.exec(rest) ?? /^\^(\d?[+-])/.exec(rest) ?? /^([+-])/.exec(rest) ?? /^ (\d[+-])/.exec(rest);
   // In a reaction, a sign glued to one species and followed by the next one joins them: "CH4+ O2 → CO2+ H2O".
-  const joins = m?.[0] === '+' && /^ +(?:\d+ *)?[A-Z([]/.test(rest.slice(1)) && REACTION.test(s);
+  const joins = m?.[0] === '+' && /^ +(?:\d+ *)?[A-Z([]/.test(rest.slice(1)) && reaction;
   if (m && !joins && !WORDISH.test(rest[m[0].length] ?? '') && !/^[+-]/.test(rest.slice(m[0].length))) {
     f.charge = m[1];
     f.end += m[0].length;
@@ -137,6 +137,8 @@ export interface ChemistryChange {
  */
 function replaceFormulas(raw: string, masked: string, plain: boolean, context: string): { text: string; found: { before: string; after: string }[] } {
   const found: { before: string; after: string }[] = [];
+  // The arrow may also be in $...$, which `masked` blanks out as it does code and addresses.
+  const reaction = REACTION.test(masked) || (raw.match(/\$[^$]*\$/g) ?? []).some((m) => REACTION.test(m));
   let out = '';
   let last = 0;
   for (let i = 0; i < masked.length; i++) {
@@ -147,7 +149,7 @@ function replaceFormulas(raw: string, masked: string, plain: boolean, context: s
     // A coefficient ("2H+") is read with its formula; "1A", "3d5" and "2.3" are no formula.
     const coef = /^\d+(?=[A-Z([])/.exec(masked.slice(i))?.[0];
     if (/\d/.test(c) && !(coef && COUNT.test(coef))) continue;
-    const f = readFormula(masked, i + (coef?.length ?? 0));
+    const f = readFormula(masked, i + (coef?.length ?? 0), reaction);
     if (!f || !isFormula(f, context)) continue;
     const next = masked[f.end] ?? ' ';
     // A period before a letter or digit ends no sentence: "CO2.svg" is a file name and "H2.5" a number.
@@ -195,7 +197,7 @@ export function chemistryText(markdown: string): { text: string; changes: Chemis
     const masked = l.masked
       .replace(/\]\([^)]*\)/g, (m) => `]${blank(m.slice(1))}`)
       .replace(/\{\{[^}]*\}\}/g, blank)
-      .replace(/\bhttps?:\/\/\S+|\bwww\.\S+|<[^>]*>/g, blank);
+      .replace(/\bhttps?:\/\/\S+|\bwww\.\S+|<(?!=>)[^>]*>/g, blank);
     const r = replaceFormulas(l.raw, masked, false, l.raw);
     for (const c of r.found) changes.push({ line: l.n, ...c });
     src[i] = r.text;

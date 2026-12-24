@@ -39,8 +39,12 @@ export function latexToPlain(text: string): string {
 /** Splits a text at its formulas: the odd parts are formulas in single dollars. "$x$$y$" holds two of them. */
 const mathParts = (text: string) => text.split(/(\$\$[^$\n]+\$\$|\$[^$\n]+\$)/).map((part, i) => (i % 2 ? part.replace(/^\$\$|\$\$$/g, '$') : part));
 
-/** A command after "_" or "^", with everything it takes: "_\theta", "_\mathrm{eff}", "_\frac{1}{2}", "_\mathbb R". */
-const SCRIPT_COMMAND = /([_^])(\\(?:math[a-z]+|text|bar|hat|vec|tilde|dot|ddot|sqrt|overline) +[A-Za-z\d]|\\[A-Za-z]+(?:\{(?:[^{}]|\{[^{}]*\})*\})*)/g;
+/** What a command takes: a group, with two more inside it at most, or one letter or digit. */
+const ARG = String.raw`\s*(?:\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|[A-Za-z\d])`;
+/** A command after "_" or "^", with its arguments: "_\theta", "_\mathrm{eff}", "_\frac{1}{2}", "_\mathbb R". */
+const SCRIPT_COMMAND = new RegExp(String.raw`([_^])(\\(?:[dt]?(?:frac|binom)|overset|underset|stackrel)(?![A-Za-z])${ARG}${ARG}`
+  + String.raw`|\\sqrt(?![A-Za-z])\s*(?:\[[^\]]*\])?${ARG}`
+  + String.raw`|\\(?:math[a-z]+|text[a-z]*|operatorname|(?:wide)?(?:hat|tilde|check)|bar|vec|d?dot|acute|grave|breve|(?:over|under)(?:line|brace|(?:left|right)arrow)|boldsymbol|bm|pmb)(?![A-Za-z])${ARG}|\\[A-Za-z]+)`, 'g');
 
 /**
  * A figure caption for the reader, which draws the formulas in $...$. They stay as they are, and in the words around them a
@@ -73,7 +77,7 @@ export function rawNotation(text: string): string | null {
   for (const [i, part] of mathParts(captionText(text)).entries()) {
     if (i % 2) continue;
     if (part.includes('$')) return '$';
-    const words = part.split(/\s+/).filter((w) => !NOT_MATH.test(w));
+    const words = part.split(/\s+/).filter((w) => !ADDRESS.test(w));
     const word = words.find((w) => RAW.test(w));
     if (word) return word;
     const plain = PLAIN_INDEX.exec(words.join(' '));
@@ -94,14 +98,14 @@ export function captionToPlain(text: string): string {
 function unicodeScripts(text: string): string {
   return text
     .split(/(\s+)/)
-    .map((word) => (NOT_MATH.test(word) ? word : word
+    .map((word) => (ADDRESS.test(word) ? word : word
       .replace(/\^([+-]?\d+(?![\p{L}\p{N}]|[.,]\d)|[+-]?[nix](?![\p{L}\p{N}])|[+-](?![\p{L}\p{N}(]))/gu, (_, a: string) => [...a].map((c) => SUP[c]).join(''))
       .replace(SUBSCRIPT, (m, base: string, a: string) => ([...a].every((c) => SUB[c]) ? base + [...a].map((c) => SUB[c]).join('') : m))))
     .join('');
 }
 
-// A web address or a file name ("plot_1.png") is never a formula.
-const NOT_MATH = /:\/\/|^www\.|\.[a-z]{2,4}$/i;
+// A web address, also without its "https://", or a file name ("assets/plot_1.png", "(plot-x0.svg).") is never a formula.
+const ADDRESS = /:\/\/|^\W*www\.|\.[a-z]{2,4}\W*$|^\W*[\w-]+(?:\.[\w-]+)*\.[a-z]{2,4}\//i;
 // A subscript hangs on a symbol of one or two letters ("E_n", "ΔH_vap", "σ*_1s") or on a closing bracket ("[A]_0").
 // A longer word before the underscore is a name, such as the user name in a photo credit ("Anna_123").
 const SUBSCRIPT = /((?<!\p{L})\p{L}{1,2}\*?|[\])])_([0-9a-z]+)/gu;
