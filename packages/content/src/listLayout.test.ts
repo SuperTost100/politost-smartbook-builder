@@ -29,6 +29,7 @@ test('a line that introduces the next steps stays out of the step before it', ()
   assert.equal(layout('1. Uno, quindi\n\n$$a$$\n\ncon $b$ noto.\n\nPoi:\n\n2. Due.'), '1. Uno, quindi\n\n   $$a$$\n\n   con $b$ noto.\n\nPoi:\n\n2. Due.');
   assert.equal(layout('1. Uno.\n\nSi ha:\n\n$$a$$\n\n2. Due.'), '1. Uno.\n\n   Si ha:\n\n   $$a$$\n\n2. Due.');
   assert.equal(layout('1. Casi.\n\nSi considerino:\n- primo caso:\n\n2. Due.'), '1. Casi.\n\n   Si considerino:\n   - primo caso:\n\n2. Due.');
+  assert.equal(layout('1. Uno.\n\nSpiegazione.\n   Nota:\n\n2. Due.'), '1. Uno.\n\n   Spiegazione.\n      Nota:\n\n2. Due.');
   assert.equal(layout('1. Casi:\n\n- primo\n\n  nota:\n\n2. Due.'), '1. Casi:\n\n   - primo\n\n     nota:\n\n2. Due.');
 });
 
