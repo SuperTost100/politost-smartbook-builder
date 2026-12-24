@@ -1,7 +1,7 @@
 // The check of a function plot against its section. A program measures what the plot shows (plotFacts), a model compares that
 // with the text, and a second call confirms each problem and corrects the plot. A corrected plot is compared again, so a
 // correction that is wrong too never reaches the book.
-import { canEqualizeUnits, parseAttrs, plotFacts, pointsBesideCurve, splitBlocks, unitsLookEqual, validatePlotSpec, withEqualUnits, type PlotSpec } from '@smartbuilder/content';
+import { canEqualizeUnits, parseAttrs, plotFacts, plotSlips, splitBlocks, unitsLookEqual, validatePlotSpec, withEqualUnits, type PlotSpec } from '@smartbuilder/content';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
 import { asPlotSpec } from '../figures/plotRequest.ts';
@@ -52,7 +52,7 @@ export async function comparePlot(ctx: AppContext, place: PlotPlace, plot: Plot)
   // What a program can decide is not left to the model: it only says what kind of picture this is, and both readings have to agree,
   // because a graph of |x| or a secant is called geometric now and then.
   if (reads.every((r) => r.data.geometric) && !unitsLookEqual(plot.spec) && canEqualizeUnits(plot.spec)) found.push('The picture is geometric, and one unit is not equally long on its two axes, so its angles and shapes are false.');
-  return [...new Set([...found, ...pointsBesideCurve(plot.spec)])];
+  return [...new Set([...found, ...plotSlips(plot.spec)])];
 }
 
 /** What the second call says: the problems that are real, and the plot corrected for them (or why the correction cannot be used). */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PlotSpec } from './plot.ts';
-import { plotFacts, pointsBesideCurve, unitsLookEqual, withEqualUnits } from './plotFacts.ts';
+import { plotFacts, plotSlips, unitsLookEqual, withEqualUnits } from './plotFacts.ts';
 
 const spec = (o: Partial<PlotSpec>): PlotSpec => ({ xRange: [0, 4], yRange: [0, 4], functions: [{ expr: 'x' }], ...o });
 const facts = (o: Partial<PlotSpec>) => plotFacts(spec(o)).join('\n');
@@ -70,22 +70,35 @@ test('a hole between two pieces of one formula is reported, a pole between them 
   const pieces = (expr: string, more: object[] = []) => facts({ xRange: [-2, 2], yRange: [-2, 5], functions: [{ expr, domain: [-2, -0.1] }, { expr, domain: [0.1, 2] }, ...more] as PlotSpec['functions'] });
   assert.match(pieces('x^2'), /pieces of the same formula, and nothing of it is drawn between x = -0\.1 and x = 0\.1/);
   assert.doesNotMatch(pieces('1/x'), /pieces of the same formula/);
+  const wave = [['1', -3, -2], ['-1', -2, -1], ['1', -1, 0], ['-1', 0, 1]].map(([expr, a, b]) => ({ expr, domain: [a, b] })) as PlotSpec['functions'];
+  assert.deepEqual(plotSlips(spec({ xRange: [-3, 1], yRange: [-2, 2], functions: wave })), []);
   assert.doesNotMatch(pieces('x^2', [{ expr: 'x^2', domain: [-0.1, 0.1] }]), /pieces of the same formula/);
 });
 
 test('a point just beside its curve is found, one on it or far from it is not', () => {
-  const beside = (y: number) => pointsBesideCurve(spec({ points: [{ x: 2, y, label: 'P' }] }));
+  const beside = (y: number) => plotSlips(spec({ points: [{ x: 2, y, label: 'P' }] }));
   assert.deepEqual(beside(2.1), ['Point 1 "P" at (2, 2.1) is beside Curve 1, which is at y = 2 there.']);
   assert.deepEqual(beside(2.01), []);
   assert.deepEqual(beside(3), []);
+  assert.deepEqual(plotSlips(spec({ functions: [{ expr: '0.1' }], points: [{ x: 1, y: 0, label: 't0' }] })), [], 'a mark on the x axis');
   // x = 1/3 rounded on a steep curve moves the point sideways by less than the line's width.
-  assert.deepEqual(pointsBesideCurve(spec({ xRange: [0.1, 1.2], functions: [{ expr: '1/x' }], points: [{ x: 0.33, y: 3 }] })), []);
+  assert.deepEqual(plotSlips(spec({ xRange: [0.1, 1.2], functions: [{ expr: '1/x' }], points: [{ x: 0.33, y: 3 }] })), []);
   // On the second curve, close to the first.
-  assert.deepEqual(pointsBesideCurve(spec({ functions: [{ expr: 'x' }, { expr: 'x + 0.1' }], points: [{ x: 2, y: 2.1 }] })), []);
+  assert.deepEqual(plotSlips(spec({ functions: [{ expr: 'x' }, { expr: 'x + 0.1' }], points: [{ x: 2, y: 2.1 }] })), []);
 });
 
 test('unitsLookEqual allows a stretch too small to see, and any logarithmic axis', () => {
   assert.equal(unitsLookEqual(spec({})), false);
   assert.equal(unitsLookEqual(withEqualUnits(spec({}))), true);
   assert.equal(unitsLookEqual(spec({ yScale: 'log', yRange: [1, 100] })), true);
+});
+
+test('a curve cut off by a third or at its turning point is a slip, a short arm or a pole is not', () => {
+  const slips = (expr: string, o: Partial<PlotSpec> = {}) => plotSlips(spec({ functions: [{ expr }], ...o }));
+  assert.match(slips('2*x')[0], /^Curve 1 is cut off above the top of the plot for x from 2\.\d+ to 4 \(50% of the curve\)\.$/);
+  assert.match(slips('5 - 9*(x - 2)^2', { yRange: [-40, 4] })[0], /with its highest point at \(2, 5\)/);
+  assert.deepEqual(slips('x^2/3'), []);
+  assert.deepEqual(slips('1/x', { xRange: [-4, 4], yRange: [-4, 4] }), []);
+  assert.deepEqual(slips('tan(x)', { xRange: [-4, 4], yRange: [-6, 6] }), []);
+  assert.match(plotSlips(spec({ functions: [{ expr: 'x', domain: [0, 1] }, { expr: 'x', domain: [2, 4] }] }))[0], /nothing of it is drawn between x = 1 and x = 2/);
 });

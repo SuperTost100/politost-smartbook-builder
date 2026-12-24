@@ -105,9 +105,12 @@ function holes(spec: PlotSpec, drawn: (Curve | null)[]): string[] {
   const out: string[] = [];
   drawn.forEach((a, i) => drawn.forEach((b, j) => {
     if (!a || !b || spec.functions[i].expr !== spec.functions[j].expr || a.to >= b.from) return;
-    if (drawn.some((c, k) => c && k !== i && k !== j && spec.functions[k].expr === spec.functions[i].expr && c.from < b.from && c.to > a.to)) return;
-    const values = axisSamples(a.to, b.from, 20, spec.xScale).filter((x) => Number.isFinite(a.f(x)) && a.f(x) >= spec.yRange[0] && a.f(x) <= spec.yRange[1]);
-    if (values.length > 10) out.push(`${a.name} and ${b.name} are pieces of the same formula, and nothing of it is drawn between x = ${num(a.to)} and x = ${num(b.from)}, although it has values there.`);
+    const [from, to] = [a.to, b.from];
+    if (to - from < 0.01 * (spec.xRange[1] - spec.xRange[0])) return;
+    // Another piece fills it: more of the same formula, or the other branch of a function defined by cases (a square wave).
+    if (drawn.some((c, k) => c && k !== i && k !== j && c.from < to && c.to > from && (spec.functions[k].expr === spec.functions[i].expr || (c.from >= from - 1e-9 && c.to <= to + 1e-9)))) return;
+    const values = axisSamples(from, to, 20, spec.xScale).filter((x) => Number.isFinite(a.f(x)) && a.f(x) >= spec.yRange[0] && a.f(x) <= spec.yRange[1]);
+    if (values.length > 10) out.push(`${a.name} and ${b.name} are pieces of the same formula, and nothing of it is drawn between x = ${num(from)} and x = ${num(to)}, although it has values there.`);
   }));
   return out;
 }
@@ -120,16 +123,30 @@ function isOn(c: Curve, p: { x: number; y: number }, spec: PlotSpec): boolean {
   return near.some((y) => share(y, p.y) <= ON_CURVE) || (near.length === 3 && (near[1] - p.y) * (near[2] - p.y) < 0 && !findJump(c.f, Math.max(c.from, p.x - side), Math.min(c.to, p.x + side)));
 }
 
-/** Points that miss every curve by a little: the eye sees them beside the line, and almost always they were meant to be on it. */
-export function pointsBesideCurve(spec: PlotSpec): string[] {
+/** How much of a curve may be cut off before the program reports it by itself. */
+const CUT_MAX = 0.3;
+
+/**
+ * What is almost always a slip and needs no reading to see: a point that misses every curve by a little, a hole between two
+ * pieces of one formula, and a curve cut off so far that a third of it or its turning point is out of sight.
+ */
+export function plotSlips(spec: PlotSpec): string[] {
   const share = heightShare(spec);
-  const curves = spec.functions.map((_, i) => curveOf(spec, i)).filter((c): c is Curve => c !== null);
-  return (spec.points ?? []).flatMap((p, i) => {
+  const drawn = spec.functions.map((_, i) => curveOf(spec, i));
+  const curves = drawn.filter((c): c is Curve => c !== null);
+  const points = (spec.points ?? []).flatMap((p, i) => {
+    // A point on the x axis marks an instant or a position there.
+    if (p.y === 0) return [];
     const beside = curves.filter((c) => p.x >= c.from && p.x <= c.to);
     if (beside.some((c) => isOn(c, p, spec))) return [];
     const off = beside.map((c) => ({ c, y: c.f(p.x) })).filter(({ y }) => Number.isFinite(y)).map((o) => ({ ...o, gap: share(o.y, p.y) })).sort((a, b) => a.gap - b.gap)[0];
     return off && off.gap < 0.04 ? [`${named('Point', i + 1, p.label)} at ${at(p.x, p.y)} is beside ${off.c.name}, which is at y = ${num(off.y)} there.`] : [];
   });
+  const cuts = curves.flatMap((c) => ([1, -1] as const).flatMap((sign) => {
+    const cut = cutOff(c, spec, sign);
+    return cut && (cut.part > CUT_MAX || cut.turn) ? [`${c.name} is ${cutText(cut, sign)}.`] : [];
+  }));
+  return [...points, ...holes(spec, drawn), ...cuts];
 }
 
 /** Where on its curve a point is: at an end of it, or beside its highest or lowest point without being there. */
@@ -160,10 +177,10 @@ function curveFacts(c: Curve, fn: PlotSpec['functions'][number], spec: PlotSpec,
   const high = finite.reduce((a, b) => (b[1] > a[1] ? b : a));
   const low = finite.reduce((a, b) => (b[1] < a[1] ? b : a));
   facts.push(`highest ${at(...high)}, lowest ${at(...low)}`);
-  const above = stretches(xs, (i) => ys[i] > y1 && share(ys[i], y1) > ON_CURVE);
-  const below = stretches(xs, (i) => ys[i] < y0 && !(spec.yScale === 'log' && ys[i] <= 0) && share(ys[i], y0) > ON_CURVE);
-  if (above.length) facts.push(`cut off above the top of the plot for ${listed(above)}${hidden(c, above, 1)}`);
-  if (below.length) facts.push(`cut off below the bottom of the plot for ${listed(below)}${hidden(c, below, -1)}`);
+  for (const sign of [1, -1] as const) {
+    const cut = cutOff(c, spec, sign);
+    if (cut) facts.push(cutText(cut, sign));
+  }
   const none = stretches(xs, (i) => !Number.isFinite(ys[i]));
   if (none.length) facts.push(`no value for ${listed(none)}`);
 
@@ -186,13 +203,20 @@ function curveFacts(c: Curve, fn: PlotSpec['functions'][number], spec: PlotSpec,
   return [`${c.name}: y = ${fn.expr}, drawn ${fn.style === 'dashed' ? 'dashed ' : ''}for x from ${num(c.from)} to ${num(c.to)}${fn.domain ? '' : ' (the whole axis)'}. ${facts.map((f) => f[0].toUpperCase() + f.slice(1)).join('. ')}.`];
 }
 
-/** What a cut hides: how much of the curve, and a highest (sign 1) or lowest (-1) point the curve turns at. */
-function hidden(c: Curve, cut: [number, number][], sign: 1 | -1): string {
-  const inside = (x: number) => cut.some(([a, b]) => x >= a && x <= b);
-  const part = c.xs.filter(inside).length / c.xs.length;
-  const turn = c.xs.findIndex((x, i) => i > 0 && i < c.xs.length - 1 && inside(x) && sign * (c.ys[i] - c.ys[i - 1]) >= 0 && sign * (c.ys[i] - c.ys[i + 1]) > 0);
-  return ` (${part < 0.01 ? 'under 1' : Math.round(part * 100)}% of the curve${turn > 0 ? `, with its ${sign > 0 ? 'highest' : 'lowest'} point at ${at(c.xs[turn], c.ys[turn])}` : ''})`;
+/** What the top (sign 1) or the bottom (-1) of the plot hides of a curve: where, how much of it, and a highest or lowest point it turns at. */
+function cutOff(c: Curve, spec: PlotSpec, sign: 1 | -1): { where: [number, number][]; part: number; turn: [number, number] | null } | null {
+  const edge = spec.yRange[sign > 0 ? 1 : 0];
+  const share = heightShare(spec);
+  const out = (i: number) => sign * (c.ys[i] - edge) > 0 && !(spec.yScale === 'log' && c.ys[i] <= 0) && share(c.ys[i], edge) > ON_CURVE;
+  const where = stretches(c.xs, out);
+  if (!where.length) return null;
+  // At a pole the largest sample is no turning point: the next one is on the other side of the plot.
+  const turn = c.xs.findIndex((_, i) => i > 0 && i < c.xs.length - 1 && [i - 1, i, i + 1].every((k) => out(k) && Number.isFinite(c.ys[k])) && sign * (c.ys[i] - c.ys[i - 1]) >= 0 && sign * (c.ys[i] - c.ys[i + 1]) > 0
+    && !findJump(c.f, c.xs[i - 1], c.xs[i]) && !findJump(c.f, c.xs[i], c.xs[i + 1]));
+  return { where, part: c.xs.filter((_, i) => out(i)).length / c.xs.length, turn: turn > 0 ? [c.xs[turn], c.ys[turn]] : null };
 }
+const cutText = (cut: NonNullable<ReturnType<typeof cutOff>>, sign: 1 | -1) =>
+  `cut off ${sign > 0 ? 'above the top' : 'below the bottom'} of the plot for ${listed(cut.where)} (${cut.part < 0.01 ? 'under 1' : Math.round(cut.part * 100)}% of the curve${cut.turn ? `, with its ${sign > 0 ? 'highest' : 'lowest'} point at ${at(...cut.turn)}` : ''})`;
 
 function meetings(a: Curve, b: Curve, y0: number, y1: number): string[] {
   const from = Math.max(a.from, b.from);
