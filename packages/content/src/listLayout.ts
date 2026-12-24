@@ -30,6 +30,7 @@ export const punctuate = (tex: string, punctuation = '') => (PUNCTUATED.test(tex
  *
  * - The text between step N and step N+1 of a numbered list is indented under step N. At the margin it would end the list:
  *   the reader prints it outside the steps, and a step on the line right below it becomes part of that paragraph.
+ *   A last line at the margin that ends with a colon ("Sono composti ternari:") introduces the steps after it, so it stays there.
  * - After the last item of a list only the unfinished sentence tells what still belongs to it: a formula that follows an item
  *   without a full stop, and the text that goes on in lower case after that formula.
  *
@@ -64,6 +65,20 @@ function displayBlock(tex: string, punctuation: string, pad: string): string[] {
   return ['$$', ...rows.map((l) => l.replace(new RegExp(`^ {0,${margin}}`), '')), '$$'].map((l) => pad + l);
 }
 
+/**
+ * Where the paragraph starts that ends the gap before the step on line i and introduces the steps from there on, or -1. It ends
+ * with a colon, has no list item, and all its lines are to the left of the text of the step before it.
+ */
+function introStart(lines: string[], content: number, i: number): number {
+  let end = i - 1;
+  while (!lines[end].trim()) end--;
+  if (!/:[*_]*\s*$/.test(lines[end])) return -1;
+  let start = end;
+  while (lines[start].trim() && width(lines[start]) < content && !ITEM.test(lines[start])) start--;
+  // A line that does not fit makes the paragraph part of the step, and so does the line of the step itself.
+  return lines[start].trim() ? -1 : start + 1;
+}
+
 /** For each line, whether it is prose and whether it starts inside an open $$, where nothing is a marker. */
 function scanLines(lines: string[]): { prose: boolean[]; math: boolean[] } {
   const prose = proseLines(lines);
@@ -95,6 +110,7 @@ function indentSteps(lines: string[]): string[] {
     const last = steps.find((s) => s.indent === indent);
     if (last && Number(m[2]) === last.n + 1 && m[3] === last.mark) {
       let by = 0;
+      const intro = introStart(lines, last.content, i);
       /** The items inside the step, by where their text starts. */
       let inner: number[] = [];
       for (let k = last.line + 1; k < i; k++) {
@@ -103,13 +119,13 @@ function indentSteps(lines: string[]): string[] {
         // the marker are the step's own.
         if (!math[k] && !lines[k - 1].trim()) {
           inner = inner.filter((content) => width(lines[k]) + shift[k] >= content);
-          if (!inner.length) by = Math.max(0, last.content - width(lines[k]) - shift[k]);
+          if (!inner.length) by = k === intro ? 0 : Math.max(0, last.content - width(lines[k]) - shift[k]);
         }
         const m = math[k] ? null : ITEM.exec(lines[k]);
         if (m) inner = [...inner.filter((content) => m[1].length + shift[k] >= content), m[0].length + shift[k]];
         shift[k] += by;
       }
-      if (by && lines[i - 1].trim()) blankBefore.add(i);
+      if ((by || intro > 0) && lines[i - 1].trim()) blankBefore.add(i);
     }
     steps = [...steps.filter((s) => s !== last), { line: i, indent, content: m[0].length, n: Number(m[2]), mark: m[3] }];
   });

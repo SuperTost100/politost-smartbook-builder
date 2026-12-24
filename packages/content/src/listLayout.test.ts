@@ -20,6 +20,19 @@ test('a step glued to the paragraph above it is a step again', () => {
   assert.equal(layout('3. Calcolo:\n\nIl risultato è coerente.\n4. Verifica.'), '3. Calcolo:\n\n   Il risultato è coerente.\n\n4. Verifica.');
 });
 
+test('a line that introduces the next steps stays out of the step before it', () => {
+  const md = '6. idruri;\n7. sali binari.\n\nSono **composti ternari** (tre elementi):\n\n8. idrossidi;\n9. ossiacidi.';
+  assert.equal(layout(md), md);
+  // Glued to the step below, it would swallow the step.
+  assert.equal(layout('1. Uno.\n\n**Poi:**\n2. Due.'), '1. Uno.\n\n**Poi:**\n\n2. Due.');
+  // The text before that line still belongs to the step, and so does a line that introduces a formula or is in an inner list.
+  assert.equal(layout('1. Uno, quindi\n\n$$a$$\n\ncon $b$ noto.\n\nPoi:\n\n2. Due.'), '1. Uno, quindi\n\n   $$a$$\n\n   con $b$ noto.\n\nPoi:\n\n2. Due.');
+  assert.equal(layout('1. Uno.\n\nSi ha:\n\n$$a$$\n\n2. Due.'), '1. Uno.\n\n   Si ha:\n\n   $$a$$\n\n2. Due.');
+  assert.equal(layout('1. Casi.\n\nSi considerino:\n- primo caso:\n\n2. Due.'), '1. Casi.\n\n   Si considerino:\n   - primo caso:\n\n2. Due.');
+  assert.equal(layout('1. Uno.\n\nSpiegazione.\n   Nota:\n\n2. Due.'), '1. Uno.\n\n   Spiegazione.\n      Nota:\n\n2. Due.');
+  assert.equal(layout('1. Casi:\n\n- primo\n\n  nota:\n\n2. Due.'), '1. Casi:\n\n   - primo\n\n     nota:\n\n2. Due.');
+});
+
 test('a list inside a step keeps its shape', () => {
   assert.equal(layout('1. Casi:\n\n- primo\n  - sotto\n- secondo\n\n2. Fine.'), '1. Casi:\n\n   - primo\n     - sotto\n   - secondo\n\n2. Fine.');
   assert.equal(layout('10. Prima\n\ntesto\n\n11. Dopo'), '10. Prima\n\n    testo\n\n11. Dopo');
