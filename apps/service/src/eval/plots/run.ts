@@ -28,6 +28,7 @@ for (const file of [before, after]) if (file && !existsSync(file)) fail(`There i
 const stage = arg('stage') ?? 'compare';
 const half = arg('half');
 const only = arg('only');
+const run = arg('run') ?? 'run';
 const parallel = Number(arg('parallel') ?? 6);
 if (stage !== 'compare' && stage !== 'full') fail(`--stage is compare or full, not ${stage}.`);
 if (half !== undefined && half !== '0' && half !== '1') fail(`--half is 0 or 1, not ${half}.`);
@@ -37,8 +38,9 @@ interface Case { id: string; file: string; expected: 'wrong' | 'right'; note: st
 interface Answer { id: string; status: string; problems: string[]; plot?: Plot }
 
 // A folder for each pair of databases, so the answers about one are never taken for answers about another.
-const source = statSync(before);
-const work = join(out, createHash('sha256').update(JSON.stringify([realpathSync(before), source.size, source.mtimeMs, after ? realpathSync(after) : ''])).digest('hex').slice(0, 8));
+// What a running service wrote last may be only in the write-ahead log beside the file, so that counts too.
+const source = [before, `${before}-wal`].map((f) => statSync(f, { throwIfNoEntry: false })).map((s) => [s?.size, s?.mtimeMs]);
+const work = join(out, createHash('sha256').update(JSON.stringify([realpathSync(before), source, after ? realpathSync(after) : ''])).digest('hex').slice(0, 8));
 const dataDir = join(work, 'data');
 mkdirSync(dataDir, { recursive: true });
 const copy = join(dataDir, 'smartbuilder.sqlite');
@@ -76,7 +78,7 @@ for (const file of [...Object.keys(labels.wrong), ...labels.right]) {
   if (fixed) cases.push({ ...common, id: `${file} (corrected)`, expected: 'right', note: '', plot: plotOf(fixed) });
 }
 
-const log = join(work, `${arg('run') ?? 'run'}.${stage}.jsonl`);
+const log = join(work, `${run}.${stage}.jsonl`);
 const answers = new Map<string, Answer>(existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Answer).map((a) => [a.id, a]) : []);
 const todo = cases.filter((c) => !answers.has(c.id));
 console.log(`${cases.length} plots, ${todo.length} to ask. Answers in ${log}`);
