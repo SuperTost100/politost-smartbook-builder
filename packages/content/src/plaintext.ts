@@ -115,7 +115,7 @@ const RAW = /\S\^\S|(?<!\p{L})\p{L}{1,2}\*?_[\p{L}\p{N}{(]|[\])]_[\p{L}\p{N}{(]|
 const PLAIN_INDEX = /(?<![\p{L}\p{N}])(?:(?!A\d)\p{L}\d(?![\p{L}\p{N}])|\p{Lu}\p{L}?\d+\p{Lu}|(?:phi|theta|omega)(?!\p{L})|(?:alpha|beta|gamma|delta|lambda|sigma)(?=\s*[=(]))/u;
 // Names with the shape of an indexed symbol: "vitamina B6", "vitamine D3 e K2", "Figura B2", "motore V8", "H1N1", "il G7".
 // Only the word in front tells "motore V8" from the voltage V8, or "il G7" from the conductance G7, so a name is one of these
-// words and what follows it. A symbol with a value after it ("vitamina B6 e T1 = 3") is never part of the name.
+// words and what follows it. A symbol with a number after it ("vitamina B6 e T1 = 3", but not "vitamina B6 = piridossina") is never part of the name.
 const NAME = new RegExp(String.raw`(?<!\p{L})(?:[Vv]itamin[aei]?s?|[Ff]igur[ae]s?|[Ff]ig\.|[Tt]abell[ae]|[Tt]ab\.|[Tt]ables?|[Aa]ppendic[ei]|[Aa]ppendix|[Aa]llegat[oi]|[Mm]otor[ei]|[Ee]ngines?)`
-  + String.raw` \p{Lu}\d(?!\s*[=<>])(?:(?:, | e | ed | o | and | or )\p{Lu}\d(?!\s*[=<>]))*(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])H\dN\d(?![\p{L}\p{N}])`
+  + String.raw` \p{Lu}\d(?!\s*[=<>]\s*[-+\d])(?:(?:, | e | ed | o | and | or )\p{Lu}\d(?!\s*[=<>]\s*[-+\d]))*(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])H\dN\d(?![\p{L}\p{N}])`
   + String.raw`|(?<=(?<!\p{L})(?:[Ii]l|[Dd]el|[Aa]l|[Dd]al|[Nn]el|[Ss]ul|[Tt]he|[Vv]ertice|[Ss]ummit) )G[78](?:(?: e | ed | o | and | or )G[78])*(?![\p{L}\p{N}]|\s*[-+*/·=(<>])`, 'gu');
