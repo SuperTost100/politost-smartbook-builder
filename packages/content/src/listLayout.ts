@@ -65,10 +65,10 @@ function displayBlock(tex: string, punctuation: string, pad: string): string[] {
   return ['$$', ...rows.map((l) => l.replace(new RegExp(`^ {0,${margin}}`), '')), '$$'].map((l) => pad + l);
 }
 
-/** True when the paragraph that starts at line k is the last one before line i and ends with a colon: it introduces what follows. */
+/** True when the paragraph that starts at line k is the last one before line i, has no list item and ends with a colon: it introduces what follows. */
 function introduces(lines: string[], k: number, i: number): boolean {
   const gap = lines.slice(k, i).join('\n').trimEnd();
-  return !ITEM.test(lines[k]) && !/\n[ \t]*\n/.test(gap) && /:[*_]*$/.test(gap);
+  return !lines.slice(k, i).some((l) => ITEM.test(l)) && !/\n[ \t]*\n/.test(gap) && /:[*_]*$/.test(gap);
 }
 
 /** For each line, whether it is prose and whether it starts inside an open $$, where nothing is a marker. */
