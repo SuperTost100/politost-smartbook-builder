@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from 'react-router-dom';
+import { textWithMathToPlain } from '@politost/content-core';
 import { splitBlocks } from '@smartbuilder/content/blocks';
 import type { FigureDetails, FigureKindName, SectionView } from '@smartbuilder/domain';
 import { api, apiUrl, ApiRequestError, errorText } from '../../lib/api';
@@ -363,7 +364,7 @@ function FigureEditor({ details, stale, loadError, gone, retry, pid, nodeId, blo
         {/* The picture column stays in view while the form scrolls. With a message in it the column scrolls with the form instead, so a message below the fold of a short window can be reached. */}
         <div className={`fd-col${replaceError ? '' : ' fd-col--pin'}`}>
           <div className={`sb-figure-frame fd-preview${rendering || showRedraw ? ' is-busy' : ''}${compileError ? ' is-stale' : ''}`}>
-            <img src={preview} alt={details.alt || `Figure: ${details.caption}`} />
+            <img src={preview} alt={details.alt || `Figure: ${textWithMathToPlain(details.caption)}`} />
             {rendering && <div className="fd-over" role="status"><span className="fd-over__chip"><span className="ui-spinner" aria-hidden="true" />Rendering the source…</span></div>}
             {showRedraw && <div className="fd-over" role="status"><span className="fd-over__chip"><span className="ui-spinner" aria-hidden="true" />Redrawing with your instruction…</span></div>}
           </div>
@@ -383,7 +384,7 @@ function FigureEditor({ details, stale, loadError, gone, retry, pid, nodeId, blo
           <div className="ui-field">
             <label className="ui-field__label" htmlFor="fd-caption">Caption</label>
             <input id="fd-caption" className="ui-input" value={caption} onChange={(e) => setCaption(e.target.value)} disabled={redrawing || save.isPending} />
-            <span className="ui-field__hint">{number && <><span className="fd-caption-id">Fig. {number}</span> is</>}{!number && 'The figure number is'} added in front of the caption automatically.{details.kind === 'photo' ? ' The credit line is part of the caption: keep it.' : ''}{!showCaption ? ' Without a caption the figure shows no text under it.' : ''}</span>
+            <span className="ui-field__hint">{number && <><span className="fd-caption-id">Fig. {number}</span> is</>}{!number && 'The figure number is'} added in front of the caption automatically. Write a formula in dollars, such as $K_c$.{details.kind === 'photo' ? ' The credit line is part of the caption: keep it.' : ''}{!showCaption ? ' Without a caption the figure shows no text under it.' : ''}</span>
           </div>
 
           <div className="ui-field">

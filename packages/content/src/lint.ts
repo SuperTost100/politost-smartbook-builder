@@ -3,6 +3,7 @@ import { BOX_NAMES, isValidAssetPath, parseChapterMarkdown, validateChapter } fr
 import { digitCommas } from './decimalComma.ts';
 import type { LintFinding } from './types.ts';
 import { boxIdKey, boxOpening, lineRoles, repeatedLabelLines, splitBlocks } from './blocks.ts';
+import { formulaLabel, rawNotation } from './plaintext.ts';
 import { GENERATOR_MARKUP } from './sanitize.ts';
 import { extractMath, isTableSeparator, parseAttrs, scan, type LineKind, type Scan, type ScannedLine } from './scan.ts';
 
@@ -49,6 +50,7 @@ export const LINT_RULES = [
   'formula-in-link',
   'formula-unresolved',
   'image-plain-text',
+  'raw-notation',
   'exam-stats',
   'label-repeated',
   'proof-repeated',
@@ -156,6 +158,7 @@ const SEVERITY: Record<string, LintFinding['severity']> = {
   'bold-unpaired': 'major',
   'difficulty-decoration': 'major',
   'image-plain-text': 'major',
+  'raw-notation': 'major',
   'box-cut': 'major',
   'box-indented': 'major',
   'fence-stray': 'major',
@@ -577,6 +580,16 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
   // a bold label line written twice in a row ("**Metodo.**", blank, "**Metodo.**") ---------------------------------------
   for (const i of repeatedLabelLines(markdown)) add(mk('label-repeated', file, 'This bold label repeats the line just above it. Delete one of the two.', i + 1, markdown.split('\n')[i]));
 
+  // the caption of a figure and the name of a formula: the reader draws what is in $...$ and prints the rest as it is -------
+  const checkTextWithMath = (text: string, what: string, line: number, quote: string) => {
+    for (const m of text.matchAll(/\$([^$\n]+)\$/g)) {
+      const err = katexError(m[1], false);
+      if (err) add(mk('katex', file, `The ${what} has a formula that does not render: ${err.replace(/^KaTeX parse error:\s*/, '')}`, line, quote));
+    }
+    const raw = rawNotation(text);
+    if (raw) add(mk('raw-notation', file, `The ${what} shows "${raw}" as it is written: put the formula inside $...$ ($\\bar{x}$, $K_c$).`, line, quote));
+  };
+
   // formula blocks -------------------------------------------------------------------------
   const localKeys = new Set<string>();
   for (const fb of sc.formulas) {
@@ -604,7 +617,10 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
       add(mk('formula-malformed', file, 'Formula id must look like "N.M".', fb.line, quote));
     }
     if (label === undefined || !label.trim()) add(mk('formula-malformed', file, 'Formula has no label.', fb.line, quote));
-    else if (label.includes('}')) add(mk('formula-malformed', file, 'Formula label cannot contain "}".', fb.line, quote));
+    else {
+      if (formulaLabel(label).includes('}')) add(mk('formula-malformed', file, 'Formula label cannot contain "}": write its formulas without braces ($\\mathbb R^3$, $K_c$).', fb.line, quote));
+      checkTextWithMath(label, 'name of a formula', fb.line, quote);
+    }
     if (!fb.closed) {
       add(mk('formula-malformed', file, fb.gluedCloseLine
         ? `Formula block is not closed: line ${fb.gluedCloseLine} has text after the closing ":::". The ::: must be alone on its line.`
@@ -755,10 +771,9 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
         else if (!a.src.startsWith('assets/')) add(mk('image', file, `Image src must start with assets/ (found "${a.src}"); external files and URLs are not allowed.`, l.n, t));
         else if (!isValidAssetPath(a.src)) add(mk('image', file, `Image src "${a.src}" must be assets/<name> with .png, .jpg, .jpeg, .webp or .svg.`, l.n, t));
         if (!a.alt || !a.alt.trim()) add(mk('image', file, 'Image has no alt text.', l.n, t));
-        // The reader prints the caption and the alt text as they are, so "x=\\pm 1" shows a backslash.
-        for (const name of ['caption', 'alt'] as const) {
-          if (a[name] && /\$|\\[A-Za-z()[\]]/.test(a[name])) add(mk('image-plain-text', file, `The ${name === 'alt' ? 'alt text' : name} of an image is plain text in the reader: write its maths in Unicode (x², ±, →, α), without $ or LaTeX commands.`, l.n, t));
-        }
+        // The alt text is read aloud as it is, so "x=\\pm 1" is read with its backslash.
+        if (a.alt && /\$|\\[A-Za-z()[\]]/.test(a.alt)) add(mk('image-plain-text', file, 'The alt text of an image is plain text in the reader: write its maths in Unicode (x², ±, →, α), without $ or LaTeX commands.', l.n, t));
+        if (a.caption) checkTextWithMath(a.caption, 'caption of an image', l.n, t);
       }
       const next = lines[l.n]; // line after (index = n)
       if (!next || next.kind !== 'image-close') add(mk('image', file, 'Image block must be followed by a ::: line.', l.n, t));

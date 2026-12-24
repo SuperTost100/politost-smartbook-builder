@@ -1,5 +1,6 @@
 // Adapted from politost-smartbook (AGPL-3.0)
-import { renderFormulaLatex, sanitizeHtml, type FormulaRef } from '@politost/content-core';
+import { renderFormulaLatex, sanitizeHtml, textWithMathToPlain, type FormulaRef } from '@politost/content-core';
+import { TextWithMath } from './TextWithMath';
 
 /**
  * A numbered display formula: math centred, number chip right, label below. `showLabel` false leaves the label out where the
@@ -12,11 +13,11 @@ export function Formula({ formula, showLabel = true }: { formula: FormulaRef; sh
         className="sb-formula-math"
         tabIndex={0}
         role="group"
-        aria-label={`Formula ${formula.id}: ${formula.label}`}
+        aria-label={`Formula ${formula.id}: ${textWithMathToPlain(formula.label)}`}
         dangerouslySetInnerHTML={{ __html: sanitizeHtml(renderFormulaLatex(formula.latex)) }}
       />
       <span className="sb-formula-num">({formula.id})</span>
-      {showLabel && formula.label && <div className="sb-formula-label">{formula.label}</div>}
+      {showLabel && formula.label && <div className="sb-formula-label"><TextWithMath text={formula.label} /></div>}
     </div>
   );
 }

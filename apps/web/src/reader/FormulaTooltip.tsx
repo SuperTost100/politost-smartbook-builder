@@ -1,6 +1,7 @@
 // Adapted from politost-smartbook (AGPL-3.0)
 import { useId, useState } from 'react';
 import { renderFormulaLatex, sanitizeHtml, type FormulaRef } from '@politost/content-core';
+import { TextWithMath } from './TextWithMath';
 
 interface FormulaTooltipProps {
   formulaId: string;
@@ -30,7 +31,7 @@ export function FormulaTooltip({ formulaId, formulas }: FormulaTooltipProps) {
       </button>
       {visible && (
         <span className="sb-fref-pop" id={popId} role="tooltip">
-          <span className="sb-fref-pop-head"><b>({formula.id})</b><span>{formula.label}</span></span>
+          <span className="sb-fref-pop-head"><b>({formula.id})</b><span><TextWithMath text={formula.label} /></span></span>
           <span className="sb-fref-pop-math" dangerouslySetInnerHTML={{ __html: sanitizeHtml(renderFormulaLatex(formula.latex)) }} />
         </span>
       )}

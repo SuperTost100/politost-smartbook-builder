@@ -19,7 +19,7 @@ export * from './format.ts';
 export { ALLOWED_FUNCTIONS } from './expr.ts';
 /** The book format's SVG rules, which export applies to every SVG asset. nodeDom gives them a DOMParser in Node. */
 export { svgAssetErrors } from '@politost/content-core';
-export { captionToPlain } from './plaintext.ts';
+export { captionText, captionToPlain, formulaLabel, rawNotation } from './plaintext.ts';
 export { chemistryPlain, chemistryText, figureFiles, type ChemistryChange } from './chemistry.ts';
 export * from './boxConvert.ts';
 export { placeQuote, type QuotePlace } from './sentences.ts';

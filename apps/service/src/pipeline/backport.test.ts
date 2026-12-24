@@ -124,6 +124,16 @@ describe('planBackport', () => {
     assert.equal(applyChanges(input, plan.changes).chapters[0].sections[1].markdown, S2.replace('sezione precedente', 'sezione sulla velocità'));
   });
 
+  test('a caption whose notation goes into dollars in the books comes back to the figure', () => {
+    const input = book();
+    const target = published(input, { [CH]: (s) => s.replace('Moto con aₓ costante', 'Moto con $a_x$ costante') });
+    const plan = planBackport(input, target);
+    assert.deepEqual(plan.units.map((u) => [u.unit, u.kind, u.status]), [[`${CH}#p1`, 'caption', 'mapped']]);
+    const next = applyChanges(input, plan.changes);
+    assert.equal(next.assets[0].caption, 'Moto con $a_x$ costante');
+    assert.equal(str(compileBook(next).files[CH]), str(target[CH]));
+  });
+
   test("text the compiler writes is compiler-owned and changes nothing: the old exam label, caption symbols, the version", () => {
     const input = book();
     const target = published(input, {

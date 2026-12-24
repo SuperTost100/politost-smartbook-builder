@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { splitBlocks } from '@smartbuilder/content/blocks';
+import { TextWithMath } from '../../reader/TextWithMath';
 import type { Asset, ChapterView, Enrichment, QuestionCheck } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
 import { figureNumber, imageFilename, mapSection } from '../../lib/blocks';
@@ -100,7 +101,7 @@ function FigureCard({ pid, f }: { pid: string; f: Placed }) {
       <div className="sb-figure-frame ex-fig"><img src={apiUrl('GET /api/assets/:assetId/file', { params: { assetId: a.id } })} alt={a.alt || a.filename} loading="lazy" /></div>
       <div className="ex-card__body">
         <div className="ui-row"><span className="ex-where ui-wrap">{f.number ? `Fig. ${f.number}` : 'No number'} in {f.where}</span><span className="ui-badge">{ORIGIN_LABEL[a.origin]}</span></div>
-        <p className={`ex-caption${a.caption.trim() ? '' : ' ui-muted'}`}>{a.caption.trim() || 'No caption'}</p>
+        <p className={`ex-caption${a.caption.trim() ? '' : ' ui-muted'}`}><TextWithMath text={a.caption.trim() || 'No caption'} /></p>
         <span className="ui-mono ui-wrap ex-fname">{a.filename}</span>
         <Checks checks={a.checks} />
         <div><Link className="ui-btn ui-btn--sm" to={`/books/${pid}/manuscript/${f.nodeId}?figure=${encodeURIComponent(a.filename)}`}>Edit in the Manuscript</Link></div>

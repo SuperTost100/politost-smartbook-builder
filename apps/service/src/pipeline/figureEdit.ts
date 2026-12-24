@@ -2,6 +2,7 @@
 // description. Both call the illustrator, which can take about a minute, so they run in the queue like any other model work
 // and show up in the Run panel. The text changes last, in one new revision of whatever the head is by then.
 import { splitBlocks } from '@smartbuilder/content/blocks';
+import { captionToPlain } from '@smartbuilder/content';
 import type { RunSummary } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { newId } from '../db/db.ts';
@@ -28,7 +29,7 @@ export function startRedraw(ctx: AppContext, projectId: string, o: { nodeId: str
   const running = activeRedraw(ctx, projectId, o.assetId);
   if (running) return ctx.queue.runSummary(running)!;
   const runId = ctx.queue.createRun(projectId, 'figure', [{
-    kind: 'figure.redraw', key: `redraw:${o.assetId}:${Date.now().toString(36)}`, label: `Redraw ${o.caption ? `"${o.caption.slice(0, 60)}"` : 'a figure'}`,
+    kind: 'figure.redraw', key: `redraw:${o.assetId}:${Date.now().toString(36)}`, label: `Redraw ${o.caption ? `"${captionToPlain(o.caption).slice(0, 60)}"` : 'a figure'}`,
     input: { nodeId: o.nodeId, assetId: o.assetId, instruction: o.instruction, ...(o.shows ? { shows: o.shows } : {}) }, pool: 'illustrator', maxAttempts: 2,
   }]);
   return ctx.queue.runSummary(runId)!;
@@ -37,7 +38,7 @@ export function startRedraw(ctx: AppContext, projectId: string, o: { nodeId: str
 /** Starts the drawing of a new figure that goes in after block `afterBlock`. `anchor` is that block's text, to find it again if the text moved, and `blocks` is how many blocks the section had. */
 export function startDraw(ctx: AppContext, projectId: string, o: { nodeId: string; afterBlock: number; anchor: string; blocks: number; description: string; caption: string }): RunSummary {
   const runId = ctx.queue.createRun(projectId, 'figure', [{
-    kind: 'figure.draw', key: `draw:${newId()}`, label: `Draw ${o.caption ? `"${o.caption.slice(0, 60)}"` : 'a figure'}`,
+    kind: 'figure.draw', key: `draw:${newId()}`, label: `Draw ${o.caption ? `"${captionToPlain(o.caption).slice(0, 60)}"` : 'a figure'}`,
     input: { ...o }, pool: 'illustrator', maxAttempts: 2,
   }]);
   return ctx.queue.runSummary(runId)!;

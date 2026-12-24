@@ -4,7 +4,7 @@
 // candidates, and one the builder also changed since the publish is refused. Each candidate is mapped to the row it comes
 // from and rewritten there as an author edit, and the book is compiled again before anything is written. A unit is written
 // only when the new compile reproduces it exactly and adds no blocker or major finding.
-import { captionToPlain, checkFunctionGraph, compileBook, formatGraphPayload, formatLintKeys, graphLintCheck, lintKey, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
+import { captionText, checkFunctionGraph, compileBook, formatGraphPayload, formatLintKeys, graphLintCheck, lintKey, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
 import { boxOpening } from '@smartbuilder/content/blocks';
 import type { AppContext } from '../context.ts';
 import { bookFiles, exerciseQuestions, MANIFEST, publishedExport, readManifest } from './publish.ts';
@@ -87,8 +87,8 @@ function exercisesOf(md: string): Record<string, ExerciseParts> {
 
 const IMAGE_LINE = /^:::image\{(.*)\}\s*$/;
 const attrOf = (attrs: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(attrs)?.[1];
-/** An image line as the current compiler writes it: captions get Unicode super- and subscripts ("x^2" becomes "x²"). */
-const foldImageLine = (line: string) => line.replace(/\bcaption="([^"]*)"/, (_, c: string) => `caption="${captionToPlain(c)}"`);
+/** An image line as the current compiler writes it: bare notation in a caption gets Unicode super- and subscripts ("x^2" becomes "x²"). */
+const foldImageLine = (line: string) => line.replace(/\bcaption="([^"]*)"/, (_, c: string) => `caption="${captionText(c)}"`);
 const foldImages = (s: string) => s.split('\n').map((l) => (IMAGE_LINE.test(l) ? foldImageLine(l) : l)).join('\n');
 
 /** Lines of `now` that pass `pick` and are not in `was`. */

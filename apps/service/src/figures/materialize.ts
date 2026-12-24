@@ -125,7 +125,7 @@ const DIAGRAMS: readonly string[] = ['levels', 'orbitals', 'cell', 'periodic'] s
 export const cleanKey = (key: string) => key.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 50);
 /**
  * The builder numbers figures, so a number the model wrote in front of the caption is removed. Formulas stay as written:
- * the compiler turns them into plain text (`latexToPlain`), fractions and roots included.
+ * the reader draws them.
  */
 export function cleanCaption(caption: string): string {
   return caption.replace(/^\s*(?:fig(?:ura|ure)?\.?)\s*\d+(?:\.\d+)*\s*[:.\-–—)]?\s*/i, '').trim();
