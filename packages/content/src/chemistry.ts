@@ -197,7 +197,7 @@ export function chemistryText(markdown: string): { text: string; changes: Chemis
     const masked = l.masked
       .replace(/\]\([^)]*\)/g, (m) => `]${blank(m.slice(1))}`)
       .replace(/\{\{[^}]*\}\}/g, blank)
-      .replace(/\bhttps?:\/\/\S+|\bwww\.\S+|<[^>]*>/g, blank);
+      .replace(/\bhttps?:\/\/\S+|\bwww\.\S+|<(?!=>)[^>]*>/g, blank);
     const r = replaceFormulas(l.raw, masked, false, l.raw);
     for (const c of r.found) changes.push({ line: l.n, ...c });
     src[i] = r.text;

@@ -25,7 +25,7 @@ const CHARGES: [RegExp, string][] = [
   [new RegExp(`${START}((?:${ELEMENT}\\d{0,2}){2,})([+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
   [new RegExp(`${START}((?=[A-Z][a-z])${ELEMENT})(\\d[+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
   // "Cl-", "Na+" and "H+", but not "F+ 1", nor "V+" or "O2-", which can be a sign on the line.
-  [new RegExp(`${START}((?=[A-Z][a-z])${ELEMENT}|[HFIK](?![+\\-−] +(?:[\\d(]|\\p{Lu}(?!\\p{L}))))([+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
+  [new RegExp(`${START}((?=[A-Z][a-z])${ELEMENT}|[HFIK](?![+\\-−] +(?:\\d|\\((?!(?:s|l|g|aq)\\))|\\p{Lu}(?!\\p{L}))))([+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
   [new RegExp(`(\\])()(\\d?[+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
 ];
 

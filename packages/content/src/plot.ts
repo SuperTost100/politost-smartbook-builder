@@ -176,20 +176,20 @@ function findJump(f: (x: number) => number, a: number, b: number): [number, numb
   let fa = f(a);
   let fb = f(b);
   const whole = Math.abs(fb - fa);
-  let halfway = whole;
-  for (let i = 0; i < 30; i++) {
-    if (i === 15) halfway = Math.abs(fb - fa);
+  const seen: number[] = [];
+  for (let i = 1; i <= 36; i++) {
     const mid = (a + b) / 2;
     const fm = f(mid);
     if (!Number.isFinite(fm)) return null;
     if (Math.abs(fm - fa) > Math.abs(fb - fm)) { b = mid; fb = fm; } else { a = mid; fa = fm; }
+    if (i % 12 === 0) seen.push(Math.abs(fb - fa));
   }
-  const left = Math.abs(fb - fa);
   // The value the difference is heading for (Aitken's extrapolation): 0 where the curve converges, even as slowly as
   // abs(x)^0.02 does at 0, and the height of the jump otherwise.
-  const bend = whole + left - 2 * halfway;
-  const limit = Math.abs(bend) > whole * 1e-9 ? (whole * left - halfway ** 2) / bend : left;
-  return limit > whole / 2 ? [a, b] : null;
+  const [d1, d2, d3] = seen;
+  const bend = d1 + d3 - 2 * d2;
+  const limit = Math.abs(bend) > whole * 1e-9 ? (d1 * d3 - d2 ** 2) / bend : d3;
+  return limit > whole / 4 ? [a, b] : null;
 }
 
 export function renderPlotSvg(spec: PlotSpec): string {
