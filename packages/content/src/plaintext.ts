@@ -65,13 +65,15 @@ export function formulaLabel(text: string): string {
     .join('');
 }
 
-/** The first notation a reader would see raw in a caption or a formula name: "x_bar", "V^gamma", a LaTeX command or a lone "$". */
+/** The first notation a reader would see raw in a caption or a formula name: "x_bar", "V^gamma", "x0", a LaTeX command or a lone "$". */
 export function rawNotation(text: string): string | null {
   for (const [i, part] of mathParts(captionText(text)).entries()) {
     if (i % 2) continue;
     if (part.includes('$')) return '$';
     const word = part.split(/\s+/).find((w) => !NOT_MATH.test(w) && RAW.test(w));
     if (word) return word;
+    const plain = PLAIN_INDEX.exec(part);
+    if (plain) return plain[0];
   }
   return null;
 }
@@ -101,3 +103,5 @@ const NOT_MATH = /:\/\/|^www\.|\.[a-z]{2,4}$/i;
 const SUBSCRIPT = /((?<!\p{L})\p{L}{1,2}\*?|[\])])_([0-9a-z]+)/gu;
 // "x_bar", "1/x^alpha", "e^{-t}" and "\alpha", but not "un nome_file" or "Anna_123".
 const RAW = /\S\^\S|(?<!\p{L})\p{L}{1,2}\*?_[\p{L}\p{N}{(]|[\])]_[\p{L}\p{N}{(]|\\[A-Za-z()[\]]/u;
+// "x0", "γ1(u)", "m2/m1", "S5", "AX2E2", "omega" and "gamma = 3", but not "CC0", "SF₂" or "raggi gamma". "A4" is a paper size.
+const PLAIN_INDEX = /(?<![\p{L}\p{N}])(?:(?!A\d)\p{L}\d(?![\p{L}\p{N}])|\p{Lu}\p{L}?\d+\p{Lu}|(?:phi|theta|omega)(?!\p{L})|(?:alpha|beta|gamma|delta|lambda|sigma)(?=\s*[=(]))/u;

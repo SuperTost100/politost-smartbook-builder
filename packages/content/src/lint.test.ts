@@ -779,11 +779,12 @@ test('image-plain-text and raw-notation: LaTeX in an alt text, and notation outs
 
   // What the four published books had in December 2026.
   const name = (label: string) => `:::formula{key="k" label="${label}"}\n$$x$$\n:::`;
-  for (const raw of ['La media x_bar', 'Potenza V^gamma', 'Costante k_eff', 'Da R^m a R^p', 'Curva e^{-(t-2)}', 'Serie (-1)^k/(k+1)', 'Punto (V_A, p_A)', 'Velocità v_CM', 'Un prezzo di 5$']) {
+  for (const raw of ['La media x_bar', 'Potenza V^gamma', 'Costante k_eff', 'Da R^m a R^p', 'Curva e^{-(t-2)}', 'Serie (-1)^k/(k+1)', 'Punto (V_A, p_A)', 'Velocità v_CM', 'Un prezzo di 5$',
+    'La tangente in x0', 'Il punto γ1(u)', 'Rapporto m2/m1', 'La ridotta S7: a zero', 'Struttura AX2E2', 'Acqua (H2O)', 'Moto con omega = 1', 'Il versore lambda(t)', 'Angolo theta']) {
     assert.ok(has(img(`alt="A" caption="${raw}"`), 'raw-notation'), raw);
     assert.ok(has(name(raw), 'raw-notation'), raw);
   }
-  for (const ok of ['La media $\\bar{x}$', 'Velocità v_0 e x^2', 'Foto: Anna_123 / Wikimedia', 'Da https://example.org/a_b^c', 'Il file plot_a.png', 'Volume V, pressione p']) {
+  for (const ok of ['La media $\\bar{x}$', 'Velocità v_0 e x^2', 'Foto: Anna_123 / Wikimedia', 'Da https://example.org/a_b^c', 'Il file plot_a.png', 'Volume V, pressione p', 'Foto: Anna, CC0', 'Molecola SF₂', 'Decadimento dei raggi gamma', 'Un foglio A4', 'I 3 casi']) {
     assert.ok(!has(img(`alt="A" caption="${ok}"`), 'raw-notation'), ok);
   }
   assert.deepEqual(lint(name('Norma in $\\mathbb{R}^{3}$')).filter((f) => f.rule !== 'empty-section'), []);
