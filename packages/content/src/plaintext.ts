@@ -43,7 +43,8 @@ const mathParts = (text: string) => text.split(/(\$\$[^$\n]+\$\$|\$[^$\n]+\$)/).
 const ARG = String.raw`\s*(?:\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|[A-Za-z\d])`;
 /** A command after "_" or "^", with its arguments: "_\theta", "_\mathrm{eff}", "_\frac{1}{2}", "_\mathbb R". */
 const SCRIPT_COMMAND = new RegExp(String.raw`([_^])(\\(?:[dt]?(?:frac|binom)|overset|underset|stackrel)(?![A-Za-z])${ARG}${ARG}`
-  + String.raw`|\\(?:math[a-z]+|text[a-z]*|operatorname|sqrt|(?:wide)?(?:hat|tilde|check)|bar|vec|d?dot|acute|grave|breve|(?:over|under)(?:line|brace|(?:left|right)arrow)|boldsymbol|bm|pmb)(?![A-Za-z])${ARG}|\\[A-Za-z]+)`, 'g');
+  + String.raw`|\\sqrt(?![A-Za-z])\s*(?:\[[^\]]*\])?${ARG}`
+  + String.raw`|\\(?:math[a-z]+|text[a-z]*|operatorname|(?:wide)?(?:hat|tilde|check)|bar|vec|d?dot|acute|grave|breve|(?:over|under)(?:line|brace|(?:left|right)arrow)|boldsymbol|bm|pmb)(?![A-Za-z])${ARG}|\\[A-Za-z]+)`, 'g');
 
 /**
  * A figure caption for the reader, which draws the formulas in $...$. They stay as they are, and in the words around them a

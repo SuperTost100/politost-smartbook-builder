@@ -24,8 +24,8 @@ const CHARGES: [RegExp, string][] = [
   [new RegExp(`${START}((?:${ELEMENT}\\d?)*${ELEMENT}${ELEMENT}\\d)(\\d[+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
   [new RegExp(`${START}((?:${ELEMENT}\\d{0,2}){2,})([+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
   [new RegExp(`${START}((?=[A-Z][a-z])${ELEMENT})(\\d[+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
-  // "Cl-", "Na+" and "H+", but not "V+" or "O2-", which can be a sign on the line.
-  [new RegExp(`${START}((?=[A-Z][a-z])${ELEMENT}|[HFIK])([+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
+  // "Cl-", "Na+" and "H+", but not "F+ 1", nor "V+" or "O2-", which can be a sign on the line.
+  [new RegExp(`${START}((?=[A-Z][a-z])${ELEMENT}|[HFIK](?![+\\-−] +(?:[\\d(]|\\p{Lu}(?!\\p{L}))))([+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
   [new RegExp(`(\\])()(\\d?[+\\-−])${END}`, 'gu'), '$1$2^{$3}'],
 ];
 
@@ -69,7 +69,7 @@ function script(text: string, at: number): { body: string; used: number } | null
 }
 
 // "N/m2", "m3/s", "m/s2", "(m2)" and "10 m2" are units, so their digit stays on the line. "m2" elsewhere is a mass.
-const UNIT = '(?<=\\p{L}\\/)[ms][23]|(?<=(?:^|\\s)\\()m[23](?:\\)|\\/(?:s|h|min|mol|kg)(?!\\p{L}))|(?<=\\d )m[23]|m[23]\\/(?:s|h|min|mol)(?!\\p{L})';
+const UNIT = '(?<=\\p{L}\\/)[ms][23]|(?<=(?:^|\\s)\\()m[23](?:\\)|\\/(?:s|h|min|mol|kg)(?!\\p{L}))|(?<=\\d )m[23]|m[23]\\/(?:s|h|min|mol)(?![\\p{L}\\d])';
 // "v0", "θ1", "v1,fin", then "H2O", "2 AsH3", then the 3 of "Al2(SO4)3" and the 0 of "[CO]0".
 const INDEX = new RegExp(
   `(?<![\\p{L}\\p{N}_^])(?!${UNIT})\\p{L}\\d{1,2}(?:,\\p{L}{2,})?(?![\\p{L}\\p{N}]|[.,]\\d)`

@@ -334,6 +334,7 @@ test('renderPlotSvg: a curve is broken at each of its jumps, and a steep curve i
   assert.equal(draw('4*atan(200*x)/pi').length, 1);
   assert.equal(draw('sqrt(abs(x))').length, 1);
   assert.equal(draw('abs(x)^0.02').length, 1);
+  assert.equal(draw('floor(x) - abs(x)^0.02', { xRange: [-0.5, 0.5], yRange: [-3, 1] }).length, 2, 'a jump next to a slow curve');
   assert.equal(draw('tan(x)', { yRange: [-6, 6] }).length, 3);
 });
 

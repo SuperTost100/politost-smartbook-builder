@@ -75,6 +75,7 @@ test('review of #171: a plus sign that joins two species of a reaction stays a p
   assert.equal(prose('La combustione CH4+ O2 → CO2+ H2O libera calore.'), 'La combustione $\\mathrm{CH_4}$+ $\\mathrm{O_2}$ → $\\mathrm{CO_2}$+ $\\mathrm{H_2O}$ libera calore.');
   assert.equal(chemistryPlain('CH4+ 2O2 → CO2+ 2H2O').text, 'CH₄+ 2O₂ → CO₂+ 2H₂O');
   for (const arrow of ['$→$', '$\\rightarrow$', '$\\to$']) assert.equal(chemistryPlain(`CH4+ O2 ${arrow} CO2+ H2O`).text, `CH₄+ O₂ ${arrow} CO₂+ H₂O`, 'the arrow may be a formula');
+  assert.equal(chemistryText('NH4+ Cl- con `->` nel codice').text, '$\\mathrm{NH_4^+}$ $\\mathrm{Cl^-}$ con `->` nel codice');
   // An ion keeps its charge, in a reaction too, and outside one a list of ions is a list of ions.
   assert.equal(chemistryPlain('Fe + 2H+ → Fe2+ + H2').text, 'Fe + 2H⁺ → Fe²⁺ + H₂');
   assert.equal(chemistryPlain('NH4+ Cl- in soluzione').text, 'NH₄⁺ Cl⁻ in soluzione');

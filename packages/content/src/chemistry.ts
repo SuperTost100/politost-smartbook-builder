@@ -137,7 +137,8 @@ export interface ChemistryChange {
  */
 function replaceFormulas(raw: string, masked: string, plain: boolean, context: string): { text: string; found: { before: string; after: string }[] } {
   const found: { before: string; after: string }[] = [];
-  const reaction = REACTION.test(context); // the arrow may be in $...$, which `masked` blanks out
+  // The arrow may also be in $...$, which `masked` blanks out as it does code and addresses.
+  const reaction = REACTION.test(masked) || (raw.match(/\$[^$]*\$/g) ?? []).some((m) => REACTION.test(m));
   let out = '';
   let last = 0;
   for (let i = 0; i < masked.length; i++) {

@@ -185,8 +185,11 @@ function findJump(f: (x: number) => number, a: number, b: number): [number, numb
     if (Math.abs(fm - fa) > Math.abs(fb - fm)) { b = mid; fb = fm; } else { a = mid; fa = fm; }
   }
   const left = Math.abs(fb - fa);
-  // abs(x)^0.02 shrinks slowly at 0, but it still shrinks.
-  return left > whole / 2 && left > halfway * 0.99 ? [a, b] : null;
+  // The value the difference is heading for (Aitken's extrapolation): 0 where the curve converges, even as slowly as
+  // abs(x)^0.02 does at 0, and the height of the jump otherwise.
+  const bend = whole + left - 2 * halfway;
+  const limit = Math.abs(bend) > whole * 1e-9 ? (whole * left - halfway ** 2) / bend : left;
+  return limit > whole / 2 ? [a, b] : null;
 }
 
 export function renderPlotSvg(spec: PlotSpec): string {
