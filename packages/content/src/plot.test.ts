@@ -319,3 +319,27 @@ test('a title with a backslash, as in LaTeX, keeps the plot within the book form
   assert.deepEqual(svgAssetErrors('plot.svg', new TextEncoder().encode(svg)), []);
   assert.match(svg, /<title>Andamento di \\alpha\(t\)<\/title>/, 'the accessible name stays in <title>');
 });
+
+/** The strokes and the points of each curve, in pixels. */
+const curves = (svg: string) => [...svg.matchAll(/<path d="([^"]+)" stroke="([^"]+)"/g)].map(([, d, stroke]) => ({
+  stroke, parts: d.slice(1).split('M').map((part) => part.split('L').map((q) => q.split(' ').map(Number))) }));
+
+test('renderPlotSvg: a curve is broken at each of its jumps, and a steep curve is not', () => {
+  const draw = (expr: string, more: object = {}) => curves(renderPlotSvg({ xRange: [-4, 4], yRange: [-4, 4], functions: [{ expr }], ...more }))[0].parts;
+  const steps = draw('floor(x)');
+  assert.equal(steps.length, 9, 'eight steps and the point at x = 4');
+  for (const part of steps) assert.equal(new Set(part.map(([, y]) => y)).size, 1, 'a step is horizontal');
+  for (let i = 1; i < 8; i++) assert.ok(Math.abs(steps[i][0][0] - steps[i - 1].at(-1)![0]) < 0.02, 'a step reaches the next one');
+  assert.equal(draw('x - floor(x)', { xRange: [-2.5, 2.5], yRange: [-0.2, 1.2] }).length, 6);
+  assert.equal(draw('4*atan(200*x)/pi').length, 1);
+  assert.equal(draw('sqrt(abs(x))').length, 1);
+  assert.equal(draw('tan(x)', { yRange: [-6, 6] }).length, 3);
+});
+
+test('renderPlotSvg: the unlabelled rest of a curve keeps the colour of the curve', () => {
+  const strokes = (functions: PlotSpec['functions']) => curves(renderPlotSvg({ xRange: [-2, 2], yRange: [-2, 2], functions })).map((c) => c.stroke);
+  const [a, b, c, d] = strokes([{ expr: 'sqrt(1-x^2)', label: 'circonferenza' }, { expr: '-sqrt(1-x^2)' }, { expr: 'x', label: 'retta', style: 'dashed' }, { expr: '0.5' }]);
+  assert.equal(b, a);
+  assert.equal(new Set([a, c, d]).size, 3, 'another style or another label is another curve');
+  assert.equal(new Set(strokes([{ expr: 'x' }, { expr: '1' }])).size, 2, 'curves with no label at all stay apart');
+});

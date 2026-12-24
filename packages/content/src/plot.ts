@@ -165,6 +165,26 @@ function axisTicks(scale: AxisScale | undefined, min: number, max: number, targe
   return t.values.map((value) => ({ value, label: esc(fmtTick(value, t.step)) }));
 }
 
+/** The part of the y range a curve has to cross between two samples before it is checked for a jump. */
+const MIN_JUMP = 0.02;
+
+/**
+ * The two sides of a jump between a and b, such as an integer for floor(x), or null for a curve that is only steep: there
+ * the difference shrinks with the interval, while at a jump it stays.
+ */
+function findJump(f: (x: number) => number, a: number, b: number): [number, number] | null {
+  let fa = f(a);
+  let fb = f(b);
+  const whole = Math.abs(fb - fa);
+  for (let i = 0; i < 30; i++) {
+    const mid = (a + b) / 2;
+    const fm = f(mid);
+    if (!Number.isFinite(fm)) return null;
+    if (Math.abs(fm - fa) > Math.abs(fb - fm)) { b = mid; fb = fm; } else { a = mid; fa = fm; }
+  }
+  return Math.abs(fb - fa) > whole / 2 ? [a, b] : null;
+}
+
 export function renderPlotSvg(spec: PlotSpec): string {
   const checked = validatePlotSpec(spec);
   if (!checked.ok) throw new Error(`Invalid plot spec: ${checked.errors.join('; ')}`);
@@ -249,6 +269,16 @@ export function renderPlotSvg(spec: PlotSpec): string {
   // curves
   const yspan = ty(ymax) - ty(ymin);
   const drawn: [number, number][] = [];
+  // A curve with no label in the style of the labelled one before it is the rest of that curve (the lower half of a
+  // circle, the next period of a square wave), so it keeps its colour.
+  const colors: string[] = [];
+  let used = 0;
+  let rest = false;
+  s.functions.forEach((f, i) => {
+    const prev = s.functions[i - 1];
+    rest = !f.label && !!prev && (prev.style ?? 'solid') === (f.style ?? 'solid') && (rest || !!prev.label);
+    colors.push(rest ? colors[i - 1] : COLORS[used++ % COLORS.length]);
+  });
   out.push('<g clip-path="url(#plot-area)" fill="none" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round">');
   s.functions.forEach((f, i) => {
     const c = compileExpr(f.expr, ['x']);
@@ -258,7 +288,9 @@ export function renderPlotSvg(spec: PlotSpec): string {
     if (!(lo <= hi)) return;
     const segs: string[] = [];
     let cur: string[] = [];
+    let prevX = lo;
     let prevY: number | null = null;
+    const at = (x: number, y: number) => `${f2(px(x))} ${f2(Math.max(-1e5, Math.min(1e5, py(y))))}`;
     const flush = () => {
       if (cur.length > 1) segs.push(`M${cur.join('L')}`);
       cur = [];
@@ -271,14 +303,24 @@ export function renderPlotSvg(spec: PlotSpec): string {
         continue;
       }
       if (prevY !== null && Math.abs(ty(y) - ty(prevY)) > yspan) flush(); // jump across the asymptote
-      cur.push(`${f2(px(x))} ${f2(Math.max(-1e5, Math.min(1e5, py(y))))}`);
+      else if (prevY !== null && Math.abs(ty(y) - ty(prevY)) > yspan * MIN_JUMP) {
+        const jump = findJump((v) => ty(c.evaluate({ x: v })), prevX, x);
+        if (jump) {
+          // Both branches reach the jump, with nothing drawn between them.
+          cur.push(at(jump[0], c.evaluate({ x: jump[0] })));
+          flush();
+          cur.push(at(jump[1], c.evaluate({ x: jump[1] })));
+        }
+      }
+      cur.push(at(x, y));
       drawn.push([px(x), py(y)]);
+      prevX = x;
       prevY = y;
     }
     flush();
     if (!segs.length) return;
     const dash = f.style === 'dashed' ? ' stroke-dasharray="7 5"' : '';
-    out.push(`<path d="${segs.join('')}" stroke="${COLORS[i % COLORS.length]}"${dash}/>`);
+    out.push(`<path d="${segs.join('')}" stroke="${colors[i]}"${dash}/>`);
   });
   out.push('</g>');
 
@@ -332,7 +374,7 @@ export function renderPlotSvg(spec: PlotSpec): string {
     out.push(`<rect x="${f2(legend.x0)}" y="${f2(legend.y0)}" width="${f2(legend.x1 - legend.x0)}" height="${f2(legend.y1 - legend.y0)}" fill="#FFFFFF" fill-opacity="0.92" stroke="#D1D5DB"/>`);
     for (const { f, i } of labelled) {
       const dash = f.style === 'dashed' ? ' stroke-dasharray="5 3"' : '';
-      out.push(`<line x1="${f2(legend.x0 + 8)}" y1="${y - 4}" x2="${f2(legend.x0 + 30)}" y2="${y - 4}" stroke="${COLORS[i % COLORS.length]}" stroke-width="2.25"${dash}/>`);
+      out.push(`<line x1="${f2(legend.x0 + 8)}" y1="${y - 4}" x2="${f2(legend.x0 + 30)}" y2="${y - 4}" stroke="${colors[i]}" stroke-width="2.25"${dash}/>`);
       out.push(`<text x="${f2(legend.x0 + 36)}" y="${y}">${labelSvg(f.label!, legendSize)}</text>`);
       y += 16;
     }
