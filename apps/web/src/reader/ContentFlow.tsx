@@ -1,7 +1,7 @@
 // Adapted from politost-smartbook (AGPL-3.0), screen variant only.
 import { Fragment, useId, useMemo } from 'react';
 import { ChevronDown, Landmark, ListChecks, MessageSquareText, Pencil, Tag, TriangleAlert } from 'lucide-react';
-import { parseContentBlocks, type BoxBlock, type BoxName, type ContentBlock, type FormulaRef, type InlineSegment } from '@politost/content-core';
+import { parseContentBlocks, renderTextWithMath, type BoxBlock, type BoxName, type ContentBlock, type FormulaRef, type InlineSegment } from '@politost/content-core';
 import { Formula } from './Formula';
 import { BOX_WORDS } from './render';
 import { FormulaTooltip } from './FormulaTooltip';
@@ -217,7 +217,7 @@ function renderBlock(block: ContentBlock, ctx: RenderContext) {
       return <hr className="content-rule" />;
     case 'formula': {
       const f = ctx.formulaIndex?.get(block.formulaId);
-      if (f) return <Formula formula={f} showLabel={ctx.boxTitle === undefined || comparable(f.label) !== ctx.boxTitle} />;
+      if (f) return <Formula formula={f} showLabel={ctx.boxTitle === undefined || boxTitleKey([{ type: 'text', html: renderTextWithMath(f.label) }]) !== ctx.boxTitle} />;
       return (
         <p className="formula-missing" data-formula-id={block.formulaId}>
           Formula ({block.formulaId}) non disponibile

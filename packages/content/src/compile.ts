@@ -1,5 +1,5 @@
 import './nodeDom.ts';
-import { captionToPlain, latexToPlain } from './plaintext.ts';
+import { captionText, formulaLabel, latexToPlain } from './plaintext.ts';
 import { isValidAssetPath, validateBundle, withChapterFrontmatter } from '@politost/content-core';
 import type { Question } from '@smartbuilder/domain';
 import type { BookInput, ChapterInput, CompiledBook, LintFinding } from './types.ts';
@@ -58,7 +58,7 @@ function parseFormulaBlock(fb: FormulaBlock): ParsedFormula | null {
   const body = fb.body.join('\n');
   const m = /\$\$([\s\S]*?)\$\$/.exec(body);
   if (!m || !m[1].trim()) return null;
-  return { key: fb.attrs.key, label: label.replace(/[}"]/g, ''), body: m[0].trim() };
+  return { key: fb.attrs.key, label: formulaLabel(label).replace(/\}/g, ''), body: m[0].trim() };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -497,8 +497,8 @@ function emitUnit(unit: Unit, number: number, env: CompileEnv, markdown: string)
       const meta = src ? env.assetMeta?.[src] : undefined;
       const rawCaption = meta?.caption?.trim() ? meta.caption : (attrs.caption ?? '');
       const rawAlt = meta?.alt?.trim() ? meta.alt : (attrs.alt ?? '');
-      // Captions and alt lose their LaTeX: the reader prints them as plain text.
-      const caption = captionToPlain(rawCaption).replace(/^Fig\.\s*[\d.]+\s*[—-]\s*/, '');
+      // The reader draws the formulas of a caption. The alt text is read aloud, so it loses its LaTeX.
+      const caption = captionText(rawCaption).replace(/^Fig\.\s*[\d.]+\s*[—-]\s*/, '');
       // Figures are numbered per chapter. A figure without a caption shows no "Fig." label, so it takes no number: the reader sees 1, 2, 3.
       const n = caption ? (env.figureCounts.get(number) ?? 0) + 1 : 0;
       if (caption) env.figureCounts.set(number, n);

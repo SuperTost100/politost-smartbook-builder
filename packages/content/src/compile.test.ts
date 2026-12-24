@@ -399,6 +399,33 @@ test('numberChapters gives the same section and formula numbers as the full comp
   assert.deepEqual(n.formulaNumbers, book.formulaNumbers);
 });
 
+test('a caption keeps its formulas in dollars, and the bare notation around them becomes Unicode', async () => {
+  const { captionText } = await import('./plaintext.ts');
+  assert.equal(captionText('La media  $ \\bar{x} $ e x_0'), 'La media $\\bar{x}$ e x₀');
+  assert.equal(captionText('Il "piano" $$x^2$$'), 'Il ”piano” $x^2$');
+  assert.equal(captionText('Senza formule'), 'Senza formule');
+  // A reader from before format 1.6 refuses a book with a bare command after "_" or "^".
+  assert.equal(captionText('$v_\\theta$, $k_\\mathrm{eff}$, $x^{\\alpha}$'), '$v_{\\theta}$, $k_{\\mathrm{eff}}$, $x^{\\alpha}$');
+  assert.equal(captionText('$x_\\frac{1}{2}$, $x_\\frac{a^{2}}{2}$, $x_\\mathbb R$'), '$x_{\\frac{1}{2}}$, $x_{\\frac{a^{2}}{2}}$, $x_{\\mathbb R}$');
+  assert.equal(captionText('$x$$y$'), '$x$$y$', 'two formulas side by side stay two');
+});
+
+test('the name of a formula keeps its formulas and loses the braces that would end the attributes', async () => {
+  const { formulaLabel } = await import('./plaintext.ts');
+  assert.equal(formulaLabel('Norma in $\\mathbb{R}^{3}$'), 'Norma in $\\mathbb R^3$');
+  assert.equal(formulaLabel('Integrale di $1/x^{\\alpha}y$'), 'Integrale di $1/x^\\alpha y$');
+  assert.equal(formulaLabel('Media $\\bar{x}$ e $\\frac{1}{2}$'), 'Media $\\bar x$ e $\\frac 12$');
+
+  assert.equal(formulaLabel('Potenza $x^{-\\alpha}$'), 'Potenza $x^\\bgroup -\\alpha\\egroup $');
+  assert.equal(formulaLabel('Media $\\frac{a+b}{2}$'), 'Media $\\frac{a+b}2$', 'braces after a command stay for the lint to report');
+
+  const input = fixtureBook();
+  input.chapters[1].sections.push({ id: 'sec-name', title: 'Nome', markdown: ':::formula{key="norma" label="Norma in $\\mathbb{R}^{3}$"}\n$$x$$\n:::' });
+  const book = compileBook(input);
+  const md = Object.keys(book.files).filter((name) => name.startsWith('chapters/')).map((name) => text(book, name)).join('\n');
+  assert.match(md, /:::formula\{id="[\d.]+" label="Norma in \$\\mathbb R\^3\$"\}/);
+});
+
 test('figure captions lose LaTeX and get chapter numbers', async () => {
   const { latexToPlain } = await import('./plaintext.ts');
   assert.equal(latexToPlain('La funzione $f(x) = \\frac{\\sin x}{x}$ per $x\\to 0$ vale $1$'), 'La funzione f(x) = (sin x)/x per x→0 vale 1');
@@ -450,12 +477,12 @@ test('links into chapters left out of an export become plain text with a minor f
   assert.ok(ch.includes('Vedi la definizione prima.'), ch);
 });
 
-test('caption and alt kept on the asset reach the compiled book (and the chapter preview), numbered and as plain text', () => {
+test('caption and alt kept on the asset reach the compiled book (and the chapter preview), numbered, the caption with its formulas and the alt text plain', () => {
   const input = fixtureBook();
   input.assets = [{ filename: 'fig-vel.svg', bytes: input.assets[0].bytes, caption: 'Spazio $s(t)$ corretto', alt: 'Retta per $v$ costante' }];
   const md = text(compileBook(input), 'chapters/01-cinematica.md');
   assert.match(md, /alt="Retta per v costante"/);
-  assert.match(md, /caption="Fig\. 1\.1 — Spazio s\(t\) corretto"/);
+  assert.match(md, /caption="Fig\. 1\.1 — Spazio \$s\(t\)\$ corretto"/);
   assert.ok(!md.includes('Moto uniforme"'));
 
   // Empty asset metadata falls back to the attributes written in the text.

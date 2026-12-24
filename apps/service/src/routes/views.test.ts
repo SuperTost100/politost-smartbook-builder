@@ -51,7 +51,7 @@ test('figures: preview keys are the compiled paths, and the asset record the tex
   const head = currentHead(t.ctx, p.id, 's1')!;
   assert.equal((await t.req('PATCH', `/api/projects/${p.id}/sections/s1/figures/${asset.id}`, { baseRevId: head.id, caption: 'Cerchio di raggio $r$' })).status, 200);
   const after = (await t.req('GET', `/api/projects/${p.id}/chapters/c1/preview`)).body;
-  assert.match(after.markdown, /alt="Vecchio alt" caption="Fig\. 1\.1 — Cerchio di raggio r"/);
+  assert.match(after.markdown, /alt="Vecchio alt" caption="Fig\. 1\.1 — Cerchio di raggio \$r\$"/);
   const input = loadBookInput(t.ctx, p.id);
   assert.deepEqual(input.assets.map((a) => [a.caption, a.alt]), [['Cerchio di raggio $r$', 'Vecchio alt']]);
   // A figure no current text uses stays in the project but not in the package.
@@ -59,7 +59,7 @@ test('figures: preview keys are the compiled paths, and the asset record the tex
   await t.req('POST', `/api/projects/${p.id}/assets`, extra.payload, extra.headers);
   assert.deepEqual(loadBookInput(t.ctx, p.id).assets.map((a) => a.filename), input.assets.map((a) => a.filename));
   const chapter = compileBook(input).files['chapters/01-uno.md'] as string;
-  assert.match(chapter, /alt="Vecchio alt" caption="Fig\. 1\.1 — Cerchio di raggio r"/);
+  assert.match(chapter, /alt="Vecchio alt" caption="Fig\. 1\.1 — Cerchio di raggio \$r\$"/);
   assert.ok(!chapter.includes('Vecchia'));
 });
 

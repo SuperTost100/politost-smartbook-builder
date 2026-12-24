@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { textWithMathToPlain } from '@politost/content-core';
 import { isGraphNote, type Asset, type IssueSeverity, type IssueSource, type IssueStatus, type ReviewIssue } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
 import { qk, useAssets, useIssues, useManuscript, useProject, useQuestions } from '../../lib/queries';
@@ -13,6 +14,7 @@ import { runState } from '../sources/model';
 import { Icon } from '../../components/Icon';
 import { useToast } from '../../components/Toast';
 import { MathText } from '../../components/MathText';
+import { TextWithMath } from '../../reader/TextWithMath';
 import { ConfirmDialog } from '../../components/Dialog';
 import { AlignmentPanel } from './AlignmentPanel';
 import { FindingDialog } from './FindingDialog';
@@ -280,9 +282,9 @@ export default function ReviewPage() {
 function FigureThumb({ pid, figure, issue }: { pid: string; figure: Asset; issue: ReviewIssue }) {
   const name = figure.caption.trim() || figure.alt.trim() || figure.filename;
   return (
-    <Link className="rv-thumb" to={`/books/${pid}/manuscript/${issue.nodeId}?issue=${issue.id}`} aria-label={`Open the section with the figure: ${name}`}>
+    <Link className="rv-thumb" to={`/books/${pid}/manuscript/${issue.nodeId}?issue=${issue.id}`} aria-label={`Open the section with the figure: ${textWithMathToPlain(name)}`}>
       <span className="sb-figure-frame rv-fig"><img src={apiUrl('GET /api/assets/:assetId/file', { params: { assetId: figure.id } })} alt={figure.alt || figure.filename} loading="lazy" /></span>
-      <small className="ui-wrap">{name}</small>
+      <small className="ui-wrap"><TextWithMath text={name} /></small>
     </Link>
   );
 }

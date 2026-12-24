@@ -4458,8 +4458,8 @@ describe('chemistry figures: structures and photos', () => {
     ctx.db.insert('review_issues', { id: 'd1', project_id: P, node_id: 's1', source: 'review', severity: 'major', category: 'figure', quote: 'Partitore di tensione', message: 'La figura non mostra la tensione V2 su R2.', suggestion: 'Disegnare V2.', status: 'open', resolution: '', created_at: now() });
     const shows = 'A voltage divider: a source Vs in series with R1 and R2, the ground, and the voltage V2 across R2 drawn as an arrow.';
     fake.next(patchAnswer({
-      figures: [{ ...fig({ key: 'partitore-v2', kind: 'drawing', caption: 'Partitore con V2', alt: 'Partitore con V2' }), drawing: { shows, family: 'circuit' } }],
-      changes: [{ block: 1, text: ':::image{src="assets/partitore-v2.svg" alt="Partitore con V2" caption="Partitore con V2"}\n:::' }],
+      figures: [{ ...fig({ key: 'partitore-v2', kind: 'drawing', caption: 'Partitore con $V_2$', alt: 'Partitore con V2' }), drawing: { shows, family: 'circuit' } }],
+      changes: [{ block: 1, text: ':::image{src="assets/partitore-v2.svg" alt="Partitore con V2" caption="Partitore con $V_2$"}\n:::' }],
     }), answer(keepFigures(1)), () => ({ text: '#circle(radius: 8pt)', usage: usageOf(10, 10) }), () => ({ text: 'OK', usage: usageOf(10, 10) }), answer(checkGood([1])));
     const r = await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', issueIds: ['d1'] }));
     assert.equal(r.status, 'current');

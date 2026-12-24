@@ -1,6 +1,6 @@
 // Chemical formulas written with plain digits ("MgCl2", "Zn2+", "PO4^3-"): in prose they become inline maths in the
 // convention of the chemistry books ($\mathrm{MgCl_2}$, $\mathrm{Zn^{2+}}$, $\mathrm{PO_4^{3-}}$), and in the alt and caption
-// of a figure, which the reader prints as plain text, Unicode subscripts and superscripts (MgCl₂, Zn²⁺, PO₄³⁻).
+// of a figure, Unicode subscripts and superscripts (MgCl₂, Zn²⁺, PO₄³⁻).
 // Only a chemistry book wants this: "P2" or "C1V1" mean something else in a physics or maths book. The caller decides.
 import { lineRoles } from './blocks.ts';
 import { scan } from './scan.ts';
@@ -164,8 +164,8 @@ function replaceFormulas(raw: string, masked: string, plain: boolean, context: s
 
 /** A plain text, such as a figure's caption or alt text, with its formulas in Unicode: "SO4^2-" becomes "SO₄²⁻". */
 export function chemistryPlain(text: string): { text: string; changes: { before: string; after: string }[] } {
-  // A web address is no formula.
-  const masked = text.replace(/\bhttps?:\/\/\S+|\bwww\.\S+/g, (m) => ' '.repeat(m.length));
+  // A web address is no formula, and what is in $...$ is LaTeX already.
+  const masked = text.replace(/\$[^$]*\$|\bhttps?:\/\/\S+|\bwww\.\S+/g, (m) => ' '.repeat(m.length));
   const r = replaceFormulas(text, masked, true, text);
   return { text: r.text, changes: r.found };
 }

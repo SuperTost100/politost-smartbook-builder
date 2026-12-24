@@ -295,7 +295,7 @@ The figure renderers have a snapshot test, and every code block in the drawing c
 | TypeScript | 7.1 |
 | Fastify | 5.12 |
 | React, Vite | 19.3 and 8.4 |
-| content-core | 0.9.0 (content format 1.5), which checks SVG assets with jsdom's DOMParser in Node |
+| content-core | 0.10.0 (content format 1.6), which checks SVG assets with jsdom's DOMParser in Node |
 | KaTeX | 0.19 |
 | cli-funnel | 1.1.0 |
 | numbl | 0.4.24 (the reader pins the same version) |

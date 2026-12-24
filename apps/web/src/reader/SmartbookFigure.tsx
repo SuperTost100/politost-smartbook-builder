@@ -1,5 +1,6 @@
 // Adapted from politost-smartbook (AGPL-3.0)
 import { ImageOff } from 'lucide-react';
+import { TextWithMath } from './TextWithMath';
 
 interface SmartbookFigureProps {
   src: string;
@@ -28,7 +29,7 @@ export function SmartbookFigure({ src, alt, caption, resolveAsset }: SmartbookFi
           </div>
         )}
       </div>
-      {caption && <figcaption>{m ? <><b>{m[1]}</b>{m[2]}</> : caption}</figcaption>}
+      {caption && <figcaption>{m && <b>{m[1]}</b>}<TextWithMath text={m ? m[2] : caption} /></figcaption>}
     </figure>
   );
 }

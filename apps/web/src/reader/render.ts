@@ -8,6 +8,7 @@ import {
   type Exercise,
   type FormulaRef,
 } from '@politost/content-core';
+import { formulaLabel } from '@smartbuilder/content/plaintext';
 
 /** The word of a box's label. The reader writes them in Italian whatever the book's language, and the preview shows what it shows. */
 export const BOX_WORDS = {
@@ -78,10 +79,10 @@ export function previewSource(markdown: string): string {
     return id;
   };
   return markdown
-    .replace(/:::formula\{([^}\n]*)\}/g, (full, attrs: string) => {
+    .replace(/:::formula\{(.*)\}[ \t]*$/gm, (full, attrs: string) => {
       const key = /\bkey="([^"]+)"/.exec(attrs)?.[1];
       const label = /\blabel="([^"]*)"/.exec(attrs)?.[1] ?? '';
-      return key ? `:::formula{id="${idFor(key)}" label="${label}"}` : full;
+      return key ? `:::formula{id="${idFor(key)}" label="${formulaLabel(label)}"}` : full;
     })
     .replace(/\{\{formula:@([^}]+)\}\}/g, (_, key: string) => `{{formula:${idFor(key.trim())}}}`);
 }

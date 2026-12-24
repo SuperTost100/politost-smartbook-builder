@@ -768,14 +768,29 @@ test('a box inside an exercise text is reported', () => {
   assert.ok(lintQuestionText(':::definition\nX.\n:::', { file: 'q', language: 'it' }).some((f) => f.rule === 'exercise-fence'));
 });
 
-test('image-plain-text: LaTeX or $ in the caption or alt of an image is a major issue', () => {
+test('image-plain-text and raw-notation: LaTeX in an alt text, and notation outside dollars in a caption or a formula name', () => {
   // Release check: maths between \( \) or \[ \] is plain text in the reader too.
   assert.ok(has(':::image{src="assets/a.svg" alt="La curva \\(x^2\\)" caption="C"}\n:::', 'image-plain-text'));
-  assert.ok(has(':::image{src="assets/a.svg" alt="A" caption="Vale \\[y\\]"}\n:::', 'image-plain-text'));
+  assert.ok(has(':::image{src="assets/a.svg" alt="A" caption="Vale \\[y\\]"}\n:::', 'raw-notation'));
   const img = (attrs: string) => `:::image{src="assets/a.svg" ${attrs}}\n:::`;
-  assert.equal(find(img('alt="Curva" caption="Zeri in x=\\pm 1"'), 'image-plain-text')?.severity, 'major');
+  assert.equal(find(img('alt="Curva" caption="Zeri in x=\\pm 1"'), 'raw-notation')?.severity, 'major');
   assert.ok(has(img('alt="La curva $y=x^2$" caption="C"'), 'image-plain-text'));
-  for (const ok of [img('alt="Curva y = x²" caption="Zeri in x = ±1"'), img('alt="Costo 5 €" caption="Prezzi"')]) assert.ok(!has(ok, 'image-plain-text'), ok);
+  for (const ok of [img('alt="Curva y = x²" caption="Zeri in x = ±1"'), img('alt="Costo 5 €" caption="Prezzi"')]) assert.ok(!has(ok, 'image-plain-text') && !has(ok, 'raw-notation'), ok);
+
+  // What the four published books had in December 2026.
+  const name = (label: string) => `:::formula{key="k" label="${label}"}\n$$x$$\n:::`;
+  for (const raw of ['La media x_bar', 'Potenza V^gamma', 'Costante k_eff', 'Da R^m a R^p', 'Curva e^{-(t-2)}', 'Serie (-1)^k/(k+1)', 'Punto (V_A, p_A)', 'Velocità v_CM', 'Un prezzo di 5$',
+    'La tangente in x0', 'Il punto γ1(u)', 'Rapporto m2/m1', 'La ridotta S7: a zero', 'Struttura AX2E2', 'Acqua (H2O)', 'Moto con omega = 1', 'Il versore lambda(t)', 'Angolo theta']) {
+    assert.ok(has(img(`alt="A" caption="${raw}"`), 'raw-notation'), raw);
+    assert.ok(has(name(raw), 'raw-notation'), raw);
+  }
+  for (const ok of ['La media $\\bar{x}$', 'Velocità v_0 e x^2', 'Foto: Anna_123 / Wikimedia', 'Da https://example.org/a_b^c', 'Da https://example.org/x0', 'Il file plot-x0.svg', 'Le curve $x$$y$', 'Il file plot_a.png', 'Volume V, pressione p', 'Foto: Anna, CC0', 'Molecola SF₂', 'Decadimento dei raggi gamma', 'Un foglio A4', 'I 3 casi']) {
+    assert.ok(!has(img(`alt="A" caption="${ok}"`), 'raw-notation'), ok);
+  }
+  assert.deepEqual(lint(name('Norma in $\\mathbb{R}^{3}$')).filter((f) => f.rule !== 'empty-section'), []);
+  assert.deepEqual(lint(name('Curva $e^{-kt}$')).filter((f) => f.rule !== 'empty-section'), []);
+  assert.ok(has(name('Media $\\frac{a+b}{2}$'), 'formula-malformed'));
+  assert.ok(has(img('alt="A" caption="Rotta $\\fra{1}$"'), 'katex'));
 });
 
 // ---- example-handwave ---------------------------------------------------------------------------

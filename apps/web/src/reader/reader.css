@@ -67,6 +67,7 @@ button.sb-link, .smartbook-ref.sb-link { display: inline; padding: 0; border: 0;
 .sb-fref-chip:hover, .sb-fref-chip[aria-describedby] { background: var(--primary-soft); text-decoration: none; }
 .sb-fref-pop { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 100; display: block; width: 320px; max-width: calc(100vw - 32px); padding: var(--space-3) var(--space-4) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-overlay); box-shadow: var(--shadow-overlay); font: 400 13px/18px var(--font-sans); color: var(--ink); text-align: left; white-space: normal; pointer-events: none; }
 .sb-fref-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); color: var(--ink-muted); }
+.sb-fref-pop-head .katex { font-size: 1.05em; }
 .sb-fref-pop-head b { order: 2; font: 400 12px/16px var(--font-mono); color: var(--primary-text); }
 .sb-fref-pop-math { display: block; padding: var(--space-2) 0; text-align: center; font-size: 17px; overflow-x: auto; }
 .sb-fref-pop-math .katex-display { margin: 0; }

@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./blocks": "./src/blocks.ts",
+    "./plaintext": "./src/plaintext.ts",
     "./questionIds": "./src/questionIds.ts",
     "./sentences": "./src/sentences.ts"
   },
@@ -14,7 +15,7 @@
     "test": "tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {
-    "@politost/content-core": "https://github.com/SuperTost100/politost-content/releases/download/content-core-v0.9.0/politost-content-core-0.9.0.tgz",
+    "@politost/content-core": "https://github.com/SuperTost100/politost-content/releases/download/content-core-v0.10.0/politost-content-core-0.10.0.tgz",
     "@smartbuilder/domain": "*",
     "fflate": "^0.8.3",
     "jsdom": "^31.3.0",
