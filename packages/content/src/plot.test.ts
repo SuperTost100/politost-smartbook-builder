@@ -174,6 +174,35 @@ test('renderPlotSvg: the legend is as wide as its longest label and avoids the c
   assert.ok(x < 300, 'placed away from the top-right corner the curves cross');
 });
 
+const legendOf = (svg: string) => /<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" fill="#FFFFFF" fill-opacity/.exec(svg)!.slice(1).map(Number);
+
+test('renderPlotSvg: labels draw their indices and exponents', () => {
+  const svg = renderPlotSvg({ xRange: [0, 5], yRange: [0, 5], xLabel: 'm2 / m1', yLabel: 'T_f (K)', functions: [{ expr: 'e^(-x)', label: 'v0 e^{-gamma t}' }], points: [{ x: 1, y: 1, label: 't_max' }], asymptotes: [{ kind: 'horizontal', value: 2, label: 'x_bar' }] });
+  assert.doesNotMatch(svg.replace(/<title>.*<\/title>/, ''), /_|\^|gamma|m2|v0/);
+  assertWellFormed(svg);
+});
+
+test('renderPlotSvg: a legend label longer than the plot is drawn smaller, inside the plot', () => {
+  const svg = renderPlotSvg({ xRange: [0, 1], yRange: [0, 1], functions: [{ expr: 'x', label: 'M'.repeat(80) }] });
+  const [x, , w] = legendOf(svg);
+  assert.ok(x >= 58 && x + w <= 616, `${x} + ${w}`);
+  assert.ok(Number(/<g font-size="([\d.]+)" fill="#111827">\n<rect/.exec(svg)![1]) < 12);
+});
+
+test('renderPlotSvg: long tick numbers push the plot to the right, away from the axis title', () => {
+  const plot = (max: number, yLabel?: string) => Number(/<clipPath id="plot-area"><rect x="([\d.]+)"/.exec(renderPlotSvg({ xRange: [0, 1], yRange: [0, max], yLabel, functions: [{ expr: 'x' }] }))![1]);
+  assert.equal(plot(5, 'p (Pa)'), 58);
+  assert.equal(plot(500000), 58);
+  assert.ok(plot(500000, 'p (Pa)') > 70);
+});
+
+test('renderPlotSvg: the label of a vertical line stays in the picture, and the legend and the points keep clear of it', () => {
+  const svg = renderPlotSvg({ xRange: [0, 10], yRange: [0, 10], functions: [{ expr: '1', label: 'f' }], points: [{ x: 9.4, y: 9.2, label: 'punto P' }], asymptotes: [{ kind: 'vertical', value: 9.5, label: 'verticale per P' }] });
+  assert.match(svg, /text-anchor="end" font-size="11" fill="#4B5563">verticale per P</);
+  assert.ok(legendOf(svg)[0] < 300, 'the legend leaves the corner of the line label');
+  assert.ok(Number(/y="([\d.]+)" font-size="12" fill="#111827">punto P</.exec(svg)![1]) > 70, 'the point label goes below its point');
+});
+
 // ---------------------------------------------------------------------------------------------
 // Logarithmic axes
 // ---------------------------------------------------------------------------------------------

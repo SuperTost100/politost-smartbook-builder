@@ -1,0 +1,121 @@
+// The labels of a plot. A model writes them as plain text ("x_bar", "e^(-gamma t)", "v0", "CO2"), so the picture draws their
+// indices and exponents, and Greek letters written by name become letters. SVG cannot hold KaTeX, so this covers only what
+// fits on one line of text.
+
+export interface LabelRun { text: string; kind: 'n' | 'sub' | 'sup' }
+
+const GREEK: Record<string, string> = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', kappa: 'κ', lambda: 'λ', mu: 'μ',
+  nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', varphi: 'φ', psi: 'ψ', omega: 'ω',
+  Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+};
+// As a command only: "chi" and "to" are words, "infty" is not a name anyone writes without its backslash.
+const COMMANDS: Record<string, string> = {
+  ...GREEK, chi: 'χ', to: '→', infty: '∞', cdot: '·', times: '×', le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠', approx: '≈', pm: '±', sqrt: '√',
+};
+const NAMES = new RegExp(`(?<!\\p{L})(?:${Object.keys(GREEK).join('|')})(?!\\p{L})`, 'gu');
+
+/** The text with its letters and signs, still with "_" and "^". */
+function letters(text: string): string {
+  return text
+    .replace(/\$/g, '')
+    .replace(/\\([A-Za-z]+)/g, (all, name: string) => COMMANDS[name] ?? all)
+    .replace(NAMES, (name) => GREEK[name])
+    // "Delta G" is one symbol, "Delta di Dirac" is not.
+    .replace(/Δ (?=\p{Lu}(?!\p{L}))/gu, 'Δ')
+    .replace(/(?<!\p{L})(?:sqrt|radice(?: di)?) ?(?=\()/gu, '√')
+    // The charge of an ion: "Cu2+/Cu".
+    .replace(/(?<![\p{L}\p{N}])([A-Z][a-z])(\d[+\-−])(?=$|[\s,;:)\]/])/gu, '$1^{$2}')
+    .replace(/<=/g, '≤').replace(/>=/g, '≥').replace(/>>/g, '≫').replace(/<</g, '≪')
+    .replace(/(?<!\p{L})(\p{L})_(?:bar(?!\p{L})|\{bar\})/gu, '$1\u0304');
+}
+
+const SUB = /^(?:\p{L}+|\d+)(?:,\d+(?![\d.,]))?/u;
+/** A sign, a number, letters. The sign of an ion follows the number ("Ca^2+"), where nothing else does: "x^2+2" is a sum. */
+const SUP = /^(?:\d+[+\-−](?=$|[\s,;:)\]/])|[+\-−](?:\d+(?:[.,]\d+)?)?\p{L}*|\d+|\p{L}+|\*)/u;
+
+/** What "_" or "^" at `at` raises or lowers, and how many characters it takes. Brackets around an exponent are not drawn. */
+function script(text: string, at: number): { body: string; used: number } | null {
+  const rest = text.slice(at + 1);
+  const m = (text[at] === '_' ? SUB : SUP).exec(rest);
+  const sign = text[at] === '^' && /^[+\-−]/.test(rest) ? rest[0] : '';
+  const open = rest[sign.length];
+  const close = open === '{' ? '}' : open === '(' && text[at] === '^' ? ')' : null;
+  if (close) {
+    let depth = 0;
+    for (let i = sign.length; i < rest.length; i++) {
+      if (rest[i] === open) depth++;
+      else if (rest[i] === close && --depth === 0) {
+        const inner = rest.slice(sign.length + 1, i);
+        return inner.trim() ? { body: sign ? `${sign}(${inner})` : inner, used: i + 2 } : null;
+      }
+    }
+    return null;
+  }
+  return m && m[0] ? { body: m[0], used: m[0].length + 1 } : null;
+}
+
+// "v0", "θ1", "v1,fin", "H2O", "AsH3" and the 0 of "[CO]0". "N/m2" and "(m2)" are square metres, so their 2 stays on the line.
+const INDEX = /(?<![\p{L}\p{N}_^])(?:(?!(?<=\p{L}\/)m[23]|m[23]\))\p{L}\d{1,2}(?:,\p{L}{2,})?|(?:[A-Z][a-z]?\d*)+)(?![\p{L}\p{N}]|[.,]\d)|\]\d{1,2}(?!\d)/gu;
+
+function indices(text: string): LabelRun[] {
+  const out: LabelRun[] = [];
+  let at = 0;
+  for (const m of text.matchAll(INDEX)) {
+    for (const d of m[0].matchAll(/\d+(?:,\p{L}+)?/gu)) {
+      const start = m.index + d.index;
+      out.push({ text: text.slice(at, start), kind: 'n' }, { text: d[0], kind: 'sub' });
+      at = start + d[0].length;
+    }
+  }
+  out.push({ text: text.slice(at), kind: 'n' });
+  return out;
+}
+
+/** A label as runs on the line, below it and above it. */
+export function labelRuns(label: string): LabelRun[] {
+  const text = letters(label);
+  const out: LabelRun[] = [];
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '_' && text[i] !== '^') continue;
+    const s = script(text, i);
+    if (!s) continue;
+    out.push(...indices(text.slice(from, i)), { text: text[i] === '^' ? s.body.replace(/-/g, '−') : s.body, kind: text[i] === '_' ? 'sub' : 'sup' });
+    from = i + s.used;
+    i = from - 1;
+  }
+  out.push(...indices(text.slice(from)));
+  return out.filter((r) => r.text);
+}
+
+const SCRIPT = 0.72;
+
+/** Width of a string in a wide sans-serif font (DejaVu Sans), so a label also fits in the narrower ones. */
+function width(text: string, size: number): number {
+  let w = 0;
+  for (const ch of text) {
+    if (/\p{M}/u.test(ch)) continue;
+    w += /[iljI.,;:'|()[\] ]/.test(ch) ? 0.36 : /[mwMW→≫≪]/.test(ch) ? 0.98 : /[+=<>≤≥≈−×∞]/.test(ch) ? 0.84 : /\p{Lu}/u.test(ch) ? 0.74 : 0.62;
+  }
+  return w * size;
+}
+
+/** Width of a label with its indices and exponents drawn smaller. */
+export const labelWidth = (label: string, size: number): number =>
+  labelRuns(label).reduce((w, r) => w + width(r.text, r.kind === 'n' ? size : size * SCRIPT), 0);
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const px = (n: number) => String(Math.round(n * 100) / 100);
+
+/** A label as the content of an SVG <text>. Raised and lowered tspans work in every renderer, unlike baseline-shift. */
+export function labelSvg(label: string, size: number): string {
+  let shift = 0;
+  return labelRuns(label).map((r) => {
+    const target = r.kind === 'sub' ? size * 0.22 : r.kind === 'sup' ? -size * 0.38 : 0;
+    const dy = target - shift;
+    shift = target;
+    const attrs = (dy ? ` dy="${px(dy)}"` : '') + (r.kind === 'n' ? '' : ` font-size="${px(size * SCRIPT)}"`);
+    return attrs ? `<tspan${attrs}>${esc(r.text)}</tspan>` : esc(r.text);
+  }).join('');
+}

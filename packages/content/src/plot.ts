@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { compileExpr } from './expr.ts';
 import { INK_MARKER } from './ink.ts';
+import { labelSvg, labelWidth } from './plotLabel.ts';
 
 /** An axis is linear unless it is logarithmic: then ticks, samples and positions follow the exponent. */
 export type AxisScale = 'linear' | 'log';
@@ -64,7 +65,6 @@ export function validatePlotSpec(spec: unknown): { ok: true; spec: PlotSpec } | 
 const W = 640;
 const H = 400;
 const M = { left: 58, right: 24, top: 38, bottom: 52 };
-const X0 = M.left;
 const X1 = W - M.right;
 const Y0 = M.top;
 const Y1 = H - M.bottom;
@@ -74,9 +74,6 @@ const SAMPLES = 800;
 
 interface Box { x0: number; y0: number; x1: number; y1: number }
 const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-const inPlot = (b: Box) => b.x0 >= X0 + 2 && b.x1 <= X1 - 2 && b.y0 >= Y0 + 2 && b.y1 <= Y1 - 2;
-/** Rough width of a label in the sans-serif font; enough to keep labels apart and inside the plot. */
-const textWidth = (s: string, size: number) => s.length * size * 0.56;
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -158,6 +155,16 @@ function powerLabel(mantissa: number, exp: number): string {
   return `${mantissa === 1 ? '10' : `${mantissa}×10`}<tspan dy="-4" font-size="8.5">${String(exp).replace('-', '−')}</tspan>`;
 }
 
+/** The ticks of an axis: a position and its label as SVG text, null for a minor line. */
+function axisTicks(scale: AxisScale | undefined, min: number, max: number, target: number, length: number): { value: number; label: string | null }[] {
+  if (scale === 'log') {
+    return logTicks(min, max, target, length / (Math.log10(max) - Math.log10(min)))
+      .map((t) => ({ value: t.value, label: t.labelled ? powerLabel(t.mantissa, t.exp) : null }));
+  }
+  const t = ticks(min, max, target);
+  return t.values.map((value) => ({ value, label: esc(fmtTick(value, t.step)) }));
+}
+
 export function renderPlotSvg(spec: PlotSpec): string {
   const checked = validatePlotSpec(spec);
   if (!checked.ok) throw new Error(`Invalid plot spec: ${checked.errors.join('; ')}`);
@@ -167,6 +174,12 @@ export function renderPlotSvg(spec: PlotSpec): string {
   // Every position goes through these, so points, asymptotes, labels and curves share one transform on a log axis.
   const tx = axisTransform(s.xScale);
   const ty = axisTransform(s.yScale);
+  const yTicks = axisTicks(s.yScale, ymin, ymax, 6, Y1 - Y0);
+  // Long numbers beside the axis push the plot to the right, so they stay clear of the axis title.
+  const tickWidth = Math.max(0, ...yTicks.map((t) => labelWidth((t.label ?? '').replace(/<[^>]*>/g, ''), 11)));
+  const X0 = Math.max(M.left, s.yLabel ? tickWidth + 32 : 0);
+  const inPlot = (b: Box) => b.x0 >= X0 + 2 && b.x1 <= X1 - 2 && b.y0 >= Y0 + 2 && b.y1 <= Y1 - 2;
+  const xTicks = axisTicks(s.xScale, xmin, xmax, 8, X1 - X0);
   const px = (x: number) => X0 + ((tx(x) - tx(xmin)) / (tx(xmax) - tx(xmin))) * (X1 - X0);
   const py = (y: number) => Y1 - ((ty(y) - ty(ymin)) / (ty(ymax) - ty(ymin))) * (Y1 - Y0);
 
@@ -174,42 +187,32 @@ export function renderPlotSvg(spec: PlotSpec): string {
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" font-family="${FONT}" ${INK_MARKER}>`);
   // The accessible name is the <title> only: an aria-label attribute with a backslash (LaTeX, a SMILES stereo bond) breaks the book format's SVG rules.
   out.push(`<title>${esc(s.title ?? 'Plot')}</title>`);
-  out.push(`<defs><clipPath id="plot-area"><rect x="${X0}" y="${Y0}" width="${X1 - X0}" height="${Y1 - Y0}"/></clipPath></defs>`);
+  out.push(`<defs><clipPath id="plot-area"><rect x="${f2(X0)}" y="${Y0}" width="${f2(X1 - X0)}" height="${Y1 - Y0}"/></clipPath></defs>`);
 
-  // grid + tick labels: a tick is a position, its label as SVG text, and whether it is a major (labelled) line
-  const axisTicks = (scale: AxisScale | undefined, min: number, max: number, target: number, length: number) => {
-    if (scale === 'log') {
-      return logTicks(min, max, target, length / (Math.log10(max) - Math.log10(min)))
-        .map((t) => ({ value: t.value, label: t.labelled ? powerLabel(t.mantissa, t.exp) : null }));
-    }
-    const t = ticks(min, max, target);
-    return t.values.map((value) => ({ value, label: esc(fmtTick(value, t.step)) }));
-  };
-  const xTicks = axisTicks(s.xScale, xmin, xmax, 8, X1 - X0);
-  const yTicks = axisTicks(s.yScale, ymin, ymax, 6, Y1 - Y0);
+  // grid + tick labels
   for (const [stroke, major] of [['#E5E7EB', false], ['#D1D5DB', true]] as const) {
     out.push(`<g stroke="${stroke}" stroke-width="1" shape-rendering="crispEdges">`);
     for (const t of xTicks) if ((t.label !== null) === major) out.push(`<line x1="${f2(px(t.value))}" y1="${Y0}" x2="${f2(px(t.value))}" y2="${Y1}"/>`);
-    for (const t of yTicks) if ((t.label !== null) === major) out.push(`<line x1="${X0}" y1="${f2(py(t.value))}" x2="${X1}" y2="${f2(py(t.value))}"/>`);
+    for (const t of yTicks) if ((t.label !== null) === major) out.push(`<line x1="${f2(X0)}" y1="${f2(py(t.value))}" x2="${X1}" y2="${f2(py(t.value))}"/>`);
     out.push('</g>');
   }
-  out.push(`<rect x="${X0}" y="${Y0}" width="${X1 - X0}" height="${Y1 - Y0}" fill="none" stroke="#9CA3AF" stroke-width="1" shape-rendering="crispEdges"/>`);
+  out.push(`<rect x="${f2(X0)}" y="${Y0}" width="${f2(X1 - X0)}" height="${Y1 - Y0}" fill="none" stroke="#9CA3AF" stroke-width="1" shape-rendering="crispEdges"/>`);
 
   // axes through zero when visible
   out.push('<g stroke="#374151" stroke-width="1.5" shape-rendering="crispEdges">');
-  if (ymin < 0 && ymax > 0) out.push(`<line x1="${X0}" y1="${f2(py(0))}" x2="${X1}" y2="${f2(py(0))}"/>`);
+  if (ymin < 0 && ymax > 0) out.push(`<line x1="${f2(X0)}" y1="${f2(py(0))}" x2="${X1}" y2="${f2(py(0))}"/>`);
   if (xmin < 0 && xmax > 0) out.push(`<line x1="${f2(px(0))}" y1="${Y0}" x2="${f2(px(0))}" y2="${Y1}"/>`);
   out.push('</g>');
 
   out.push(`<g font-size="11" fill="#4B5563">`);
   for (const t of xTicks) if (t.label !== null) out.push(`<text x="${f2(px(t.value))}" y="${Y1 + 16}" text-anchor="middle">${t.label}</text>`);
-  for (const t of yTicks) if (t.label !== null) out.push(`<text x="${X0 - 8}" y="${f2(py(t.value) + 4)}" text-anchor="end">${t.label}</text>`);
+  for (const t of yTicks) if (t.label !== null) out.push(`<text x="${f2(X0 - 8)}" y="${f2(py(t.value) + 4)}" text-anchor="end">${t.label}</text>`);
   out.push('</g>');
 
   // labels
-  if (s.title) out.push(`<text x="${W / 2}" y="22" text-anchor="middle" font-size="15" font-weight="600" fill="#111827">${esc(s.title)}</text>`);
-  if (s.xLabel) out.push(`<text x="${(X0 + X1) / 2}" y="${H - 12}" text-anchor="middle" font-size="13" fill="#111827">${esc(s.xLabel)}</text>`);
-  if (s.yLabel) out.push(`<text transform="translate(16 ${(Y0 + Y1) / 2}) rotate(-90)" text-anchor="middle" font-size="13" fill="#111827">${esc(s.yLabel)}</text>`);
+  if (s.title) out.push(`<text x="${W / 2}" y="22" text-anchor="middle" font-size="15" font-weight="600" fill="#111827">${labelSvg(s.title, 15)}</text>`);
+  if (s.xLabel) out.push(`<text x="${f2((X0 + X1) / 2)}" y="${H - 12}" text-anchor="middle" font-size="13" fill="#111827">${labelSvg(s.xLabel, 13)}</text>`);
+  if (s.yLabel) out.push(`<text transform="translate(16 ${(Y0 + Y1) / 2}) rotate(-90)" text-anchor="middle" font-size="13" fill="#111827">${labelSvg(s.yLabel, 13)}</text>`);
 
   // asymptotes
   out.push('<g clip-path="url(#plot-area)" stroke="#6B7280" stroke-width="1.25" stroke-dasharray="6 4" fill="none">');
@@ -219,16 +222,24 @@ export function renderPlotSvg(spec: PlotSpec): string {
       out.push(`<line x1="${f2(px(a.value))}" y1="${Y0}" x2="${f2(px(a.value))}" y2="${Y1}"/>`);
     } else {
       if (a.value < ymin || a.value > ymax) continue;
-      out.push(`<line x1="${X0}" y1="${f2(py(a.value))}" x2="${X1}" y2="${f2(py(a.value))}"/>`);
+      out.push(`<line x1="${f2(X0)}" y1="${f2(py(a.value))}" x2="${X1}" y2="${f2(py(a.value))}"/>`);
     }
   }
   out.push('</g>');
+  const lineLabels: Box[] = [];
   for (const a of s.asymptotes ?? []) {
     if (!a.label) continue;
+    const w = labelWidth(a.label, 11);
     if (a.kind === 'vertical' && a.value >= xmin && a.value <= xmax) {
-      out.push(`<text x="${f2(px(a.value) + 4)}" y="${Y0 + 12}" font-size="11" fill="#4B5563">${esc(a.label)}</text>`);
+      // To the right of its line, or to the left where the right side has no room and the left has.
+      const x = px(a.value);
+      const left = x + 4 + w > X1 && x - 4 - w >= X0;
+      lineLabels.push({ x0: left ? x - 4 - w : x + 4, y0: Y0 + 2, x1: left ? x - 4 : x + 4 + w, y1: Y0 + 15 });
+      out.push(`<text x="${f2(left ? x - 4 : x + 4)}" y="${Y0 + 12}"${left ? ' text-anchor="end"' : ''} font-size="11" fill="#4B5563">${labelSvg(a.label, 11)}</text>`);
     } else if (a.kind === 'horizontal' && a.value >= ymin && a.value <= ymax) {
-      out.push(`<text x="${X1 - 4}" y="${f2(py(a.value) - 5)}" text-anchor="end" font-size="11" fill="#4B5563">${esc(a.label)}</text>`);
+      const y = py(a.value) - 5;
+      lineLabels.push({ x0: X1 - 4 - w, y0: y - 10, x1: X1 - 4, y1: y + 3 });
+      out.push(`<text x="${X1 - 4}" y="${f2(y)}" text-anchor="end" font-size="11" fill="#4B5563">${labelSvg(a.label, 11)}</text>`);
     }
   }
 
@@ -268,11 +279,15 @@ export function renderPlotSvg(spec: PlotSpec): string {
   });
   out.push('</g>');
 
-  // legend box: in the corner the curves cross least, so it hides as little as possible
+  // legend box: in the corner with no line label where the curves cross least, so it hides as little as possible
   const labelled = s.functions.map((f, i) => ({ f, i })).filter(({ f }) => f.label);
   let legend: Box | null = null;
+  let legendSize = 12;
   if (labelled.length) {
-    const w = Math.min(X1 - X0 - 12, Math.max(...labelled.map(({ f }) => textWidth(f.label!, 12))) + 40);
+    const longest = Math.max(...labelled.map(({ f }) => labelWidth(f.label!, 1)));
+    // A label wider than the plot is drawn smaller instead of running out of its box.
+    legendSize = Math.min(12, (X1 - X0 - 12 - 44) / longest);
+    const w = longest * legendSize + 44;
     const h = labelled.length * 16 + 8;
     const corners: Box[] = [
       { x0: X1 - 6 - w, y0: Y0 + 6, x1: X1 - 6, y1: Y0 + 6 + h },
@@ -280,13 +295,13 @@ export function renderPlotSvg(spec: PlotSpec): string {
       { x0: X1 - 6 - w, y0: Y1 - 6 - h, x1: X1 - 6, y1: Y1 - 6 },
       { x0: X0 + 6, y0: Y1 - 6 - h, x1: X0 + 6 + w, y1: Y1 - 6 },
     ];
-    const crossings = (b: Box) => drawn.filter(([x, y]) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1).length;
+    const crossings = (b: Box) => (lineLabels.some((l) => overlaps(b, l)) ? SAMPLES * 8 : 0) + drawn.filter(([x, y]) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1).length;
     legend = corners.reduce((best, b) => (crossings(b) < crossings(best) ? b : best));
   }
 
   // points; each label goes beside its point where it stays inside the plot and clear of the other labels and points
   const visible = (s.points ?? []).filter((p) => p.x >= xmin && p.x <= xmax && p.y >= ymin && p.y <= ymax);
-  const taken: Box[] = visible.map((p) => ({ x0: px(p.x) - 5, y0: py(p.y) - 5, x1: px(p.x) + 5, y1: py(p.y) + 5 }));
+  const taken: Box[] = visible.map((p) => ({ x0: px(p.x) - 5, y0: py(p.y) - 5, x1: px(p.x) + 5, y1: py(p.y) + 5 })).concat(lineLabels);
   if (legend) taken.push(legend);
   for (const p of visible) {
     const cx = px(p.x);
@@ -294,28 +309,28 @@ export function renderPlotSvg(spec: PlotSpec): string {
     const fill = p.open ? '#FFFFFF' : '#111827';
     out.push(`<circle cx="${f2(cx)}" cy="${f2(cy)}" r="4.5" fill="${fill}" stroke="#111827" stroke-width="1.75"/>`);
     if (!p.label) continue;
-    const w = textWidth(p.label, 12);
+    const w = labelWidth(p.label, 12);
     const spots = [[cx + 8, cy - 8], [cx - 8 - w, cy - 8], [cx + 8, cy + 18], [cx - 8 - w, cy + 18]].map(([x, y]) => ({ x0: x, y0: y - 11, x1: x + w, y1: y + 3 }));
     const box = spots.find((b) => inPlot(b) && !taken.some((t) => overlaps(b, t))) ?? spots.find(inPlot) ?? spots[0];
     taken.push(box);
-    out.push(`<text x="${f2(box.x0)}" y="${f2(box.y1 - 3)}" font-size="12" fill="#111827">${esc(p.label)}</text>`);
+    out.push(`<text x="${f2(box.x0)}" y="${f2(box.y1 - 3)}" font-size="12" fill="#111827">${labelSvg(p.label, 12)}</text>`);
   }
 
   // annotations
   for (const a of s.annotations ?? []) {
     if (a.x < xmin || a.x > xmax || a.y < ymin || a.y > ymax) continue;
-    out.push(`<text x="${f2(px(a.x))}" y="${f2(py(a.y))}" font-size="12" fill="#111827">${esc(a.text)}</text>`);
+    out.push(`<text x="${f2(px(a.x))}" y="${f2(py(a.y))}" font-size="12" fill="#111827">${labelSvg(a.text, 12)}</text>`);
   }
 
   // legend
   if (legend) {
     let y = legend.y0 + 17;
-    out.push('<g font-size="12" fill="#111827">');
+    out.push(`<g font-size="${f2(legendSize)}" fill="#111827">`);
     out.push(`<rect x="${f2(legend.x0)}" y="${f2(legend.y0)}" width="${f2(legend.x1 - legend.x0)}" height="${f2(legend.y1 - legend.y0)}" fill="#FFFFFF" fill-opacity="0.92" stroke="#D1D5DB"/>`);
     for (const { f, i } of labelled) {
       const dash = f.style === 'dashed' ? ' stroke-dasharray="5 3"' : '';
       out.push(`<line x1="${f2(legend.x0 + 8)}" y1="${y - 4}" x2="${f2(legend.x0 + 30)}" y2="${y - 4}" stroke="${COLORS[i % COLORS.length]}" stroke-width="2.25"${dash}/>`);
-      out.push(`<text x="${f2(legend.x0 + 36)}" y="${y}">${esc(f.label!)}</text>`);
+      out.push(`<text x="${f2(legend.x0 + 36)}" y="${y}">${labelSvg(f.label!, legendSize)}</text>`);
       y += 16;
     }
     out.push('</g>');
