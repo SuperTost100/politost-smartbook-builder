@@ -234,8 +234,11 @@ export function renderPlotSvg(spec: PlotSpec): string {
       // To the right of its line, or to the left where the right side has no room and the left has.
       const x = px(a.value);
       const left = x + 4 + w > X1 && x - 4 - w >= X0;
-      lineLabels.push({ x0: left ? x - 4 - w : x + 4, y0: Y0 + 2, x1: left ? x - 4 : x + 4 + w, y1: Y0 + 15 });
-      out.push(`<text x="${f2(left ? x - 4 : x + 4)}" y="${Y0 + 12}"${left ? ' text-anchor="end"' : ''} font-size="11" fill="#4B5563">${labelSvg(a.label, 11)}</text>`);
+      const box = { x0: left ? x - 4 - w : x + 4, y0: Y0 + 2, x1: left ? x - 4 : x + 4 + w, y1: Y0 + 15 };
+      // Two lines close together: the second label goes a row lower.
+      while (lineLabels.some((l) => overlaps(box, l)) && box.y1 + 14 < Y1) { box.y0 += 14; box.y1 += 14; }
+      lineLabels.push(box);
+      out.push(`<text x="${f2(left ? x - 4 : x + 4)}" y="${box.y1 - 3}"${left ? ' text-anchor="end"' : ''} font-size="11" fill="#4B5563">${labelSvg(a.label, 11)}</text>`);
     } else if (a.kind === 'horizontal' && a.value >= ymin && a.value <= ymax) {
       const y = py(a.value) - 5;
       lineLabels.push({ x0: X1 - 4 - w, y0: y - 10, x1: X1 - 4, y1: y + 3 });

@@ -203,6 +203,12 @@ test('renderPlotSvg: the label of a vertical line stays in the picture, and the 
   assert.ok(Number(/y="([\d.]+)" font-size="12" fill="#111827">punto P</.exec(svg)![1]) > 70, 'the point label goes below its point');
 });
 
+test('renderPlotSvg: the labels of two vertical lines close together are on two rows', () => {
+  const svg = renderPlotSvg({ xRange: [0, 10], yRange: [0, 10], functions: [{ expr: '1' }], asymptotes: [{ kind: 'vertical', value: 8, label: 'primo' }, { kind: 'vertical', value: 9.6, label: 'secondo' }] });
+  const y = (label: string) => Number(new RegExp(`y="([\\d.]+)"[^>]*>${label}<`).exec(svg)![1]);
+  assert.equal(y('secondo') - y('primo'), 14);
+});
+
 // ---------------------------------------------------------------------------------------------
 // Logarithmic axes
 // ---------------------------------------------------------------------------------------------
