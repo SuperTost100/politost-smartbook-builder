@@ -7,13 +7,15 @@ import { questionsChanged, recordQuestionRevision } from '../repo/questions.ts';
 import { bookContext, chapterInput, relint } from '../routes/views.ts';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
+import { showsFigure } from '../figures/author.ts';
 import { buildFigures, commitFigures, discardUnstored, existingAssetNames, rewriteImageRefs } from '../figures/materialize.ts';
 import { photosAvailable } from '../figures/stock.ts';
 import { runRole } from '../llm/index.ts';
 import { TaskError, type TaskContext, type TaskSpec } from '../queue/queue.ts';
 import { commitAiRevision, bookFormulaKeys, evidenceText, recordLintIssues } from './draft.ts';
 import { readyProgram } from '../repo/program.ts';
-import { dropDecorative, figurePlaces } from './figureCheck.ts';
+import { checkFigures, figurePlaces } from './figureCheck.ts';
+import { plotMistakes, plotsOf } from './plotCheck.ts';
 import { isFormatIssue, settleSectionFormatting } from './formatting.ts';
 import { chapterExamStats, chapterTopicIds, examFrequency, examSymbols, frequencyWord } from './exam.ts';
 import { CUT, figureSetupOf, fixCheckPrompt, fixCheckSchema, patchParser, patchPrompt, programItemsText, reviewPrompt, reviewSchema, repairSchema, resolutionCheckPrompt, resolutionCheckSchema, secondOpinionPrompt, secondOpinionSchema } from './prompts.ts';
@@ -166,6 +168,8 @@ export interface ReviewResult {
   /** A whole-chapter read (the first review or a sweep) whose reviewer calls all ran on the primary route: the read sweepDue counts from. */
   chapterRead?: boolean;
   issues?: number; dropped?: number; lowered?: number; merged?: number; checked?: boolean; rechecked?: number; skippedSettled?: number; outOfScope?: number; minorsDropped?: number; compileIssues?: number;
+  /** Function plots compared with their text, the ones found wrong, and the ones no model could compare. */
+  plots?: { compared: number; wrong: number; failed?: number; /** The sections of the failed ones, which the next review compares again. */ failedIn?: string[] };
 }
 
 export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<ReviewResult> {
@@ -181,15 +185,18 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
   if (!sections.length) return { skipped: 'no drafted sections' };
   const reviewed = sections.map((x) => x.head!.id).sort().join(',');
   const prior = ctx.db.get<{ result: string }>(`SELECT result FROM tasks WHERE project_id = ? AND kind = 'chapter.review' AND state = 'succeeded' AND json_extract(input, '$.chapterId') = ? AND json_extract(result, '$.reviewed') IS NOT NULL ORDER BY finished_at DESC LIMIT 1`, projectId, chapterId);
-  const priorReviewed = prior ? json<{ reviewed?: string }>(prior.result, {}).reviewed : undefined;
+  const { reviewed: priorReviewed, plots: priorPlots } = json<Pick<ReviewResult, 'reviewed' | 'plots'>>(prior?.result, {});
+  // The sections whose plots are still to be compared although their text was reviewed: the comparison failed, or the review is from before plots were compared.
+  const uncompared = priorPlots ? priorPlots.failedIn ?? [] : priorReviewed ? sections.filter((x) => plotsOf(ctx, projectId, x.head!.markdown).length).map((x) => x.s.id) : [];
+  const carried = priorPlots ? { plots: priorPlots } : {};
   // Re-reviewing identical text wastes quota.
   const reviewNodes = [chapterId, ...chapter.sections.map((s) => s.id)];
   // What the round left: blockers and majors still open (or waiting as a proposal) in the chapter, from every source.
-  const standing = () => { const openSerious = countOpenSerious(ctx, projectId, reviewNodes); return { clean: openSerious === 0, openSerious }; };
+  const standing = (failedPlots = 0) => { const openSerious = countOpenSerious(ctx, projectId, reviewNodes); return { clean: openSerious === 0 && !failedPlots, openSerious }; };
   // Only a review run the author started with the sweep sweeps; the review at the end of a generate run never does. A sweep
   // can run on unchanged text: a chapter whose reviews were all made before whole-chapter reads were recorded is due for one.
   const sweepAsked = mode === 'changed' && !!priorReviewed && !!t.task.input.sweep && sweepDue(ctx, projectId, chapterId, reviewNodes, reviewed);
-  if (mode === 'changed' && priorReviewed === reviewed && !t.task.input.force && !sweepAsked) return { reused: true, reviewed, ...standing() };
+  if (mode === 'changed' && priorReviewed === reviewed && !t.task.input.force && !sweepAsked && !uncompared.length) return { reused: true, reviewed, ...carried, ...standing() };
   const inNodes = reviewNodes.map(() => '?').join(',');
   const notation = outline!.outline.notation;
   // The reviewer learns what the exam covers, so it flags extra material as minor instead of inventing scope.
@@ -231,7 +238,7 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     });
     issuesChanged(ctx, projectId, open.map((o) => o.id));
     // The text was not reviewed again: the next review compares with the same revisions as before.
-    return { rechecked: open.length, dropped: opinion.dropped.length, lowered: opinion.lowered, checked: opinion.checked, model: opinion.model, ...standing(), ...(priorReviewed ? { reviewed: priorReviewed } : {}) };
+    return { rechecked: open.length, dropped: opinion.dropped.length, lowered: opinion.lowered, checked: opinion.checked, model: opinion.model, ...standing(uncompared.length), ...(priorReviewed ? { reviewed: priorReviewed } : {}), ...carried };
   }
 
   // After the first review only the blocks written since the last one are reviewed. Re-reading text that was already reviewed
@@ -370,6 +377,25 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
   const { findings: distinct, merged } = mergeRepeats(candidates, (id) => blocks.get(id) ?? []);
   const opinion = await secondOpinion(ctx, t, { projectId, language: project.language, notation, examSymbols: symbols, findings: distinct, ...contextFor(new Set(distinct.map((c) => c.sectionId)), distinct.map((c) => c.quote)) });
 
+  // The function plots, one call each: a reviewer sees only a figure's caption. The first review and the sweep compare every
+  // plot, a later one those of the sections whose text changed, because a number corrected in the text leaves the plot behind,
+  // and those no review has compared yet. A deleted or moved paragraph changes what a plot means too, so the whole text counts.
+  const plots = sections.filter(({ s, head }) => full || sweep || before.get(s.id) !== head!.markdown || uncompared.includes(s.id))
+    .flatMap(({ s, head }) => plotsOf(ctx, projectId, head!.markdown).map((p) => ({ ...p, section: s })));
+  if (plots.length) t.progress(`Comparing ${plots.length} plot${plots.length === 1 ? '' : 's'} with the text`);
+  const settledPlot = (nodeId: string, figure: string) => !!ctx.db.get(`SELECT 1 FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'verification' AND category = 'plot' AND figure = ? AND status IN ('dismissed', 'accepted') LIMIT 1`, projectId, nodeId, figure);
+  const plotResults = await Promise.all(plots.map(async (p) => {
+    const at = { nodeId: p.section.id, figure: p.filename, caption: p.plot.caption };
+    if (settledPlot(at.nodeId, at.figure)) return { ...at, problems: [] };
+    try {
+      return { ...at, problems: await plotMistakes(ctx, { projectId, language: project.language, title: p.section.title, text: p.text, runId: t.task.runId, taskId: t.task.id, signal: t.signal }, p.plot) };
+    } catch (err) {
+      // As for the second opinion: a comparison that cannot run does not stop the review, and what it found before stays.
+      if (!(err instanceof TaskError) || t.signal.aborted) throw err;
+      return { ...at, problems: null };
+    }
+  }));
+
   // Compile check of the whole chapter with the book's reference context, so broken refs surface here rather than at export.
   const compileIssues: { nodeId: string; severity: string; rule: string; quote: string; message: string }[] = [];
   try {
@@ -386,6 +412,7 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     compileIssues.push({ nodeId: chapterId, severity: 'blocker', rule: '', quote: '', message: `The chapter does not compile: ${err instanceof Error ? err.message : err}` });
   }
 
+  let wrongPlots = 0;
   ctx.db.tx(() => {
     // A full review replaces every open issue; findings that match no section are stored under the chapter id, so it is part
     // of the cleanup. A later review replaces only the open issues it read again (in changed passages) and those whose passage
@@ -401,6 +428,21 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     }
     // Fixes that wait on a proposal that no longer exists are leftovers of earlier passes; a live proposal keeps its issues.
     ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND source = 'review' AND status = 'proposed' AND node_id IN (${inNodes}) AND resolution NOT IN (SELECT 'Proposal ' || id FROM content_revisions WHERE project_id = ? AND status = 'proposal')`, projectId, ...reviewNodes, projectId);
+    // An open plot issue goes when its plot was found right, or when the section no longer shows it.
+    for (const o of ctx.db.all<{ id: string; node_id: string; figure: string }>(`SELECT id, node_id, figure FROM review_issues WHERE project_id = ? AND source = 'verification' AND category = 'plot' AND status = 'open' AND node_id IN (${inNodes})`, projectId, ...reviewNodes)) {
+      const head = sections.find((x) => x.s.id === o.node_id)?.head;
+      if (plotResults.some((r) => r.problems?.length === 0 && r.nodeId === o.node_id && r.figure === o.figure) || !head || !plotsOf(ctx, projectId, head.markdown).some((x) => x.filename === o.figure)) ctx.db.run('DELETE FROM review_issues WHERE id = ?', o.id);
+    }
+    for (const r of plotResults) {
+      // While the plot was compared, the author may have dismissed its issue, or a fix may have replaced the plot.
+      if (!r.problems?.length || settledPlot(r.nodeId, r.figure) || !showsFigure(headRevision(ctx, projectId, r.nodeId)?.markdown ?? '', r.figure)) continue;
+      wrongPlots++;
+      const found = { rev_id: valid.get(r.nodeId) ?? null, quote: r.caption, message: `The plot does not match the text. ${r.problems.join(' ')}`, resolution: '' };
+      // An issue that is still open keeps its row, because a fix that waits or runs refers to it.
+      const open = ctx.db.get<{ id: string }>(`SELECT id FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'verification' AND category = 'plot' AND figure = ? AND status = 'open'`, projectId, r.nodeId, r.figure);
+      if (open) ctx.db.update('review_issues', open.id, found);
+      else ctx.db.insert('review_issues', { id: newId(), project_id: projectId, node_id: r.nodeId, question_id: null, source: 'verification', severity: 'major', category: 'plot', figure: r.figure, suggestion: 'Fix redraws the plot from the text.', status: 'open', created_at: now(), ...found });
+    }
     // The notes of graph findings come from the whole-book compile (Validate), which this chapter compile does not repeat.
     ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND source = 'lint' AND status = 'open' AND (category = 'compile' OR category LIKE 'compile:%') AND category NOT IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')}) AND node_id IN (${inNodes})`, projectId, ...GRAPH_NOTE_CATEGORIES, ...reviewNodes);
     const store = (i: Finding, status: string, resolution: string) => ctx.db.insert('review_issues', {
@@ -417,11 +459,13 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
       });
     }
   });
-  ctx.events.emit('issue.created', { chapterId, count: opinion.kept.length }, { projectId, runId: t.task.runId });
+  const failedIn = plotResults.filter((r) => !r.problems).map((r) => r.nodeId);
+  ctx.events.emit('issue.created', { chapterId, count: opinion.kept.length + wrongPlots }, { projectId, runId: t.task.runId });
   return {
     issues: opinion.kept.length, dropped: opinion.dropped.length, lowered: opinion.lowered, ...(merged ? { merged } : {}), checked: opinion.checked,
     skippedSettled, outOfScope, ...(minorsDropped ? { minorsDropped } : {}), mode: sweep ? 'sweep' : mode, full, ...(sweep ? { sweep } : {}), samples,
-    ...(sampleModels.length ? { sampleModels } : {}), ...(sampleModels.length && !onFallback && !truncated ? { chapterRead: true } : {}), ...(crossModel !== undefined ? { crossModel } : {}), compileIssues: compileIssues.length, reviewed, model, verifier: opinion.model, ...standing(),
+    ...(sampleModels.length ? { sampleModels } : {}), ...(sampleModels.length && !onFallback && !truncated ? { chapterRead: true } : {}), ...(crossModel !== undefined ? { crossModel } : {}), compileIssues: compileIssues.length, reviewed, model, verifier: opinion.model, ...standing(failedIn.length),
+    ...(plots.length || priorPlots ? { plots: { compared: plots.length - failedIn.length, wrong: wrongPlots, ...(failedIn.length ? { failed: failedIn.length, failedIn: [...new Set(failedIn)] } : {}) } } : {}),
   };
 }
 
@@ -430,7 +474,7 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
  * issues is applied as the current text when the guards and the cheap check allow it and the head did not change meanwhile;
  * otherwise it waits as a proposal. Changes that would damage the section are dropped and their issues stay open.
  */
-export interface ReviseResult { routed?: { figures?: number; graphs?: number }; resolved?: number; revId?: string; status?: string; reused?: boolean; skipped?: string; findings?: number; reverted?: string[]; checked?: boolean; shrunk?: boolean; figureProblems?: string[]; retry?: number; warning?: string }
+export interface ReviseResult { routed?: { figures?: number; graphs?: number; plots?: number }; resolved?: number; revId?: string; status?: string; reused?: boolean; skipped?: string; findings?: number; reverted?: string[]; checked?: boolean; shrunk?: boolean; figureProblems?: string[]; retry?: number; warning?: string }
 
 /** What a retry of a refused section fix carries in its task input: the reasons the first attempt was refused. */
 interface RetryInput { reasons: string[] }
@@ -478,13 +522,17 @@ function asksForFigure(i: { category: string; quote: string }, blocks: string[])
  * (the text fix goes first, so the figures pass reads the new text). Each task closes its issues when its result lands, or
  * leaves them open with the reason. A graph issue whose failing graph is gone, or passes now, closes here with no model call.
  */
-function routeIssues(ctx: AppContext, t: TaskContext, p: { nodeId: string; title: string; figures: { id: string; quote: string; message: string; suggestion: string }[]; graphs: { id: string; quote: string; message: string; resolution: string }[] }): ReviseResult['routed'] | undefined {
+function routeIssues(ctx: AppContext, t: TaskContext, p: { nodeId: string; title: string; figures: { id: string; quote: string; message: string; suggestion: string }[]; graphs: { id: string; quote: string; message: string; resolution: string }[]; plots: { id: string }[] }): ReviseResult['routed'] | undefined {
   const { projectId } = t.task;
   const out: NonNullable<ReviseResult['routed']> = {};
   if (p.figures.length) {
     const brief = p.figures.map((i, n) => `${n + 1}. ${i.message}${i.quote ? ` (at: "${cut(i.quote, 200)}")` : ''}${i.suggestion ? ` Suggested: ${i.suggestion}` : ''}`).join('\n');
     t.enqueue([{ kind: 'section.figures', key: `fixfig:${t.task.id}`, label: `Add the missing figure to "${p.title}"`, input: { nodeId: p.nodeId, issueIds: p.figures.map((i) => i.id), brief }, pool: 'writer', maxAttempts: 2, deps: [t.task.id] }]);
     out.figures = p.figures.length;
+  }
+  if (p.plots.length) {
+    t.enqueue(p.plots.map((i) => ({ kind: 'figure.plot', key: `fixplot:${t.task.id}:${i.id}`, label: `Correct a plot of "${p.title}"`, input: { nodeId: p.nodeId, issueId: i.id }, pool: 'verifier', maxAttempts: 2, deps: [t.task.id] })));
+    out.plots = p.plots.length;
   }
   if (p.graphs.length) {
     // A Bode pair is two graph rows, and each can fail. Every failing row is redrawn for the issues about that row. An issue
@@ -518,7 +566,7 @@ function routeIssues(ctx: AppContext, t: TaskContext, p: { nodeId: string; title
     if (specs.length) t.enqueue(specs);
     out.graphs = [...byRow.values()].reduce((n, g) => n + g.length, 0) || undefined;
   }
-  return out.figures || out.graphs ? out : undefined;
+  return out.figures || out.graphs || out.plots ? out : undefined;
 }
 
 export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<ReviseResult> {
@@ -538,13 +586,13 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   const retry = t.task.input.retry as RetryInput | undefined;
   const selected = retry ? loaded.filter((i) => i.status === 'open') : loaded;
   if (retry && !selected.length) return { skipped: 'the author settled the issues before the retry' };
-  // Two kinds of issue the text writer cannot fix go elsewhere: a missing figure to the figures pass, a graph that failed its check to a redraw.
+  // Three kinds of issue the text writer cannot fix go elsewhere: a missing figure to the figures pass, a graph that failed its check to a redraw, a plot that does not match the text to its correction.
   const sectionBlocks = splitBlocks(head.markdown).map((b) => b.text);
-  const kindOf = (i: (typeof selected)[number]) => (i.source === 'verification' && i.category === 'graph' ? 'graph' as const : asksForFigure(i, sectionBlocks) ? 'figure' as const : null);
+  const kindOf = (i: (typeof selected)[number]) => (i.source === 'verification' && i.category === 'graph' ? 'graph' as const : i.source === 'verification' && i.category === 'plot' ? 'plot' as const : asksForFigure(i, sectionBlocks) ? 'figure' as const : null);
   // Formatting findings are settled by code and never listed in a prompt (see settleSectionFormatting).
   const unrouted = selected.filter((i) => !kindOf(i));
   const issues = unrouted.filter((i) => !isFormatIssue(i, 'section'));
-  const routed = routeIssues(ctx, t, { nodeId, title: findSection(outline?.outline ?? outlineSchema.parse({ chapters: [] }), nodeId)?.section.title ?? '', figures: selected.filter((i) => kindOf(i) === 'figure'), graphs: selected.filter((i) => kindOf(i) === 'graph') });
+  const routed = routeIssues(ctx, t, { nodeId, title: findSection(outline?.outline ?? outlineSchema.parse({ chapters: [] }), nodeId)?.section.title ?? '', figures: selected.filter((i) => kindOf(i) === 'figure'), graphs: selected.filter((i) => kindOf(i) === 'graph'), plots: selected.filter((i) => kindOf(i) === 'plot') });
   const settled = settleSectionFormatting(ctx, { projectId, nodeId, language: project.language, head, issues: unrouted.filter((i) => isFormatIssue(i, 'section')), keep: issues.map((i) => i.id) });
   // The model works on the text the formatter left, so it is never asked about a layout the code already fixed.
   if (settled.revId) head = { ...head, id: settled.revId, markdown: settled.markdown };
@@ -649,7 +697,7 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   if (figures && proposed.length) {
     const after = blocks.map((b, i) => data.changes.find((c) => c.block === i)?.text ?? b);
     const { text, afterBlock } = figurePlaces(splitBlocks(after.join('\n\n')).map((b) => b.text), proposed);
-    const checked = await dropDecorative(ctx, t, { projectId, language: project.language, figures, proposed, blocks: text, afterBlock: (f) => afterBlock.get(f), soft: true });
+    const checked = await checkFigures(ctx, t, { projectId, language: project.language, title: findSection(outline?.outline ?? outlineSchema.parse({ chapters: [] }), nodeId)?.section.title ?? '', figures, proposed, blocks: text, afterBlock: (f) => afterBlock.get(f), soft: true });
     proposed = checked.kept;
     figureNotes.push(...checked.notes);
   }

@@ -1,13 +1,14 @@
 import type { Asset, ReviewIssue } from '@smartbuilder/domain';
 
 /**
- * The figure a review issue is about. An issue does not name its figure: it carries the section and a quote, and for a
+ * The figure a review issue is about. An issue about a plot names its file. A reviewer's issue does not: it carries the section and a quote, and for a
  * figure the quote or the message usually holds the file name from the image block, or the caption or alt text the
  * reviewer read. So the figure is the one of the section whose file name, caption or alt text the issue mentions.
  * Without such a mention it is the section's only figure, and with several candidates it is none, because a wrong
  * thumbnail would send the author to the wrong drawing.
  */
-export function figureOfIssue(issue: Pick<ReviewIssue, 'category' | 'nodeId' | 'quote' | 'message'>, assets: Asset[]): Asset | null {
+export function figureOfIssue(issue: Pick<ReviewIssue, 'category' | 'nodeId' | 'quote' | 'figure' | 'message'>, assets: Asset[]): Asset | null {
+  if (issue.figure) return assets.find((a) => a.filename === issue.figure) ?? null;
   if (issue.category !== 'figure' || !issue.nodeId) return null;
   const own = assets.filter((a) => a.nodeId === issue.nodeId && a.mime.startsWith('image/'));
   if (own.length === 0) return null;

@@ -15,7 +15,7 @@ import { readyProgram } from '../repo/program.ts';
 import { chapterExamStats, examFrequency, examLabel, examSessionTotal, examSymbols, frequencyWord, MIN_GUIDE_QUESTIONS } from './exam.ts';
 import { draftParser, draftPrompt, type DraftAnswer, examGuidePrompt, figureSetupOf, introPrompt, repairParser, repairPrompt, repairSchema, selfCheckPrompt, studentCheckPrompt, studentCheckSchema, studentPatchPrompt, type StudentStuckPoint } from './prompts.ts';
 import { loadChapterPlan } from './plan.ts';
-import { dropDecorative, figurePlaces } from './figureCheck.ts';
+import { checkFigures, figurePlaces } from './figureCheck.ts';
 import { chapterPlanText, COUNTED_QUESTION_SQL, extractCitations, markBlock, findSection, formulaKeyLabels, headRevision, loadOutline, loadProject, loadTopics, outlineNodeIds, revisionForTask, truncate } from './util.ts';
 import { inBookSql } from '../repo/util.ts';
 
@@ -317,7 +317,7 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
   const figureNotes: string[] = [];
   if (figures && proposed.length) {
     const { text, afterBlock } = figurePlaces(splitBlocks(markdown).map((b) => b.text), proposed);
-    const checked = await dropDecorative(ctx, t, { projectId, language: project.language, figures, proposed, blocks: text, afterBlock: (f) => afterBlock.get(f), soft: true });
+    const checked = await checkFigures(ctx, t, { projectId, language: project.language, title: section.title, figures, proposed, blocks: text, afterBlock: (f) => afterBlock.get(f), soft: true });
     proposed = checked.kept;
     figureNotes.push(...checked.notes);
   }

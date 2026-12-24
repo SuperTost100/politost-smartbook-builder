@@ -7,7 +7,7 @@ import type { Rec } from './util.ts';
 export function mapIssue(r: Rec): ReviewIssue {
   return {
     id: r.id, projectId: r.project_id, nodeId: r.node_id ?? null, questionId: r.question_id ?? null, revId: r.rev_id ?? null, source: r.source,
-    severity: r.severity, category: r.category, quote: r.quote, message: r.message, suggestion: r.suggestion, status: r.status,
+    severity: r.severity, category: r.category, quote: r.quote, figure: r.figure ?? null, message: r.message, suggestion: r.suggestion, status: r.status,
     resolution: r.resolution, createdAt: r.created_at,
   };
 }
@@ -174,22 +174,27 @@ export function sweepDue(ctx: AppContext, projectId: string, chapterId: string, 
 
 /**
  * The state of the review loop for the book (see ReviewState). A chapter counts as reviewed when its latest review read
- * exactly the section revisions that are current now, so text changed after a review makes the book unreviewed again.
+ * exactly the section revisions that are current now, so text changed after a review makes the book unreviewed again. A plot
+ * not compared with its text yet, because no model could or because the review is from before plots were compared, also leaves
+ * the chapter unreviewed, and the next review compares it.
  * Null when no chapter was ever reviewed.
  */
 export function reviewState(ctx: AppContext, projectId: string): ReviewState | null {
-  const latest = new Map<string, { reviewed: string; finishedAt: string }>();
-  for (const t of ctx.db.all<{ chapter: string; reviewed: string; finished_at: string }>(
-    `SELECT json_extract(input, '$.chapterId') AS chapter, json_extract(result, '$.reviewed') AS reviewed, finished_at FROM tasks
+  const latest = new Map<string, { reviewed: string; plots: { failed?: number } | null; finishedAt: string }>();
+  for (const t of ctx.db.all<{ chapter: string; reviewed: string; plots: string | null; finished_at: string }>(
+    `SELECT json_extract(input, '$.chapterId') AS chapter, json_extract(result, '$.reviewed') AS reviewed, json_extract(result, '$.plots') AS plots, finished_at FROM tasks
      WHERE project_id = ? AND kind = 'chapter.review' AND state = 'succeeded' AND json_extract(result, '$.reviewed') IS NOT NULL ORDER BY finished_at DESC, rowid DESC`, projectId)) {
-    if (!latest.has(t.chapter)) latest.set(t.chapter, { reviewed: t.reviewed, finishedAt: t.finished_at });
+    if (!latest.has(t.chapter)) latest.set(t.chapter, { reviewed: t.reviewed, plots: json(t.plots, null), finishedAt: t.finished_at });
   }
   if (!latest.size) return null;
   const outlineRow = ctx.db.get<Rec>('SELECT o.outline FROM outline_revisions o JOIN projects p ON p.outline_rev_id = o.id WHERE p.id = ?', projectId);
   const chapters = json<{ chapters?: { id: string; sections?: { id: string }[] }[] }>(outlineRow?.outline, {}).chapters ?? [];
   const heads = new Map(ctx.db.all<Rec>(`SELECT node_id, id FROM content_revisions WHERE project_id = ? AND status = 'current' AND kind = 'section'`, projectId).map((r) => [r.node_id as string, r.id as string]));
   const current = (c: (typeof chapters)[number]) => (c.sections ?? []).map((s) => heads.get(s.id)).filter((id): id is string => !!id).sort().join(',');
-  const reviewedNow = chapters.every((c) => !current(c) || latest.get(c.id)?.reviewed === current(c));
+  const showsPlot = (ids: string[]) => !!ctx.db.get(`SELECT 1 FROM assets a JOIN content_revisions c ON c.node_id = a.node_id AND c.project_id = a.project_id AND c.status = 'current' AND c.kind = 'section'
+    WHERE a.project_id = ? AND a.origin = 'plot' AND a.node_id IN (${ids.map(() => '?').join(',')}) AND instr(c.markdown, 'assets/' || a.filename || '"') LIMIT 1`, projectId, ...ids);
+  const compared = (c: (typeof chapters)[number]) => { const plots = latest.get(c.id)?.plots; return plots ? !plots.failed : !showsPlot((c.sections ?? []).map((s) => s.id)); };
+  const reviewedNow = chapters.every((c) => !current(c) || (latest.get(c.id)?.reviewed === current(c) && compared(c)));
   const sweepsDue = chapters.filter((c) => sweepDue(ctx, projectId, c.id, [c.id, ...(c.sections ?? []).map((s) => s.id)], current(c))).length;
   const openSerious = countOpenSerious(ctx, projectId);
   const reviewedAt = [...latest.values()].map((l) => l.finishedAt).sort().at(-1)!;

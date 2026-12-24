@@ -6,6 +6,7 @@ import { FIGURE_KINDS, SUBJECT_PROFILES, subjectProfileOf, type ExamFormat, type
 import { META_SEPARATOR, bodyFormatRule, bodyParser } from '../llm/body.ts';
 import { codeString, describeIssues, dropOptionalNulls, fillAbsentNulls, rawJsonSchema, toProviderSchema } from '../llm/schema.ts';
 import { figureSchemaFor } from '../figures/materialize.ts';
+import { plotCorrectionSchema } from '../figures/plotRequest.ts';
 
 export const PROMPT_VERSION = 29;
 
@@ -1712,6 +1713,93 @@ export function figureCheckPrompt(p: { language: string; items: string; kinds?: 
 ${p.items}
 
 Return JSON {"figures": [{"index": <n>, "keep": true|false, "reason": "..."}]} with one entry per figure.`,
+  };
+}
+
+// ---------- a function plot against its text ----------
+
+/** Where the plot stands in the section text its check reads. */
+export const PLOT_HERE = '>>> THE PLOT IS HERE <<<';
+
+/** What makes a plot wrong, for the check that looks for it and the one that confirms it. */
+const PLOT_MISTAKES = `A plot is wrong when a careful lecturer would call it a mistake:
+- a curve with another formula, constant, base of the logarithm, power or unit than the text, the caption or the worked example it illustrates;
+- a labelled point that is not where the text or the caption says, or is off the curve it belongs to (a label may round a value, but the point has to be on the curve); a point labelled as a maximum, a minimum or an end that is beside it; a point drawn open although the function has that value there, or filled although it does not; a jump with no filled and empty end points, when the text defines which value the function takes there;
+- a curve that stops before the end of what the text, the caption or the alt text describes, or goes on past it (outside the interval [a, b] of a theorem, a height below the ground, a motion after it ended, a value that cannot be negative), misses a branch, has a gap where the function has values, or is joined where the function jumps;
+- curves that do not meet, join or stay above one another where the text says they do;
+- a part the text, the caption or a label talks about that is outside the plot or squeezed so that it cannot be seen; a curve cut off by the top or the bottom of the plot although it stays finite there, when the cut hides its maximum or minimum, the end of a process or a motion, or more than a quarter of the curve;
+- a shape that contradicts the mathematics, the physics or the chemistry: another monotonicity or asymptote, distributions of the same quantity whose areas differ, values far from the real ones of a named substance;
+- a geometric picture (a circle, a vector at an angle, perpendicular lines, a mirror image in y = x, a triangle) whose axes have different units of length, so its angles and shapes are false;
+- a label, a caption or an alt text that writes a quantity with another symbol than the text (γ for the constant the text calls λ), because a student looks for a second quantity;
+- an element of the setup that the caption promises and the plot does not show, or a caption or alt text that describes something the plot does not have (a shaded region, a straight line where the curve bends, a parabola where the curve is a cosine) or states something false. Read each phrase of the caption and the alt text literally, as a student would, and ask whether it is true in mathematics and in physics.
+
+Not a mistake: colours, label placement, wording, rounding within the digits the text gives, a schematic curve of the right shape where the text gives no numbers, an example value the text leaves open, a curve that leaves the plot beside a vertical asymptote or near the edge of the x axis (the outer arms of a parabola, the end of an exponential) when the cut hides nothing of that kind, leaving out something neither the caption nor the alt text promises, and different units of length on the axes of an ordinary graph of one quantity against another.`;
+
+export const plotCheckSchema = z.object({
+  comparisons: z.array(z.object({
+    source: z.string().describe('what the text, the caption, the alt text or a label says, in a few words'),
+    plot: z.string().describe('what the plot shows for it, with the numbers of the measurements'),
+    agrees: z.boolean(),
+  })),
+  geometric: z.boolean().describe('true when a student reads angles, lengths or shapes off the picture itself: vectors, triangles, circles, two paths at an angle the text names, perpendicular lines, a mirror image in a line, the complex plane; false for a graph of one quantity against another and for the trajectory y(x) of a body'),
+  problems: z.array(z.string()).describe('one or two sentences for each real mistake, with the numbers; empty when the plot is right'),
+});
+
+const plotBlock = (p: { caption: string; alt: string; facts: string[] }) => `CAPTION: ${p.caption || '(none)'}
+ALT TEXT (read aloud to students who cannot see the plot): ${p.alt || '(none)'}
+WHAT THE PLOT SHOWS, measured by a program (these numbers are exact; do not work them out again):
+${p.facts.map((f) => `- ${f}`).join('\n')}`;
+
+/** Compares one function plot, measured by plotFacts, with the section it stands in. */
+export function plotCheckPrompt(p: { language: string; title: string; text: string; caption: string; alt: string; facts: string[] }) {
+  return {
+    system: `You check a function plot of a university textbook in ${languageName(p.language)} against the text around it. The plot was drawn by a program from a specification another model wrote, and some of those specifications have mistakes. You get the section, with the place of the plot marked, and the plot as measured numbers.
+
+In expressions log is the natural logarithm, log10 has base 10, and angles are in radians.
+
+${PLOT_MISTAKES}
+
+Work in this order. First find what the plot illustrates: the formula, the worked example, the definition. Work out from the text what the plot should show: the values at the ends and at the special points, the units, the shape. Then write one comparison for each of these, for each curve, each labelled point, each statement of the caption and of the alt text. Then say whether the picture is geometric. Last, list as problems the comparisons that fail and are a real mistake by the rules above. Report every real mistake, and nothing else.`,
+    prompt: `SECTION "${p.title}":
+${p.text}
+
+${plotBlock(p)}
+
+Return JSON {"comparisons": [...], "geometric": true|false, "problems": [...]}, in English. The program judges the units of the axes from "geometric", so leave them out of the problems.`,
+  };
+}
+
+export const plotFixSchema = z.object({
+  verdicts: z.array(z.object({ index: z.number().int().min(1), real: z.boolean(), reason: z.string().describe('one short sentence, with the computation when there is one') })),
+  equalUnits: z.boolean().describe('true when the picture is geometric, so one unit must be equally long on both axes: the program then widens one range'),
+  plot: plotCorrectionSchema.nullable().describe('the whole corrected specification; null when the specification stays as it is'),
+  caption: z.string().nullable().describe('the whole corrected caption, or null when it stays'),
+  alt: z.string().nullable().describe('the whole corrected alt text, or null when it stays'),
+  textIsWrong: z.string().nullable().describe('when the plot is right and the text around it is wrong, what is wrong in the text; else null'),
+});
+
+/** Confirms the problems the check found and corrects the plot for the real ones. */
+export function plotFixPrompt(p: { language: string; title: string; text: string; caption: string; alt: string; facts: string[]; spec: string; problems: string[]; tried?: string }) {
+  return {
+    system: `You correct a function plot of a university textbook in ${languageName(p.language)}. Another model compared it with the text and listed problems, and some of them may not be real. The text is final: the plot follows it.
+
+${PLOT_MISTAKES}
+
+For each listed problem, work it out yourself from the text and the measurements and say whether it is real. For the real ones, return the corrected plot and leave everything they don't touch as it is: the other curves, the labels, the language. Correct the caption or the alt text only when it is what is wrong, or when it no longer fits the corrected plot. When no problem is real, return null for plot, caption and alt.
+
+The specification: "functions" are expressions in x with the constants e and pi, + - * / ^ and the functions ${[...ALLOWED_FUNCTIONS].join(' ')}, where log is the natural logarithm. A piecewise curve is several functions with a domain each. A function without a label is the rest of the labelled one before it, so it gets the same colour and no entry of its own in the legend. A curve is drawn only inside its domain and the two ranges. "points" with "open": true are empty circles. "asymptotes" are dashed straight lines across the whole plot. "annotations" are texts placed at a point. Compute every number you write, and check that each point lies on its curve and that everything the caption mentions is inside the ranges.`,
+    prompt: `SECTION "${p.title}":
+${p.text}
+
+${plotBlock(p)}
+
+ITS SPECIFICATION:
+${p.spec}
+
+PROBLEMS TO CONFIRM:
+${p.problems.map((x, i) => `${i + 1}. ${x}`).join('\n')}
+${p.tried ? `\nAN EARLIER CORRECTION FAILED, so the plot above still has these problems or was refused: ${p.tried}\n` : ''}
+Return JSON.`,
   };
 }
 

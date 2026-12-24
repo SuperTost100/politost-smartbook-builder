@@ -5,6 +5,7 @@ export * from './types.ts';
 export * from './compile.ts';
 export * from './lint.ts';
 export * from './plot.ts';
+export * from './plotFacts.ts';
 export * from './ink.ts';
 export * from './blocks.ts';
 export * from './ptsb.ts';
@@ -23,3 +24,4 @@ export { captionText, captionToPlain, formulaLabel, rawNotation } from './plaint
 export { chemistryPlain, chemistryText, figureFiles, type ChemistryChange } from './chemistry.ts';
 export * from './boxConvert.ts';
 export { placeQuote, type QuotePlace } from './sentences.ts';
+export { parseAttrs } from './scan.ts';

@@ -172,7 +172,7 @@ const MIN_JUMP = 0.02;
  * The two sides of a jump between a and b, such as an integer for floor(x), or null for a curve that is only steep: there
  * the difference shrinks with the interval, while at a jump it stays.
  */
-function findJump(f: (x: number) => number, a: number, b: number): [number, number] | null {
+export function findJump(f: (x: number) => number, a: number, b: number): [number, number] | null {
   let fa = f(a);
   let fb = f(b);
   const whole = Math.abs(fb - fa);
@@ -192,6 +192,16 @@ function findJump(f: (x: number) => number, a: number, b: number): [number, numb
   return limit > whole / 4 ? [a, b] : null;
 }
 
+/** The left edge of the plot in pixels: long numbers beside the axis push it to the right, so they stay clear of the axis title. */
+function leftEdge(s: PlotSpec, yTicks: { label: string | null }[]): number {
+  return Math.max(M.left, s.yLabel ? Math.max(0, ...yTicks.map((t) => labelWidth((t.label ?? '').replace(/<[^>]*>/g, ''), 11))) + 32 : 0);
+}
+
+/** The size in pixels of the area the curves of this plot are drawn in. */
+export function plotArea(s: PlotSpec): { width: number; height: number } {
+  return { width: X1 - leftEdge(s, axisTicks(s.yScale, ...s.yRange, 6, Y1 - Y0)), height: Y1 - Y0 };
+}
+
 export function renderPlotSvg(spec: PlotSpec): string {
   const checked = validatePlotSpec(spec);
   if (!checked.ok) throw new Error(`Invalid plot spec: ${checked.errors.join('; ')}`);
@@ -202,9 +212,7 @@ export function renderPlotSvg(spec: PlotSpec): string {
   const tx = axisTransform(s.xScale);
   const ty = axisTransform(s.yScale);
   const yTicks = axisTicks(s.yScale, ymin, ymax, 6, Y1 - Y0);
-  // Long numbers beside the axis push the plot to the right, so they stay clear of the axis title.
-  const tickWidth = Math.max(0, ...yTicks.map((t) => labelWidth((t.label ?? '').replace(/<[^>]*>/g, ''), 11)));
-  const X0 = Math.max(M.left, s.yLabel ? tickWidth + 32 : 0);
+  const X0 = leftEdge(s, yTicks);
   const inPlot = (b: Box) => b.x0 >= X0 + 2 && b.x1 <= X1 - 2 && b.y0 >= Y0 + 2 && b.y1 <= Y1 - 2;
   const xTicks = axisTicks(s.xScale, xmin, xmax, 8, X1 - X0);
   const px = (x: number) => X0 + ((tx(x) - tx(xmin)) / (tx(xmax) - tx(xmin))) * (X1 - X0);
