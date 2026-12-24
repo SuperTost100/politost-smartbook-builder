@@ -61,8 +61,8 @@ async function judge(ctx: AppContext, place: PlotPlace, plot: Plot, problems: st
     role: 'verifier', ...plotFixPrompt({ language: place.language, title: place.title, text: place.text, caption: plot.caption, alt: plot.alt, facts: plotFacts(plot.spec), spec: JSON.stringify(plot.spec), problems, tried }),
     schema: plotFixSchema, projectId: place.projectId, runId: place.runId, taskId: place.taskId, signal: place.signal,
   });
-  // Only an explicit no drops a problem: one the answer leaves out was not judged, so it stands.
-  const confirmed = problems.filter((_, i) => data.verdicts.find((v) => v.index === i + 1)?.real !== false);
+  // Only a clear no drops a problem: one the answer leaves out, or says both yes and no to, stands.
+  const confirmed = problems.filter((_, i) => { const said = data.verdicts.filter((v) => v.index === i + 1); return !said.length || said.some((v) => v.real); });
   let read = data.plot ? validatePlotSpec({ ...asPlotSpec(data.plot), title: plot.spec.title }) : { ok: true as const, spec: plot.spec };
   if (read.ok && data.equalUnits) read = validatePlotSpec(withEqualUnits(read.spec));
   if (!read.ok) return { confirmed, unusable: `the specification is not valid (${read.errors.join('; ')})` };

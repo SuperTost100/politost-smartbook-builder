@@ -5005,7 +5005,7 @@ describe('a function plot is compared with its text', () => {
       assert.deepEqual(plotIssues().map((i) => [i.id, i.status]), [['v1', 'dismissed']]);
     });
 
-    test('a problem the second call gives no verdict on is kept, and a plot in a box is compared with the text around it', async () => {
+    test('a problem the second call gives no clear verdict on is kept, and a plot in a box is compared with the text around it', async () => {
       seedOutline([['c1', ['s1']]]);
       const old = section();
       ctx.db.run(`UPDATE content_revisions SET status = 'superseded' WHERE id = ?`, old);
@@ -5015,6 +5015,8 @@ describe('a function plot is compared with its text', () => {
       assert.deepEqual((await review()).plots, { compared: 1, wrong: 1 });
       assert.match(fake.calls[from + 2].prompt, /La funzione è \$x\^2\$\.\n\n[^\n]*THE PLOT IS HERE[^\n]*\n\nDopo\./);
       assert.equal(plotIssues()[0].figure, 's1-a.svg');
+      fake.next(answer({ issues: [] }), crossNone, ...plotSays(WRONG), fixed({ verdicts: [{ index: 1, real: false, reason: '' }, { index: 1, real: true, reason: '' }] }));
+      assert.deepEqual((await review({ mode: 'full' })).plots, { compared: 1, wrong: 1 });
     });
 
     test('Fix sends the issue to the correction of the plot, and the text writer is not asked', async () => {
