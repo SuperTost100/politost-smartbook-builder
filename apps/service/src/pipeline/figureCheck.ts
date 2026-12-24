@@ -80,7 +80,7 @@ async function settlePlots<F extends FigureRequest>(ctx: AppContext, t: TaskCont
     if (!read?.ok) return f;
     t.progress(`Comparing the plot "${f.key}" with the text`);
     try {
-      const v = await checkPlot(ctx, { projectId: o.projectId, language: o.language, title: o.title, text: textAround(o.blocks, at!), runId: t.task.runId, taskId: t.task.id, signal: t.signal }, { spec: read.spec, caption: f.caption, alt: f.alt });
+      const v = await checkPlot(ctx, { projectId: o.projectId, language: o.language, title: o.title, text: textAround(o.blocks, at!), runId: t.task.runId, taskId: t.task.id, signal: t.signal }, { spec: read.spec, caption: f.caption, alt: f.alt }, o.soft);
       if (v.status === 'ok') return f;
       notes.push(`${f.key}: ${v.status === 'corrected' ? 'corrected' : 'dropped'}, the plot did not match the text (${v.problems.join(' ')})`);
       return v.status === 'corrected' ? { ...f, plot: v.plot.spec as unknown as F['plot'], caption: v.plot.caption, alt: v.plot.alt } : null;

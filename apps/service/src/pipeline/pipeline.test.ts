@@ -4893,6 +4893,12 @@ describe('a function plot is compared with its text', () => {
     assert.deepEqual(functions[0].domain, [0, 2]);
   });
 
+  test('a plot confirmed wrong is left out of the draft when its correction cannot be compared', async () => {
+    const { r } = await draft(...plotSays(WRONG), fixed({ plot: correction('x^2') }), failed, failed);
+    assert.equal(r.figures, 0);
+    assert.match(r.figureProblems![0], /^a: dropped, the plot did not match the text/);
+  });
+
   test('when the comparison cannot run, the draft keeps the plot and says so', async () => {
     const { r } = await draft(failed, failed);
     assert.equal(r.figures, 1);
@@ -4993,6 +4999,54 @@ describe('a function plot is compared with its text', () => {
       done(second);
       assert.equal(getProjectSummary(ctx, P).review!.clean, true);
       assert.equal((await review()).reused, true);
+    });
+
+    test('a review from before plots were compared leaves the chapter open, and an ordinary review compares its plots', async () => {
+      seedOutline([['c1', ['s1', 's2']]]);
+      const revs = [section('s1'), seedRevision('s2', 'Solo testo.')].sort().join(',');
+      ctx.db.insert('tasks', { ...ctx.db.get<Record<string, never>>('SELECT * FROM tasks WHERE id = ?', startTask('chapter.review', { chapterId: 'c1' }).task.id)!, id: 'old', key: 'old', state: 'succeeded', finished_at: now(), result: JSON.stringify({ reviewed: revs, full: true }) });
+      assert.equal(getProjectSummary(ctx, P).review!.clean, false);
+      fake.next(...plotSays());
+      const r = await review();
+      assert.deepEqual([r.clean, r.plots], [true, { compared: 1, wrong: 0 }]);
+      done(r);
+      const again = await review();
+      assert.deepEqual([again.reused, again.plots], [true, { compared: 1, wrong: 0 }]);
+      done(again);
+      assert.equal(getProjectSummary(ctx, P).review!.clean, true);
+    });
+
+    test('deleting or moving a paragraph compares the plots of the section again', async () => {
+      seedOutline([['c1', ['s1']]]);
+      let rev = section();
+      const change = (md: string) => { ctx.db.run(`UPDATE content_revisions SET status = 'superseded' WHERE id = ?`, rev); rev = seedRevision('s1', md); };
+      change(`Prima.\n\nLa funzione è $x^2$.\n\n${image()}`);
+      fake.next(answer({ issues: [] }), crossNone, ...plotSays());
+      done(await review());
+      for (const md of [`La funzione è $x^2$.\n\nPrima.\n\n${image()}`, `Prima.\n\n${image()}`]) {
+        change(md);
+        fake.next(...plotSays());
+        const r = await review();
+        assert.deepEqual(r.plots, { compared: 1, wrong: 0 });
+        done(r);
+      }
+    });
+
+    test('an issue whose plot is still wrong keeps its row for a fix that waits, and a plot a fix replaced meanwhile gets none', async () => {
+      seedOutline([['c1', ['s1']]]);
+      const old = section();
+      ctx.db.insert('review_issues', { id: 'v1', project_id: P, node_id: 's1', source: 'verification', severity: 'major', category: 'plot', quote: 'Parabola di s1', figure: 's1-a.svg', message: 'm', suggestion: '', status: 'open', resolution: '', created_at: now() });
+      fake.next(answer({ issues: [] }), crossNone, ...plotSays(WRONG), fixed());
+      await review();
+      assert.deepEqual(plotIssues().map((i) => [i.id, i.message]), [['v1', `The plot does not match the text. ${WRONG}`]]);
+      fake.next(answer({ issues: [] }), crossNone, ...plotSays(WRONG), () => {
+        ctx.db.run(`UPDATE review_issues SET status = 'fixed' WHERE id = 'v1'`);
+        ctx.db.run(`UPDATE content_revisions SET status = 'superseded' WHERE id = ?`, old);
+        seedRevision('s1', `La funzione è $x^2$.\n\n${image('s1-b.svg')}`);
+        return fixed()();
+      });
+      await review({ mode: 'full' });
+      assert.deepEqual(plotIssues().map((i) => [i.id, i.status]), [['v1', 'fixed']]);
     });
 
     test('an issue the author dismisses while its plot is compared does not come back', async () => {

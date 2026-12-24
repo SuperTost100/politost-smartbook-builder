@@ -117,5 +117,5 @@ const PLAIN_INDEX = /(?<![\p{L}\p{N}])(?:(?!A\d)\p{L}\d(?![\p{L}\p{N}])|\p{Lu}\p
 // Only the word in front tells "motore V8" from the voltage V8, or "il G7" from the conductance G7, so a name is one of these
 // words and what follows it. A symbol with a value after it ("vitamina B6 e T1 = 3") is never part of the name.
 const NAME = new RegExp(String.raw`(?<!\p{L})(?:[Vv]itamin[aei]?s?|[Ff]igur[ae]s?|[Ff]ig\.|[Tt]abell[ae]|[Tt]ab\.|[Tt]ables?|[Aa]ppendic[ei]|[Aa]ppendix|[Aa]llegat[oi]|[Mm]otor[ei]|[Ee]ngines?)`
-  + String.raw` \p{Lu}\d(?:(?:, | e | ed | o | and | or )\p{Lu}\d(?!\s*[=<>]))*(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])H\dN\d(?![\p{L}\p{N}])`
-  + String.raw`|(?<=(?<!\p{L})(?:[Ii]l|[Dd]el|[Aa]l|[Dd]al|[Nn]el|[Ss]ul|[Tt]he|[Vv]ertice|[Ss]ummit) )G[78](?![\p{L}\p{N}]|\s*[-+*/·=(<>])`, 'gu');
+  + String.raw` \p{Lu}\d(?!\s*[=<>])(?:(?:, | e | ed | o | and | or )\p{Lu}\d(?!\s*[=<>]))*(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])H\dN\d(?![\p{L}\p{N}])`
+  + String.raw`|(?<=(?<!\p{L})(?:[Ii]l|[Dd]el|[Aa]l|[Dd]al|[Nn]el|[Ss]ul|[Tt]he|[Vv]ertice|[Ss]ummit) )G[78](?:(?: e | ed | o | and | or )G[78])*(?![\p{L}\p{N}]|\s*[-+*/·=(<>])`, 'gu');

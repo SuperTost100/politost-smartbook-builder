@@ -7,6 +7,7 @@ import { questionsChanged, recordQuestionRevision } from '../repo/questions.ts';
 import { bookContext, chapterInput, relint } from '../routes/views.ts';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
+import { showsFigure } from '../figures/author.ts';
 import { buildFigures, commitFigures, discardUnstored, existingAssetNames, rewriteImageRefs } from '../figures/materialize.ts';
 import { photosAvailable } from '../figures/stock.ts';
 import { runRole } from '../llm/index.ts';
@@ -185,7 +186,9 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
   const reviewed = sections.map((x) => x.head!.id).sort().join(',');
   const prior = ctx.db.get<{ result: string }>(`SELECT result FROM tasks WHERE project_id = ? AND kind = 'chapter.review' AND state = 'succeeded' AND json_extract(input, '$.chapterId') = ? AND json_extract(result, '$.reviewed') IS NOT NULL ORDER BY finished_at DESC LIMIT 1`, projectId, chapterId);
   const { reviewed: priorReviewed, plots: priorPlots } = json<Pick<ReviewResult, 'reviewed' | 'plots'>>(prior?.result, {});
-  const uncompared = priorPlots?.failedIn ?? [];
+  // The sections whose plots are still to be compared although their text was reviewed: the comparison failed, or the review is from before plots were compared.
+  const uncompared = priorPlots ? priorPlots.failedIn ?? [] : priorReviewed ? sections.filter((x) => plotsOf(ctx, projectId, x.head!.markdown).length).map((x) => x.s.id) : [];
+  const carried = priorPlots ? { plots: priorPlots } : {};
   // Re-reviewing identical text wastes quota.
   const reviewNodes = [chapterId, ...chapter.sections.map((s) => s.id)];
   // What the round left: blockers and majors still open (or waiting as a proposal) in the chapter, from every source.
@@ -193,7 +196,7 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
   // Only a review run the author started with the sweep sweeps; the review at the end of a generate run never does. A sweep
   // can run on unchanged text: a chapter whose reviews were all made before whole-chapter reads were recorded is due for one.
   const sweepAsked = mode === 'changed' && !!priorReviewed && !!t.task.input.sweep && sweepDue(ctx, projectId, chapterId, reviewNodes, reviewed);
-  if (mode === 'changed' && priorReviewed === reviewed && !t.task.input.force && !sweepAsked && !uncompared.length) return { reused: true, reviewed, ...standing() };
+  if (mode === 'changed' && priorReviewed === reviewed && !t.task.input.force && !sweepAsked && !uncompared.length) return { reused: true, reviewed, ...carried, ...standing() };
   const inNodes = reviewNodes.map(() => '?').join(',');
   const notation = outline!.outline.notation;
   // The reviewer learns what the exam covers, so it flags extra material as minor instead of inventing scope.
@@ -235,7 +238,7 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     });
     issuesChanged(ctx, projectId, open.map((o) => o.id));
     // The text was not reviewed again: the next review compares with the same revisions as before.
-    return { rechecked: open.length, dropped: opinion.dropped.length, lowered: opinion.lowered, checked: opinion.checked, model: opinion.model, ...standing(uncompared.length), ...(priorReviewed ? { reviewed: priorReviewed } : {}), ...(uncompared.length ? { plots: { compared: 0, wrong: 0, failed: priorPlots!.failed, failedIn: uncompared } } : {}) };
+    return { rechecked: open.length, dropped: opinion.dropped.length, lowered: opinion.lowered, checked: opinion.checked, model: opinion.model, ...standing(uncompared.length), ...(priorReviewed ? { reviewed: priorReviewed } : {}), ...carried };
   }
 
   // After the first review only the blocks written since the last one are reviewed. Re-reading text that was already reviewed
@@ -376,8 +379,8 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
 
   // The function plots, one call each: a reviewer sees only a figure's caption. The first review and the sweep compare every
   // plot, a later one those of the sections whose text changed, because a number corrected in the text leaves the plot behind,
-  // and those the last review could not compare.
-  const plots = sections.filter(({ s }) => full || sweep || changedBlocks.get(s.id)!.length || uncompared.includes(s.id))
+  // and those no review has compared yet. A deleted or moved paragraph changes what a plot means too, so the whole text counts.
+  const plots = sections.filter(({ s, head }) => full || sweep || before.get(s.id) !== head!.markdown || uncompared.includes(s.id))
     .flatMap(({ s, head }) => plotsOf(ctx, projectId, head!.markdown).map((p) => ({ ...p, section: s })));
   if (plots.length) t.progress(`Comparing ${plots.length} plot${plots.length === 1 ? '' : 's'} with the text`);
   const settledPlot = (nodeId: string, figure: string) => !!ctx.db.get(`SELECT 1 FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'verification' AND category = 'plot' AND figure = ? AND status IN ('dismissed', 'accepted') LIMIT 1`, projectId, nodeId, figure);
@@ -425,19 +428,20 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     }
     // Fixes that wait on a proposal that no longer exists are leftovers of earlier passes; a live proposal keeps its issues.
     ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND source = 'review' AND status = 'proposed' AND node_id IN (${inNodes}) AND resolution NOT IN (SELECT 'Proposal ' || id FROM content_revisions WHERE project_id = ? AND status = 'proposal')`, projectId, ...reviewNodes, projectId);
-    // An open plot issue is replaced when its plot was compared again, and removed when the section no longer shows the plot.
+    // An open plot issue goes when its plot was found right, or when the section no longer shows it.
     for (const o of ctx.db.all<{ id: string; node_id: string; figure: string }>(`SELECT id, node_id, figure FROM review_issues WHERE project_id = ? AND source = 'verification' AND category = 'plot' AND status = 'open' AND node_id IN (${inNodes})`, projectId, ...reviewNodes)) {
       const head = sections.find((x) => x.s.id === o.node_id)?.head;
-      if (plotResults.some((r) => r.problems && r.nodeId === o.node_id && r.figure === o.figure) || !head || !plotsOf(ctx, projectId, head.markdown).some((x) => x.filename === o.figure)) ctx.db.run('DELETE FROM review_issues WHERE id = ?', o.id);
+      if (plotResults.some((r) => r.problems?.length === 0 && r.nodeId === o.node_id && r.figure === o.figure) || !head || !plotsOf(ctx, projectId, head.markdown).some((x) => x.filename === o.figure)) ctx.db.run('DELETE FROM review_issues WHERE id = ?', o.id);
     }
     for (const r of plotResults) {
-      // The author may have dismissed the issue while its plot was compared.
-      if (!r.problems?.length || settledPlot(r.nodeId, r.figure)) continue;
+      // While the plot was compared, the author may have dismissed its issue, or a fix may have replaced the plot.
+      if (!r.problems?.length || settledPlot(r.nodeId, r.figure) || !showsFigure(headRevision(ctx, projectId, r.nodeId)?.markdown ?? '', r.figure)) continue;
       wrongPlots++;
-      ctx.db.insert('review_issues', {
-        id: newId(), project_id: projectId, node_id: r.nodeId, question_id: null, rev_id: valid.get(r.nodeId) ?? null, source: 'verification', severity: 'major', category: 'plot', quote: r.caption, figure: r.figure,
-        message: `The plot does not match the text. ${r.problems.join(' ')}`, suggestion: 'Fix redraws the plot from the text.', status: 'open', resolution: '', created_at: now(),
-      });
+      const found = { rev_id: valid.get(r.nodeId) ?? null, quote: r.caption, message: `The plot does not match the text. ${r.problems.join(' ')}`, resolution: '' };
+      // An issue that is still open keeps its row, because a fix that waits or runs refers to it.
+      const open = ctx.db.get<{ id: string }>(`SELECT id FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'verification' AND category = 'plot' AND figure = ? AND status = 'open'`, projectId, r.nodeId, r.figure);
+      if (open) ctx.db.update('review_issues', open.id, found);
+      else ctx.db.insert('review_issues', { id: newId(), project_id: projectId, node_id: r.nodeId, question_id: null, source: 'verification', severity: 'major', category: 'plot', figure: r.figure, suggestion: 'Fix redraws the plot from the text.', status: 'open', created_at: now(), ...found });
     }
     // The notes of graph findings come from the whole-book compile (Validate), which this chapter compile does not repeat.
     ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND source = 'lint' AND status = 'open' AND (category = 'compile' OR category LIKE 'compile:%') AND category NOT IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')}) AND node_id IN (${inNodes})`, projectId, ...GRAPH_NOTE_CATEGORIES, ...reviewNodes);
@@ -461,7 +465,7 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     issues: opinion.kept.length, dropped: opinion.dropped.length, lowered: opinion.lowered, ...(merged ? { merged } : {}), checked: opinion.checked,
     skippedSettled, outOfScope, ...(minorsDropped ? { minorsDropped } : {}), mode: sweep ? 'sweep' : mode, full, ...(sweep ? { sweep } : {}), samples,
     ...(sampleModels.length ? { sampleModels } : {}), ...(sampleModels.length && !onFallback && !truncated ? { chapterRead: true } : {}), ...(crossModel !== undefined ? { crossModel } : {}), compileIssues: compileIssues.length, reviewed, model, verifier: opinion.model, ...standing(failedIn.length),
-    ...(plots.length ? { plots: { compared: plots.length - failedIn.length, wrong: wrongPlots, ...(failedIn.length ? { failed: failedIn.length, failedIn: [...new Set(failedIn)] } : {}) } } : {}),
+    ...(plots.length || priorPlots ? { plots: { compared: plots.length - failedIn.length, wrong: wrongPlots, ...(failedIn.length ? { failed: failedIn.length, failedIn: [...new Set(failedIn)] } : {}) } } : {}),
   };
 }
 

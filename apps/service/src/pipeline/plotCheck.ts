@@ -6,6 +6,7 @@ import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
 import { asPlotSpec } from '../figures/plotRequest.ts';
 import { runRole } from '../llm/index.ts';
+import { TaskError } from '../queue/queue.ts';
 import { PLOT_HERE, plotCheckPrompt, plotCheckSchema, plotFixPrompt, plotFixSchema } from './prompts.ts';
 
 export interface Plot { spec: PlotSpec; caption: string; alt: string }
@@ -76,31 +77,38 @@ export async function plotMistakes(ctx: AppContext, place: PlotPlace, plot: Plot
   return problems.length ? (await judge(ctx, place, plot, problems)).confirmed : [];
 }
 
-/** Confirms the problems and corrects the plot, comparing each correction again. `ok` when none of the problems is real. */
-export async function correctPlot(ctx: AppContext, place: PlotPlace, plot: Plot, found: string[]): Promise<PlotVerdict> {
+/**
+ * Confirms the problems and corrects the plot, comparing each correction again. `ok` when none of the problems is real. With
+ * `soft`, a call that fails after a problem was confirmed ends as `wrong`: the plot is known to be wrong, and nothing tries again.
+ */
+export async function correctPlot(ctx: AppContext, place: PlotPlace, plot: Plot, found: string[], soft = false): Promise<PlotVerdict> {
   let current = plot;
   let problems = found;
   let tried: string | undefined;
   let real: string[] = [];
-  for (let round = 0; round < ROUNDS; round++) {
-    const verdict = await judge(ctx, place, current, problems, tried);
-    // In a later round the problems are the ones left in the correction: when none is real, the correction stands.
-    if (!verdict.confirmed.length) return current === plot ? { status: 'ok' } : { status: 'corrected', problems: real, plot: current };
-    if (!real.length) real = verdict.confirmed;
-    problems = verdict.confirmed;
-    tried = 'unusable' in verdict ? verdict.unusable : undefined;
-    if ('unusable' in verdict) continue;
-    current = verdict.next;
-    problems = await comparePlot(ctx, place, current);
-    if (!problems.length) return { status: 'corrected', problems: real, plot: current };
+  try {
+    for (let round = 0; round < ROUNDS; round++) {
+      const verdict = await judge(ctx, place, current, problems, tried);
+      // In a later round the problems are the ones left in the correction: when none is real, the correction stands.
+      if (!verdict.confirmed.length) return current === plot ? { status: 'ok' } : { status: 'corrected', problems: real, plot: current };
+      if (!real.length) real = verdict.confirmed;
+      problems = verdict.confirmed;
+      tried = 'unusable' in verdict ? verdict.unusable : undefined;
+      if ('unusable' in verdict) continue;
+      current = verdict.next;
+      problems = await comparePlot(ctx, place, current);
+      if (!problems.length) return { status: 'corrected', problems: real, plot: current };
+    }
+  } catch (err) {
+    if (!soft || !real.length || !(err instanceof TaskError) || place.signal?.aborted) throw err;
   }
   return { status: 'wrong', problems: real };
 }
 
 /** Compares a plot with its text and corrects it when it is wrong. */
-export async function checkPlot(ctx: AppContext, place: PlotPlace, plot: Plot): Promise<PlotVerdict> {
+export async function checkPlot(ctx: AppContext, place: PlotPlace, plot: Plot, soft = false): Promise<PlotVerdict> {
   const problems = await comparePlot(ctx, place, plot);
-  return problems.length ? correctPlot(ctx, place, plot, problems) : { status: 'ok' };
+  return problems.length ? correctPlot(ctx, place, plot, problems, soft) : { status: 'ok' };
 }
 
 /** The block of an image inside a box or another fenced block. */

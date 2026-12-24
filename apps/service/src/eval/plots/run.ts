@@ -35,7 +35,7 @@ if (half !== undefined && half !== '0' && half !== '1') fail(`--half is 0 or 1, 
 if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8) fail('--parallel is a whole number from 1 to 8.');
 
 interface Case { id: string; file: string; expected: 'wrong' | 'right'; note: string; plot: Plot; nodeId: string; projectId: string }
-interface Answer { id: string; status: string; problems: string[]; plot?: Plot }
+interface Answer { id: string; asked: string; status: string; problems: string[]; plot?: Plot }
 
 // A folder for each pair of databases, so the answers about one are never taken for answers about another.
 // What a running service wrote last may be only in the write-ahead log beside the file, so that counts too.
@@ -80,7 +80,10 @@ for (const file of [...Object.keys(labels.wrong), ...labels.right]) {
 
 const log = join(work, `${run}.${stage}.jsonl`);
 const answers = new Map<string, Answer>(existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Answer).map((a) => [a.id, a]) : []);
-const todo = cases.filter((c) => !answers.has(c.id));
+// The plot itself is part of an answer's key: a corrected plot can change again in the same database.
+const key = (c: Case) => createHash('sha256').update(JSON.stringify(c.plot)).digest('hex').slice(0, 12);
+const answerOf = (c: Case) => { const a = answers.get(c.id); return a?.asked === key(c) ? a : undefined; };
+const todo = cases.filter((c) => !answerOf(c));
 console.log(`${cases.length} plots, ${todo.length} to ask. Answers in ${log}`);
 const started = Date.now();
 await Promise.all(Array.from({ length: parallel }, async () => {
@@ -95,10 +98,10 @@ await Promise.all(Array.from({ length: parallel }, async () => {
       let answer: Answer;
       if (stage === 'compare') {
         const problems = await comparePlot(ctx, place, c.plot);
-        answer = { id: c.id, status: problems.length ? 'wrong' : 'ok', problems };
+        answer = { id: c.id, asked: key(c), status: problems.length ? 'wrong' : 'ok', problems };
       } else {
         const v = await checkPlot(ctx, place, c.plot);
-        answer = { id: c.id, status: v.status, problems: v.status === 'ok' ? [] : v.problems, ...(v.status === 'corrected' ? { plot: v.plot } : {}) };
+        answer = { id: c.id, asked: key(c), status: v.status, problems: v.status === 'ok' ? [] : v.problems, ...(v.status === 'corrected' ? { plot: v.plot } : {}) };
       }
       answers.set(c.id, answer);
       appendFileSync(log, `${JSON.stringify(answer)}\n`);
@@ -106,12 +109,15 @@ await Promise.all(Array.from({ length: parallel }, async () => {
   }
 }));
 
-const said = (c: Case) => { const a = answers.get(c.id); return a ? a.status !== 'ok' : null; };
+const said = (c: Case) => { const a = answerOf(c); return a ? a.status !== 'ok' : null; };
 const count = (list: Case[], flagged: boolean) => list.filter((c) => said(c) === flagged).length;
-const wrong = cases.filter((c) => c.expected === 'wrong');
-const right = cases.filter((c) => c.expected === 'right' && !c.id.endsWith('(corrected)'));
-const fixed = cases.filter((c) => c.id.endsWith('(corrected)'));
+const answered = cases.filter(answerOf);
+const missing = cases.length - answered.length;
+const wrong = answered.filter((c) => c.expected === 'wrong');
+const right = answered.filter((c) => c.expected === 'right' && !c.id.endsWith('(corrected)'));
+const fixed = answered.filter((c) => c.id.endsWith('(corrected)'));
 console.log(`\n${Math.round((Date.now() - started) / 1000)} s\nwrong plots found:            ${count(wrong, true)}/${wrong.length}\nright plots reported:         ${count(right, true)}/${right.length}\nhand-corrected ones reported: ${count(fixed, true)}/${fixed.length}`);
+if (missing) { console.log(`INCOMPLETE: ${missing} of the ${cases.length} plots have no answer and are not counted. Run the command again to ask them.`); process.exitCode = 1; }
 if (stage === 'full') console.log(`corrected and compared again: ${wrong.filter((c) => answers.get(c.id)?.status === 'corrected').length} of the ${count(wrong, true)} wrong plots found`);
 for (const c of wrong.filter((x) => said(x) === false)) console.log(`\nMISSED ${c.file}\n  ${c.note}`);
 for (const c of [...right, ...fixed].filter((x) => said(x))) console.log(`\nREPORTED ${c.id}\n  ${answers.get(c.id)!.problems.join('\n  ')}`);

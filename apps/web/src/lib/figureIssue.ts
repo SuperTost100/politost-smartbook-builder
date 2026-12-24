@@ -8,7 +8,7 @@ import type { Asset, ReviewIssue } from '@smartbuilder/domain';
  * thumbnail would send the author to the wrong drawing.
  */
 export function figureOfIssue(issue: Pick<ReviewIssue, 'category' | 'nodeId' | 'quote' | 'figure' | 'message'>, assets: Asset[]): Asset | null {
-  if (issue.figure) return assets.find((a) => a.nodeId === issue.nodeId && a.filename === issue.figure) ?? null;
+  if (issue.figure) return assets.find((a) => a.filename === issue.figure) ?? null;
   if (issue.category !== 'figure' || !issue.nodeId) return null;
   const own = assets.filter((a) => a.nodeId === issue.nodeId && a.mime.startsWith('image/'));
   if (own.length === 0) return null;
