@@ -4966,17 +4966,61 @@ describe('a function plot is compared with its text', () => {
     test('a comparison that cannot run does not stop the review, and keeps the issue it found before', async () => {
       seedOutline([['c1', ['s1']]]);
       section();
-      ctx.db.insert('review_issues', { id: 'v1', project_id: P, node_id: 's1', source: 'verification', severity: 'major', category: 'plot', quote: 'Parabola di s1', message: 'm', suggestion: '', status: 'open', resolution: '', created_at: now() });
+      ctx.db.insert('review_issues', { id: 'v1', project_id: P, node_id: 's1', source: 'verification', severity: 'major', category: 'plot', quote: 'Parabola di s1', figure: 's1-a.svg', message: 'm', suggestion: '', status: 'open', resolution: '', created_at: now() });
       fake.next(answer({ issues: [] }), crossNone, failed, failed);
       const r = await review();
-      assert.deepEqual(r.plots, { compared: 0, wrong: 0, failed: 1 });
+      assert.deepEqual(r.plots, { compared: 0, wrong: 0, failed: 1, failedIn: ['s1'] });
       assert.deepEqual(plotIssues().map((i) => i.id), ['v1']);
+    });
+
+    test('a plot no model could compare keeps the chapter from being clean, and the next review compares it alone', async () => {
+      seedOutline([['c1', ['s1', 's2']]]);
+      section('s1');
+      section('s2');
+      const s1Fails = (input: { prompt: string }) => (input.prompt.includes('CAPTION: Parabola di s1') ? failed() : plotRead([])());
+      fake.next(answer({ issues: [] }), crossNone, s1Fails, s1Fails, s1Fails, s1Fails);
+      const first = await review();
+      assert.deepEqual([first.clean, first.openSerious, first.plots], [false, 0, { compared: 1, wrong: 0, failed: 1, failedIn: ['s1'] }]);
+      done(first);
+      assert.equal(getProjectSummary(ctx, P).review!.clean, false);
+      const recheck = await review({ mode: 'recheck' });
+      assert.deepEqual([recheck.clean, recheck.plots?.failedIn], [false, ['s1']]);
+      const calls = fake.calls.length;
+      fake.next(...plotSays());
+      const second = await review();
+      assert.equal(fake.calls.length - calls, 2, 'the text did not change, so only the plot is read');
+      assert.deepEqual([second.clean, second.plots], [true, { compared: 1, wrong: 0 }]);
+      done(second);
+      assert.equal(getProjectSummary(ctx, P).review!.clean, true);
+      assert.equal((await review()).reused, true);
+    });
+
+    test('an issue the author dismisses while its plot is compared does not come back', async () => {
+      seedOutline([['c1', ['s1']]]);
+      section();
+      ctx.db.insert('review_issues', { id: 'v1', project_id: P, node_id: 's1', source: 'verification', severity: 'major', category: 'plot', quote: 'Parabola di s1', figure: 's1-a.svg', message: 'm', suggestion: '', status: 'open', resolution: '', created_at: now() });
+      fake.next(answer({ issues: [] }), crossNone, ...plotSays(WRONG), () => { ctx.db.run(`UPDATE review_issues SET status = 'dismissed' WHERE id = 'v1'`); return fixed()(); });
+      const r = await review();
+      assert.deepEqual(r.plots, { compared: 1, wrong: 0 });
+      assert.deepEqual(plotIssues().map((i) => [i.id, i.status]), [['v1', 'dismissed']]);
+    });
+
+    test('a problem the second call gives no verdict on is kept, and a plot in a box is compared with the text around it', async () => {
+      seedOutline([['c1', ['s1']]]);
+      const old = section();
+      ctx.db.run(`UPDATE content_revisions SET status = 'superseded' WHERE id = ?`, old);
+      seedRevision('s1', `Prima.\n\n:::theorem{title="T"}\nLa funzione è $x^2$.\n\n${image()}\n\nDopo.\n:::`);
+      fake.next(answer({ issues: [] }), crossNone, ...plotSays(WRONG), fixed({ verdicts: [] }));
+      const from = fake.calls.length;
+      assert.deepEqual((await review()).plots, { compared: 1, wrong: 1 });
+      assert.match(fake.calls[from + 2].prompt, /La funzione è \$x\^2\$\.\n\n[^\n]*THE PLOT IS HERE[^\n]*\n\nDopo\./);
+      assert.equal(plotIssues()[0].figure, 's1-a.svg');
     });
 
     test('Fix sends the issue to the correction of the plot, and the text writer is not asked', async () => {
       seedOutline([['c1', ['s1']]]);
       section();
-      ctx.db.insert('review_issues', { id: 'v1', project_id: P, node_id: 's1', source: 'verification', severity: 'major', category: 'plot', quote: 'Parabola di s1', message: 'm', suggestion: '', status: 'open', resolution: '', created_at: now() });
+      ctx.db.insert('review_issues', { id: 'v1', project_id: P, node_id: 's1', source: 'verification', severity: 'major', category: 'plot', quote: 'Parabola di s1', figure: 's1-a.svg', message: 'm', suggestion: '', status: 'open', resolution: '', created_at: now() });
       const fix = startTask('section.revise', { nodeId: 's1', issueIds: ['v1'] });
       assert.deepEqual(await sectionRevise(ctx, fix), { skipped: 'routed', routed: { plots: 1 } });
       assert.equal(fake.calls.length, 0);

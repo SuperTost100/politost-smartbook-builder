@@ -7,7 +7,7 @@ import { cleanKey, stem, type FigureRequest } from '../figures/materialize.ts';
 import { asPlotSpec } from '../figures/plotRequest.ts';
 import { runRole } from '../llm/index.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
-import { checkPlot, textAround } from './plotCheck.ts';
+import { checkPlot, cutAtImages, textAround } from './plotCheck.ts';
 import { figureCheckPrompt, figureCheckSchema, type FigureSetup } from './prompts.ts';
 import { truncate } from './util.ts';
 
@@ -21,7 +21,7 @@ const IMAGE_SRC = /^\s*:::image\{[^}]*src="assets\/([^"]+)"/;
 export function figurePlaces<F extends FigureRequest>(blocks: string[], figures: F[]): { text: string[]; afterBlock: Map<F, number> } {
   const text: string[] = [];
   const afterBlock = new Map<F, number>();
-  for (const b of blocks) {
+  for (const b of cutAtImages(blocks)) {
     const src = IMAGE_SRC.exec(b)?.[1];
     const fig = src ? figures.find((f) => stem(src) === cleanKey(f.key) || stem(src) === stem(f.key)) : undefined;
     if (fig && !afterBlock.has(fig)) afterBlock.set(fig, text.length);

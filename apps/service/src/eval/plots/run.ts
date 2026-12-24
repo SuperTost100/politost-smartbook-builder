@@ -1,13 +1,14 @@
 // Measures the check of function plots against their text (pipeline/plotCheck.ts) on the plots labelled in labels.json.
 //
 //   npm run eval:plots -- --before <smartbuilder.sqlite> [--after <smartbuilder.sqlite>] --out <folder>
-//                         [--stage compare|full] [--half 0|1] [--only <text in the file name>] [--parallel 6] [--run <name>]
+//                         [--stage compare|full] [--half 0|1] [--only <texts in the file names, with commas>] [--parallel 6] [--run <name>]
 //
 // `--before` is a database with the plots as the model made them, and `--after` one with the plots corrected by hand: the
-// corrected ones must pass. The first is copied into <out>, so nothing is written to it. "compare" is the first call only,
-// "full" adds the confirmation and the correction. Every answer is kept in <out>/<run>.jsonl, and a plot that has one is not
-// asked again. The models are the ones the copied settings name for the roles checker and verifier.
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+// corrected ones must pass. The first is copied into a folder of its own in <out>, so nothing is written to it. "compare" is
+// the first call only, "full" adds the confirmation and the correction. Every answer is kept in that folder, in
+// <run>.<stage>.jsonl, and a plot that has one is not asked again. The models are the ones the copied settings name for the roles checker and verifier.
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { splitBlocks, type PlotSpec } from '@smartbuilder/content';
@@ -15,21 +16,37 @@ import { createContext } from '../../context.ts';
 import { checkPlot, comparePlot, textAround, type Plot } from '../../pipeline/plotCheck.ts';
 import { findSection, loadOutline, loadProject } from '../../pipeline/util.ts';
 
-const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
+const fail = (why: string): never => { console.error(`${why}\nUsage: npm run eval:plots -- --before <sqlite> [--after <sqlite>] --out <folder> [--stage compare|full] [--half 0|1] [--only <text>] [--parallel <1 to 8>] [--run <name>]`); process.exit(2); };
+const arg = (name: string) => {
+  const i = process.argv.indexOf(`--${name}`);
+  const value = process.argv[i + 1];
+  return i < 0 ? undefined : value && !value.startsWith('--') ? value : fail(`--${name} needs a value.`);
+};
 const [before, after, out] = [arg('before'), arg('after'), arg('out')];
-if (!before || !out) { console.error('Usage: npm run eval:plots -- --before <sqlite> [--after <sqlite>] --out <folder> [--stage compare|full] [--half 0|1]'); process.exit(2); }
+if (!before || !out) throw fail('--before and --out are needed.');
+for (const file of [before, after]) if (file && !existsSync(file)) fail(`There is no database at ${file}.`);
 const stage = arg('stage') ?? 'compare';
 const half = arg('half');
 const only = arg('only');
 const parallel = Number(arg('parallel') ?? 6);
+if (stage !== 'compare' && stage !== 'full') fail(`--stage is compare or full, not ${stage}.`);
+if (half !== undefined && half !== '0' && half !== '1') fail(`--half is 0 or 1, not ${half}.`);
+if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8) fail('--parallel is a whole number from 1 to 8.');
 
 interface Case { id: string; file: string; expected: 'wrong' | 'right'; note: string; plot: Plot; nodeId: string; projectId: string }
 interface Answer { id: string; status: string; problems: string[]; plot?: Plot }
 
-const dataDir = join(out, 'data');
+// A folder for each pair of databases, so the answers about one are never taken for answers about another.
+const source = statSync(before);
+const work = join(out, createHash('sha256').update(JSON.stringify([realpathSync(before), source.size, source.mtimeMs, after ? realpathSync(after) : ''])).digest('hex').slice(0, 8));
+const dataDir = join(work, 'data');
 mkdirSync(dataDir, { recursive: true });
 const copy = join(dataDir, 'smartbuilder.sqlite');
-if (!existsSync(copy)) copyFileSync(before, copy);
+if (!existsSync(copy)) {
+  // A plain copy of the file would miss what a running service still has in its write-ahead log.
+  const db = new DatabaseSync(before, { readOnly: true });
+  try { db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`); } finally { db.close(); }
+}
 const ctx = createContext({ dataDir, host: '127.0.0.1', port: 0, lan: false, dev: false, webDist: '', version: 'eval' });
 ctx.saveSettings({ concurrency: { ...ctx.settings().concurrency, claude: Math.min(parallel, 8) } });
 
@@ -49,7 +66,7 @@ function correctedRow(nodeId: string, file: string): Row | undefined {
 }
 const cases: Case[] = [];
 for (const file of [...Object.keys(labels.wrong), ...labels.right]) {
-  if ((half && halfOf(file) !== half) || (only && !file.includes(only))) continue;
+  if ((half && halfOf(file) !== half) || (only && !only.split(',').some((part) => file.includes(part)))) continue;
   const row = ctx.db.get<Row>(SELECT, file);
   if (!row) { console.warn(`not in this database: ${file}`); continue; }
   const common = { file, nodeId: row.node_id, projectId: row.project_id };
@@ -59,10 +76,10 @@ for (const file of [...Object.keys(labels.wrong), ...labels.right]) {
   if (fixed) cases.push({ ...common, id: `${file} (corrected)`, expected: 'right', note: '', plot: plotOf(fixed) });
 }
 
-const log = join(out, `${arg('run') ?? stage}.jsonl`);
+const log = join(work, `${arg('run') ?? 'run'}.${stage}.jsonl`);
 const answers = new Map<string, Answer>(existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Answer).map((a) => [a.id, a]) : []);
 const todo = cases.filter((c) => !answers.has(c.id));
-console.log(`${cases.length} plots, ${todo.length} to ask.`);
+console.log(`${cases.length} plots, ${todo.length} to ask. Answers in ${log}`);
 const started = Date.now();
 await Promise.all(Array.from({ length: parallel }, async () => {
   for (let c = todo.shift(); c; c = todo.shift()) {

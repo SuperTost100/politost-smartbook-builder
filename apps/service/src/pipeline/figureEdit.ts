@@ -13,7 +13,7 @@ import { announce, copyAsset, discardAsset, imageBlock, insertAfterBlock, setBlo
 import { buildFigures, cleanCaption, commitFigures, discardUnstored, type FigureRequest } from '../figures/materialize.ts';
 import { currentHead, rewriteHead } from '../repo/content.ts';
 import { assetPath, getAsset } from '../repo/assets.ts';
-import { setIssuesStatus } from '../repo/issues.ts';
+import { setIssuesStatus, stillOpen } from '../repo/issues.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { correctPlot, plotsOf } from './plotCheck.ts';
 import { findSection, loadOutline, loadProject, revisionForTask } from './util.ts';
@@ -148,23 +148,25 @@ export async function figureDraw(ctx: AppContext, t: TaskContext) {
 }
 
 /**
- * Task `figure.plot`: corrects the plot an open issue is about (its quote is the caption). The corrected plot was compared with
- * the text again before it gets here, and it goes in as a new asset, so an earlier revision keeps the plot it had.
+ * Task `figure.plot`: corrects the plot an open issue is about. The corrected plot was compared with the text again before it
+ * gets here, and it goes in as a new asset, so an earlier revision keeps the plot it had. The author can settle the issue or
+ * change the text while the models work: their decision stays, and a result about another text is not used.
  */
 export async function figurePlot(ctx: AppContext, t: TaskContext) {
   const { projectId } = t.task;
   const { nodeId, issueId } = t.task.input as { nodeId: string; issueId: string };
-  const settle = (status: 'open' | 'fixed', why: string) => setIssuesStatus(ctx, projectId, [issueId], status, why);
+  const settle = (status: 'open' | 'fixed', why: string) => setIssuesStatus(ctx, projectId, stillOpen(ctx, [issueId]), status, why);
   const mine = revisionForTask(ctx, projectId, nodeId, t.task.id);
   if (mine) {
     settle('fixed', `Plot corrected in revision ${mine.id}`);
     return { revId: mine.id, reused: true };
   }
-  const issue = ctx.db.get<{ quote: string; message: string; status: string }>('SELECT quote, message, status FROM review_issues WHERE id = ? AND project_id = ?', issueId, projectId);
+  const issue = ctx.db.get<{ figure: string | null; message: string; status: string }>('SELECT figure, message, status FROM review_issues WHERE id = ? AND project_id = ?', issueId, projectId);
   if (issue?.status !== 'open') return { skipped: 'the author settled the issue' };
-  const shown = plotsOf(ctx, projectId, currentHead(ctx, projectId, nodeId)?.markdown ?? '').find((p) => p.plot.caption === issue.quote);
+  const plotNow = () => plotsOf(ctx, projectId, currentHead(ctx, projectId, nodeId)?.markdown ?? '').find((p) => p.filename === issue.figure);
+  const shown = plotNow();
   if (!shown) {
-    settle('fixed', 'The section no longer shows this plot.');
+    settle('fixed', 'The section no longer shows this plot. The next review compares the one that took its place, if there is one.');
     return { skipped: 'the plot is not in the text any more' };
   }
   const outline = loadOutline(ctx, projectId, true);
@@ -173,6 +175,13 @@ export async function figurePlot(ctx: AppContext, t: TaskContext) {
     projectId, language: loadProject(ctx, projectId).language, title: (outline && findSection(outline.outline, nodeId)?.section.title) ?? '', text: shown.text,
     runId: t.task.runId, taskId: t.task.id, signal: t.signal,
   }, shown.plot, [issue.message]);
+  if (t.signal.aborted) throw t.signal.reason ?? new Error('cancelled');
+  if (!stillOpen(ctx, [issueId]).length) return { skipped: 'the author settled the issue while the plot was being corrected' };
+  const after = plotNow();
+  if (after && JSON.stringify(after) !== JSON.stringify(shown)) {
+    settle('open', 'The section changed while the plot was being corrected, so the result was not used. Fix the issue again to correct the plot for the new text.');
+    return unused('the section changed while the plot was being corrected');
+  }
   if (verdict.status === 'ok') {
     settle('fixed', 'The plot matches the text now.');
     return { skipped: 'the plot matches the text' };
@@ -181,7 +190,6 @@ export async function figurePlot(ctx: AppContext, t: TaskContext) {
     settle('open', 'No corrected plot matched the text. Change the figure or remove it in the Manuscript.');
     return { skipped: 'no corrected plot matched the text', warning: `The plot "${captionToPlain(shown.plot.caption)}" was not corrected: no new version matched the text. The issue stays open.` };
   }
-  if (t.signal.aborted) throw t.signal.reason ?? new Error('cancelled');
   const old = getAsset(ctx, shown.assetId);
   const copy = copyAsset(ctx, old);
   let rev: ReturnType<typeof rewriteHead> = null;

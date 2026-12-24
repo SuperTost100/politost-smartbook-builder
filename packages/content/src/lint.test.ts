@@ -788,11 +788,11 @@ test('image-plain-text and raw-notation: LaTeX in an alt text, and notation outs
     assert.ok(!has(img(`alt="A" caption="${ok}"`), 'raw-notation'), ok);
   }
   // Names that hold a letter and a digit are words, but the same shapes next to them are still symbols.
-  for (const ok of ['La vitamina B6 e il coenzima', 'Carenza di vitamine B1 e B2', 'Il virus H1N1', 'Il ceppo H5N1', 'I paesi del G7', 'Il G8 di Genova', 'Un motore V8', 'Motori V6 e V8', 'Vedi Figura B2', 'Tabella C1: densità', 'Fig. A3 in appendice', 'Appendice B1', 'Table B2 and Figure C3']) {
+  for (const ok of ['La vitamina B6 e il coenzima', 'Carenza di vitamine B1 e B2', 'Il virus H1N1', 'Il ceppo H5N1', 'I paesi del G7', 'Il G8 di Genova', 'Un motore V8', 'Motori V6 e V8', 'Vedi Figura B2', 'Tabella C1: densità', 'Fig. A3 in appendice', 'Appendice B1', 'Table B2 and Figure C3', 'Le vitamine D3 e K2', 'Il vertice G8']) {
     assert.ok(!has(img(`alt="A" caption="${ok}"`), 'raw-notation'), ok);
     assert.ok(!has(name(ok), 'raw-notation'), ok);
   }
-  for (const raw of ['La figura mostra x0', 'Tensione V8 sul nodo', 'Il motore gira a w1', 'La vitamina B6 a T1', 'Conduttanza G7 = 3', 'Il virus H1N1 cresce con k2', 'La figura B2 e il punto P2 in x1', 'Nella figura x0 è lo zero']) {
+  for (const raw of ['La figura mostra x0', 'Tensione V8 sul nodo', 'Il motore gira a w1', 'La vitamina B6 a T1', 'Conduttanza G7 = 3', 'Il virus H1N1 cresce con k2', 'La figura B2 e il punto P2 in x1', 'Nella figura x0 è lo zero', 'La vitamina B6 e T1 = 3', 'Struttura CH1N1', 'La conduttanza G7', 'Il G7 + G8 totale']) {
     assert.ok(has(img(`alt="A" caption="${raw}"`), 'raw-notation'), raw);
   }
   assert.deepEqual(lint(name('Norma in $\\mathbb{R}^{3}$')).filter((f) => f.rule !== 'empty-section'), []);

@@ -340,7 +340,7 @@ describe('figure.plot: correcting a plot that does not match its text', () => {
     const md = `La funzione è $x^2$.\n\n:::image{src="assets/${file}" alt="Una curva" caption="La curva"}\n:::\n\nFine.`;
     ctx().db.tx(() => { commitFigures(ctx(), { projectId: P, nodeId: N, built, markdown: md, replace: false, replaced: [] }); });
     const head = saveHuman(ctx(), P, N, md, null);
-    ctx().db.insert('review_issues', { id: 'v1', project_id: P, node_id: N, source: 'verification', severity: 'major', category: 'plot', quote: 'La curva', message: 'The plot does not match the text. It is x^3.', suggestion: '', status: 'open', resolution: '', created_at: now() });
+    ctx().db.insert('review_issues', { id: 'v1', project_id: P, node_id: N, source: 'verification', severity: 'major', category: 'plot', quote: 'La curva', figure: file, message: 'The plot does not match the text. It is x^3.', suggestion: '', status: 'open', resolution: '', created_at: now() });
     return { assetId: built.assets[0].id, file, head, md };
   }
   const run = () => task('figure.plot', { nodeId: N, issueId: 'v1' });
@@ -393,6 +393,42 @@ describe('figure.plot: correcting a plot that does not match its text', () => {
     assert.match(r.skipped, /left the text while it was being corrected/);
     assert.equal(currentHead(ctx(), P, N)!.markdown, 'La funzione è $x^2$.');
     assert.equal(listAssets(ctx(), P).length, 1);
+  });
+
+  const right = [fixed({}, false)];
+  const corrected = [fixed({ plot: correction('x^2') }), ...says()];
+  const uncorrected = [fixed({ plot: correction('x^4') }), ...says('x^4'), fixed({ plot: correction('x^5') }), ...says('x^5')];
+  for (const [what, [first, ...rest]] of [['right', right], ['corrected', corrected], ['not corrected', uncorrected]] as const) {
+    test(`an issue the author settles meanwhile keeps their decision and their plot (${what})`, async () => {
+      const { md } = await sectionWithPlot();
+      fake.next(() => { ctx().db.run(`UPDATE review_issues SET status = 'dismissed', resolution = 'mine'`); return first(); }, ...rest);
+      assert.deepEqual(await figurePlot(ctx(), run()), { skipped: 'the author settled the issue while the plot was being corrected' });
+      assert.deepEqual({ ...issue() }, { status: 'dismissed', resolution: 'mine' });
+      assert.equal(currentHead(ctx(), P, N)!.markdown, md);
+      assert.equal(listAssets(ctx(), P).length, 1);
+    });
+
+    test(`a result about a text the author changed meanwhile is not used, and the issue stays open with the reason (${what})`, async () => {
+      const { head, md } = await sectionWithPlot();
+      const theirs = md.replace('x^2', 'x^4');
+      fake.next(() => { saveHuman(ctx(), P, N, theirs, head.id); return first(); }, ...rest);
+      const r = await figurePlot(ctx(), run()) as { warning: string };
+      assert.match(r.warning, /the section changed while the plot was being corrected/);
+      assert.equal(issue().status, 'open');
+      assert.match(issue().resolution, /The section changed/);
+      assert.equal(currentHead(ctx(), P, N)!.markdown, theirs);
+    });
+  }
+
+  test('of two plots with one caption, the one the issue names is corrected', async () => {
+    const { file, head, md } = await sectionWithPlot();
+    const other = 'altra.svg';
+    ctx().db.insert('assets', { id: 'altra', project_id: P, node_id: N, filename: other, mime: 'image/svg+xml', path: 'x', origin: 'plot', spec: { ...plot('x^2'), yLabel: undefined, functions: [{ expr: 'x^2' }], points: [], asymptotes: [] }, caption: 'La curva', alt: 'a', checks: [], created_at: now() });
+    saveHuman(ctx(), P, N, `:::image{src="assets/${other}" alt="a" caption="La curva"}\n:::\n\n${md}`, head.id);
+    fake.next(fixed({ plot: correction('x^2') }), ...says());
+    await figurePlot(ctx(), run());
+    const text = currentHead(ctx(), P, N)!.markdown;
+    assert.ok(text.includes(other) && !text.includes(file));
   });
 
   test('a cancelled correction changes nothing', async () => {

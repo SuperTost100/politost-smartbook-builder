@@ -12,8 +12,9 @@ test('a curve is measured: values, extremes, zeros and the area under it', () =>
   assert.match(f, /Values 0 → 4, /);
   assert.match(f, /Highest \(0, 4\), lowest \(3, -5\)/);
   assert.match(f, /Y = 0 at x = 2\b/);
-  assert.match(f, /Area between it and y = 0: 3\b/);
+  assert.match(f, /Integral 3 \(what is below y = 0 counts as negative\), area between it and y = 0: 7\.667\b/);
   assert.match(facts({}), /drawn for x from 0 to 4 \(the whole axis\)/);
+  assert.match(facts({ xRange: [-1, 1], yRange: [-1, 1] }), /Integral 0 \(what is below y = 0 counts as negative\), area between it and y = 0: 1\b/);
 });
 
 test('it says where a curve leaves the plot, has no value or jumps', () => {
@@ -42,7 +43,11 @@ test('it finds where curves meet, join or fail to join', () => {
   assert.match(facts({ functions: [{ expr: 'x' }, { expr: '4 - x' }] }), /Curve 1 and Curve 2 meet at \(2, 2\)/);
   assert.match(facts({ functions: [{ expr: 'x', domain: [0, 2] }, { expr: '4 - x', domain: [2, 4] }] }), /join at \(2, 2\)/);
   assert.match(facts({ functions: [{ expr: 'x', domain: [0, 2] }, { expr: '3', domain: [2, 4] }] }), /do not join: at x = 2 they are at 2 and 3/);
-  assert.match(facts({ functions: [{ expr: 'x' }, { expr: 'x' }] }), /are the same line/);
+  assert.match(facts({ functions: [{ expr: '(x + 1)^2' }, { expr: 'x^2 + 2*x + 1' }] }), /are the same line where both are drawn/);
+  const partly = facts({ xRange: [-1, 4], functions: [{ expr: 'x' }, { expr: 'abs(x)' }] });
+  assert.match(partly, /are the same line for x from 0 to 4, and differ elsewhere/);
+  assert.doesNotMatch(partly, /where both are drawn|meet at/);
+  assert.match(facts({ xRange: [-1, 1], yRange: [-1, 1], functions: [{ expr: 'x^7' }, { expr: '0' }] }), /meet at \(0, 0\)/);
   // The sign of the difference changes across the pole, and nothing meets there.
   assert.doesNotMatch(facts({ functions: [{ expr: '1/(x - 1.501)' }, { expr: '0' }] }), /meet/);
 });
@@ -63,6 +68,15 @@ test('the units of the two axes are compared, and withEqualUnits widens one rang
   assert.equal(withEqualUnits(flat), flat, 'the curve would be a thin strip');
   const log = spec({ xScale: 'log', xRange: [1, 100] });
   assert.equal(withEqualUnits(log), log);
+  // Far from zero the ends of the range keep the digits that tell them apart.
+  const far = withEqualUnits(spec({ xRange: [1000000, 1000001], yRange: [0, 1] }));
+  assert.ok(far.xRange[1] - far.xRange[0] > 1.5);
+  assert.equal(unitsLookEqual(far), true);
+  // Long numbers beside the axis make the plot narrower, so ranges that would be equal without them are not.
+  const long = spec({ xRange: [-0.04, 0.14], yRange: [100000, 100000.1], yLabel: 'y' });
+  assert.equal(unitsLookEqual({ ...long, yRange: [0, 0.1] }), true);
+  assert.equal(unitsLookEqual(long), false);
+  assert.equal(unitsLookEqual(withEqualUnits(long)), true);
   assert.doesNotMatch(plotFacts(log).join('\n'), /equally long|ellipse/);
 });
 
@@ -72,6 +86,8 @@ test('a hole between two pieces of one formula is reported, a pole between them 
   assert.doesNotMatch(pieces('1/x'), /pieces of the same formula/);
   const wave = [['1', -3, -2], ['-1', -2, -1], ['1', -1, 0], ['-1', 0, 1]].map(([expr, a, b]) => ({ expr, domain: [a, b] })) as PlotSpec['functions'];
   assert.deepEqual(plotSlips(spec({ xRange: [-3, 1], yRange: [-2, 2], functions: wave })), []);
+  const half = [{ expr: 'x', domain: [0, 1] }, { expr: '2', domain: [1, 2] }, { expr: 'x', domain: [3, 4] }] as PlotSpec['functions'];
+  assert.match(plotSlips(spec({ functions: half })).join(), /nothing of it is drawn between x = 2 and x = 3/);
   assert.doesNotMatch(pieces('x^2', [{ expr: 'x^2', domain: [-0.1, 0.1] }]), /pieces of the same formula/);
 });
 
@@ -83,6 +99,8 @@ test('a point just beside its curve is found, one on it or far from it is not', 
   assert.deepEqual(plotSlips(spec({ functions: [{ expr: '0.1' }], points: [{ x: 1, y: 0, label: 't0' }] })), [], 'a mark on the x axis');
   // x = 1/3 rounded on a steep curve moves the point sideways by less than the line's width.
   assert.deepEqual(plotSlips(spec({ xRange: [0.1, 1.2], functions: [{ expr: '1/x' }], points: [{ x: 0.33, y: 3 }] })), []);
+  // On a logarithmic axis the line's width is a factor of x and not a distance: this point is decades away from the curve.
+  assert.match(facts({ xScale: 'log', xRange: [1, 1e6], yRange: [0, 6], functions: [{ expr: 'log10(x)' }], points: [{ x: 1, y: 3.7782 }] }), /NOT on Curve 1/);
   // On the second curve, close to the first.
   assert.deepEqual(plotSlips(spec({ functions: [{ expr: 'x' }, { expr: 'x + 0.1' }], points: [{ x: 2, y: 2.1 }] })), []);
 });

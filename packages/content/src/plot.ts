@@ -68,8 +68,6 @@ const M = { left: 58, right: 24, top: 38, bottom: 52 };
 const X1 = W - M.right;
 const Y0 = M.top;
 const Y1 = H - M.bottom;
-/** The size in pixels of the area the curves are drawn in. */
-export const PLOT_AREA = { width: X1 - M.left, height: Y1 - Y0 };
 const COLORS = ['#C2410C', '#1D4ED8', '#15803D'];
 const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 const SAMPLES = 800;
@@ -194,6 +192,16 @@ export function findJump(f: (x: number) => number, a: number, b: number): [numbe
   return limit > whole / 4 ? [a, b] : null;
 }
 
+/** The left edge of the plot in pixels: long numbers beside the axis push it to the right, so they stay clear of the axis title. */
+function leftEdge(s: PlotSpec, yTicks: { label: string | null }[]): number {
+  return Math.max(M.left, s.yLabel ? Math.max(0, ...yTicks.map((t) => labelWidth((t.label ?? '').replace(/<[^>]*>/g, ''), 11))) + 32 : 0);
+}
+
+/** The size in pixels of the area the curves of this plot are drawn in. */
+export function plotArea(s: PlotSpec): { width: number; height: number } {
+  return { width: X1 - leftEdge(s, axisTicks(s.yScale, ...s.yRange, 6, Y1 - Y0)), height: Y1 - Y0 };
+}
+
 export function renderPlotSvg(spec: PlotSpec): string {
   const checked = validatePlotSpec(spec);
   if (!checked.ok) throw new Error(`Invalid plot spec: ${checked.errors.join('; ')}`);
@@ -204,9 +212,7 @@ export function renderPlotSvg(spec: PlotSpec): string {
   const tx = axisTransform(s.xScale);
   const ty = axisTransform(s.yScale);
   const yTicks = axisTicks(s.yScale, ymin, ymax, 6, Y1 - Y0);
-  // Long numbers beside the axis push the plot to the right, so they stay clear of the axis title.
-  const tickWidth = Math.max(0, ...yTicks.map((t) => labelWidth((t.label ?? '').replace(/<[^>]*>/g, ''), 11)));
-  const X0 = Math.max(M.left, s.yLabel ? tickWidth + 32 : 0);
+  const X0 = leftEdge(s, yTicks);
   const inPlot = (b: Box) => b.x0 >= X0 + 2 && b.x1 <= X1 - 2 && b.y0 >= Y0 + 2 && b.y1 <= Y1 - 2;
   const xTicks = axisTicks(s.xScale, xmin, xmax, 8, X1 - X0);
   const px = (x: number) => X0 + ((tx(x) - tx(xmin)) / (tx(xmax) - tx(xmin))) * (X1 - X0);

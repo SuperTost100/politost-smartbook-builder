@@ -113,7 +113,9 @@ const SUBSCRIPT = /((?<!\p{L})\p{L}{1,2}\*?|[\])])_([0-9a-z]+)/gu;
 const RAW = /\S\^\S|(?<!\p{L})\p{L}{1,2}\*?_[\p{L}\p{N}{(]|[\])]_[\p{L}\p{N}{(]|\\[A-Za-z()[\]]/u;
 // "x0", "γ1(u)", "m2/m1", "S5", "AX2E2", "omega" and "gamma = 3", but not "CC0", "SF₂" or "raggi gamma". "A4" is a paper size.
 const PLAIN_INDEX = /(?<![\p{L}\p{N}])(?:(?!A\d)\p{L}\d(?![\p{L}\p{N}])|\p{Lu}\p{L}?\d+\p{Lu}|(?:phi|theta|omega)(?!\p{L})|(?:alpha|beta|gamma|delta|lambda|sigma)(?=\s*[=(]))/u;
-// Names with the shape of an indexed symbol: "vitamina B6", "vitamine B1 e B2", "Figura B2", "motore V8", "H1N1", "il G7".
-// Only the word in front tells "motore V8" from the voltage V8, so a name is one of these words and what follows it.
+// Names with the shape of an indexed symbol: "vitamina B6", "vitamine D3 e K2", "Figura B2", "motore V8", "H1N1", "il G7".
+// Only the word in front tells "motore V8" from the voltage V8, or "il G7" from the conductance G7, so a name is one of these
+// words and what follows it. A symbol with a value after it ("vitamina B6 e T1 = 3") is never part of the name.
 const NAME = new RegExp(String.raw`(?<!\p{L})(?:[Vv]itamin[aei]?s?|[Ff]igur[ae]s?|[Ff]ig\.|[Tt]abell[ae]|[Tt]ab\.|[Tt]ables?|[Aa]ppendic[ei]|[Aa]ppendix|[Aa]llegat[oi]|[Mm]otor[ei]|[Ee]ngines?)`
-  + String.raw` \p{Lu}\d(?:(?:, | e | ed | o | and | or )\p{Lu}\d)*(?![\p{L}\p{N}])|H\dN\d(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])G[78](?![\p{L}\p{N}]|\s*[=(<>])`, 'gu');
+  + String.raw` \p{Lu}\d(?:(?:, | e | ed | o | and | or )\p{Lu}\d(?!\s*[=<>]))*(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])H\dN\d(?![\p{L}\p{N}])`
+  + String.raw`|(?<=(?<!\p{L})(?:[Ii]l|[Dd]el|[Aa]l|[Dd]al|[Nn]el|[Ss]ul|[Tt]he|[Vv]ertice|[Ss]ummit) )G[78](?![\p{L}\p{N}]|\s*[-+*/·=(<>])`, 'gu');

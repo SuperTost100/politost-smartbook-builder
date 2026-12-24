@@ -168,7 +168,7 @@ export interface ReviewResult {
   chapterRead?: boolean;
   issues?: number; dropped?: number; lowered?: number; merged?: number; checked?: boolean; rechecked?: number; skippedSettled?: number; outOfScope?: number; minorsDropped?: number; compileIssues?: number;
   /** Function plots compared with their text, the ones found wrong, and the ones no model could compare. */
-  plots?: { compared: number; wrong: number; failed?: number };
+  plots?: { compared: number; wrong: number; failed?: number; /** The sections of the failed ones, which the next review compares again. */ failedIn?: string[] };
 }
 
 export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<ReviewResult> {
@@ -184,15 +184,16 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
   if (!sections.length) return { skipped: 'no drafted sections' };
   const reviewed = sections.map((x) => x.head!.id).sort().join(',');
   const prior = ctx.db.get<{ result: string }>(`SELECT result FROM tasks WHERE project_id = ? AND kind = 'chapter.review' AND state = 'succeeded' AND json_extract(input, '$.chapterId') = ? AND json_extract(result, '$.reviewed') IS NOT NULL ORDER BY finished_at DESC LIMIT 1`, projectId, chapterId);
-  const priorReviewed = prior ? json<{ reviewed?: string }>(prior.result, {}).reviewed : undefined;
+  const { reviewed: priorReviewed, plots: priorPlots } = json<Pick<ReviewResult, 'reviewed' | 'plots'>>(prior?.result, {});
+  const uncompared = priorPlots?.failedIn ?? [];
   // Re-reviewing identical text wastes quota.
   const reviewNodes = [chapterId, ...chapter.sections.map((s) => s.id)];
   // What the round left: blockers and majors still open (or waiting as a proposal) in the chapter, from every source.
-  const standing = () => { const openSerious = countOpenSerious(ctx, projectId, reviewNodes); return { clean: openSerious === 0, openSerious }; };
+  const standing = (failedPlots = 0) => { const openSerious = countOpenSerious(ctx, projectId, reviewNodes); return { clean: openSerious === 0 && !failedPlots, openSerious }; };
   // Only a review run the author started with the sweep sweeps; the review at the end of a generate run never does. A sweep
   // can run on unchanged text: a chapter whose reviews were all made before whole-chapter reads were recorded is due for one.
   const sweepAsked = mode === 'changed' && !!priorReviewed && !!t.task.input.sweep && sweepDue(ctx, projectId, chapterId, reviewNodes, reviewed);
-  if (mode === 'changed' && priorReviewed === reviewed && !t.task.input.force && !sweepAsked) return { reused: true, reviewed, ...standing() };
+  if (mode === 'changed' && priorReviewed === reviewed && !t.task.input.force && !sweepAsked && !uncompared.length) return { reused: true, reviewed, ...standing() };
   const inNodes = reviewNodes.map(() => '?').join(',');
   const notation = outline!.outline.notation;
   // The reviewer learns what the exam covers, so it flags extra material as minor instead of inventing scope.
@@ -234,7 +235,7 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     });
     issuesChanged(ctx, projectId, open.map((o) => o.id));
     // The text was not reviewed again: the next review compares with the same revisions as before.
-    return { rechecked: open.length, dropped: opinion.dropped.length, lowered: opinion.lowered, checked: opinion.checked, model: opinion.model, ...standing(), ...(priorReviewed ? { reviewed: priorReviewed } : {}) };
+    return { rechecked: open.length, dropped: opinion.dropped.length, lowered: opinion.lowered, checked: opinion.checked, model: opinion.model, ...standing(uncompared.length), ...(priorReviewed ? { reviewed: priorReviewed } : {}), ...(uncompared.length ? { plots: { compared: 0, wrong: 0, failed: priorPlots!.failed, failedIn: uncompared } } : {}) };
   }
 
   // After the first review only the blocks written since the last one are reviewed. Re-reading text that was already reviewed
@@ -374,14 +375,15 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
   const opinion = await secondOpinion(ctx, t, { projectId, language: project.language, notation, examSymbols: symbols, findings: distinct, ...contextFor(new Set(distinct.map((c) => c.sectionId)), distinct.map((c) => c.quote)) });
 
   // The function plots, one call each: a reviewer sees only a figure's caption. The first review and the sweep compare every
-  // plot, a later one those of the sections whose text changed, because a number corrected in the text leaves the plot behind.
-  const plots = sections.filter(({ s }) => full || sweep || changedBlocks.get(s.id)!.length)
+  // plot, a later one those of the sections whose text changed, because a number corrected in the text leaves the plot behind,
+  // and those the last review could not compare.
+  const plots = sections.filter(({ s }) => full || sweep || changedBlocks.get(s.id)!.length || uncompared.includes(s.id))
     .flatMap(({ s, head }) => plotsOf(ctx, projectId, head!.markdown).map((p) => ({ ...p, section: s })));
   if (plots.length) t.progress(`Comparing ${plots.length} plot${plots.length === 1 ? '' : 's'} with the text`);
+  const settledPlot = (nodeId: string, figure: string) => !!ctx.db.get(`SELECT 1 FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'verification' AND category = 'plot' AND figure = ? AND status IN ('dismissed', 'accepted') LIMIT 1`, projectId, nodeId, figure);
   const plotResults = await Promise.all(plots.map(async (p) => {
-    const at = { nodeId: p.section.id, caption: p.plot.caption };
-    const closed = ctx.db.all<{ quote: string }>(`SELECT quote FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'verification' AND category = 'plot' AND status IN ('dismissed', 'accepted')`, projectId, p.section.id);
-    if (closed.some((c) => c.quote === p.plot.caption)) return { ...at, problems: [] };
+    const at = { nodeId: p.section.id, figure: p.filename, caption: p.plot.caption };
+    if (settledPlot(at.nodeId, at.figure)) return { ...at, problems: [] };
     try {
       return { ...at, problems: await plotMistakes(ctx, { projectId, language: project.language, title: p.section.title, text: p.text, runId: t.task.runId, taskId: t.task.id, signal: t.signal }, p.plot) };
     } catch (err) {
@@ -407,6 +409,7 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     compileIssues.push({ nodeId: chapterId, severity: 'blocker', rule: '', quote: '', message: `The chapter does not compile: ${err instanceof Error ? err.message : err}` });
   }
 
+  let wrongPlots = 0;
   ctx.db.tx(() => {
     // A full review replaces every open issue; findings that match no section are stored under the chapter id, so it is part
     // of the cleanup. A later review replaces only the open issues it read again (in changed passages) and those whose passage
@@ -423,14 +426,16 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     // Fixes that wait on a proposal that no longer exists are leftovers of earlier passes; a live proposal keeps its issues.
     ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND source = 'review' AND status = 'proposed' AND node_id IN (${inNodes}) AND resolution NOT IN (SELECT 'Proposal ' || id FROM content_revisions WHERE project_id = ? AND status = 'proposal')`, projectId, ...reviewNodes, projectId);
     // An open plot issue is replaced when its plot was compared again, and removed when the section no longer shows the plot.
-    for (const o of ctx.db.all<{ id: string; node_id: string; quote: string }>(`SELECT id, node_id, quote FROM review_issues WHERE project_id = ? AND source = 'verification' AND category = 'plot' AND status = 'open' AND node_id IN (${inNodes})`, projectId, ...reviewNodes)) {
+    for (const o of ctx.db.all<{ id: string; node_id: string; figure: string }>(`SELECT id, node_id, figure FROM review_issues WHERE project_id = ? AND source = 'verification' AND category = 'plot' AND status = 'open' AND node_id IN (${inNodes})`, projectId, ...reviewNodes)) {
       const head = sections.find((x) => x.s.id === o.node_id)?.head;
-      if (plotResults.some((r) => r.problems && r.nodeId === o.node_id && r.caption === o.quote) || !head || !plotsOf(ctx, projectId, head.markdown).some((x) => x.plot.caption === o.quote)) ctx.db.run('DELETE FROM review_issues WHERE id = ?', o.id);
+      if (plotResults.some((r) => r.problems && r.nodeId === o.node_id && r.figure === o.figure) || !head || !plotsOf(ctx, projectId, head.markdown).some((x) => x.filename === o.figure)) ctx.db.run('DELETE FROM review_issues WHERE id = ?', o.id);
     }
     for (const r of plotResults) {
-      if (!r.problems?.length) continue;
+      // The author may have dismissed the issue while its plot was compared.
+      if (!r.problems?.length || settledPlot(r.nodeId, r.figure)) continue;
+      wrongPlots++;
       ctx.db.insert('review_issues', {
-        id: newId(), project_id: projectId, node_id: r.nodeId, question_id: null, rev_id: valid.get(r.nodeId) ?? null, source: 'verification', severity: 'major', category: 'plot', quote: r.caption,
+        id: newId(), project_id: projectId, node_id: r.nodeId, question_id: null, rev_id: valid.get(r.nodeId) ?? null, source: 'verification', severity: 'major', category: 'plot', quote: r.caption, figure: r.figure,
         message: `The plot does not match the text. ${r.problems.join(' ')}`, suggestion: 'Fix redraws the plot from the text.', status: 'open', resolution: '', created_at: now(),
       });
     }
@@ -450,14 +455,13 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
       });
     }
   });
-  const wrongPlots = plotResults.filter((r) => r.problems?.length).length;
-  const failedPlots = plotResults.filter((r) => !r.problems).length;
+  const failedIn = plotResults.filter((r) => !r.problems).map((r) => r.nodeId);
   ctx.events.emit('issue.created', { chapterId, count: opinion.kept.length + wrongPlots }, { projectId, runId: t.task.runId });
   return {
     issues: opinion.kept.length, dropped: opinion.dropped.length, lowered: opinion.lowered, ...(merged ? { merged } : {}), checked: opinion.checked,
     skippedSettled, outOfScope, ...(minorsDropped ? { minorsDropped } : {}), mode: sweep ? 'sweep' : mode, full, ...(sweep ? { sweep } : {}), samples,
-    ...(sampleModels.length ? { sampleModels } : {}), ...(sampleModels.length && !onFallback && !truncated ? { chapterRead: true } : {}), ...(crossModel !== undefined ? { crossModel } : {}), compileIssues: compileIssues.length, reviewed, model, verifier: opinion.model, ...standing(),
-    ...(plots.length ? { plots: { compared: plots.length - failedPlots, wrong: wrongPlots, ...(failedPlots ? { failed: failedPlots } : {}) } } : {}),
+    ...(sampleModels.length ? { sampleModels } : {}), ...(sampleModels.length && !onFallback && !truncated ? { chapterRead: true } : {}), ...(crossModel !== undefined ? { crossModel } : {}), compileIssues: compileIssues.length, reviewed, model, verifier: opinion.model, ...standing(failedIn.length),
+    ...(plots.length ? { plots: { compared: plots.length - failedIn.length, wrong: wrongPlots, ...(failedIn.length ? { failed: failedIn.length, failedIn: [...new Set(failedIn)] } : {}) } } : {}),
   };
 }
 

@@ -61,10 +61,12 @@ async function judge(ctx: AppContext, place: PlotPlace, plot: Plot, problems: st
     role: 'verifier', ...plotFixPrompt({ language: place.language, title: place.title, text: place.text, caption: plot.caption, alt: plot.alt, facts: plotFacts(plot.spec), spec: JSON.stringify(plot.spec), problems, tried }),
     schema: plotFixSchema, projectId: place.projectId, runId: place.runId, taskId: place.taskId, signal: place.signal,
   });
-  const confirmed = problems.filter((_, i) => data.verdicts.find((v) => v.index === i + 1)?.real);
-  const read = data.plot ? validatePlotSpec({ ...asPlotSpec(data.plot), title: plot.spec.title }) : { ok: true as const, spec: plot.spec };
+  // Only an explicit no drops a problem: one the answer leaves out was not judged, so it stands.
+  const confirmed = problems.filter((_, i) => data.verdicts.find((v) => v.index === i + 1)?.real !== false);
+  let read = data.plot ? validatePlotSpec({ ...asPlotSpec(data.plot), title: plot.spec.title }) : { ok: true as const, spec: plot.spec };
+  if (read.ok && data.equalUnits) read = validatePlotSpec(withEqualUnits(read.spec));
   if (!read.ok) return { confirmed, unusable: `the specification is not valid (${read.errors.join('; ')})` };
-  const next: Plot = { spec: data.equalUnits ? withEqualUnits(read.spec) : read.spec, caption: data.caption?.trim() || plot.caption, alt: data.alt?.trim() || plot.alt };
+  const next: Plot = { spec: read.spec, caption: data.caption?.trim() || plot.caption, alt: data.alt?.trim() || plot.alt };
   return JSON.stringify(next) === JSON.stringify(plot) ? { confirmed, unusable: 'it changed nothing' } : { confirmed, next };
 }
 
@@ -101,14 +103,19 @@ export async function checkPlot(ctx: AppContext, place: PlotPlace, plot: Plot): 
   return problems.length ? correctPlot(ctx, place, plot, problems) : { status: 'ok' };
 }
 
-/** The function plots a section shows, each with the text around it. */
+/** The block of an image inside a box or another fenced block. */
+const NESTED_IMAGE = /^([ \t]*:::image\{[^\n]*\}[ \t]*\n[ \t]*:::[ \t]*)$/m;
+/** The blocks of a section, with a box cut at the images inside it, so an image there is a block too and the text around it stays. */
+export const cutAtImages = (blocks: string[]) => blocks.flatMap((b) => (/^\s*:::(?!image\b)/.test(b) ? b.split(NESTED_IMAGE).map((p) => p.trim()).filter(Boolean) : [b]));
+
+/** The function plots a section shows, in its boxes too, each with the text around it. */
 export function plotsOf(ctx: AppContext, projectId: string, markdown: string): { assetId: string; filename: string; plot: Plot; text: string }[] {
   const out: ReturnType<typeof plotsOf> = [];
   const text: string[] = [];
   const found: { at: number; filename: string; attrs: Record<string, string> }[] = [];
-  for (const b of splitBlocks(markdown)) {
-    const filename = b.kind === 'image' ? /\bsrc="assets\/([^"]+)"/.exec(b.text)?.[1] : undefined;
-    if (filename) found.push({ at: text.length, filename, attrs: parseAttrs(b.text) }); else text.push(b.text);
+  for (const b of cutAtImages(splitBlocks(markdown).map((x) => x.text))) {
+    const filename = /^\s*:::image\{[^\n]*\bsrc="assets\/([^"]+)"/.exec(b)?.[1];
+    if (filename) found.push({ at: text.length, filename, attrs: parseAttrs(b) }); else text.push(b);
   }
   for (const f of found) {
     const row = ctx.db.get<{ id: string; spec: string; caption: string; alt: string }>(`SELECT id, spec, caption, alt FROM assets WHERE project_id = ? AND filename = ? AND origin = 'plot'`, projectId, f.filename);

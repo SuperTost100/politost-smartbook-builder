@@ -1,5 +1,5 @@
 import { compileExpr } from './expr.ts';
-import { axisSamples, findJump, PLOT_AREA, type PlotSpec } from './plot.ts';
+import { axisSamples, findJump, plotArea, type PlotSpec } from './plot.ts';
 
 const SAMPLES = 1200;
 /** How far a point may be from a curve, as a part of the height or the width of the plot, and still be on it: the line is about this thick. */
@@ -78,7 +78,8 @@ function heightShare(spec: PlotSpec): (a: number, b: number) => number {
 /** How long one unit of the y axis is, in units of the x axis. Null when an axis is logarithmic. */
 function unitStretch(spec: PlotSpec): number | null {
   if (spec.xScale === 'log' || spec.yScale === 'log') return null;
-  return (PLOT_AREA.height / (spec.yRange[1] - spec.yRange[0])) / (PLOT_AREA.width / (spec.xRange[1] - spec.xRange[0]));
+  const { width, height } = plotArea(spec);
+  return (height / (spec.yRange[1] - spec.yRange[0])) / (width / (spec.xRange[1] - spec.xRange[0]));
 }
 /** Whether angles and circles look as they are: a stretch under 5% cannot be seen. */
 export const unitsLookEqual = (spec: PlotSpec) => { const s = unitStretch(spec); return s === null || Math.abs(s - 1) < 0.05; };
@@ -106,11 +107,22 @@ function holes(spec: PlotSpec, drawn: (Curve | null)[]): string[] {
   drawn.forEach((a, i) => drawn.forEach((b, j) => {
     if (!a || !b || spec.functions[i].expr !== spec.functions[j].expr || a.to >= b.from) return;
     const [from, to] = [a.to, b.from];
-    if (to - from < 0.01 * (spec.xRange[1] - spec.xRange[0])) return;
-    // Another piece fills it: more of the same formula, or the other branch of a function defined by cases (a square wave).
-    if (drawn.some((c, k) => c && k !== i && k !== j && c.from < to && c.to > from && (spec.functions[k].expr === spec.functions[i].expr || (c.from >= from - 1e-9 && c.to <= to + 1e-9)))) return;
-    const values = axisSamples(from, to, 20, spec.xScale).filter((x) => Number.isFinite(a.f(x)) && a.f(x) >= spec.yRange[0] && a.f(x) <= spec.yRange[1]);
-    if (values.length > 10) out.push(`${a.name} and ${b.name} are pieces of the same formula, and nothing of it is drawn between x = ${num(from)} and x = ${num(to)}, although it has values there.`);
+    const least = 0.01 * (spec.xRange[1] - spec.xRange[0]);
+    const between = drawn.flatMap((c, k) => (c && k !== i && k !== j && c.from < to && c.to > from ? [{ c, same: spec.functions[k].expr === spec.functions[i].expr }] : []));
+    // More of the same formula lies between them: the holes before and after it are the ones to look at.
+    if (between.some((p) => p.same)) return;
+    // The other branches of a function defined by cases (a square wave) may fill it, one after the other.
+    let reach = from;
+    const gaps: [number, number][] = [];
+    for (const { c } of between.filter((p) => p.c.from >= from - 1e-9 && p.c.to <= to + 1e-9).sort((p, q) => p.c.from - q.c.from)) {
+      if (c.from > reach) gaps.push([reach, c.from]);
+      reach = Math.max(reach, c.to);
+    }
+    gaps.push([reach, to]);
+    for (const [g0, g1] of gaps.filter(([g0, g1]) => g1 - g0 >= least)) {
+      const values = axisSamples(g0, g1, 20, spec.xScale).filter((x) => Number.isFinite(a.f(x)) && a.f(x) >= spec.yRange[0] && a.f(x) <= spec.yRange[1]);
+      if (values.length > 10) out.push(`${a.name} and ${b.name} are pieces of the same formula, and nothing of it is drawn between x = ${num(g0)} and x = ${num(g1)}, although it has values there.`);
+    }
   }));
   return out;
 }
@@ -118,9 +130,12 @@ function holes(spec: PlotSpec, drawn: (Curve | null)[]): string[] {
 /** Whether a point lies on a curve to the thickness of its line, up and down or sideways: on a steep curve a rounded x moves a point sideways. */
 function isOn(c: Curve, p: { x: number; y: number }, spec: PlotSpec): boolean {
   const share = heightShare(spec);
-  const side = ON_CURVE * (spec.xRange[1] - spec.xRange[0]);
-  const near = [p.x, Math.max(c.from, p.x - side), Math.min(c.to, p.x + side)].map(c.f).filter(Number.isFinite);
-  return near.some((y) => share(y, p.y) <= ON_CURVE) || (near.length === 3 && (near[1] - p.y) * (near[2] - p.y) < 0 && !findJump(c.f, Math.max(c.from, p.x - side), Math.min(c.to, p.x + side)));
+  // Sideways means along the axis as it is drawn: a step on a logarithmic axis multiplies x.
+  const width = spec.xRange[1] - spec.xRange[0];
+  const aside = (sign: 1 | -1) => (spec.xScale === 'log' ? p.x * (spec.xRange[1] / spec.xRange[0]) ** (sign * ON_CURVE) : p.x + sign * ON_CURVE * width);
+  const [left, right] = [Math.max(c.from, aside(-1)), Math.min(c.to, aside(1))];
+  const near = [p.x, left, right].map(c.f).filter(Number.isFinite);
+  return near.some((y) => share(y, p.y) <= ON_CURVE) || (near.length === 3 && (near[1] - p.y) * (near[2] - p.y) < 0 && !findJump(c.f, left, right));
 }
 
 /** How much of a curve may be cut off before the program reports it by itself. */
@@ -198,7 +213,9 @@ function curveFacts(c: Curve, fn: PlotSpec['functions'][number], spec: PlotSpec,
   if (zeros.length && zeros.length <= 12) facts.push(`y = 0 at x = ${zeros.map(num).join(', ')}`);
   if (jumps.length) facts.push(`jumps at ${jumps.slice(0, 8).join(', ')}. The plot leaves a gap at a jump, and only the points listed below mark which value is taken`);
   if (finite.length === xs.length && !jumps.length && spec.xScale !== 'log') {
-    facts.push(`area between it and y = 0: ${num(xs.slice(1).reduce((s, x, i) => s + ((ys[i] + ys[i + 1]) / 2) * (x - xs[i]), 0))}`);
+    const area = (y: (i: number) => number) => num(xs.slice(1).reduce((s, x, i) => s + ((y(i) + y(i + 1)) / 2) * (x - xs[i]), 0));
+    const integral = low[1] < 0 ? `integral ${area((i) => ys[i])} (what is below y = 0 counts as negative), ` : '';
+    facts.push(`${integral}area between it and y = 0: ${area((i) => Math.abs(ys[i]))}`);
   }
   return [`${c.name}: y = ${fn.expr}, drawn ${fn.style === 'dashed' ? 'dashed ' : ''}for x from ${num(c.from)} to ${num(c.to)}${fn.domain ? '' : ' (the whole axis)'}. ${facts.map((f) => f[0].toUpperCase() + f.slice(1)).join('. ')}.`];
 }
@@ -231,20 +248,27 @@ function meetings(a: Curve, b: Curve, y0: number, y1: number): string[] {
   const d = (x: number) => a.f(x) - b.f(x);
   const xs = Array.from({ length: SAMPLES + 1 }, (_, i) => from + ((to - from) * i) / SAMPLES);
   const ds = xs.map(d);
+  // Where they lie on each other, and not only touch closely. Two ways to write one formula differ by the last digits of a float.
+  const noise = 1e-12 * Math.max(Math.abs(y0), Math.abs(y1), y1 - y0);
+  const same = stretches(xs, (i) => Math.abs(ds[i]) <= noise).filter(([p, q]) => q - p > 0.05 * (to - from));
+  const drawnApart = xs.some((x, i) => Math.abs(ds[i]) > noise || (Number.isNaN(ds[i]) && Number.isFinite(a.f(x)) !== Number.isFinite(b.f(x))));
+  if (same.length && !drawnApart) return [`${a.name} and ${b.name} are the same line where both are drawn.`];
   const found: number[] = [];
   for (let i = 0; i < xs.length; i++) {
     if (!Number.isFinite(ds[i])) continue;
     if (ds[i] === 0) { found.push(xs[i]); continue; }
     if (i && Number.isFinite(ds[i - 1]) && ds[i - 1] * ds[i] < 0) {
-let [lo, hi] = [xs[i - 1], xs[i]];
+      let [lo, hi] = [xs[i - 1], xs[i]];
       for (let k = 0; k < 50; k++) { const mid = (lo + hi) / 2; if (d(mid) * ds[i - 1] > 0) lo = mid; else hi = mid; }
       // The sign also changes across a pole or a jump, where the curves are still apart.
       if (Math.abs(d(hi)) <= touch) found.push(hi);
     }
   }
-  if (found.length > SAMPLES / 2) return [`${a.name} and ${b.name} are the same line where both are drawn.`];
-  if (!found.length || found.length > 12) return [];
-  return [`${a.name} and ${b.name} meet at ${found.map((x) => at(x, a.f(x))).join(', ')}.`];
+  const apart = found.filter((x) => !same.some(([p, q]) => x >= p && x <= q));
+  return [
+    ...(same.length ? [`${a.name} and ${b.name} are the same line for ${listed(same)}, and differ elsewhere.`] : []),
+    ...(apart.length && apart.length <= 12 ? [`${a.name} and ${b.name} meet at ${apart.map((x) => at(x, a.f(x))).join(', ')}.`] : []),
+  ];
 }
 
 /** The spec with one range widened, around its middle, until one unit is equally long on both axes. Unchanged when that cannot be done (canEqualizeUnits). */
@@ -252,14 +276,22 @@ export function withEqualUnits(spec: PlotSpec): PlotSpec {
   if (!canEqualizeUnits(spec)) return spec;
   const widen = ([lo, hi]: [number, number], span: number): [number, number] => {
     const extra = (span - (hi - lo)) / 2;
-    return [Number((lo - extra).toPrecision(6)), Number((hi + extra).toPrecision(6))];
+    // Rounded to a small part of the span and not of the number: the range 999999.6 to 1000001.4 is not 1000000 to 1000000.
+    const decimals = Math.min(100, Math.max(0, 5 - Math.floor(Math.log10(span))));
+    return [Number((lo - extra).toFixed(decimals)), Number((hi + extra).toFixed(decimals))];
   };
-  const ratio = PLOT_AREA.width / PLOT_AREA.height;
-  const dx = spec.xRange[1] - spec.xRange[0];
-  const dy = spec.yRange[1] - spec.yRange[0];
-  if (Math.abs(dx / (dy * ratio) - 1) < 0.005) return spec;
-  // A curve with no domain fills the axis, so a widened x axis would draw more of it: its domain becomes the range it had.
-  return dx < dy * ratio
-    ? { ...spec, xRange: widen(spec.xRange, dy * ratio), functions: spec.functions.map((f) => ({ ...f, domain: f.domain ?? spec.xRange })) }
-    : { ...spec, yRange: widen(spec.yRange, dx / ratio) };
+  let out = spec;
+  // Another y range can have longer numbers beside the axis, which make the plot narrower, so the result is measured again.
+  for (let i = 0; i < 4; i++) {
+    const { width, height } = plotArea(out);
+    const dx = out.xRange[1] - out.xRange[0];
+    const dy = out.yRange[1] - out.yRange[0];
+    const wanted = (dy * width) / height;
+    if (Math.abs(dx / wanted - 1) < 0.005) break;
+    // A curve with no domain fills the axis, so a widened x axis would draw more of it: its domain becomes the range it had.
+    out = dx < wanted
+      ? { ...out, xRange: widen(out.xRange, wanted), functions: out.functions.map((f) => ({ ...f, domain: f.domain ?? spec.xRange })) }
+      : { ...out, yRange: widen(out.yRange, (dx * height) / width) };
+  }
+  return out;
 }

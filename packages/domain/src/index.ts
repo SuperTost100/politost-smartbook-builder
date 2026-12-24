@@ -131,7 +131,7 @@ export interface Project extends ProjectInput {
 }
 
 /**
- * Where the review loop stands. `clean` is true when every chapter with text was reviewed at its current text and no
+ * Where the review loop stands. `clean` is true when every chapter with text was reviewed at its current text, all its plots were compared with it, and no
  * blocker or major issue is open or waiting as a proposal anywhere in the book. The Review screen can then say "No blockers
  * or major issues in the changed text. The book is ready to export."
  */
@@ -721,6 +721,8 @@ export interface ReviewIssue {
   category: string;
   /** Verbatim text the issue points at, when it has one. */
   quote: string;
+  /** File name of the figure the issue is about, when the program that reported it knows it. */
+  figure?: string | null;
   message: string;
   suggestion: string;
   status: IssueStatus;

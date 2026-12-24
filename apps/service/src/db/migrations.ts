@@ -434,4 +434,8 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE projects ADD COLUMN topic_sources TEXT;
   `,
+  // 16: the file name of the figure an issue is about, for the issues that are about one plot. Two plots of a section can have the same caption.
+  `
+  ALTER TABLE review_issues ADD COLUMN figure TEXT;
+  `,
 ];
