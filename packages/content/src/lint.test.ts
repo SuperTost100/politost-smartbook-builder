@@ -787,7 +787,8 @@ test('image-plain-text and raw-notation: LaTeX in an alt text, and notation outs
     assert.ok(!has(img(`alt="A" caption="${ok}"`), 'raw-notation'), ok);
   }
   assert.deepEqual(lint(name('Norma in $\\mathbb{R}^{3}$')).filter((f) => f.rule !== 'empty-section'), []);
-  assert.ok(has(name('Curva $e^{-kt}$'), 'formula-malformed'));
+  assert.deepEqual(lint(name('Curva $e^{-kt}$')).filter((f) => f.rule !== 'empty-section'), []);
+  assert.ok(has(name('Media $\\frac{a+b}{2}$'), 'formula-malformed'));
   assert.ok(has(img('alt="A" caption="Rotta $\\fra{1}$"'), 'katex'));
 });
 

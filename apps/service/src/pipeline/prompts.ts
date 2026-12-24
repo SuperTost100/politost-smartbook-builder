@@ -98,7 +98,7 @@ export function formatRules(language: string, kind: 'section' | 'exercise' = 'se
 :::formula{key="limite-notevole-seno" label="Limite notevole del seno"}
 $$\\lim_{x\\to 0}\\frac{\\sin x}{x} = 1$$
 :::
-- A symbol or formula inside a label goes in $...$ and has no braces: ${language === 'it' ? '"Relazione tra $K_p$ e $K_c$", "Norma in $\\mathbb R^3$"' : '"Relation between $K_p$ and $K_c$", "Norm in $\\mathbb R^3$"'}.
+- A symbol or formula inside a label goes in $...$, with no braces after a command: ${language === 'it' ? '"Relazione tra $K_p$ e $K_c$", "Norma in $\\mathbb R^3$"' : '"Relation between $K_p$ and $K_c$", "Norm in $\\mathbb R^3$"'}.
 - Refer to a numbered formula with {{formula:@its-key}}, with a space before and after. Only reference keys that exist in this text or in the list of known keys you are given.
 - Link to another section with [testo](ref:section/<sectionId>) using the section ids you are given. No external links.
 ${statements}

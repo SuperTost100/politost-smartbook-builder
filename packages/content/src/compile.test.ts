@@ -414,6 +414,9 @@ test('the name of a formula keeps its formulas and loses the braces that would e
   assert.equal(formulaLabel('Integrale di $1/x^{\\alpha}y$'), 'Integrale di $1/x^\\alpha y$');
   assert.equal(formulaLabel('Media $\\bar{x}$ e $\\frac{1}{2}$'), 'Media $\\bar x$ e $\\frac 12$');
 
+  assert.equal(formulaLabel('Potenza $x^{-\\alpha}$'), 'Potenza $x^\\bgroup -\\alpha\\egroup $');
+  assert.equal(formulaLabel('Media $\\frac{a+b}{2}$'), 'Media $\\frac{a+b}2$', 'braces after a command stay for the lint to report');
+
   const input = fixtureBook();
   input.chapters[1].sections.push({ id: 'sec-name', title: 'Nome', markdown: ':::formula{key="norma" label="Norma in $\\mathbb{R}^{3}$"}\n$$x$$\n:::' });
   const book = compileBook(input);

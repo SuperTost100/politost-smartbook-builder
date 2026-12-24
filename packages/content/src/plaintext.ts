@@ -55,11 +55,13 @@ export function captionText(text: string): string {
 
 /**
  * The name of a numbered formula: a caption without the braces that hold one symbol ("\mathbb{R}" is "\mathbb R"), because the
- * first "}" would end the attributes of the block.
+ * first "}" would end the attributes of the block. A longer exponent or subscript goes between \bgroup and \egroup, which KaTeX
+ * reads as braces there ("x^{-\alpha}"), but not after a command: "\frac{a+b}{2}" keeps its braces, and the lint reports it.
  */
 export function formulaLabel(text: string): string {
   return mathParts(captionText(text))
-    .map((part, i) => (i % 2 ? part.replace(/(\\[A-Za-z]+)?\{(\\[A-Za-z]+|[^{}\\\s])\}/g, (_, cmd: string | undefined, one: string) => `${cmd ? `${cmd} ` : ''}${one}${one.startsWith('\\') ? ' ' : ''}`) : part))
+    .map((part, i) => (i % 2 ? part.replace(/(\\[A-Za-z]+)?\{(\\[A-Za-z]+|[^{}\\\s])\}/g, (_, cmd: string | undefined, one: string) => `${cmd ? `${cmd} ` : ''}${one}${one.startsWith('\\') ? ' ' : ''}`)
+      .replace(/([_^])\{([^{}]*)\}/g, '$1\\bgroup $2\\egroup ') : part))
     .join('');
 }
 

@@ -618,7 +618,7 @@ function lintText(markdown: string, o: TextLintOptions): LintFinding[] {
     }
     if (label === undefined || !label.trim()) add(mk('formula-malformed', file, 'Formula has no label.', fb.line, quote));
     else {
-      if (formulaLabel(label).includes('}')) add(mk('formula-malformed', file, 'Formula label cannot contain "}": write its formulas without braces ($\\mathbb R^3$, $K_c$).', fb.line, quote));
+      if (formulaLabel(label).includes('}')) add(mk('formula-malformed', file, 'Formula label cannot contain "}": write its formulas without braces after a command ($\\mathbb R^3$, $\\bar x$).', fb.line, quote));
       checkTextWithMath(label, 'name of a formula', fb.line, quote);
     }
     if (!fb.closed) {
