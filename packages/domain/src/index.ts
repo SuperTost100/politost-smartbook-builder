@@ -20,10 +20,10 @@ export const ROLE_LABELS: Record<Role, { label: string; help: string }> = {
   student: { label: 'Student reader', help: 'Reads a freshly drafted section as a first-year student and flags skipped steps, undefined terms, unmotivated jumps and dense sentences.' },
   editor: { label: 'Edit and fix', help: 'Chapter introductions, formatting repairs, fixes of non-blocker issues, exercise corrections, topic map, graphs and Python examples.' },
   exercises: { label: 'Write exercises', help: 'Generated exercises, missing official solutions, and a new attempt at an exercise fix that the check undid. Every one is checked afterwards.' },
-  checker: { label: 'Check solutions', help: 'First, cheap check of every exercise solution. Disagreements go to the reviewer for a second opinion.' },
+  checker: { label: 'Check solutions', help: 'First, cheap check of every exercise solution. Disagreements go to the reviewer for a second opinion. It also compares each function plot with the text around it.' },
   reviewer: { label: 'Review', help: 'Independent check of drafts and solutions. Prefer a different vendor from the writer.' },
   crossReviewer: { label: 'Cross review', help: 'One more read of a whole chapter next to the reviewer\'s, in the first review and in the sweep after its fixes. Prefer a different vendor from the reviewer: Opus finds broken sentences, blocks and references the reviewer misses, but few maths errors, so it adds to the reviewer and does not replace it.' },
-  verifier: { label: 'Second opinion', help: 'Re-reads every review finding against the text and the sources before you see it, drops the ones that are not real and lowers overstated severities. Prefer a different vendor from the reviewer.' },
+  verifier: { label: 'Second opinion', help: 'Re-reads every review finding against the text and the sources before you see it, drops the ones that are not real and lowers overstated severities. Confirms and corrects function plots that do not match their text. Prefer a different vendor from the reviewer.' },
   illustrator: { label: 'Draw figures', help: 'Writes the drawing code for circuits, logic networks, timing diagrams, free-body diagrams and other figures the builder cannot draw from a spec, then looks at its own picture and corrects it. Needs a model that reads images; use your best one.' },
   research: { label: 'Outside research', help: 'Searches the web for material your sources lack. The only role allowed to use web search, and only with Claude.' },
 };

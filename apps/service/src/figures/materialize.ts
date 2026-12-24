@@ -9,6 +9,7 @@ import { paths, toDataPath } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { newId, now } from '../db/db.ts';
 import { cellSchema, describeDiagram, levelsSchema, orbitalsSchema, periodicSchema, renderDiagramSvg, validateDiagram, type DiagramKind } from './diagram.ts';
+import { asPlotSpec, plotRequestSchema } from './plotRequest.ts';
 import { illustrate, whatHappened } from './drawing/illustrator.ts';
 import { findStockPhoto } from './stock.ts';
 import { renderStructureSvg, structureIdentity, validateStructureSpec } from './structure.ts';
@@ -17,17 +18,7 @@ import { findSection, loadOutline, loadProject } from '../pipeline/util.ts';
 
 /** One nullable spec per figure kind. A new kind adds its spec here, its name to FIGURE_KINDS (domain) and a block to the figure rules (prompts.ts). */
 const KIND_SPECS = {
-  plot: z.object({
-    xRange: z.tuple([z.number(), z.number()]),
-    yRange: z.tuple([z.number(), z.number()]),
-    xScale: z.enum(['linear', 'log']).optional().describe('"log" for a logarithmic x axis (a positive range); default linear'),
-    yScale: z.enum(['linear', 'log']).optional().describe('"log" for a logarithmic y axis (a positive range); default linear'),
-    xLabel: z.string().nullable(),
-    yLabel: z.string().nullable(),
-    functions: z.array(z.object({ expr: codeString(), label: z.string().nullable(), domain: z.tuple([z.number(), z.number()]).nullable(), style: z.enum(['solid', 'dashed']).nullable() })),
-    points: z.array(z.object({ x: z.number(), y: z.number(), label: z.string().nullable(), open: z.boolean().nullable() })).nullable(),
-    asymptotes: z.array(z.object({ kind: z.enum(['vertical', 'horizontal']), value: z.number(), label: z.string().nullable() })).nullable(),
-  }).nullable().describe('for kind "plot", else null'),
+  plot: plotRequestSchema.nullable().describe('for kind "plot", else null'),
   structure: z.object({
     smiles: codeString(),
     style: z.enum(['lewis', 'skeletal']),
@@ -131,15 +122,6 @@ export function cleanCaption(caption: string): string {
   return caption.replace(/^\s*(?:fig(?:ura|ure)?\.?)\s*\d+(?:\.\d+)*\s*[:.\-–—)]?\s*/i, '').trim();
 }
 export const stem = (name: string) => name.replace(/\.[a-z0-9]+$/i, '');
-
-function asPlotSpec(p: NonNullable<FigureRequest['plot']>) {
-  return {
-    xRange: p.xRange, yRange: p.yRange, xScale: p.xScale ?? undefined, yScale: p.yScale ?? undefined, xLabel: p.xLabel ?? undefined, yLabel: p.yLabel ?? undefined,
-    functions: p.functions.map((f) => ({ expr: f.expr, label: f.label ?? undefined, domain: f.domain ?? undefined, style: f.style ?? undefined })),
-    points: (p.points ?? []).map((pt) => ({ x: pt.x, y: pt.y, label: pt.label ?? undefined, open: pt.open ?? undefined })),
-    asymptotes: (p.asymptotes ?? []).map((a) => ({ kind: a.kind, value: a.value, label: a.label ?? undefined })),
-  };
-}
 
 /** Draws or fetches every requested figure and writes its file. Figures that fail are left out, with a note. A drawing is made by the illustrator model, so it can take a minute. */
 export async function buildFigures(ctx: AppContext, o: {

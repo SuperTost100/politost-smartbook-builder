@@ -68,6 +68,8 @@ const M = { left: 58, right: 24, top: 38, bottom: 52 };
 const X1 = W - M.right;
 const Y0 = M.top;
 const Y1 = H - M.bottom;
+/** The size in pixels of the area the curves are drawn in. */
+export const PLOT_AREA = { width: X1 - M.left, height: Y1 - Y0 };
 const COLORS = ['#C2410C', '#1D4ED8', '#15803D'];
 const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 const SAMPLES = 800;
@@ -172,7 +174,7 @@ const MIN_JUMP = 0.02;
  * The two sides of a jump between a and b, such as an integer for floor(x), or null for a curve that is only steep: there
  * the difference shrinks with the interval, while at a jump it stays.
  */
-function findJump(f: (x: number) => number, a: number, b: number): [number, number] | null {
+export function findJump(f: (x: number) => number, a: number, b: number): [number, number] | null {
   let fa = f(a);
   let fb = f(b);
   const whole = Math.abs(fb - fa);

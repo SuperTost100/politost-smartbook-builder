@@ -9,7 +9,7 @@ import { setIssuesStatus } from '../repo/issues.ts';
 import type { TaskContext } from '../queue/queue.ts';
 import { relint } from '../routes/views.ts';
 import { commitAiRevision } from './draft.ts';
-import { dropDecorative } from './figureCheck.ts';
+import { checkFigures } from './figureCheck.ts';
 import { figureSetupOf, figuresPassPrompt, figuresPassSchemaFor } from './prompts.ts';
 import { findSection, loadOutline, loadProject, revisionForTask, truncate } from './util.ts';
 
@@ -82,8 +82,8 @@ async function figuresPass(ctx: AppContext, t: TaskContext) {
   if (!proposed.length) return { added: 0, figureProblems: notes, noFigureReason: data.noFigureReason ?? undefined, model: route.model };
 
   // A second model drops figures that decorate or do not match their passage, before any photo is searched or file drawn.
-  const { kept, notes: dropped } = await dropDecorative(ctx, t, {
-    projectId, language: project.language, figures: setup, proposed, blocks: blocks.map((b) => b.text), afterBlock: (f) => f.afterBlock,
+  const { kept, notes: dropped } = await checkFigures(ctx, t, {
+    projectId, language: project.language, title: found.section.title, figures: setup, proposed, blocks: blocks.map((b) => b.text), afterBlock: (f) => f.afterBlock,
   });
   notes.push(...dropped);
   if (!kept.length) return { added: 0, figureProblems: notes, model: route.model };

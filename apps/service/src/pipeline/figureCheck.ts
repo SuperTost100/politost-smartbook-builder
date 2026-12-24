@@ -1,10 +1,13 @@
-// The cheap check that drops decorative figures. It runs on every figure a model proposes, wherever the figure is born
-// (the figures pass, drafting, a fix), before any photo is searched or file drawn.
+// The checks of every figure a model proposes, wherever the figure is born (the figures pass, drafting, a fix), before any
+// photo is searched or file drawn: a cheap one drops decorative figures, and each function plot is compared with the text.
+import { validatePlotSpec } from '@smartbuilder/content';
 import type { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { cleanKey, stem, type FigureRequest } from '../figures/materialize.ts';
+import { asPlotSpec } from '../figures/plotRequest.ts';
 import { runRole } from '../llm/index.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
+import { checkPlot, textAround } from './plotCheck.ts';
 import { figureCheckPrompt, figureCheckSchema, type FigureSetup } from './prompts.ts';
 import { truncate } from './util.ts';
 
@@ -32,7 +35,7 @@ export function figurePlaces<F extends FigureRequest>(blocks: string[], figures:
  * before the figure; a figure without one is not checked. With `soft`, a check that cannot run lets every figure through,
  * which suits a draft or a fix that has already cost a writer call.
  */
-export async function dropDecorative<F extends FigureRequest>(ctx: AppContext, t: TaskContext, o: {
+async function dropDecorative<F extends FigureRequest>(ctx: AppContext, t: TaskContext, o: {
   projectId: string; language: string; figures: FigureSetup; proposed: F[]; blocks: string[]; afterBlock: (f: F) => number | undefined; soft?: boolean;
 }): Promise<{ kept: F[]; notes: string[] }> {
   const checked = o.proposed.filter((f) => o.afterBlock(f) !== undefined);
@@ -62,4 +65,39 @@ export async function dropDecorative<F extends FigureRequest>(ctx: AppContext, t
     if (!v?.keep) { dropped.add(f); notes.push(`${f.key}: dropped by the check (${v?.reason.trim() || 'no verdict'})`); }
   });
   return { kept: o.proposed.filter((f) => !dropped.has(f)), notes };
+}
+
+/**
+ * Compares each proposed function plot with the text it goes into. A wrong plot is replaced by its correction, or dropped when
+ * no correction passes: a student trusts a wrong graph more than a missing one.
+ */
+async function settlePlots<F extends FigureRequest>(ctx: AppContext, t: TaskContext, o: Parameters<typeof checkFigures<F>>[2]): Promise<{ kept: F[]; notes: string[] }> {
+  const notes: string[] = [];
+  const settled = await Promise.all(o.proposed.map(async (f): Promise<F | null> => {
+    const at = o.afterBlock(f);
+    const read = f.kind === 'plot' && f.plot && at !== undefined ? validatePlotSpec(asPlotSpec(f.plot)) : null;
+    // A spec that cannot be drawn is reported by buildFigures.
+    if (!read?.ok) return f;
+    t.progress(`Comparing the plot "${f.key}" with the text`);
+    try {
+      const v = await checkPlot(ctx, { projectId: o.projectId, language: o.language, title: o.title, text: textAround(o.blocks, at!), runId: t.task.runId, taskId: t.task.id, signal: t.signal }, { spec: read.spec, caption: f.caption, alt: f.alt });
+      if (v.status === 'ok') return f;
+      notes.push(`${f.key}: ${v.status === 'corrected' ? 'corrected' : 'dropped'}, the plot did not match the text (${v.problems.join(' ')})`);
+      return v.status === 'corrected' ? { ...f, plot: v.plot.spec as unknown as F['plot'], caption: v.plot.caption, alt: v.plot.alt } : null;
+    } catch (err) {
+      if (!o.soft || !(err instanceof TaskError) || t.signal.aborted) throw err;
+      notes.push(`${f.key}: the plot could not be compared with the text`);
+      return f;
+    }
+  }));
+  return { kept: settled.filter((f): f is Awaited<F> & F => f !== null), notes };
+}
+
+/** Both checks: the figures that earn their place, with their plots corrected where they did not match the text. */
+export async function checkFigures<F extends FigureRequest>(ctx: AppContext, t: TaskContext, o: {
+  projectId: string; language: string; title: string; figures: FigureSetup; proposed: F[]; blocks: string[]; afterBlock: (f: F) => number | undefined; soft?: boolean;
+}): Promise<{ kept: F[]; notes: string[] }> {
+  const useful = await dropDecorative(ctx, t, o);
+  const plots = await settlePlots(ctx, t, { ...o, proposed: useful.kept });
+  return { kept: plots.kept, notes: [...useful.notes, ...plots.notes] };
 }

@@ -80,6 +80,10 @@ const review = (v: Verdict) => (input: { prompt: string }) => {
 const questionText = (statement: string, hint: string, solution: string) => () => ({ text: `@@@ statement\n${statement}\n@@@ hint\n${hint}\n@@@ solution\n${solution}`, usage: usageOf(10, 10) });
 /** The figure check's answer: keep the first n figures. */
 const keepFigures = (n: number) => ({ figures: Array.from({ length: n }, (_, i) => ({ index: i + 1, keep: true, reason: 'utile' })) });
+/** One comparison of a function plot with its text: the problems it finds, none when the plot is right. */
+const plotRead = (problems: string[], geometric = false) => answer({ comparisons: [], geometric, problems });
+/** The two comparisons made of each plot, with the same answer. */
+const plotSays = (...problems: string[]) => [plotRead(problems), plotRead(problems)];
 /** The cheap check's answer: every listed block good, every issue (1..n) fixed. */
 const checkGood = (blocks: number[], n = 1) => ({ changes: blocks.map((block) => ({ block, verdict: 'good', reason: '' })), issues: Array.from({ length: n }, (_, k) => ({ index: k + 1, fixed: true, reason: '' })) });
 
@@ -2531,7 +2535,7 @@ describe('2. figure files are scoped to their section', () => {
   test('two sections with the same figure key keep their own drawing and references', async () => {
     const [s1, s2] = [newId(), newId()];
     seedOutline([['c1', [s1, s2]]]);
-    fake.next(written(draft('x^2')), answer(keepFigures(1)), written(draft('x^3')), answer(keepFigures(1)));
+    fake.next(written(draft('x^2')), answer(keepFigures(1)), ...plotSays(), written(draft('x^3')), answer(keepFigures(1)), ...plotSays());
     const r1 = await sectionDraft(ctx, startTask('section.draft', { nodeId: s1 }));
     const r2 = await sectionDraft(ctx, startTask('section.draft', { nodeId: s2 }));
     assert.equal(r1.status, 'current');
@@ -2550,7 +2554,7 @@ describe('2. figure files are scoped to their section', () => {
   test('regenerating a section replaces only its own asset (same node and file name)', async () => {
     const [s1, s2] = [newId(), newId()];
     seedOutline([['c1', [s1, s2]]]);
-    fake.next(written(draft('x^2')), answer(keepFigures(1)), written(draft('x^3')), answer(keepFigures(1)), written(draft('x^4')), answer(keepFigures(1)));
+    fake.next(written(draft('x^2')), answer(keepFigures(1)), ...plotSays(), written(draft('x^3')), answer(keepFigures(1)), ...plotSays(), written(draft('x^4')), answer(keepFigures(1)), ...plotSays());
     await sectionDraft(ctx, startTask('section.draft', { nodeId: s1 }));
     await sectionDraft(ctx, startTask('section.draft', { nodeId: s2 }));
     const before = ctx.db.all<{ id: string; node_id: string; path: string }>('SELECT * FROM assets ORDER BY rowid');
@@ -2566,7 +2570,7 @@ describe('2. figure files are scoped to their section', () => {
   test('a redraft that becomes a proposal leaves the current figure alone and names its own', async () => {
     const s1 = newId();
     seedOutline([['c1', [s1]]]);
-    fake.next(written(draft('x^2')), answer(keepFigures(1)));
+    fake.next(written(draft('x^2')), answer(keepFigures(1)), ...plotSays());
     await sectionDraft(ctx, startTask('section.draft', { nodeId: s1 }));
     const [first] = ctx.db.all<{ id: string; filename: string; path: string }>('SELECT * FROM assets');
     const drawing = readFileSync(resolveDataPath(ctx.config, first.path), 'utf8');
@@ -2576,7 +2580,7 @@ describe('2. figure files are scoped to their section', () => {
       ctx.db.run(`UPDATE content_revisions SET status = 'superseded' WHERE node_id = ? AND status = 'current'`, s1);
       seedRevision(s1, `Testo dell'autore.\n\n:::image{src="assets/${first.filename}" alt="Grafico" caption="Fig"}\n:::`);
       return redraft();
-    }, answer(keepFigures(1)));
+    }, answer(keepFigures(1)), ...plotSays());
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: s1, force: true }));
     assert.equal(r.status, 'proposal');
     const assets = ctx.db.all<{ id: string; filename: string; path: string }>('SELECT * FROM assets ORDER BY rowid');
@@ -2591,7 +2595,7 @@ describe('2. figure files are scoped to their section', () => {
   test('assets and the revision are committed together: a failing commit leaves no asset row and no file', async () => {
     const s1 = newId();
     seedOutline([['c1', [s1]]]);
-    fake.next(written(draft('x^2')), answer(keepFigures(1)));
+    fake.next(written(draft('x^2')), answer(keepFigures(1)), ...plotSays());
     ctx.db.run(`CREATE TRIGGER boom BEFORE INSERT ON content_revisions BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
     await assert.rejects(sectionDraft(ctx, startTask('section.draft', { nodeId: s1 })), /disk full/);
     assert.equal(ctx.db.all('SELECT 1 FROM assets').length, 0);
@@ -2605,13 +2609,13 @@ describe('2. figure files are scoped to their section', () => {
   test('a retry of the same task returns its committed revision without calling the model', async () => {
     const s1 = newId();
     seedOutline([['c1', [s1]]]);
-    fake.next(written(draft('x^2')), answer(keepFigures(1)));
+    fake.next(written(draft('x^2')), answer(keepFigures(1)), ...plotSays());
     const t = startTask('section.draft', { nodeId: s1, force: true });
     const first = await sectionDraft(ctx, t);
     const again = await sectionDraft(ctx, t);
     assert.equal(again.reused, true);
     assert.equal(again.revId, first.revId);
-    assert.equal(fake.calls.length, 2);
+    assert.equal(fake.calls.length, 4);
   });
 });
 
@@ -4718,14 +4722,14 @@ describe('figures are checked where they are born', () => {
   test('a drafted figure the check drops is not built, its block goes, and the note says why', async () => {
     const s1 = newId();
     seedOutline([['c1', [s1]]]);
-    fake.next(written(twoFigures()), answer(verdict(true, false)));
+    fake.next(written(twoFigures()), answer(verdict(true, false)), ...plotSays());
     const r = await sectionDraft(ctx, startTask('section.draft', { nodeId: s1 }));
     assert.equal(r.figures, 1);
     assert.deepEqual(r.figureProblems, ['b: dropped by the check (Ripete il testo.)']);
     assert.equal(ctx.db.all('SELECT 1 FROM assets').length, 1);
     assert.doesNotMatch(current(s1), /-b\.svg/);
     assert.match(current(s1), /-a\.svg/);
-    assert.equal(fake.calls.length, 2);
+    assert.equal(fake.calls.length, 4, 'the plot that stays is compared with the text, the dropped one is not');
     assert.match(fake.calls[1].system ?? '', /You check figures proposed/);
     assert.match(fake.calls[1].prompt, /1\. kind: plot\ncaption: Grafico a[\s\S]*passage: Testo uno\.\nafter the figure: Testo due\./);
     assert.match(fake.calls[1].prompt, /2\. kind: plot\ncaption: Grafico b[\s\S]*passage: Testo uno\.\n\nTesto due\.\n\nReturn JSON/);
@@ -4796,5 +4800,189 @@ describe('figures are checked where they are born', () => {
     fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo uno con grafico.' }] }));
     await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', instruction: 'Aggiungi un grafico di x^2.' }));
     assert.match(fake.calls.at(-1)!.system ?? '', /FIGURES[\s\S]*- plot:/);
+  });
+});
+
+describe('a function plot is compared with its text', () => {
+  const plot = (expr: string) => ({ xRange: [0, 2], yRange: [0, 4], xLabel: 'x', yLabel: null, functions: [{ expr, label: 'f', domain: null, style: null }], points: null, asymptotes: null });
+  const fig = { key: 'a', kind: 'plot', caption: 'La parabola $x^2$', alt: 'Una parabola', plot: plot('x^3'), structure: null, photo: null, levels: null, orbitals: null, cell: null, periodic: null };
+  const drafted = { markdown: 'La funzione è $x^2$.\n\n:::image{src="assets/a.svg" alt="x" caption="y"}\n:::\n\nFine.', figures: [fig], noFigureReason: null, summary: 'r' };
+  const failed = () => new TaskError('rete assente', 'temporary');
+  const WRONG = 'The curve is x^3 and the text says x^2.';
+  /** A corrected spec: a request with the texts placed in the plot. */
+  const correction = (expr: string) => ({ ...plot(expr), annotations: null });
+  /** The second call: which problems are real, and the corrected plot. */
+  const fixed = (o: Record<string, unknown> = {}, real = true) => answer({ verdicts: [{ index: 1, real, reason: '' }], equalUnits: false, plot: null, caption: null, alt: null, textIsWrong: null, ...o });
+  const asset = () => { const a = ctx.db.get<{ spec: string; caption: string; alt: string }>('SELECT spec, caption, alt FROM assets')!; return { ...a, spec: json<any>(a.spec, null) }; };
+  const current = (s: string) => ctx.db.get<{ markdown: string }>(`SELECT markdown FROM content_revisions WHERE node_id = ? AND status = 'current'`, s)!.markdown;
+  const draft = async (...steps: Parameters<FakeFunnel['next']>) => {
+    const s1 = newId();
+    seedOutline([['c1', [s1]]]);
+    fake.next(written(drafted), answer(keepFigures(1)), ...steps);
+    return { s1, r: await sectionDraft(ctx, startTask('section.draft', { nodeId: s1 })) };
+  };
+
+  test('the check reads the text around the plot and its measured values', async () => {
+    const { r } = await draft(...plotSays());
+    assert.equal(r.figures, 1);
+    assert.deepEqual(r.figureProblems, []);
+    const { prompt } = fake.calls[2];
+    assert.match(prompt, /La funzione è \$x\^2\$\.\n\n>>> THE PLOT IS HERE <<<\n\nFine\./);
+    assert.match(prompt, /CAPTION: La parabola \$x\^2\$\nALT TEXT[^\n]*: Una parabola/);
+    assert.match(prompt, /- Curve 1 "f": y = x\^3[^\n]*2 → 8/);
+  });
+
+  test('a wrong plot goes into the book corrected, after the correction was compared too', async () => {
+    const { s1, r } = await draft(...plotSays(WRONG), fixed({ plot: correction('x^2'), alt: 'La parabola' }), ...plotSays());
+    assert.equal(r.figures, 1);
+    assert.deepEqual(r.figureProblems, [`a: corrected, the plot did not match the text (${WRONG})`]);
+    assert.equal(asset().spec.functions[0].expr, 'x^2');
+    assert.deepEqual([asset().caption, asset().alt], ['La parabola $x^2$', 'La parabola']);
+    assert.match(current(s1), /-a\.svg" alt="La parabola"/);
+    assert.match(fake.calls[5].prompt, /y = x\^2/, 'the last comparison reads the corrected plot');
+  });
+
+  test('a picture only one reading calls geometric keeps its axes', async () => {
+    const { r } = await draft(plotRead([], true), plotRead([]));
+    assert.equal(r.figures, 1);
+    assert.deepEqual(asset().spec.xRange, [0, 2]);
+  });
+
+  test('a mistake only one of the two comparisons finds is enough', async () => {
+    const { r } = await draft(plotRead([]), plotRead([WRONG]), fixed({ plot: correction('x^2') }), ...plotSays());
+    assert.equal(r.figures, 1);
+    assert.equal(asset().spec.functions[0].expr, 'x^2');
+  });
+
+  test('a point beside its curve is found without the model', async () => {
+    const beside = { ...fig, plot: { ...plot('x^2'), points: [{ x: 1, y: 1.1, label: 'P', open: null }] } };
+    const s1 = newId();
+    seedOutline([['c1', [s1]]]);
+    fake.next(written({ ...drafted, figures: [beside] }), answer(keepFigures(1)), ...plotSays(), fixed({}, false));
+    await sectionDraft(ctx, startTask('section.draft', { nodeId: s1 }));
+    assert.match(fake.calls.at(-1)!.prompt, /PROBLEMS TO CONFIRM:\n1\. Point 1 "P" at \(1, 1\.1\) is beside Curve 1/);
+  });
+
+  test('a problem the second call refutes changes nothing', async () => {
+    const { r } = await draft(...plotSays(WRONG), fixed({}, false));
+    assert.deepEqual([r.figures, r.figureProblems], [1, []]);
+    assert.equal(asset().spec.functions[0].expr, 'x^3');
+  });
+
+  test('a plot that no correction settles is left out', async () => {
+    const { s1, r } = await draft(...plotSays(WRONG), fixed({ plot: correction('x^4') }), ...plotSays('Now it is x^4.'), fixed({ plot: correction('x^5') }), ...plotSays('Now it is x^5.'));
+    assert.equal(r.figures, 0);
+    assert.match(r.figureProblems[0], /^a: dropped, the plot did not match the text/);
+    assert.doesNotMatch(current(s1), /:::image/);
+    assert.equal(ctx.db.all('SELECT 1 FROM assets').length, 0);
+  });
+
+  test('a correction that cannot be drawn is refused, and the next attempt hears why', async () => {
+    const { r } = await draft(...plotSays(WRONG), fixed({ plot: correction('foo(x)') }), fixed({ plot: correction('x^2') }), ...plotSays());
+    assert.equal(r.figures, 1);
+    assert.match(fake.calls[5].prompt, /AN EARLIER CORRECTION FAILED[^\n]*the specification is not valid/);
+    assert.equal(asset().spec.functions[0].expr, 'x^2');
+  });
+
+  test('a geometric picture gets axes with equal units from the program', async () => {
+    const { r } = await draft(plotRead([], true), plotRead([], true), fixed({ equalUnits: true }), plotRead([], true), plotRead([], true));
+    assert.equal(r.figures, 1);
+    const { xRange, yRange, functions } = asset().spec;
+    assert.deepEqual(yRange, [0, 4]);
+    assert.ok(xRange[0] < 0 && xRange[1] > 2);
+    assert.deepEqual(functions[0].domain, [0, 2]);
+  });
+
+  test('when the comparison cannot run, the draft keeps the plot and says so', async () => {
+    const { r } = await draft(failed, failed);
+    assert.equal(r.figures, 1);
+    assert.deepEqual(r.figureProblems, ['a: the plot could not be compared with the text']);
+  });
+
+  describe('in the chapter review', () => {
+    const review = (input: Record<string, unknown> = {}) => chapterReview(ctx, startTask('chapter.review', { chapterId: 'c1', ...input }));
+    const done = (r: unknown) => ctx.db.run(`UPDATE tasks SET state = 'succeeded', finished_at = ?, result = ? WHERE kind = 'chapter.review'`, now(), JSON.stringify(r));
+    const image = (f = 's1-a.svg') => `:::image{src="assets/${f}" alt="x" caption="y"}\n:::`;
+    const plotIssues = () => issues(`source = 'verification' AND category = 'plot'`);
+    /** A section that shows one plot of x^3. */
+    const section = (s = 's1') => {
+      const filename = `${s}-a.svg`;
+      ctx.db.insert('assets', { id: `asset-${s}`, project_id: P, node_id: s, filename, mime: 'image/svg+xml', path: 'x', origin: 'plot', spec: { ...plot('x^3'), xLabel: 'x', yLabel: undefined, functions: [{ expr: 'x^3' }], points: [], asymptotes: [] }, caption: `Parabola di ${s}`, alt: 'a', checks: [], created_at: now() });
+      return seedRevision(s, `La funzione è $x^2$.\n\n${image(filename)}`);
+    };
+    /** Answers by prompt, because the plots are compared at the same time. */
+    const byPlot = (o: Record<string, string>) => (input: { prompt: string }) => plotRead(Object.entries(o).filter(([caption]) => input.prompt.includes(`CAPTION: ${caption}`)).map(([, p]) => p))();
+
+    test('a wrong plot becomes a major issue that quotes its caption, and a right one nothing', async () => {
+      seedOutline([['c1', ['s1', 's2']]]);
+      section('s1');
+      section('s2');
+      fake.next(answer({ issues: [] }), crossNone, ...Array.from({ length: 4 }, () => byPlot({ 'Parabola di s1': WRONG })), fixed({ plot: correction('x^2') }));
+      const r = await review();
+      assert.deepEqual(r.plots, { compared: 2, wrong: 1 });
+      const [i, ...rest] = plotIssues();
+      assert.equal(rest.length, 0);
+      assert.deepEqual([i.node_id, i.severity, i.status, i.quote], ['s1', 'major', 'open', 'Parabola di s1']);
+      assert.equal(i.message, `The plot does not match the text. ${WRONG}`);
+    });
+
+    test('a later review compares the plots of the changed sections only, and replaces their issue', async () => {
+      seedOutline([['c1', ['s1', 's2']]]);
+      const old = section('s1');
+      section('s2');
+      const all = byPlot({ 'Parabola di s1': WRONG, 'Parabola di s2': WRONG });
+      fake.next(answer({ issues: [] }), crossNone, all, all, all, all, fixed(), fixed());
+      done(await review());
+      assert.equal(plotIssues().length, 2);
+      const kept = plotIssues().find((i) => i.node_id === 's2')!.id;
+      ctx.db.run(`UPDATE content_revisions SET status = 'superseded' WHERE id = ?`, old);
+      seedRevision('s1', `La funzione è $x^3$.\n\n${image()}`);
+      fake.next(answer({ issues: [] }), ...plotSays());
+      const r = await review();
+      assert.deepEqual(r.plots, { compared: 1, wrong: 0 });
+      assert.deepEqual(plotIssues().map((i) => i.id), [kept]);
+    });
+
+    test('an issue the author dismissed is not raised again, and one whose plot left the text goes', async () => {
+      seedOutline([['c1', ['s1']]]);
+      const old = section();
+      fake.next(answer({ issues: [] }), crossNone, ...plotSays(WRONG), fixed());
+      const first = await review();
+      done(first);
+      ctx.db.run(`UPDATE review_issues SET status = 'dismissed' WHERE category = 'plot'`);
+      const calls = fake.calls.length;
+      fake.next(answer({ issues: [] }), crossNone);
+      await review({ mode: 'full' });
+      assert.ok(fake.calls.slice(calls).every((c) => !c.prompt.includes('THE PLOT IS HERE')));
+      assert.deepEqual(plotIssues().map((i) => i.status), ['dismissed']);
+      ctx.db.run(`UPDATE review_issues SET status = 'open' WHERE category = 'plot'`);
+      ctx.db.run(`UPDATE content_revisions SET status = 'superseded' WHERE id = ?`, old);
+      seedRevision('s1', 'La funzione è $x^2$ e basta.');
+      fake.next(answer({ issues: [] }), crossNone);
+      await review({ mode: 'full' });
+      assert.equal(plotIssues().length, 0);
+    });
+
+    test('a comparison that cannot run does not stop the review, and keeps the issue it found before', async () => {
+      seedOutline([['c1', ['s1']]]);
+      section();
+      ctx.db.insert('review_issues', { id: 'v1', project_id: P, node_id: 's1', source: 'verification', severity: 'major', category: 'plot', quote: 'Parabola di s1', message: 'm', suggestion: '', status: 'open', resolution: '', created_at: now() });
+      fake.next(answer({ issues: [] }), crossNone, failed, failed);
+      const r = await review();
+      assert.deepEqual(r.plots, { compared: 0, wrong: 0, failed: 1 });
+      assert.deepEqual(plotIssues().map((i) => i.id), ['v1']);
+    });
+
+    test('Fix sends the issue to the correction of the plot, and the text writer is not asked', async () => {
+      seedOutline([['c1', ['s1']]]);
+      section();
+      ctx.db.insert('review_issues', { id: 'v1', project_id: P, node_id: 's1', source: 'verification', severity: 'major', category: 'plot', quote: 'Parabola di s1', message: 'm', suggestion: '', status: 'open', resolution: '', created_at: now() });
+      const fix = startTask('section.revise', { nodeId: 's1', issueIds: ['v1'] });
+      assert.deepEqual(await sectionRevise(ctx, fix), { skipped: 'routed', routed: { plots: 1 } });
+      assert.equal(fake.calls.length, 0);
+      const child = ctx.db.get<{ input: string; pool: string }>(`SELECT input, pool FROM tasks WHERE kind = 'figure.plot'`)!;
+      assert.deepEqual(json(child.input, {}), { nodeId: 's1', issueId: 'v1' });
+      assert.equal(plotIssues()[0].status, 'open');
+    });
   });
 });

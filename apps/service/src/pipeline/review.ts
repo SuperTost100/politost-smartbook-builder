@@ -13,7 +13,8 @@ import { runRole } from '../llm/index.ts';
 import { TaskError, type TaskContext, type TaskSpec } from '../queue/queue.ts';
 import { commitAiRevision, bookFormulaKeys, evidenceText, recordLintIssues } from './draft.ts';
 import { readyProgram } from '../repo/program.ts';
-import { dropDecorative, figurePlaces } from './figureCheck.ts';
+import { checkFigures, figurePlaces } from './figureCheck.ts';
+import { plotMistakes, plotsOf } from './plotCheck.ts';
 import { isFormatIssue, settleSectionFormatting } from './formatting.ts';
 import { chapterExamStats, chapterTopicIds, examFrequency, examSymbols, frequencyWord } from './exam.ts';
 import { CUT, figureSetupOf, fixCheckPrompt, fixCheckSchema, patchParser, patchPrompt, programItemsText, reviewPrompt, reviewSchema, repairSchema, resolutionCheckPrompt, resolutionCheckSchema, secondOpinionPrompt, secondOpinionSchema } from './prompts.ts';
@@ -166,6 +167,8 @@ export interface ReviewResult {
   /** A whole-chapter read (the first review or a sweep) whose reviewer calls all ran on the primary route: the read sweepDue counts from. */
   chapterRead?: boolean;
   issues?: number; dropped?: number; lowered?: number; merged?: number; checked?: boolean; rechecked?: number; skippedSettled?: number; outOfScope?: number; minorsDropped?: number; compileIssues?: number;
+  /** Function plots compared with their text, the ones found wrong, and the ones no model could compare. */
+  plots?: { compared: number; wrong: number; failed?: number };
 }
 
 export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<ReviewResult> {
@@ -370,6 +373,24 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
   const { findings: distinct, merged } = mergeRepeats(candidates, (id) => blocks.get(id) ?? []);
   const opinion = await secondOpinion(ctx, t, { projectId, language: project.language, notation, examSymbols: symbols, findings: distinct, ...contextFor(new Set(distinct.map((c) => c.sectionId)), distinct.map((c) => c.quote)) });
 
+  // The function plots, one call each: a reviewer sees only a figure's caption. The first review and the sweep compare every
+  // plot, a later one those of the sections whose text changed, because a number corrected in the text leaves the plot behind.
+  const plots = sections.filter(({ s }) => full || sweep || changedBlocks.get(s.id)!.length)
+    .flatMap(({ s, head }) => plotsOf(ctx, projectId, head!.markdown).map((p) => ({ ...p, section: s })));
+  if (plots.length) t.progress(`Comparing ${plots.length} plot${plots.length === 1 ? '' : 's'} with the text`);
+  const plotResults = await Promise.all(plots.map(async (p) => {
+    const at = { nodeId: p.section.id, caption: p.plot.caption };
+    const closed = ctx.db.all<{ quote: string }>(`SELECT quote FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'verification' AND category = 'plot' AND status IN ('dismissed', 'accepted')`, projectId, p.section.id);
+    if (closed.some((c) => c.quote === p.plot.caption)) return { ...at, problems: [] };
+    try {
+      return { ...at, problems: await plotMistakes(ctx, { projectId, language: project.language, title: p.section.title, text: p.text, runId: t.task.runId, taskId: t.task.id, signal: t.signal }, p.plot) };
+    } catch (err) {
+      // As for the second opinion: a comparison that cannot run does not stop the review, and what it found before stays.
+      if (!(err instanceof TaskError) || t.signal.aborted) throw err;
+      return { ...at, problems: null };
+    }
+  }));
+
   // Compile check of the whole chapter with the book's reference context, so broken refs surface here rather than at export.
   const compileIssues: { nodeId: string; severity: string; rule: string; quote: string; message: string }[] = [];
   try {
@@ -401,6 +422,18 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
     }
     // Fixes that wait on a proposal that no longer exists are leftovers of earlier passes; a live proposal keeps its issues.
     ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND source = 'review' AND status = 'proposed' AND node_id IN (${inNodes}) AND resolution NOT IN (SELECT 'Proposal ' || id FROM content_revisions WHERE project_id = ? AND status = 'proposal')`, projectId, ...reviewNodes, projectId);
+    // An open plot issue is replaced when its plot was compared again, and removed when the section no longer shows the plot.
+    for (const o of ctx.db.all<{ id: string; node_id: string; quote: string }>(`SELECT id, node_id, quote FROM review_issues WHERE project_id = ? AND source = 'verification' AND category = 'plot' AND status = 'open' AND node_id IN (${inNodes})`, projectId, ...reviewNodes)) {
+      const head = sections.find((x) => x.s.id === o.node_id)?.head;
+      if (plotResults.some((r) => r.problems && r.nodeId === o.node_id && r.caption === o.quote) || !head || !plotsOf(ctx, projectId, head.markdown).some((x) => x.plot.caption === o.quote)) ctx.db.run('DELETE FROM review_issues WHERE id = ?', o.id);
+    }
+    for (const r of plotResults) {
+      if (!r.problems?.length) continue;
+      ctx.db.insert('review_issues', {
+        id: newId(), project_id: projectId, node_id: r.nodeId, question_id: null, rev_id: valid.get(r.nodeId) ?? null, source: 'verification', severity: 'major', category: 'plot', quote: r.caption,
+        message: `The plot does not match the text. ${r.problems.join(' ')}`, suggestion: 'Fix redraws the plot from the text.', status: 'open', resolution: '', created_at: now(),
+      });
+    }
     // The notes of graph findings come from the whole-book compile (Validate), which this chapter compile does not repeat.
     ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND source = 'lint' AND status = 'open' AND (category = 'compile' OR category LIKE 'compile:%') AND category NOT IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')}) AND node_id IN (${inNodes})`, projectId, ...GRAPH_NOTE_CATEGORIES, ...reviewNodes);
     const store = (i: Finding, status: string, resolution: string) => ctx.db.insert('review_issues', {
@@ -417,11 +450,14 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
       });
     }
   });
-  ctx.events.emit('issue.created', { chapterId, count: opinion.kept.length }, { projectId, runId: t.task.runId });
+  const wrongPlots = plotResults.filter((r) => r.problems?.length).length;
+  const failedPlots = plotResults.filter((r) => !r.problems).length;
+  ctx.events.emit('issue.created', { chapterId, count: opinion.kept.length + wrongPlots }, { projectId, runId: t.task.runId });
   return {
     issues: opinion.kept.length, dropped: opinion.dropped.length, lowered: opinion.lowered, ...(merged ? { merged } : {}), checked: opinion.checked,
     skippedSettled, outOfScope, ...(minorsDropped ? { minorsDropped } : {}), mode: sweep ? 'sweep' : mode, full, ...(sweep ? { sweep } : {}), samples,
     ...(sampleModels.length ? { sampleModels } : {}), ...(sampleModels.length && !onFallback && !truncated ? { chapterRead: true } : {}), ...(crossModel !== undefined ? { crossModel } : {}), compileIssues: compileIssues.length, reviewed, model, verifier: opinion.model, ...standing(),
+    ...(plots.length ? { plots: { compared: plots.length - failedPlots, wrong: wrongPlots, ...(failedPlots ? { failed: failedPlots } : {}) } } : {}),
   };
 }
 
@@ -430,7 +466,7 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
  * issues is applied as the current text when the guards and the cheap check allow it and the head did not change meanwhile;
  * otherwise it waits as a proposal. Changes that would damage the section are dropped and their issues stay open.
  */
-export interface ReviseResult { routed?: { figures?: number; graphs?: number }; resolved?: number; revId?: string; status?: string; reused?: boolean; skipped?: string; findings?: number; reverted?: string[]; checked?: boolean; shrunk?: boolean; figureProblems?: string[]; retry?: number; warning?: string }
+export interface ReviseResult { routed?: { figures?: number; graphs?: number; plots?: number }; resolved?: number; revId?: string; status?: string; reused?: boolean; skipped?: string; findings?: number; reverted?: string[]; checked?: boolean; shrunk?: boolean; figureProblems?: string[]; retry?: number; warning?: string }
 
 /** What a retry of a refused section fix carries in its task input: the reasons the first attempt was refused. */
 interface RetryInput { reasons: string[] }
@@ -478,13 +514,17 @@ function asksForFigure(i: { category: string; quote: string }, blocks: string[])
  * (the text fix goes first, so the figures pass reads the new text). Each task closes its issues when its result lands, or
  * leaves them open with the reason. A graph issue whose failing graph is gone, or passes now, closes here with no model call.
  */
-function routeIssues(ctx: AppContext, t: TaskContext, p: { nodeId: string; title: string; figures: { id: string; quote: string; message: string; suggestion: string }[]; graphs: { id: string; quote: string; message: string; resolution: string }[] }): ReviseResult['routed'] | undefined {
+function routeIssues(ctx: AppContext, t: TaskContext, p: { nodeId: string; title: string; figures: { id: string; quote: string; message: string; suggestion: string }[]; graphs: { id: string; quote: string; message: string; resolution: string }[]; plots: { id: string }[] }): ReviseResult['routed'] | undefined {
   const { projectId } = t.task;
   const out: NonNullable<ReviseResult['routed']> = {};
   if (p.figures.length) {
     const brief = p.figures.map((i, n) => `${n + 1}. ${i.message}${i.quote ? ` (at: "${cut(i.quote, 200)}")` : ''}${i.suggestion ? ` Suggested: ${i.suggestion}` : ''}`).join('\n');
     t.enqueue([{ kind: 'section.figures', key: `fixfig:${t.task.id}`, label: `Add the missing figure to "${p.title}"`, input: { nodeId: p.nodeId, issueIds: p.figures.map((i) => i.id), brief }, pool: 'writer', maxAttempts: 2, deps: [t.task.id] }]);
     out.figures = p.figures.length;
+  }
+  if (p.plots.length) {
+    t.enqueue(p.plots.map((i) => ({ kind: 'figure.plot', key: `fixplot:${t.task.id}:${i.id}`, label: `Correct a plot of "${p.title}"`, input: { nodeId: p.nodeId, issueId: i.id }, pool: 'verifier', maxAttempts: 2, deps: [t.task.id] })));
+    out.plots = p.plots.length;
   }
   if (p.graphs.length) {
     // A Bode pair is two graph rows, and each can fail. Every failing row is redrawn for the issues about that row. An issue
@@ -518,7 +558,7 @@ function routeIssues(ctx: AppContext, t: TaskContext, p: { nodeId: string; title
     if (specs.length) t.enqueue(specs);
     out.graphs = [...byRow.values()].reduce((n, g) => n + g.length, 0) || undefined;
   }
-  return out.figures || out.graphs ? out : undefined;
+  return out.figures || out.graphs || out.plots ? out : undefined;
 }
 
 export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<ReviseResult> {
@@ -538,13 +578,13 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   const retry = t.task.input.retry as RetryInput | undefined;
   const selected = retry ? loaded.filter((i) => i.status === 'open') : loaded;
   if (retry && !selected.length) return { skipped: 'the author settled the issues before the retry' };
-  // Two kinds of issue the text writer cannot fix go elsewhere: a missing figure to the figures pass, a graph that failed its check to a redraw.
+  // Three kinds of issue the text writer cannot fix go elsewhere: a missing figure to the figures pass, a graph that failed its check to a redraw, a plot that does not match the text to its correction.
   const sectionBlocks = splitBlocks(head.markdown).map((b) => b.text);
-  const kindOf = (i: (typeof selected)[number]) => (i.source === 'verification' && i.category === 'graph' ? 'graph' as const : asksForFigure(i, sectionBlocks) ? 'figure' as const : null);
+  const kindOf = (i: (typeof selected)[number]) => (i.source === 'verification' && i.category === 'graph' ? 'graph' as const : i.source === 'verification' && i.category === 'plot' ? 'plot' as const : asksForFigure(i, sectionBlocks) ? 'figure' as const : null);
   // Formatting findings are settled by code and never listed in a prompt (see settleSectionFormatting).
   const unrouted = selected.filter((i) => !kindOf(i));
   const issues = unrouted.filter((i) => !isFormatIssue(i, 'section'));
-  const routed = routeIssues(ctx, t, { nodeId, title: findSection(outline?.outline ?? outlineSchema.parse({ chapters: [] }), nodeId)?.section.title ?? '', figures: selected.filter((i) => kindOf(i) === 'figure'), graphs: selected.filter((i) => kindOf(i) === 'graph') });
+  const routed = routeIssues(ctx, t, { nodeId, title: findSection(outline?.outline ?? outlineSchema.parse({ chapters: [] }), nodeId)?.section.title ?? '', figures: selected.filter((i) => kindOf(i) === 'figure'), graphs: selected.filter((i) => kindOf(i) === 'graph'), plots: selected.filter((i) => kindOf(i) === 'plot') });
   const settled = settleSectionFormatting(ctx, { projectId, nodeId, language: project.language, head, issues: unrouted.filter((i) => isFormatIssue(i, 'section')), keep: issues.map((i) => i.id) });
   // The model works on the text the formatter left, so it is never asked about a layout the code already fixed.
   if (settled.revId) head = { ...head, id: settled.revId, markdown: settled.markdown };
@@ -649,7 +689,7 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   if (figures && proposed.length) {
     const after = blocks.map((b, i) => data.changes.find((c) => c.block === i)?.text ?? b);
     const { text, afterBlock } = figurePlaces(splitBlocks(after.join('\n\n')).map((b) => b.text), proposed);
-    const checked = await dropDecorative(ctx, t, { projectId, language: project.language, figures, proposed, blocks: text, afterBlock: (f) => afterBlock.get(f), soft: true });
+    const checked = await checkFigures(ctx, t, { projectId, language: project.language, title: findSection(outline?.outline ?? outlineSchema.parse({ chapters: [] }), nodeId)?.section.title ?? '', figures, proposed, blocks: text, afterBlock: (f) => afterBlock.get(f), soft: true });
     proposed = checked.kept;
     figureNotes.push(...checked.notes);
   }

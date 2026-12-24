@@ -12,7 +12,7 @@ import { copyAsset, saveFigureDetails, swapSrc, writeFigureRevision } from '../f
 import { renderEditedDrawing } from '../figures/drawing/edit.ts';
 import { currentHead, getAsset, listAssets, listRevisions, saveHuman } from '../repo/index.ts';
 import { figureNotes } from '../figures/historyNote.ts';
-import { activeRedraw, figureDraw, figureRedraw, startRedraw } from './figureEdit.ts';
+import { activeRedraw, figureDraw, figurePlot, figureRedraw, startRedraw } from './figureEdit.ts';
 
 const P = 'p1';
 const N = 'n1node00';
@@ -321,5 +321,98 @@ describe('draw task', () => {
     await assert.rejects(figureDraw(ctx(), task('figure.draw', { nodeId: N, afterBlock: 0, anchor: 'Primo.', description: 'x', caption: '' }, abort)));
     assert.equal(currentHead(ctx(), P, N)!.id, head.id);
     assert.equal(listAssets(ctx(), P).length, 0);
+  });
+});
+
+describe('figure.plot: correcting a plot that does not match its text', () => {
+  const plot = (expr: string) => ({ xRange: [0, 2], yRange: [0, 8], xLabel: 'x', yLabel: null, functions: [{ expr, label: 'f', domain: null, style: null }], points: null, asymptotes: null });
+  /** A corrected spec: a request with the texts placed in the plot. */
+  const correction = (expr: string) => ({ ...plot(expr), annotations: null });
+  const json = (data: unknown) => () => ({ structured: data as never, text: JSON.stringify(data), usage: usageOf(10, 10) });
+  /** The two comparisons made of each plot, with the same answer. */
+  const says = (...problems: string[]) => [0, 1].map(() => json({ comparisons: [], geometric: false, problems }));
+  const fixed = (o: Record<string, unknown> = {}, real = true) => json({ verdicts: [{ index: 1, real, reason: '' }], equalUnits: false, plot: null, caption: null, alt: null, textIsWrong: null, ...o });
+  /** A section with a plot of x^3 where the text says x^2, and the open issue about it. */
+  async function sectionWithPlot() {
+    const figure = { key: 'curva', kind: 'plot', caption: 'La curva', alt: 'Una curva', plot: plot('x^3') } as unknown as FigureRequest;
+    const built = await buildFigures(ctx(), { projectId: P, nodeId: N, language: 'it', figures: [figure], photos: false });
+    const file = built.renames.get('curva')!;
+    const md = `La funzione è $x^2$.\n\n:::image{src="assets/${file}" alt="Una curva" caption="La curva"}\n:::\n\nFine.`;
+    ctx().db.tx(() => { commitFigures(ctx(), { projectId: P, nodeId: N, built, markdown: md, replace: false, replaced: [] }); });
+    const head = saveHuman(ctx(), P, N, md, null);
+    ctx().db.insert('review_issues', { id: 'v1', project_id: P, node_id: N, source: 'verification', severity: 'major', category: 'plot', quote: 'La curva', message: 'The plot does not match the text. It is x^3.', suggestion: '', status: 'open', resolution: '', created_at: now() });
+    return { assetId: built.assets[0].id, file, head, md };
+  }
+  const run = () => task('figure.plot', { nodeId: N, issueId: 'v1' });
+  const issue = () => ctx().db.get<{ status: string; resolution: string }>(`SELECT status, resolution FROM review_issues WHERE id = 'v1'`)!;
+
+  test('the corrected plot goes in as a new asset, the old revision keeps its own, and the issue closes', async () => {
+    const { assetId, file, head } = await sectionWithPlot();
+    fake.next(fixed({ plot: correction('x^2'), caption: 'La parabola' }), ...says());
+    const t = run();
+    const r = await figurePlot(ctx(), t) as { assetId: string; revId: string };
+    assert.match(fake.calls[0].prompt, /1\. The plot does not match the text\. It is x\^3\./);
+    assert.notEqual(r.assetId, assetId);
+    const next = getAsset(ctx(), r.assetId);
+    assert.equal((next.spec as { functions: { expr: string }[] }).functions[0].expr, 'x^2');
+    assert.equal(next.caption, 'La parabola');
+    const now_ = currentHead(ctx(), P, N)!;
+    assert.equal(now_.id, r.revId);
+    assert.match(now_.markdown, new RegExp(`assets/${next.filename}"[^}]*caption="La parabola"`));
+    assert.ok(head.markdown.includes(file));
+    assert.equal((getAsset(ctx(), assetId).spec as { functions: { expr: string }[] }).functions[0].expr, 'x^3');
+    assert.equal(issue().status, 'fixed');
+    // A retry of the task finds its own revision and asks nothing.
+    const calls = fake.calls.length;
+    assert.deepEqual(await figurePlot(ctx(), t), { revId: r.revId, reused: true });
+    assert.equal(fake.calls.length, calls);
+  });
+
+  test('a problem that is not real closes the issue and leaves the plot', async () => {
+    const { md } = await sectionWithPlot();
+    fake.next(fixed({}, false));
+    assert.deepEqual(await figurePlot(ctx(), run()), { skipped: 'the plot matches the text' });
+    assert.equal(issue().status, 'fixed');
+    assert.equal(currentHead(ctx(), P, N)!.markdown, md);
+  });
+
+  test('when no correction passes, the plot stays, the issue stays open and says what to do', async () => {
+    const { md } = await sectionWithPlot();
+    fake.next(fixed({ plot: correction('x^4') }), ...says('x^4'), fixed({ plot: correction('x^5') }), ...says('x^5'));
+    const r = await figurePlot(ctx(), run()) as { warning: string };
+    assert.match(r.warning, /The plot "La curva" was not corrected/);
+    assert.deepEqual([issue().status, /Change the figure or remove it/.test(issue().resolution)], ['open', true]);
+    assert.equal(currentHead(ctx(), P, N)!.markdown, md);
+    assert.equal(listAssets(ctx(), P).length, 1);
+  });
+
+  test('a figure the author removed meanwhile keeps their version, and the unused correction is deleted', async () => {
+    const { head } = await sectionWithPlot();
+    fake.next(() => { saveHuman(ctx(), P, N, 'La funzione è $x^2$.', head.id); return fixed({ plot: correction('x^2') })(); }, ...says());
+    const r = await figurePlot(ctx(), run()) as { skipped: string };
+    assert.match(r.skipped, /left the text while it was being corrected/);
+    assert.equal(currentHead(ctx(), P, N)!.markdown, 'La funzione è $x^2$.');
+    assert.equal(listAssets(ctx(), P).length, 1);
+  });
+
+  test('a cancelled correction changes nothing', async () => {
+    const { md } = await sectionWithPlot();
+    const abort = new AbortController();
+    fake.next(fixed({ plot: correction('x^2') }), () => { abort.abort(new Error('cancelled')); return says()[0](); }, says()[1]);
+    await assert.rejects(figurePlot(ctx(), task('figure.plot', { nodeId: N, issueId: 'v1' }, abort)));
+    assert.equal(currentHead(ctx(), P, N)!.markdown, md);
+    assert.equal(listAssets(ctx(), P).length, 1);
+    assert.equal(issue().status, 'open');
+  });
+
+  test('an issue the author settled, or whose plot is gone, asks no model', async () => {
+    const { head } = await sectionWithPlot();
+    ctx().db.run(`UPDATE review_issues SET status = 'dismissed'`);
+    assert.deepEqual(await figurePlot(ctx(), run()), { skipped: 'the author settled the issue' });
+    ctx().db.run(`UPDATE review_issues SET status = 'open'`);
+    saveHuman(ctx(), P, N, 'Solo testo.', head.id);
+    assert.deepEqual(await figurePlot(ctx(), run()), { skipped: 'the plot is not in the text any more' });
+    assert.equal(issue().status, 'fixed');
+    assert.equal(fake.calls.length, 0);
   });
 });
