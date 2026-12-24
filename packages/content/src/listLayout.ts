@@ -30,6 +30,7 @@ export const punctuate = (tex: string, punctuation = '') => (PUNCTUATED.test(tex
  *
  * - The text between step N and step N+1 of a numbered list is indented under step N. At the margin it would end the list:
  *   the reader prints it outside the steps, and a step on the line right below it becomes part of that paragraph.
+ *   A last line at the margin that ends with a colon ("Sono composti ternari:") introduces the steps after it, so it stays there.
  * - After the last item of a list only the unfinished sentence tells what still belongs to it: a formula that follows an item
  *   without a full stop, and the text that goes on in lower case after that formula.
  *
@@ -64,6 +65,12 @@ function displayBlock(tex: string, punctuation: string, pad: string): string[] {
   return ['$$', ...rows.map((l) => l.replace(new RegExp(`^ {0,${margin}}`), '')), '$$'].map((l) => pad + l);
 }
 
+/** True when the paragraph that starts at line k is the last one before line i and ends with a colon: it introduces what follows. */
+function introduces(lines: string[], k: number, i: number): boolean {
+  const gap = lines.slice(k, i).join('\n').trimEnd();
+  return !ITEM.test(lines[k]) && !/\n[ \t]*\n/.test(gap) && /:[*_]*$/.test(gap);
+}
+
 /** For each line, whether it is prose and whether it starts inside an open $$, where nothing is a marker. */
 function scanLines(lines: string[]): { prose: boolean[]; math: boolean[] } {
   const prose = proseLines(lines);
@@ -95,6 +102,8 @@ function indentSteps(lines: string[]): string[] {
     const last = steps.find((s) => s.indent === indent);
     if (last && Number(m[2]) === last.n + 1 && m[3] === last.mark) {
       let by = 0;
+      /** The gap ends with a line that introduces step N+1. */
+      let intro = false;
       /** The items inside the step, by where their text starts. */
       let inner: number[] = [];
       for (let k = last.line + 1; k < i; k++) {
@@ -104,12 +113,14 @@ function indentSteps(lines: string[]): string[] {
         if (!math[k] && !lines[k - 1].trim()) {
           inner = inner.filter((content) => width(lines[k]) + shift[k] >= content);
           if (!inner.length) by = Math.max(0, last.content - width(lines[k]) - shift[k]);
+          intro = by > 0 && !inner.length && introduces(lines, k, i);
+          if (intro) by = 0;
         }
         const m = math[k] ? null : ITEM.exec(lines[k]);
         if (m) inner = [...inner.filter((content) => m[1].length + shift[k] >= content), m[0].length + shift[k]];
         shift[k] += by;
       }
-      if (by && lines[i - 1].trim()) blankBefore.add(i);
+      if ((by || intro) && lines[i - 1].trim()) blankBefore.add(i);
     }
     steps = [...steps.filter((s) => s !== last), { line: i, indent, content: m[0].length, n: Number(m[2]), mark: m[3] }];
   });
