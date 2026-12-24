@@ -784,7 +784,7 @@ test('image-plain-text and raw-notation: LaTeX in an alt text, and notation outs
     assert.ok(has(img(`alt="A" caption="${raw}"`), 'raw-notation'), raw);
     assert.ok(has(name(raw), 'raw-notation'), raw);
   }
-  for (const ok of ['La media $\\bar{x}$', 'Velocità v_0 e x^2', 'Foto: Anna_123 / Wikimedia', 'Da https://example.org/a_b^c', 'Il file plot_a.png', 'Volume V, pressione p', 'Foto: Anna, CC0', 'Molecola SF₂', 'Decadimento dei raggi gamma', 'Un foglio A4', 'I 3 casi']) {
+  for (const ok of ['La media $\\bar{x}$', 'Velocità v_0 e x^2', 'Foto: Anna_123 / Wikimedia', 'Da https://example.org/a_b^c', 'Da https://example.org/x0', 'Il file plot-x0.svg', 'Le curve $x$$y$', 'Il file plot_a.png', 'Volume V, pressione p', 'Foto: Anna, CC0', 'Molecola SF₂', 'Decadimento dei raggi gamma', 'Un foglio A4', 'I 3 casi']) {
     assert.ok(!has(img(`alt="A" caption="${ok}"`), 'raw-notation'), ok);
   }
   assert.deepEqual(lint(name('Norma in $\\mathbb{R}^{3}$')).filter((f) => f.rule !== 'empty-section'), []);

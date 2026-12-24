@@ -406,6 +406,8 @@ test('a caption keeps its formulas in dollars, and the bare notation around them
   assert.equal(captionText('Senza formule'), 'Senza formule');
   // A reader from before format 1.6 refuses a book with a bare command after "_" or "^".
   assert.equal(captionText('$v_\\theta$, $k_\\mathrm{eff}$, $x^{\\alpha}$'), '$v_{\\theta}$, $k_{\\mathrm{eff}}$, $x^{\\alpha}$');
+  assert.equal(captionText('$x_\\frac{1}{2}$, $x_\\frac{a^{2}}{2}$, $x_\\mathbb R$'), '$x_{\\frac{1}{2}}$, $x_{\\frac{a^{2}}{2}}$, $x_{\\mathbb R}$');
+  assert.equal(captionText('$x$$y$'), '$x$$y$', 'two formulas side by side stay two');
 });
 
 test('the name of a formula keeps its formulas and loses the braces that would end the attributes', async () => {

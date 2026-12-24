@@ -36,8 +36,11 @@ export function latexToPlain(text: string): string {
     .trim();
 }
 
-/** Splits a text at its formulas: the odd parts are formulas, dollars included. */
-const mathParts = (text: string) => text.replace(/\$\$/g, '$').split(/(\$[^$\n]+\$)/);
+/** Splits a text at its formulas: the odd parts are formulas in single dollars. "$x$$y$" holds two of them. */
+const mathParts = (text: string) => text.split(/(\$\$[^$\n]+\$\$|\$[^$\n]+\$)/).map((part, i) => (i % 2 ? part.replace(/^\$\$|\$\$$/g, '$') : part));
+
+/** A command after "_" or "^", with everything it takes: "_\theta", "_\mathrm{eff}", "_\frac{1}{2}", "_\mathbb R". */
+const SCRIPT_COMMAND = /([_^])(\\(?:math[a-z]+|text|bar|hat|vec|tilde|dot|ddot|sqrt|overline) +[A-Za-z\d]|\\[A-Za-z]+(?:\{(?:[^{}]|\{[^{}]*\})*\})*)/g;
 
 /**
  * A figure caption for the reader, which draws the formulas in $...$. They stay as they are, and in the words around them a
@@ -46,7 +49,7 @@ const mathParts = (text: string) => text.replace(/\$\$/g, '$').split(/(\$[^$\n]+
  */
 export function captionText(text: string): string {
   return mathParts(text)
-    .map((part, i) => (i % 2 ? `$${part.slice(1, -1).trim().replace(/([_^])(\\[A-Za-z]+(?:\{[^{}]*\})?)/g, '$1{$2}')}$` : unicodeScripts(part)))
+    .map((part, i) => (i % 2 ? `$${part.slice(1, -1).trim().replace(SCRIPT_COMMAND, '$1{$2}')}$` : unicodeScripts(part)))
     .join('')
     .replace(/"/g, '”')
     .replace(/\s+/g, ' ')
@@ -70,9 +73,10 @@ export function rawNotation(text: string): string | null {
   for (const [i, part] of mathParts(captionText(text)).entries()) {
     if (i % 2) continue;
     if (part.includes('$')) return '$';
-    const word = part.split(/\s+/).find((w) => !NOT_MATH.test(w) && RAW.test(w));
+    const words = part.split(/\s+/).filter((w) => !NOT_MATH.test(w));
+    const word = words.find((w) => RAW.test(w));
     if (word) return word;
-    const plain = PLAIN_INDEX.exec(part);
+    const plain = PLAIN_INDEX.exec(words.join(' '));
     if (plain) return plain[0];
   }
   return null;
