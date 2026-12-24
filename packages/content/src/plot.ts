@@ -6,7 +6,7 @@ import { labelSvg, labelWidth } from './plotLabel.ts';
 /** An axis is linear unless it is logarithmic: then ticks, samples and positions follow the exponent. */
 export type AxisScale = 'linear' | 'log';
 
-/** Declarative function plot rendered to SVG deterministically. */
+/** Declarative function plot rendered to SVG deterministically. A function with no label is the rest of the labelled one before it. */
 export interface PlotSpec { title?: string; xRange: [number, number]; yRange: [number, number]; xScale?: AxisScale; yScale?: AxisScale; xLabel?: string; yLabel?: string;
   functions: { expr: string; label?: string; domain?: [number, number]; style?: 'solid' | 'dashed' }[];
   points?: { x: number; y: number; label?: string; open?: boolean }[];
@@ -176,13 +176,17 @@ function findJump(f: (x: number) => number, a: number, b: number): [number, numb
   let fa = f(a);
   let fb = f(b);
   const whole = Math.abs(fb - fa);
+  let halfway = whole;
   for (let i = 0; i < 30; i++) {
+    if (i === 15) halfway = Math.abs(fb - fa);
     const mid = (a + b) / 2;
     const fm = f(mid);
     if (!Number.isFinite(fm)) return null;
     if (Math.abs(fm - fa) > Math.abs(fb - fm)) { b = mid; fb = fm; } else { a = mid; fa = fm; }
   }
-  return Math.abs(fb - fa) > whole / 2 ? [a, b] : null;
+  const left = Math.abs(fb - fa);
+  // abs(x)^0.02 shrinks slowly at 0, but it still shrinks.
+  return left > whole / 2 && left > halfway * 0.99 ? [a, b] : null;
 }
 
 export function renderPlotSvg(spec: PlotSpec): string {

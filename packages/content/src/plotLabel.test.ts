@@ -18,7 +18,7 @@ test('labelRuns: bare indices and chemical formulas', () => {
     ['x0, f(x0)', 'x‹0›, f(x‹0›)'], ['m2 / m1', 'm‹2› / m‹1›'], ['v/v0', 'v/v‹0›'], ['v1,fin = v2,in', 'v‹1,fin› = v‹2,in›'], ['(x0,y0)', '(x‹0›,y‹0›)'], ['θ1 = 30°', 'θ‹1› = 30°'],
     ['[CO2]0 = [H2]0', '[CO‹2›]‹0› = [H‹2›]‹0›'], ['H2O', 'H‹2›O'], ['AsH3', 'AsH‹3›'], ['Pila Cu2+/Cu', 'Pila Cu«2+»/Cu'], ['Ca^2+', 'Ca«2+»'], ['S^2-', 'S«2−»'],
     ['F/(m1+m2)', 'F/(m‹1›+m‹2›)'], ['(m1-m2)/(m1+m2)', '(m‹1›-m‹2›)/(m‹1›+m‹2›)'], ['f(m2)', 'f(m‹2›)'], ['2H2 + O2 -> 2H2O', '2H‹2› + O‹2› -> 2H‹2›O'], ['Al2(SO4)3', 'Al‹2›(SO‹4›)‹3›'],
-    ['SO42-', 'SO‹4›«2−»'], ['PO43-', 'PO‹4›«3−»'], ['NH4+', 'NH‹4›«+»'], ['OH-', 'OH«−»'], ['[Cu(NH3)4]2+', '[Cu(NH‹3›)‹4›]«2+»'], ['N2O4 <=> 2NO2', 'N‹2›O‹4› ⇌ 2NO‹2›'],
+    ['SO42-', 'SO‹4›«2−»'], ['PO43-', 'PO‹4›«3−»'], ['NH4+', 'NH‹4›«+»'], ['OH-', 'OH«−»'], ['Cl- e Na+', 'Cl«−» e Na«+»'], ['2 H+', '2 H«+»'], ['[Cu(NH3)4]2+', '[Cu(NH‹3›)‹4›]«2+»'], ['N2O4 <=> 2NO2', 'N‹2›O‹4› ⇌ 2NO‹2›'],
   ]) assert.equal(drawn(label), want, label);
 });
 
@@ -30,7 +30,7 @@ test('labelRuns: Greek letters and signs written by name', () => {
 });
 
 test('labelRuns: words, units and numbers stay as they are', () => {
-  for (const label of ['pressione (N/m2)', 'area (m2)', 'portata (m3/s)', 'a (m/s2)', 'V (m3/mol)', '10 m2', 'pressione (psi)', 'costo ($)', 'PM10', 'acciaio S235', 'età', 'chi', 'Fase2', 't = 20 s', 'p = 1,10 V', '(0,1)', 'e²', 'v₀ = 10 m/s', 'spin', 'a_', '^', 'x^()', 'x_{', '2x', 'sin x', "x'(t*)"]) assert.equal(drawn(label), label);
+  for (const label of ['pressione (N/m2)', 'area (m2)', 'portata (m3/s)', 'a (m/s2)', 'V (m3/mol)', 'Q = 2 m3/s', 'portata m3/s', '10 m2', 'x-2', 'V+', '\\constructor', 'pressione (psi)', 'costo ($)', 'PM10', 'acciaio S235', 'età', 'chi', 'Fase2', 't = 20 s', 'p = 1,10 V', '(0,1)', 'e²', 'v₀ = 10 m/s', 'spin', 'a_', '^', 'x^()', 'x_{', '2x', 'sin x', "x'(t*)"]) assert.equal(drawn(label), label);
 });
 
 test('labelSvg: every shift is undone, the text is escaped, and scripts take less room', () => {
