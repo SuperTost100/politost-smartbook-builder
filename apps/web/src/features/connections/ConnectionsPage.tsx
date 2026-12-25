@@ -52,10 +52,11 @@ export default function ConnectionsPage() {
     setChecking(true);
     try {
       const [fresh] = await Promise.all([api('GET /api/connections', { query: { fresh: 1 } }), usage.refetch()]);
+      await qc.cancelQueries({ queryKey: qk.connections }); // An older request still under way would replace the fresh answer.
       qc.setQueryData(qk.connections, fresh);
     } catch (e) { toast(errorText(e), { tone: 'danger' }); } finally { setChecking(false); }
   };
-  const busy = checking || conn.data?.refreshing === true;
+  const busy = checking || (conn.data?.refreshing === true && !conn.isError);
   const stop = useMutation({
     mutationFn: () => api('POST /api/shutdown'),
     onSuccess: () => { setStopOpen(false); setStopped(true); },

@@ -1,6 +1,6 @@
 // Claude Code has no command that lists its models, but it names them when a program starts a stream-json session.
 // Asking costs no tokens, because no message is sent.
-import { execFile } from 'node:child_process';
+import { type ChildProcess, execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { PROVIDERS, type ModelInfo, type Provider } from 'cli-funnel';
 
@@ -42,7 +42,23 @@ export function parseClaudeModels(stdout: string): ModelInfo[] {
 /** What Claude Code at `bin` lists. Empty when it does not answer, as an old version may not. */
 export function readClaudeModels(bin: string, timeoutMs = TIMEOUT_MS): Promise<ModelInfo[]> {
   return new Promise((done) => {
-    const child = execFile(bin, ARGS, { cwd: tmpdir(), timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (_err, stdout) => done(parseClaudeModels(stdout)));
+    let child: ChildProcess;
+    // The timeout ends with this process, so a service that stops takes the question with it.
+    const stop = () => void child.kill();
+    try {
+      child = execFile(bin, ARGS, { cwd: tmpdir(), timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (_err, stdout) => {
+        process.off('exit', stop);
+        try {
+          done(parseClaudeModels(stdout));
+        } catch {
+          done([]); // Entries of another shape, from a version this code does not know.
+        }
+      });
+    } catch {
+      // shortcut: Node refuses to start npm's claude.cmd on Windows, so that install gets the bundled list; use cli-funnel's launcher once it exports it.
+      return done([]);
+    }
+    process.once('exit', stop);
     child.stdin?.on('error', () => undefined); // It exited before reading; the callback above answers.
     child.stdin?.end(REQUEST);
   });

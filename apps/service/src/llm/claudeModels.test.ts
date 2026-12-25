@@ -36,7 +36,9 @@ describe('the model list of Claude Code', () => {
     const good = cli('good', `let s = ''; process.stdin.on('data', (d) => (s += d)).on('end', () => { if (JSON.parse(s).request.subtype === 'initialize') console.log(${JSON.stringify(answer(LISTED))}); });`);
     assert.equal((await readClaudeModels(good)).length, 2);
     assert.deepEqual(await readClaudeModels(cli('old', 'process.exit(1);')), []);
+    assert.deepEqual(await readClaudeModels(cli('changed', `console.log(${JSON.stringify(answer([{ value: 'x', resolvedModel: 'x', supportedEffortLevels: 'low' }]))});`)), []);
     assert.deepEqual(await readClaudeModels(cli('hung', 'setInterval(() => {}, 1000);'), 300), []);
     assert.deepEqual(await readClaudeModels(join(dir, 'missing')), []);
+    assert.deepEqual(await readClaudeModels('refused\0'), [], 'a start that Node refuses, as for a .cmd file on Windows');
   });
 });

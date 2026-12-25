@@ -54,6 +54,7 @@ export type Step = (input: RunInput) => Partial<RunResult> | Error | Promise<Par
 
 /** A scripted funnel: each run() call consumes the next step. */
 export class FakeFunnel implements FunnelLike {
+  refresh?: () => void;
   calls: RunInput[] = [];
   steps: Step[] = [];
   providers: FunnelLike['providers'] = {

@@ -568,7 +568,8 @@ describe('probe and connections', () => {
   });
 
   test('an old answer comes at once while a new check runs behind it, and fresh waits for the new one', async (t) => {
-    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    let nlm = 'not installed';
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: nlm }));
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     assert.equal((await getConnections(kit.ctx)).refreshing, false);
     fake.installed.agent = true;
@@ -580,8 +581,21 @@ describe('probe and connections', () => {
     assert.deepEqual([next.refreshing, next.providers[2].installed], [false, true]);
     fake.installed.agent = false;
     assert.equal((await getConnections(kit.ctx)).providers[2].installed, true, 'kept for a minute');
+    let forgot = 0;
+    fake.refresh = () => { forgot++; };
+    nlm = 'signed out meanwhile';
     const fresh = await getConnections(kit.ctx, { fresh: true });
-    assert.deepEqual([fresh.refreshing, fresh.providers[2].installed], [false, false]);
+    assert.deepEqual([fresh.refreshing, fresh.providers[2].installed, forgot], [false, false, 1]);
+    assert.match(fresh.notebooklm.error ?? '', /signed out meanwhile/);
+  });
+
+  test('a fresh check does not join an ordinary one, and two fresh checks share one', async () => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    const overview = fake.overview;
+    let checks = 0;
+    fake.overview = async () => { checks++; return overview.call(fake); };
+    await Promise.all([getConnections(kit.ctx), getConnections(kit.ctx, { fresh: true }), getConnections(kit.ctx, { fresh: true })]);
+    assert.equal(checks, 2);
   });
 
   test('a failed check behind an old answer shows its error on the next request', async (t) => {

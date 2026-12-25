@@ -14,17 +14,17 @@ const CACHE_MS = 60_000;
 /** What the CLIs answered at one moment. Asking them all takes seconds, most of it NotebookLM and Antigravity. */
 interface Snapshot { at: number; funnel: FunnelLike; providers: ProviderStatus[]; notebooklm: NotebookStatus }
 let cache: Snapshot | null = null;
-let running: { funnel: FunnelLike; value: Promise<Snapshot> } | null = null;
+let running: { funnel: FunnelLike; fresh: boolean; value: Promise<Snapshot> } | null = null;
 
 export function resetConnectionsCache() {
   cache = null;
   running = null;
 }
 
-/** Asks every CLI and keeps the answer. Callers share a check that is under way, except a fresh one, which starts its own. */
+/** Asks every CLI and keeps the answer. Callers share a check that is under way, except that a fresh one joins only another fresh one. */
 function check(ctx: AppContext, fresh: boolean): Promise<Snapshot> {
   const funnel = getFunnel();
-  if (!fresh && running?.funnel === funnel) return running.value;
+  if (running?.funnel === funnel && (running.fresh || !fresh)) return running.value;
   if (fresh) funnel.refresh?.();
   const value = Promise.all([detectProviders(funnel, ctx), notebookStatus({ fresh })]).then(
     ([providers, notebooklm]) => {
@@ -38,7 +38,7 @@ function check(ctx: AppContext, fresh: boolean): Promise<Snapshot> {
       throw err;
     },
   );
-  running = { funnel, value };
+  running = { funnel, fresh, value };
   return value;
 }
 
