@@ -197,8 +197,8 @@ export function resetNlmCache() {
   statusCache = null;
 }
 
-/** False once a failed call has made the last answer doubtful, until the next check. */
-export const nlmStatusKnown = () => statusCache !== null;
+/** The answer of the last check, by whoever asked. Null once a failed call has made it doubtful, until the next check. */
+export const lastNlmStatus = () => statusCache?.value ?? null;
 
 async function fetchUsage(): Promise<UsageReport | null> {
   try {

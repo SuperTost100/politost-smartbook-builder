@@ -3,7 +3,7 @@ import { accessSync, constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import type { ConnectionsResponse, ProviderStatus } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
-import { nlmStatusKnown, notebookStatus, NLM_LOGIN_COMMAND, type NotebookStatus } from '../evidence/nlm.ts';
+import { lastNlmStatus, notebookStatus, NLM_LOGIN_COMMAND, type NotebookStatus } from '../evidence/nlm.ts';
 import { stockKeys } from '../figures/stock.ts';
 import type { RateLimits, UsageWindow } from 'cli-funnel';
 import { accountUsage, getFunnel, type FunnelLike } from './funnel.ts';
@@ -117,7 +117,7 @@ export function findOnPath(names: string[], extra: string[] = []): string | null
  */
 export async function getConnections(ctx: AppContext, opts: { fresh?: boolean } = {}): Promise<ConnectionsResponse> {
   const kept = !opts.fresh && cache?.funnel === getFunnel() ? cache : null;
-  const refreshing = kept !== null && (Date.now() - kept.at > CACHE_MS || !nlmStatusKnown());
+  const refreshing = kept !== null && (Date.now() - kept.at > CACHE_MS || !lastNlmStatus());
   if (refreshing) check(ctx, false).catch(() => undefined);
   const { providers, notebooklm } = kept ?? (await check(ctx, opts.fresh ?? false));
   const soffice = findOnPath(['soffice', 'libreoffice'], ['/Applications/LibreOffice.app/Contents/MacOS/soffice']);
@@ -125,7 +125,8 @@ export async function getConnections(ctx: AppContext, opts: { fresh?: boolean } 
   return {
     refreshing,
     providers,
-    notebooklm: { ...notebooklm, loginCommand: NLM_LOGIN_COMMAND },
+    // A run may have checked NotebookLM since; its answer is newer than the kept one.
+    notebooklm: { ...(lastNlmStatus() ?? notebooklm), loginCommand: NLM_LOGIN_COMMAND },
     libreoffice: { installed: soffice !== null, path: soffice },
     stock: { pixabay: !!keys.pixabay, pexels: !!keys.pexels },
     node: process.version,

@@ -6,7 +6,7 @@ import { FunnelError } from 'cli-funnel';
 import { DEFAULT_ROUTES, ROLES, type Role } from '@smartbuilder/domain';
 import { z } from 'zod';
 import { TaskError } from '../queue/queue.ts';
-import { resetNlmCache, setNlmRunner } from '../evidence/nlm.ts';
+import { notebookStatus, resetNlmCache, setNlmRunner } from '../evidence/nlm.ts';
 import { callTimeoutMs, classifyError, FollowUpError, getConnections, llmTuning, openRole, parseRetryAfter, probeRole, resetConnectionsCache, resetLlmState, runRole, SessionEndedError, setFunnel, withRole } from './index.ts';
 import { FakeFunnel, makeCtx, seedProject, usageOf } from './testkit.ts';
 import { resetHomeWarnings } from './homes.ts';
@@ -599,6 +599,10 @@ describe('probe and connections', () => {
     await new Promise((r) => setTimeout(r, 50));
     const next = await getConnections(kit.ctx);
     assert.deepEqual([next.refreshing, next.notebooklm.error], [false, 'login expired']);
+    nlm = 'seen by a run';
+    resetNlmCache();
+    await notebookStatus(); // An evidence task checks before Connections does.
+    assert.equal((await getConnections(kit.ctx)).notebooklm.error, 'seen by a run');
   });
 
   test('a fresh check does not join an ordinary one, and two fresh checks share one', async () => {
