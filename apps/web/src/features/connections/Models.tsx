@@ -5,11 +5,12 @@ import { DEFAULT_ROUTES, JOBS, ROLES, ROLE_LABELS, type ProbeResult, type Provid
 import { api, errorText } from '../../lib/api';
 import { useToast } from '../../components/Toast';
 import { ModelPicker, describeRoute } from './ModelPicker';
-import { allRoutes, canDo, followers, followJob, isSeparate, isSuggested, sameRoute, setRoute, type Routes, type Slot } from './modelJobs';
+import { allRoutes, canDo, followers, followJob, isSeparate, isSuggested, sameRoute, sameRoutes, setRoute, type Routes, type Slot } from './modelJobs';
 import type { SettingsDraft } from './settingsDraft';
 
-type Probe = ProbeResult | 'running' | { error: string };
+type Probe = ProbeResult | { running: true } | { error: string };
 type Job = (typeof JOBS)[number];
+const isRunning = (p: Probe | undefined) => !!p && 'running' in p;
 const SLOTS = [['primary', 'First choice'], ['fallback', 'If unavailable']] as const;
 
 export function Models({ providers, draft }: { providers: ProviderStatus[]; draft: SettingsDraft & { settings: Settings } }) {
@@ -21,22 +22,28 @@ export function Models({ providers, draft }: { providers: ProviderStatus[]; draf
   const routes = allRoutes(draft.settings.routes);
 
   const save = (next: Routes) => {
-    draft.change({ routes: next });
+    const changed = ROLES.filter((r) => !sameRoutes(next[r], allRoutes(draft.latest()?.routes ?? {})[r]));
+    draft.change({ routes: Object.fromEntries(changed.map((r) => [r, next[r]])) });
     // A test result belongs to the models it was run with.
-    setProbes((p) => Object.fromEntries(Object.entries(p).filter(([r]) => sameRoute(next[r as Role].primary, routes[r as Role].primary) && sameRoute(next[r as Role].fallback, routes[r as Role].fallback))));
+    setProbes((p) => Object.fromEntries(Object.entries(p).filter(([r]) => !changed.includes(r as Role))));
   };
 
   const suggest = () => {
     save({ ...DEFAULT_ROUTES });
-    toast('Every step is back on the suggested models.', { action: { label: 'Undo', onClick: () => save(routes) }, ms: 10_000 });
+    toast('Every step is back on the suggested models.', { action: { label: 'Undo', onClick: () => {
+      // Only what the click changed: a step picked again since then keeps its new model.
+      const now = allRoutes(draft.latest()?.routes ?? {});
+      save(Object.fromEntries(ROLES.map((r) => [r, sameRoutes(now[r], DEFAULT_ROUTES[r]) ? routes[r] : now[r]])) as Routes);
+    } }, ms: 10_000 });
   };
 
   const probe = async (role: Role) => {
-    setProbes((p) => ({ ...p, [role]: 'running' }));
+    const run = { running: true } as const;
+    setProbes((p) => ({ ...p, [role]: run }));
     await draft.flush();
     const result: Probe = await api('POST /api/connections/probe', { body: { role } }).catch((e: unknown) => ({ error: errorText(e) }));
-    // Gone when the model was changed during the test.
-    setProbes((p) => (p[role] === 'running' ? { ...p, [role]: result } : p));
+    // Another test may be running by now, or none, when the model was changed during this one.
+    setProbes((p) => (p[role] === run ? { ...p, [role]: result } : p));
   };
 
   const toggle = (open: boolean) => {
@@ -57,10 +64,10 @@ export function Models({ providers, draft }: { providers: ProviderStatus[]; draf
       <div className="cn-section__head">
         <div>
           <h2 id="cn-models-h" className="ui-panel-title">Models</h2>
-          <p className="ui-muted cn-lede">Choose a model for each job. The second one takes over when the first is unavailable or out of quota. A book set to pause when Claude runs out waits for Claude instead.</p>
+          <p className="ui-muted cn-lede">Choose a model for each job. The second one takes over when the first is unavailable or out of quota. A book set to pause when Claude runs out never uses the second model of a step that starts on Claude.</p>
         </div>
         <div className="ui-row cn-save">
-          <span className={`cn-state${draft.state === 'error' ? ' is-error' : ''}`} role="status" aria-live="polite">{draft.state === 'saving' ? 'Saving…' : draft.state === 'saved' ? 'Saved' : draft.state === 'error' ? `Could not save: ${draft.error}` : ''}</span>
+          <span className={`cn-state${draft.state === 'error' ? ' is-error' : ''}`} role="status" aria-live="polite">{draft.state === 'saving' ? 'Saving…' : draft.state === 'saved' ? 'Saved' : draft.state === 'error' ? 'Not saved' : ''}</span>
           <button type="button" className="ui-btn ui-btn--sm" disabled={isSuggested(routes)} onClick={suggest}>Use suggested models</button>
         </div>
       </div>
@@ -75,7 +82,7 @@ export function Models({ providers, draft }: { providers: ProviderStatus[]; draf
                 <p className="cn-job__help">{job.help}</p>
                 <Separate job={job} routes={routes} providers={providers} onShow={showStep} />
               </div>
-              {SLOTS.map(([slot]) => <SlotPicker key={slot} name={job.label} role={job.lead} slot={slot} routes={routes} providers={providers} roles={() => followers(routes, job, slot)} onChange={save} />)}
+              {SLOTS.map(([slot]) => <SlotPicker key={slot} name={job.label} role={job.lead} slot={slot} routes={routes} providers={providers} roles={() => followers(routes, job)} onChange={save} />)}
             </li>
           ))}
         </ul>
@@ -96,7 +103,7 @@ export function Models({ providers, draft }: { providers: ProviderStatus[]; draf
                       <h4 className="cn-job__name">{label}</h4>
                       <p className="cn-job__help">{help}{role !== job.lead && !isSeparate(routes, job, role) && ` Same as ${job.label}.`}</p>
                       <div className="ui-row cn-job__actions">
-                        <button type="button" className="ui-btn ui-btn--link" aria-label={`Test ${label}`} disabled={probes[role] === 'running'} onClick={() => void probe(role)}>{probes[role] === 'running' ? 'Testing…' : 'Test'}</button>
+                        <button type="button" className="ui-btn ui-btn--link" aria-label={`Test ${label}`} disabled={isRunning(probes[role])} onClick={() => void probe(role)}>{isRunning(probes[role]) ? 'Testing…' : 'Test'}</button>
                         {back !== routes && <button type="button" className="ui-btn ui-btn--link" onClick={() => save(back)}>Use the same as {job.label}</button>}
                         <ProbeText p={probes[role]} />
                       </div>
@@ -149,7 +156,7 @@ function Separate({ job, routes, providers, onShow }: { job: Job; routes: Routes
 }
 
 function ProbeText({ p }: { p: Probe | undefined }) {
-  if (!p || p === 'running') return null;
+  if (!p || 'running' in p) return null;
   if ('error' in p) return <span className="cn-probe is-bad" role="status">{p.error}</span>;
   return <span className={`cn-probe ${p.ok ? 'is-ok' : 'is-bad'}`} role="status">{p.ok ? 'Works' : 'Failed'} ({(p.ms / 1000).toFixed(1)} s). {p.detail}</span>;
 }

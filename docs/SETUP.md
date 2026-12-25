@@ -30,7 +30,7 @@ Smart Builder calls the tools through [cli-funnel](https://github.com/SuperTost1
 | Antigravity | `agy` (version 1.5.0 or newer) | Takes over the writing and the review when Claude or Codex is out of quota (Gemini Neon) |
 | Cursor Agent | `cursor-agent login` | Nothing by default |
 
-The work is split into five jobs: read and sort, plan, write, draw, and check. Each has a first choice and a second model that takes over, and you change them under **Connections**. The jobs are made of 14 smaller steps (the *roles* in the code), and **Advanced** on the same page sets a model for a single step. Changing the model of a job also changes its steps, except the ones that run on a different model than the job, which stay as they are. A few rules behind the defaults:
+The work is split into five jobs: read and sort, plan, write, draw, and check. Each has a first choice and a second model that takes over, and you change them under **Connections**. The jobs are made of 14 smaller steps (the *roles* in the code), and **Advanced** on the same page sets a model for a single step. Changing the model of a job also changes its steps, except the ones set separately (the job lists them), which stay as they are. A few rules behind the defaults:
 
 - The reviewer should come from a different vendor than the writer, so it does not share the writer's blind spots. The same goes for the second opinion and the reviewer.
 - Reading pages needs a model that accepts images (Claude, Codex or Antigravity).

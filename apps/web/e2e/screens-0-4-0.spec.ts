@@ -292,7 +292,7 @@ test.describe('Book setup', () => {
     await expect(page.getByText('the jobs that start on Claude never use their fallback for this book')).toBeVisible();
     await expect(page.getByText('Any other failure, such as a timeout, is retried and then stops the task.')).toBeVisible();
     await page.goto('/connections');
-    await expect(page.getByText('A book set to pause when Claude runs out waits for Claude instead.')).toBeVisible();
+    await expect(page.getByText('A book set to pause when Claude runs out never uses the second model of a step that starts on Claude.')).toBeVisible();
   });
 
   test('the setup page works from the keyboard and does not overflow at 390 px', async ({ page }) => {
@@ -1391,12 +1391,17 @@ test.describe('Connections: usage and routing', () => {
 
   /** The settings the page saves, on top of the default models. */
   const mockSettings = async (page: Page, routes: Partial<Record<Role, RoleRoute>> = {}) => {
+    const puts: string[][] = [];
     let settings = { routes: { ...DEFAULT_ROUTES, ...routes }, evidenceMode: 'local', concurrency: { claude: 2, codex: 2 } };
     await page.route(/\/api\/settings$/, (route) => {
-      if (route.request().method() === 'PUT') settings = { ...settings, ...route.request().postDataJSON() };
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON();
+        settings = { ...settings, ...body, routes: { ...settings.routes, ...body.routes } }; // merged as the service does
+        puts.push(Object.keys(body.routes ?? {}));
+      }
       return answer(route, settings);
     });
-    return () => settings.routes;
+    return Object.assign(() => settings.routes, { puts });
   };
   const claude = (model: string, effort = 'medium') => ({ provider: 'claude', model, effort });
 
@@ -1468,16 +1473,64 @@ test.describe('Connections: usage and routing', () => {
     await expect.poll(() => [saved().planner.primary.model, saved().research]).toEqual(['gpt-6-sol', { primary: DEFAULT_ROUTES.research.primary }]);
   });
 
-  test('the suggested models come back with one click, which can be undone, and a change made just before leaving is saved', async ({ page }) => {
+  test('the suggested models come back with one click, and Undo puts back only what that changed, also from another page', async ({ page }) => {
     const mine = { primary: claude('claude-sonnet-5') };
-    const saved = await mockSettings(page, { writer: mine });
-    await page.goto('/connections');
+    const saved = await mockSettings(page, { writer: mine, planner: mine });
+    await page.goto('/connections?advanced=1');
     const suggest = page.getByRole('button', { name: 'Use suggested models' });
     await suggest.click();
     await expect(suggest).toBeDisabled();
     await expect.poll(() => saved().writer).toEqual(DEFAULT_ROUTES.writer);
+    expect(saved.puts).toEqual([['planner', 'writer']]);
+    await page.getByRole('button', { name: /^Plan the book, first choice/ }).click();
+    await page.getByRole('dialog', { name: 'Plan the book, first choice' }).getByRole('button', { name: 'Opus 5.5', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('link', { name: 'Smart Builder' }).click(); // at once: the last change is still waiting to be saved
     await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => [saved().writer, saved().planner.primary]).toEqual([mine, claude('claude-opus-5-5')]);
+  });
+
+  test('a save that is slow when the page is left cannot overwrite a choice made after coming back', async ({ page }) => {
+    const saved = await mockSettings(page);
+    let release = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    let first = true;
+    await page.route(/\/api\/settings$/, async (route) => {
+      if (route.request().method() === 'PUT' && first) { first = false; await held; }
+      return route.fallback();
+    });
+    await page.goto('/connections');
+    const draw = page.getByRole('button', { name: /^Draw, first choice/ });
+    const pick = async (name: string) => { await draw.click(); await page.getByRole('dialog', { name: 'Draw, first choice' }).getByRole('button', { name, exact: true }).click(); await page.keyboard.press('Escape'); };
+    await pick('Opus 5.5');
+    await expect(page.getByText('Saving…')).toBeVisible();
+    await pick('GPT-6 Sol');
     await page.getByRole('link', { name: 'Smart Builder' }).click();
-    await expect.poll(() => saved().writer).toEqual(mine);
+    await page.getByRole('link', { name: 'Connections' }).click();
+    await expect(draw).toHaveAccessibleName(/GPT-6 Sol/);
+    await pick('Sonnet 5');
+    release();
+    await expect.poll(() => saved.puts.length).toBeGreaterThan(1);
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await expect.poll(() => saved().illustrator.primary.model).toBe('claude-sonnet-5');
+  });
+
+  test('a test that ends after its model was changed does not answer for the new one', async ({ page }) => {
+    await mockSettings(page);
+    const replies: ((detail: string) => void)[] = [];
+    await page.route(/\/api\/connections\/probe$/, (route) => new Promise<void>((done) => { replies.push((detail) => { void answer(route, { ok: true, ms: 1000, detail }).then(done); }); }));
+    await page.goto('/connections?advanced=1');
+    const test = page.getByRole('button', { name: 'Test Figures' });
+    await test.click();
+    await expect.poll(() => replies.length).toBe(1);
+    await page.getByRole('button', { name: /^Figures, first choice/ }).click();
+    await page.getByRole('dialog', { name: 'Figures, first choice' }).getByRole('button', { name: 'Sonnet 5', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await test.click();
+    await expect.poll(() => replies.length).toBe(2);
+    replies[0]('old model');
+    replies[1]('new model');
+    await expect(page.getByText('Works (1.0 s). new model')).toBeVisible();
+    await expect(page.getByText('old model')).toHaveCount(0);
   });
 });

@@ -11,6 +11,8 @@ export const allRoutes = (saved: Partial<Routes>): Routes => Object.fromEntries(
 
 export const sameRoute = (a: Route | undefined, b: Route | undefined) => a?.provider === b?.provider && a?.model === b?.model && (a?.effort || undefined) === (b?.effort || undefined);
 
+export const sameRoutes = (a: RoleRoute, b: RoleRoute) => sameRoute(a.primary, b.primary) && sameRoute(a.fallback, b.fallback);
+
 /** Whether a provider can do a role at all. One the page knows nothing about is let through. */
 export function canDo(role: Role, provider: string, providers: ProviderStatus[]): boolean {
   const needs = ROLE_LABELS[role].needs;
@@ -19,8 +21,10 @@ export function canDo(role: Role, provider: string, providers: ProviderStatus[])
   return true;
 }
 
-/** The roles that a change of the job's model takes along: its lead, and those on the same model as the lead now. */
-export const followers = (routes: Routes, job: Job, slot: Slot): Role[] => job.roles.filter((r) => r === job.lead || sameRoute(routes[r][slot], routes[job.lead][slot]));
+export const isSeparate = (routes: Routes, job: Job, role: Role) => !sameRoutes(routes[role], routes[job.lead]);
+
+/** The roles that a change of the job takes along: its lead and those on the same two models. */
+export const followers = (routes: Routes, job: Job): Role[] => job.roles.filter((r) => !isSeparate(routes, job, r));
 
 /** Sets one slot of the given roles. A role that cannot run on the new model keeps the one it has. */
 export function setRoute(routes: Routes, roles: Role[], slot: Slot, route: Route | undefined, providers: ProviderStatus[]): Routes {
@@ -33,15 +37,13 @@ export function setRoute(routes: Routes, roles: Role[], slot: Slot, route: Route
   return next;
 }
 
-export const isSeparate = (routes: Routes, job: Job, role: Role) => !sameRoute(routes[role].primary, routes[job.lead].primary) || !sameRoute(routes[role].fallback, routes[job.lead].fallback);
-
 /** The routes with a role back on the models of its job, or the same object when nothing would change. */
 export function followJob(routes: Routes, job: Job, role: Role, providers: ProviderStatus[]): Routes {
   const next = (['primary', 'fallback'] as const).reduce((r, slot) => setRoute(r, [role], slot, routes[job.lead][slot], providers), routes);
-  return sameRoute(next[role].primary, routes[role].primary) && sameRoute(next[role].fallback, routes[role].fallback) ? routes : next;
+  return sameRoutes(next[role], routes[role]) ? routes : next;
 }
 
-export const isSuggested = (routes: Routes) => ROLES.every((r) => sameRoute(routes[r].primary, DEFAULT_ROUTES[r].primary) && sameRoute(routes[r].fallback, DEFAULT_ROUTES[r].fallback));
+export const isSuggested = (routes: Routes) => ROLES.every((r) => sameRoutes(routes[r], DEFAULT_ROUTES[r]));
 
 /** The route for a model picked from the list: the effort stays when the new model has it, else medium. */
 export function pickModel(current: Route | undefined, provider: string, model: { id: string; efforts: string[] }): Route {

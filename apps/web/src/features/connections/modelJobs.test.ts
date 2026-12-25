@@ -15,8 +15,9 @@ test('every role is in exactly one job, and every lead is in its own', () => {
 
 test('a job takes along the roles on its model and leaves the ones set separately', () => {
   const routes = allRoutes({});
-  assert.deepEqual(followers(routes, job('read'), 'primary'), ['bulk', 'evidence', 'student']);
-  const next = setRoute(routes, followers(routes, job('read'), 'primary'), 'primary', claude, providers);
+  assert.deepEqual(followers(routes, job('read')), ['bulk', 'evidence', 'student']);
+  assert.deepEqual(followers(routes, job('check')), ['verifier'], 'one different model is enough to be separate, though the review has the same second model');
+  const next = setRoute(routes, followers(routes, job('read')), 'primary', claude, providers);
   assert.deepEqual([next.bulk.primary, next.evidence.primary, next.student.primary], [claude, claude, claude]);
   assert.deepEqual(next.vision, DEFAULT_ROUTES.vision);
   assert.deepEqual(next.bulk.fallback, DEFAULT_ROUTES.bulk.fallback, 'the other slot stays');
@@ -26,9 +27,7 @@ test('a job takes along the roles on its model and leaves the ones set separatel
 
 test('a role keeps its model when it cannot run on the new one', () => {
   const routes = allRoutes({});
-  const plan = followers(routes, job('plan'), 'primary');
-  assert.deepEqual(plan, ['planner', 'research']);
-  const next = setRoute(routes, plan, 'primary', gpt, providers);
+  const next = setRoute(routes, ['planner', 'research'], 'primary', gpt, providers);
   assert.deepEqual([next.planner.primary, next.research.primary], [gpt, DEFAULT_ROUTES.research.primary]);
   const blind = setRoute(routes, ['vision'], 'primary', { provider: 'agent', model: 'x' }, providers);
   assert.deepEqual(blind.vision, DEFAULT_ROUTES.vision);
