@@ -1,7 +1,7 @@
 // Reading pages with the vision model, only after the author asks: the pages whose text is garbled or missing are
 // rendered and sent to the model of the vision role, one at a time per book, in the background. The page row holds the
 // state the screens show. A usage limit makes the page wait and the builder tries it again by itself at the time the
-// provider gives; a restart turns a reading under way into a failure to retry.
+// provider gives. A restart goes on with the pages that were waiting; only a page the builder died on is a failure to retry.
 import type { PageLight } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { transcribePage } from '../evidence/index.ts';
@@ -18,6 +18,8 @@ const STOPPED = 'The builder stopped while reading this page. Read it again.';
 /** A provider that names no reset time is tried again after this long. */
 const DEFAULT_RETRY_MS = 30 * 60_000;
 
+/** Services that are shutting down: they start no page, and the one under way goes back in the queue. */
+const paused = new WeakSet<AppContext>();
 const chains = new Map<string, Promise<void>>();
 const retries = new Map<string, NodeJS.Timeout>();
 
@@ -71,6 +73,7 @@ function queuePage(ctx: AppContext, projectId: string, resourceId: string, idx: 
 }
 
 async function readOne(ctx: AppContext, projectId: string, resourceId: string, idx: number): Promise<void> {
+  if (paused.has(ctx)) return;
   const load = () => ctx.db.get<{ vision_state: string | null; included: number }>(
     `SELECT p.vision_state, ${inBookSql('r')} AS included FROM pages p JOIN resources r ON r.id = p.resource_id WHERE p.resource_id = ? AND p.idx = ?`, resourceId, idx,
   );
@@ -89,6 +92,8 @@ async function readOne(ctx: AppContext, projectId: string, resourceId: string, i
     ctx.db.run('UPDATE pages SET vision_state = NULL, vision_error = NULL, vision_retry_at = NULL WHERE resource_id = ? AND idx = ?', resourceId, idx);
     emit(ctx, projectId, resourceId, idx, 'read');
   } catch (err) {
+    // The CLI was stopped together with the builder. The page is back in the queue already.
+    if (paused.has(ctx)) return;
     // The transcription refuses the page of a file left out while its image was rendered: the reading is cancelled, not failed.
     const now = load();
     if (now && !now.included) return cancel();
@@ -114,12 +119,22 @@ function scheduleRetry(ctx: AppContext, projectId: string, resourceId: string, i
   retries.set(key, timer);
 }
 
+/** Before a normal stop: the page being read goes back in the queue, so the next start reads it again. */
+export function pauseReading(ctx: AppContext): void {
+  paused.add(ctx);
+  ctx.db.run(`UPDATE pages SET vision_state = 'queued' WHERE vision_state = 'reading'`);
+}
+
 /**
- * After a restart: readings that were queued or running are failures to retry by hand, and the ones waiting for a usage
- * limit to reset get their timer again.
+ * After a restart: the queued pages are read, and the ones waiting for a usage limit to reset get their timer again. A
+ * page still marked as being read is one the builder crashed on. It waits for the author, so it cannot crash every start.
  */
 export function resumeReading(ctx: AppContext): void {
-  ctx.db.run(`UPDATE pages SET vision_state = 'failed', vision_error = ?, vision_retry_at = NULL WHERE vision_state IN ('queued', 'reading')`, STOPPED);
+  ctx.db.run(`UPDATE pages SET vision_state = 'failed', vision_error = ?, vision_retry_at = NULL WHERE vision_state = 'reading'`, STOPPED);
+  const queued = ctx.db.all<{ resource_id: string; idx: number; project_id: string }>(
+    `SELECT p.resource_id, p.idx, r.project_id FROM pages p JOIN resources r ON r.id = p.resource_id WHERE p.vision_state = 'queued' ORDER BY r.created_at, r.id, p.idx`,
+  );
+  for (const q of queued) enqueue(q.project_id, () => readOne(ctx, q.project_id, q.resource_id, Number(q.idx)));
   const waiting = ctx.db.all<{ resource_id: string; idx: number; at: string; project_id: string }>(
     `SELECT p.resource_id, p.idx, p.vision_retry_at AS at, r.project_id FROM pages p JOIN resources r ON r.id = p.resource_id
      WHERE p.vision_state = 'failed' AND p.vision_retry_at IS NOT NULL`,

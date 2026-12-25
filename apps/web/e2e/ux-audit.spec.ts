@@ -143,6 +143,21 @@ test.describe('Outline: while the outline is generated', () => {
   });
 });
 
+test.describe('Outline: before the topics are mapped', () => {
+  test('the page names the missing step and links to it, instead of starting a run that fails', async ({ page }) => {
+    await mockApi(page);
+    await page.route(/\/api\/projects\/p1\/outline$/, (route) => answer(route, { current: null, history: [] }));
+    await page.route(/\/api\/projects\/p1\/topics$/, (route) => answer(route, []));
+    await page.goto('/books/p1/outline');
+    const editor = page.getByRole('region', { name: 'Common index' });
+    await expect(editor.getByText('they are not mapped yet')).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Generate outline' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Generate outline' })).toBeDisabled();
+    await editor.getByRole('link', { name: 'Go to Sources' }).click();
+    await expect(page).toHaveURL(/\/books\/p1\/sources$/);
+  });
+});
+
 test.describe('Pages for a book or chapter that does not exist', () => {
   test.beforeEach(async ({ page }) => { await mockApi(page); });
 

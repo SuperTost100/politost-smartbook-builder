@@ -7,7 +7,7 @@ import { storeResource } from '../extract/index.ts';
 import { makePdf } from '../extract/testkit.ts';
 import { setEvidenceDeps } from '../evidence/index.ts';
 import { extractFiles, filesIdle } from '../pipeline/files.ts';
-import { readingDeps, readingIdle, readPages, resumeReading, stopReadingTimers } from '../pipeline/pageReading.ts';
+import { pauseReading, readingDeps, readingIdle, readPages, resumeReading, stopReadingTimers } from '../pipeline/pageReading.ts';
 import { TaskError } from '../queue/queue.ts';
 import { installFakes, multipart, projectBody, startApp, type TestApp } from './testkit.ts';
 
@@ -180,7 +180,7 @@ describe('reading pages with AI', () => {
     } else assert.equal(fts, undefined, 'the deleted page has no search row');
   });
 
-  it('turns a reading the builder did not finish before a restart into a failure to retry', async () => {
+  it('turns the page the builder crashed on into a failure to retry', async () => {
     const { rid } = await addDeck('read-restart');
     t.ctx.db.run(`UPDATE pages SET vision_state = 'reading' WHERE resource_id = ? AND idx = 1`, rid);
     const restarted = createContext(t.ctx.config);
@@ -190,6 +190,34 @@ describe('reading pages with AI', () => {
       assert.equal(row.vision_state, 'failed');
       assert.match(row.vision_error, /stopped while reading/);
     } finally {
+      restarted.db.close();
+    }
+  });
+
+  it('goes on after a normal stop with the page it was reading and the ones that waited', async () => {
+    const { projectId, rid } = await addDeck('read-stop');
+    const original = readingDeps.transcribe;
+    const states = (db = t.ctx.db) => db.all<{ s: string | null }>('SELECT vision_state AS s FROM pages WHERE resource_id = ? ORDER BY idx', rid).map((r) => r.s);
+    const stopping = createContext(t.ctx.config);
+    const restarted = createContext(t.ctx.config);
+    const read: number[] = [];
+    let kill!: (e: Error) => void;
+    try {
+      readingDeps.transcribe = () => new Promise((_, reject) => { kill = reject; });
+      readPages(stopping, rid, [0, 1]);
+      while (!kill) await new Promise((r) => setTimeout(r, 5));
+      assert.deepEqual(states().slice(0, 2), ['reading', 'queued']);
+      pauseReading(stopping);
+      kill(new Error('killed'));
+      await readingIdle(projectId);
+      assert.deepEqual(states().slice(0, 2), ['queued', 'queued'], 'the page whose call was killed is not a failure');
+      readingDeps.transcribe = async (_ctx, _rid, idx) => { read.push(idx); return undefined as never; };
+      resumeReading(restarted);
+      await readingIdle(projectId);
+      assert.deepEqual([read, states().slice(0, 2)], [[0, 1], [null, null]]);
+    } finally {
+      readingDeps.transcribe = original;
+      stopping.db.close();
       restarted.db.close();
     }
   });
