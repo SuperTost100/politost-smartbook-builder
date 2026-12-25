@@ -41,8 +41,9 @@ export function Models({ providers, draft }: { providers: ProviderStatus[]; draf
     const run = { route: routes[role], result: { running: true } as const };
     setProbes((p) => ({ ...p, [role]: run }));
     const saved = await draft.flush();
-    // The service tests the models it has. They are others when the save failed, or when the step was changed while it ran.
-    if (!sameRoutes(allRoutes(saved?.routes ?? {})[role], run.route)) return setProbes((p) => (p[role] === run ? { ...p, [role]: undefined } : p));
+    // The service tests the models it has. They are others when the save failed, or when the step was changed while it ran:
+    // the save of that change may already be on its way, ahead of the test.
+    if (![saved, draft.latest()].every((s) => sameRoutes(allRoutes(s?.routes ?? {})[role], run.route))) return setProbes((p) => (p[role] === run ? { ...p, [role]: undefined } : p));
     const result: Probe = await api('POST /api/connections/probe', { body: { role } }).catch((e: unknown) => ({ error: errorText(e) }));
     // Another test may be running by now, when the model was changed during this one.
     setProbes((p) => (p[role] === run ? { ...p, [role]: { ...run, result } } : p));

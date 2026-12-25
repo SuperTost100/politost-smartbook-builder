@@ -37,6 +37,11 @@ export function setFunnel(fake: FunnelLike | null) {
   usageCache = new Map();
 }
 
+/** Makes the next accountUsage ask the CLIs again. */
+export function forgetUsage() {
+  usageCache.clear();
+}
+
 /** The account's usage windows, read at most once a minute. Null when the provider cannot report them or does not answer in time. Codex is asked through the same home as the calls. */
 export function accountUsage(provider: string, config: Config): Promise<RateLimits | null> {
   const hit = usageCache.get(provider);

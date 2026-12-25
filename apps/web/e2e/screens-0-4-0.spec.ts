@@ -1370,12 +1370,20 @@ test.describe('Connections: usage and routing', () => {
   test('an old answer shows at once and is replaced when the new check is done; a saved model the CLI dropped says so', async ({ page }) => {
     let reads = 0;
     const answerWith = (refreshing: boolean, models: string[]) => ({ refreshing, providers: [{ provider: 'claude', label: 'Claude', installed: true, version: '2', signedIn: true, models: models.map((id) => ({ id, label: id, efforts: [] })), capabilities: { images: true, schema: 'native', system: true }, error: null, usage: [], limit: null }], notebooklm: { installed: false, signedIn: false, account: null, usage: [], error: null, loginCommand: '' }, libreoffice: { installed: true, path: '/usr/bin/soffice' }, stock: { pixabay: false, pexels: false }, node: 'v24', dataDir: '/data' });
-    await page.route(/\/api\/connections$/, (route) => answer(route, reads++ ? answerWith(false, ['claude-new', 'claude-sonnet-5']) : answerWith(true, ['claude-sonnet-5'])));
+    let checked = () => {};
+    const check = new Promise<void>((r) => { checked = r; });
+    await page.route(/\/api\/connections$/, async (route) => {
+      if (!reads++) return answer(route, answerWith(true, ['claude-sonnet-5']));
+      await check;
+      return answer(route, answerWith(false, ['claude-new', 'claude-sonnet-5']));
+    });
     await page.goto('/connections');
     const plan = page.getByRole('button', { name: /^Plan, first choice/ });
     await expect(plan).toHaveAccessibleName('Plan, first choice: claude-opus-5-5, Claude, not in its list, medium effort');
     await plan.click();
     const models = page.getByRole('dialog', { name: 'Plan, first choice' }).getByRole('group', { name: 'Claude' }).getByRole('button');
+    await expect(models).toHaveText(['claude-sonnet-5', 'claude-opus-5-5 (not in the list)']);
+    checked();
     await expect(models).toHaveText(['claude-new', 'claude-sonnet-5', 'claude-opus-5-5 (not in the list)']); // the open list takes the new answer too
     await expect(models.nth(2)).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'Check again' })).toBeEnabled();
@@ -1559,6 +1567,27 @@ test.describe('Connections: usage and routing', () => {
     await page.getByRole('link', { name: 'Connections' }).click();
     await expect(draw).toBeVisible();
     await expect(page.getByText('Saved', { exact: true })).toHaveCount(0);
+  });
+
+  test('a test does not start when its model was changed during the save before it', async ({ page }) => {
+    const saved = await mockSettings(page);
+    let release = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    let probes = 0;
+    await page.route(/\/api\/settings$/, async (route) => { if (route.request().method() === 'PUT') await held; return route.fallback(); });
+    await page.route(/\/api\/connections\/probe$/, (route) => { probes++; return answer(route, { ok: true, ms: 1000, detail: 'wrong model' }); });
+    await page.goto('/connections?advanced=1');
+    const pick = async (name: string) => { await page.getByRole('button', { name: /^Figures, first choice/ }).click(); await page.getByRole('dialog', { name: 'Figures, first choice' }).getByRole('button', { name, exact: true }).click(); await page.keyboard.press('Escape'); };
+    await pick('Sonnet 5');
+    await page.getByRole('button', { name: 'Test Figures' }).click();
+    await expect(page.getByText('Saving…')).toBeVisible();
+    await pick('Opus 5.5');
+    await page.waitForTimeout(700); // the second save now waits for the first
+    release();
+    await expect.poll(() => saved().illustrator.primary.model).toBe('claude-opus-5-5');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Test Figures' })).toBeEnabled();
+    expect(probes).toBe(0);
   });
 
   test('a test that ends after its model was changed does not answer for the new one', async ({ page }) => {

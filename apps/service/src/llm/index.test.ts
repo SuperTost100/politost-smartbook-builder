@@ -590,6 +590,15 @@ describe('probe and connections', () => {
     assert.match(fresh.notebooklm.error ?? '', /signed out meanwhile/);
   });
 
+  test('a fresh check reads the weekly usage again, also within its minute', async () => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    await getConnections(kit.ctx, { fresh: true });
+    const asked = fake.rateLimitOptions.length;
+    assert.ok(asked > 0);
+    await getConnections(kit.ctx, { fresh: true });
+    assert.equal(fake.rateLimitOptions.length, asked * 2);
+  });
+
   test('a NotebookLM call that failed starts a new check, also within the minute', async () => {
     let nlm = 'before';
     setNlmRunner(async () => ({ code: 1, stdout: '', stderr: nlm }));

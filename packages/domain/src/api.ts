@@ -110,7 +110,7 @@ export interface Api {
 
   'GET /api/settings': { res: Settings };
   'PUT /api/settings': { body: Partial<Settings>; res: Settings };
-  /** Answers at once with the last check. `fresh=1` waits for a new one. */
+  /** Answers at once with the last check. `fresh=1` waits for a new one, and needs the header `x-smartbuilder: 1`. */
   'GET /api/connections': { res: ConnectionsResponse };
   /** Model calls of the last `days` days (default 30) per provider, from the usage the builder recorded. */
   'GET /api/usage': { res: UsageSummary };
