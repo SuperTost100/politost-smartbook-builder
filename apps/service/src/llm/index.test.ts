@@ -6,7 +6,7 @@ import { FunnelError } from 'cli-funnel';
 import { DEFAULT_ROUTES, ROLES, type Role } from '@smartbuilder/domain';
 import { z } from 'zod';
 import { TaskError } from '../queue/queue.ts';
-import { setNlmRunner } from '../evidence/nlm.ts';
+import { resetNlmCache, setNlmRunner } from '../evidence/nlm.ts';
 import { callTimeoutMs, classifyError, FollowUpError, getConnections, llmTuning, openRole, parseRetryAfter, probeRole, resetConnectionsCache, resetLlmState, runRole, SessionEndedError, setFunnel, withRole } from './index.ts';
 import { FakeFunnel, makeCtx, seedProject, usageOf } from './testkit.ts';
 import { resetHomeWarnings } from './homes.ts';
@@ -587,6 +587,18 @@ describe('probe and connections', () => {
     const fresh = await getConnections(kit.ctx, { fresh: true });
     assert.deepEqual([fresh.refreshing, fresh.providers[2].installed, forgot], [false, false, 1]);
     assert.match(fresh.notebooklm.error ?? '', /signed out meanwhile/);
+  });
+
+  test('a NotebookLM call that failed starts a new check, also within the minute', async () => {
+    let nlm = 'before';
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: nlm }));
+    await getConnections(kit.ctx);
+    nlm = 'login expired';
+    resetNlmCache(); // What nlmCall does when a call fails.
+    assert.equal((await getConnections(kit.ctx)).refreshing, true);
+    await new Promise((r) => setTimeout(r, 50));
+    const next = await getConnections(kit.ctx);
+    assert.deepEqual([next.refreshing, next.notebooklm.error], [false, 'login expired']);
   });
 
   test('a fresh check does not join an ordinary one, and two fresh checks share one', async () => {

@@ -3,7 +3,7 @@ import { accessSync, constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import type { ConnectionsResponse, ProviderStatus } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
-import { notebookStatus, NLM_LOGIN_COMMAND, type NotebookStatus } from '../evidence/nlm.ts';
+import { nlmStatusKnown, notebookStatus, NLM_LOGIN_COMMAND, type NotebookStatus } from '../evidence/nlm.ts';
 import { stockKeys } from '../figures/stock.ts';
 import type { RateLimits, UsageWindow } from 'cli-funnel';
 import { accountUsage, getFunnel, type FunnelLike } from './funnel.ts';
@@ -112,12 +112,12 @@ export function findOnPath(names: string[], extra: string[] = []): string | null
 }
 
 /**
- * The last answer of the CLIs, at once. One older than a minute comes with `refreshing` while a new check runs behind it.
+ * The last answer of the CLIs, at once. One older than a minute, or from before a NotebookLM call failed, comes with `refreshing` while a new check runs behind it.
  * Waits for the check only when there is no answer yet, or when `fresh` asks for a new one.
  */
 export async function getConnections(ctx: AppContext, opts: { fresh?: boolean } = {}): Promise<ConnectionsResponse> {
   const kept = !opts.fresh && cache?.funnel === getFunnel() ? cache : null;
-  const refreshing = kept !== null && Date.now() - kept.at > CACHE_MS;
+  const refreshing = kept !== null && (Date.now() - kept.at > CACHE_MS || !nlmStatusKnown());
   if (refreshing) check(ctx, false).catch(() => undefined);
   const { providers, notebooklm } = kept ?? (await check(ctx, opts.fresh ?? false));
   const soffice = findOnPath(['soffice', 'libreoffice'], ['/Applications/LibreOffice.app/Contents/MacOS/soffice']);

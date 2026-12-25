@@ -197,6 +197,9 @@ export function resetNlmCache() {
   statusCache = null;
 }
 
+/** False once a failed call has made the last answer doubtful, until the next check. */
+export const nlmStatusKnown = () => statusCache !== null;
+
 async function fetchUsage(): Promise<UsageReport | null> {
   try {
     const res = await runNlm(['usage', '--json'], { timeoutMs: 30_000 });
