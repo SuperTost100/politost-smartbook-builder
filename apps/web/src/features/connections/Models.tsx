@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
-import { DEFAULT_ROUTES, JOBS, ROLES, ROLE_LABELS, type ProbeResult, type ProviderStatus, type Role, type Route, type Settings } from '@smartbuilder/domain';
+import { DEFAULT_ROUTES, JOBS, ROLES, ROLE_LABELS, type ProbeResult, type ProviderStatus, type Role, type RoleRoute, type Route, type Settings } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { useToast } from '../../components/Toast';
 import { ModelPicker, describeRoute } from './ModelPicker';
@@ -18,14 +18,14 @@ export function Models({ providers, draft }: { providers: ProviderStatus[]; draf
   const [params, setParams] = useSearchParams();
   const [advanced, setAdvanced] = useState(params.has('advanced'));
   const [flash, setFlash] = useState<Role | null>(null);
-  const [probes, setProbes] = useState<Partial<Record<Role, Probe>>>({});
+  const [probes, setProbes] = useState<Partial<Record<Role, { route: RoleRoute; result: Probe }>>>({});
   const routes = allRoutes(draft.settings.routes);
+  // A test result belongs to the models it was run with, whoever changed them since.
+  const probeOf = (role: Role) => { const p = probes[role]; return p && sameRoutes(p.route, routes[role]) ? p.result : undefined; };
 
   const save = (next: Routes) => {
     const changed = ROLES.filter((r) => !sameRoutes(next[r], allRoutes(draft.latest()?.routes ?? {})[r]));
-    draft.change({ routes: Object.fromEntries(changed.map((r) => [r, next[r]])) });
-    // A test result belongs to the models it was run with.
-    setProbes((p) => Object.fromEntries(Object.entries(p).filter(([r]) => !changed.includes(r as Role))));
+    if (changed.length) draft.change({ routes: Object.fromEntries(changed.map((r) => [r, next[r]])) });
   };
 
   const suggest = () => {
@@ -38,12 +38,12 @@ export function Models({ providers, draft }: { providers: ProviderStatus[]; draf
   };
 
   const probe = async (role: Role) => {
-    const run = { running: true } as const;
+    const run = { route: routes[role], result: { running: true } as const };
     setProbes((p) => ({ ...p, [role]: run }));
     await draft.flush();
     const result: Probe = await api('POST /api/connections/probe', { body: { role } }).catch((e: unknown) => ({ error: errorText(e) }));
-    // Another test may be running by now, or none, when the model was changed during this one.
-    setProbes((p) => (p[role] === run ? { ...p, [role]: result } : p));
+    // Another test may be running by now, when the model was changed during this one.
+    setProbes((p) => (p[role] === run ? { ...p, [role]: { ...run, result } } : p));
   };
 
   const toggle = (open: boolean) => {
@@ -103,9 +103,9 @@ export function Models({ providers, draft }: { providers: ProviderStatus[]; draf
                       <h4 className="cn-job__name">{label}</h4>
                       <p className="cn-job__help">{help}{role !== job.lead && !isSeparate(routes, job, role) && ` Same as ${job.label}.`}</p>
                       <div className="ui-row cn-job__actions">
-                        <button type="button" className="ui-btn ui-btn--link" aria-label={`Test ${label}`} disabled={isRunning(probes[role])} onClick={() => void probe(role)}>{isRunning(probes[role]) ? 'Testing…' : 'Test'}</button>
+                        <button type="button" className="ui-btn ui-btn--link" aria-label={`Test ${label}`} disabled={isRunning(probeOf(role))} onClick={() => void probe(role)}>{isRunning(probeOf(role)) ? 'Testing…' : 'Test'}</button>
                         {back !== routes && <button type="button" className="ui-btn ui-btn--link" onClick={() => save(back)}>Use the same as {job.label}</button>}
-                        <ProbeText p={probes[role]} />
+                        <ProbeText p={probeOf(role)} />
                       </div>
                     </div>
                     {SLOTS.map(([slot]) => <SlotPicker key={slot} name={label} role={role} slot={slot} routes={routes} providers={providers} roles={() => [role]} onChange={save} />)}

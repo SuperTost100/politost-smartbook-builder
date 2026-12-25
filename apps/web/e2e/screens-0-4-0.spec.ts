@@ -1401,7 +1401,7 @@ test.describe('Connections: usage and routing', () => {
       }
       return answer(route, settings);
     });
-    return Object.assign(() => settings.routes, { puts });
+    return Object.assign(() => settings.routes, { puts, other: (r: Partial<Record<Role, RoleRoute>>) => { settings = { ...settings, routes: { ...settings.routes, ...r } }; } });
   };
   const claude = (model: string, effort = 'medium') => ({ provider: 'claude', model, effort });
 
@@ -1515,8 +1515,42 @@ test.describe('Connections: usage and routing', () => {
     await expect.poll(() => saved().illustrator.primary.model).toBe('claude-sonnet-5');
   });
 
+  test('Undo during the save of the reset, and a change back after a failed save, both reach the service', async ({ page }) => {
+    const mine = { primary: claude('claude-sonnet-5') };
+    const saved = await mockSettings(page, { illustrator: mine });
+    let release = () => {};
+    let held: Promise<void> | null = new Promise<void>((r) => { release = r; });
+    let fail = false;
+    await page.route(/\/api\/settings$/, async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      if (fail) return answer(route, { error: { code: 'boom', message: 'The disk is full.' } }, 500);
+      await held;
+      return route.fallback();
+    });
+    await page.goto('/connections');
+    await page.getByRole('button', { name: 'Use suggested models' }).click();
+    await expect(page.getByText('Saving…')).toBeVisible();
+    await page.getByRole('button', { name: 'Undo' }).click();
+    release();
+    held = null;
+    await expect.poll(() => [saved.puts.length, saved().illustrator]).toEqual([2, mine]);
+
+    const draw = page.getByRole('button', { name: /^Draw, first choice/ });
+    const pick = async (name: string) => { await draw.click(); await page.getByRole('dialog', { name: 'Draw, first choice' }).getByRole('button', { name, exact: true }).click(); await page.keyboard.press('Escape'); };
+    fail = true;
+    await pick('Opus 5.5');
+    await expect(page.getByText('The settings could not be saved. The disk is full.')).toBeVisible();
+    await expect(page.getByText('Not saved')).toBeVisible();
+    await expect(draw).toHaveAccessibleName(/Opus 5\.5/);
+    fail = false;
+    await pick('Sonnet 5');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await expect(draw).toHaveAccessibleName(/Sonnet 5/);
+    expect(saved().illustrator).toEqual(mine);
+  });
+
   test('a test that ends after its model was changed does not answer for the new one', async ({ page }) => {
-    await mockSettings(page);
+    const { other } = await mockSettings(page);
     const replies: ((detail: string) => void)[] = [];
     await page.route(/\/api\/connections\/probe$/, (route) => new Promise<void>((done) => { replies.push((detail) => { void answer(route, { ok: true, ms: 1000, detail }).then(done); }); }));
     await page.goto('/connections?advanced=1');
@@ -1532,5 +1566,11 @@ test.describe('Connections: usage and routing', () => {
     replies[1]('new model');
     await expect(page.getByText('Works (1.0 s). new model')).toBeVisible();
     await expect(page.getByText('old model')).toHaveCount(0);
+    // Another tab gives the step a new model, which arrives with the answer to a save made here.
+    other({ illustrator: { primary: claude('claude-opus-5-5') } });
+    await page.getByRole('button', { name: /^Sections, first choice/ }).click();
+    await page.getByRole('dialog', { name: 'Sections, first choice' }).getByRole('button', { name: 'Sonnet 5', exact: true }).click();
+    await expect(page.getByRole('button', { name: /^Figures, first choice: Opus 5\.5/ })).toBeVisible();
+    await expect(page.getByText('new model')).toHaveCount(0);
   });
 });

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useReducer } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { Role, RoleRoute, Settings } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk } from '../../lib/queries';
@@ -22,36 +22,40 @@ export const merge = <T extends SettingsPatch>(base: T, patch: SettingsPatch): T
 
 // One for the whole app and not one per visit of the page: a save can still be under way when the page opens again, and
 // the changes of the two visits must arrive in the order they were made.
+/** Changes that wait for the next save, also those of a save that failed. */
 let pending: SettingsPatch = {};
+/** The changes of the save under way. */
+let sent: SettingsPatch = {};
 let timer: number | undefined;
 let sending: Promise<void> = Promise.resolve();
-const watchers = new Set<(state: SettingsDraft['state']) => void>();
-const report = (state: SettingsDraft['state']) => watchers.forEach((w) => w(state));
+let state: SettingsDraft['state'] = 'idle';
+const pages = new Set<() => void>();
+const show = (next: SettingsDraft['state']) => { state = next; pages.forEach((render) => render()); };
 
-const current = (qc: QueryClient) => { const saved = qc.getQueryData<Settings>(qk.settings); return saved && merge(saved, pending); };
+const withChanges = (saved: Settings | undefined) => saved && merge(merge(saved, sent), pending);
 
 /** The settings with the changes made on the page, which are saved half a second after the last one. */
 export function useSettingsDraft(saved: Settings | undefined): SettingsDraft {
   const qc = useQueryClient();
   const toast = useToast();
-  const [settings, setSettings] = useState(() => saved && merge(saved, pending));
-  const [state, setState] = useState<SettingsDraft['state']>('idle');
-
-  // An answer that arrives while a newer change waits must not put the old value back on the screen.
-  useEffect(() => { if (saved) setSettings(merge(saved, pending)); }, [saved]);
+  const [, render] = useReducer((n: number) => n + 1, 0);
 
   const flush = useCallback(() => {
     window.clearTimeout(timer);
     sending = sending.then(async () => {
       if (!Object.keys(pending).length) return;
-      const body = pending;
+      sent = pending;
       pending = {};
-      report('saving');
+      show('saving');
       try {
-        qc.setQueryData(qk.settings, await api('PUT /api/settings', { body: body as Partial<Settings> }));
-        report('saved');
+        qc.setQueryData(qk.settings, await api('PUT /api/settings', { body: sent as Partial<Settings> }));
+        sent = {};
+        show('saved');
       } catch (e) {
-        report('error');
+        // Kept, so the page still shows them and the next save sends them again.
+        pending = merge(sent, pending);
+        sent = {};
+        show('error');
         // A toast, because the page may be closed by now.
         toast(`The settings could not be saved. ${errorText(e)}`, { tone: 'danger' });
       }
@@ -60,17 +64,21 @@ export function useSettingsDraft(saved: Settings | undefined): SettingsDraft {
   }, [qc, toast]);
 
   const change = useCallback((patch: SettingsPatch) => {
-    setSettings((s) => s && merge(s, patch));
     pending = merge(pending, patch);
+    show(state);
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void flush(), 500);
   }, [flush]);
 
-  useEffect(() => { watchers.add(setState); return () => { watchers.delete(setState); }; }, []);
+  useEffect(() => {
+    if (state === 'saved') state = 'idle'; // of an earlier visit
+    pages.add(render);
+    return () => { pages.delete(render); };
+  }, []);
 
   // Leaving the page right after a change still saves it.
   useEffect(() => () => void flush(), [flush]);
 
-  const latest = useCallback(() => current(qc), [qc]);
-  return { settings, state, change, flush, latest };
+  const latest = useCallback(() => withChanges(qc.getQueryData<Settings>(qk.settings)), [qc]);
+  return { settings: withChanges(saved), state, change, flush, latest };
 }
