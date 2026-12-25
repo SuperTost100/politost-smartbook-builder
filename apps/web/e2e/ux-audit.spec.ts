@@ -147,9 +147,13 @@ test.describe('Outline: before the topics are mapped', () => {
   test('the page names the missing step and links to it, instead of starting a run that fails', async ({ page }) => {
     await mockApi(page);
     await page.route(/\/api\/projects\/p1\/outline$/, (route) => answer(route, { current: null, history: [] }));
-    await page.route(/\/api\/projects\/p1\/topics$/, (route) => answer(route, []));
+    let release = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    await page.route(/\/api\/projects\/p1\/topics$/, async (route) => { await held; return answer(route, []); });
     await page.goto('/books/p1/outline');
     const editor = page.getByRole('region', { name: 'Common index' });
+    await expect(editor.getByRole('button', { name: 'Generate outline' })).toBeDisabled(); // not known yet
+    release();
     await expect(editor.getByText('they are not mapped yet')).toBeVisible();
     await expect(editor.getByRole('button', { name: 'Generate outline' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Generate outline' })).toBeDisabled();

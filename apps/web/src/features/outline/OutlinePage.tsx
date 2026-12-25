@@ -117,6 +117,8 @@ export default function OutlinePage() {
   const hasSources = resources.length > 0;
   // The plan is made from the topic map, and a run without one fails.
   const unmapped = hasSources && topicsQ.data?.length === 0;
+  const canPlan = hasSources && topics.length > 0;
+  const planHint = !hasSources ? 'Add and read a source first' : unmapped ? 'Map the topics on Sources first' : canPlan ? undefined : topicsQ.error ? 'The topics did not load. Reload the page.' : 'Loading the topics…';
   const running = project.data?.activeRun?.kind === 'plan' && !!project.data.activeRun && !['completed', 'failed', 'cancelled'].includes(project.data.activeRun.status);
 
   const update = (fn: (o: Outline) => Outline) => setDraft((d) => (d ? fn(d) : d));
@@ -131,7 +133,7 @@ export default function OutlinePage() {
           </p>
         </div>
         <div className="ui-page__actions">
-          <button type="button" className="ui-btn" onClick={() => plan.mutate()} disabled={!hasSources || unmapped || plan.isPending || running} title={!hasSources ? 'Add and read a source first' : unmapped ? 'Map the topics on Sources first' : undefined}>
+          <button type="button" className="ui-btn" onClick={() => plan.mutate()} disabled={!canPlan || plan.isPending || running} title={planHint}>
             {running ? <><span className="ui-spinner" />Generating outline…</> : 'Generate outline'}
           </button>
           <button type="button" className="ui-btn" onClick={() => save.mutate({ base: baseId })} disabled={!dirty || save.isPending}>Save</button>
@@ -177,7 +179,7 @@ export default function OutlinePage() {
             <div className="ui-empty">
               <p className="ui-empty__text">{running ? <><span className="ui-spinner" />The outline is being planned from your sources. It shows here when the run finishes.</> : unmapped ? 'The outline is planned from the topics in your sources, and they are not mapped yet. On Sources, read the pages it lists, then click Map topics.' : hasSources ? 'No outline yet. Generate one from your sources, or start an empty one and write it yourself.' : 'An outline needs sources first. Add a source, then generate the outline.'}</p>
               <div className="ui-row">
-                {running ? null : unmapped ? <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Go to Sources</Link> : hasSources ? <button type="button" className="ui-btn ui-btn--accent" onClick={() => plan.mutate()} disabled={plan.isPending}>Generate outline</button> : <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Add sources</Link>}
+                {running ? null : unmapped ? <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Go to Sources</Link> : hasSources ? <button type="button" className="ui-btn ui-btn--accent" onClick={() => plan.mutate()} disabled={!canPlan || plan.isPending} title={planHint}>Generate outline</button> : <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Add sources</Link>}
                 <button type="button" className="ui-btn" onClick={() => { initial.current = null; setDraft({ ...emptyOutline(), chapters: [newChapter(1)] }); }}>Start an empty outline</button>
               </div>
             </div>
