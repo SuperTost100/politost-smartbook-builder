@@ -11,22 +11,32 @@ export * from './subjects.ts';
 export const ROLES = ['bulk', 'vision', 'evidence', 'planner', 'writer', 'student', 'editor', 'exercises', 'checker', 'reviewer', 'crossReviewer', 'verifier', 'research', 'illustrator'] as const;
 export type Role = (typeof ROLES)[number];
 
-export const ROLE_LABELS: Record<Role, { label: string; help: string }> = {
-  bulk: { label: 'Classify and rewrite', help: 'Topic mapping, triage, short repairs. Cheap and fast.' },
-  vision: { label: 'Read pages', help: 'Transcribes pages whose math or handwriting the PDF text layer garbles.' },
-  evidence: { label: 'Evidence reader', help: 'Reads source pages and returns verbatim quotes when NotebookLM is unavailable.' },
-  planner: { label: 'Plan the book', help: 'Builds the common index. Runs once per outline.' },
-  writer: { label: 'Write sections', help: 'The explanations of each section, and fixes of blocker issues in them. The text students read most; use your best writer here.' },
-  student: { label: 'Student reader', help: 'Reads a freshly drafted section as a first-year student and flags skipped steps, undefined terms, unmotivated jumps and dense sentences.' },
-  editor: { label: 'Edit and fix', help: 'Chapter introductions, formatting repairs, fixes of non-blocker issues, exercise corrections, topic map, graphs and Python examples.' },
-  exercises: { label: 'Write exercises', help: 'Generated exercises, missing official solutions, and a new attempt at an exercise fix that the check undid. Every one is checked afterwards.' },
-  checker: { label: 'Check solutions', help: 'First, cheap check of every exercise solution. Disagreements go to the reviewer for a second opinion. It also compares each function plot with the text around it.' },
-  reviewer: { label: 'Review', help: 'Independent check of drafts and solutions. Prefer a different vendor from the writer.' },
-  crossReviewer: { label: 'Cross review', help: 'One more read of a whole chapter next to the reviewer\'s, in the first review and in the sweep after its fixes. Prefer a different vendor from the reviewer: Opus finds broken sentences, blocks and references the reviewer misses, but few maths errors, so it adds to the reviewer and does not replace it.' },
-  verifier: { label: 'Second opinion', help: 'Re-reads every review finding against the text and the sources before you see it, drops the ones that are not real and lowers overstated severities. Confirms and corrects function plots that do not match their text. Prefer a different vendor from the reviewer.' },
-  illustrator: { label: 'Draw figures', help: 'Writes the drawing code for circuits, logic networks, timing diagrams, free-body diagrams and other figures the builder cannot draw from a spec, then looks at its own picture and corrects it. Needs a model that reads images; use your best one.' },
-  research: { label: 'Outside research', help: 'Searches the web for material your sources lack. The only role allowed to use web search, and only with Claude.' },
+/** What a role is called on the Connections page, inside its job. `needs` limits which providers can do it. */
+export const ROLE_LABELS: Record<Role, { label: string; help: string; needs?: 'claude' | 'images' }> = {
+  bulk: { label: 'Classify and rewrite', help: 'Maps the topics, sorts exercises and makes short repairs.' },
+  vision: { label: 'Read pages', help: 'Transcribes pages whose formulas or handwriting the PDF text gets wrong, and picks stock photos.', needs: 'images' },
+  evidence: { label: 'Find quotes', help: 'Quotes your sources when NotebookLM is not available.' },
+  student: { label: 'Student reader', help: 'Reads a new section as a first-year student and flags what is hard to follow.' },
+  planner: { label: 'Plan the book', help: 'Decides the chapters and sections, once per outline.' },
+  research: { label: 'Outside research', help: 'Searches the web for what your sources lack. Works only with Claude.', needs: 'claude' },
+  writer: { label: 'Sections', help: 'Writes the explanations, and fixes serious issues in them.' },
+  exercises: { label: 'Exercises', help: 'Writes new exercises and missing solutions.' },
+  editor: { label: 'Edits and introductions', help: 'Makes small fixes, and writes introductions, graphs and Python examples.' },
+  illustrator: { label: 'Figures', help: 'Needs a model that reads images, because it looks at its own drawing and corrects it.', needs: 'images' },
+  checker: { label: 'Solutions', help: 'Checks every solution first, and compares each function plot with its text.' },
+  reviewer: { label: 'Chapter review', help: 'Looks for mistakes in drafts and solutions. Best from a different company than the writer.' },
+  crossReviewer: { label: 'Second review', help: 'Reads the whole chapter once more. Best from a different company than the chapter review.' },
+  verifier: { label: 'Confirm findings', help: 'Drops review findings that are not real, and corrects plots.' },
 };
+
+/** The roles grouped into the five jobs a person chooses a model for. The route of `lead` stands for the job, and the first role is not always it. */
+export const JOBS: { id: string; label: string; help: string; lead: Role; roles: Role[] }[] = [
+  { id: 'read', label: 'Read and sort', help: 'Reads your files, sorts exercises by topic and finds quotes.', lead: 'bulk', roles: ['bulk', 'vision', 'evidence', 'student'] },
+  { id: 'plan', label: 'Plan', help: 'Decides the chapters and sections, and searches the web when you allow it.', lead: 'planner', roles: ['planner', 'research'] },
+  { id: 'write', label: 'Write', help: 'Writes the sections, exercises and corrections students read.', lead: 'writer', roles: ['writer', 'exercises', 'editor'] },
+  { id: 'draw', label: 'Draw', help: 'Draws circuits, diagrams and sketches, then checks its own picture.', lead: 'illustrator', roles: ['illustrator'] },
+  { id: 'check', label: 'Check', help: 'Looks for mistakes in the text, exercises and solutions.', lead: 'verifier', roles: ['checker', 'reviewer', 'crossReviewer', 'verifier'] },
+];
 
 export const routeSchema = z.object({
   provider: z.string(),
@@ -38,25 +48,33 @@ export type Route = z.infer<typeof routeSchema>;
 export const roleRouteSchema = z.object({ primary: routeSchema, fallback: routeSchema.optional() });
 export type RoleRoute = z.infer<typeof roleRouteSchema>;
 
+const HAIKU: Route = { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' };
+const SONNET: Route = { provider: 'claude', model: 'claude-sonnet-5-6', effort: 'medium' };
+const OPUS: Route = { provider: 'claude', model: 'claude-opus-5-6', effort: 'medium' };
+const LUNA: Route = { provider: 'codex', model: 'gpt-6-luna', effort: 'low' };
+const SOL: Route = { provider: 'codex', model: 'gpt-6.2-sol', effort: 'medium' };
+const NEON: Route = { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' };
+
+/** Claude does most of the work, GPT checks the maths, and Gemini takes over the writing when Claude is out of quota. */
 export const DEFAULT_ROUTES: Record<Role, RoleRoute> = {
-  // Antigravity runs a full agent per call (~4-5 min and ~90k tokens measured), so it is only a fallback for batch work.
-  bulk: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' }, fallback: { provider: 'antigravity', model: 'gemini-3.8-flash' } },
-  vision: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' }, fallback: { provider: 'codex', model: 'gpt-6-sol', effort: 'low' } },
-  evidence: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' }, fallback: { provider: 'antigravity', model: 'gemini-3.8-flash' } },
-  planner: { primary: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' }, fallback: { provider: 'codex', model: 'gpt-6-sol', effort: 'high' } },
-  writer: { primary: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }, fallback: { provider: 'codex', model: 'gpt-6-sol', effort: 'medium' } },
-  student: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' }, fallback: { provider: 'antigravity', model: 'gemini-3.8-flash' } },
-  editor: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'medium' }, fallback: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' } },
-  exercises: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'high' }, fallback: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } },
-  checker: { primary: { provider: 'codex', model: 'gpt-6-luna', effort: 'high' }, fallback: { provider: 'codex', model: 'gpt-6-sol', effort: 'medium' } },
-  reviewer: { primary: { provider: 'codex', model: 'gpt-6-sol', effort: 'medium' }, fallback: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } },
-  // No GPT fallback: the reviewer already spends the GPT quota, and a chapter review goes on without this read when it fails.
-  crossReviewer: { primary: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' }, fallback: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } },
-  verifier: { primary: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }, fallback: { provider: 'codex', model: 'gpt-6-sol', effort: 'medium' } },
-  // Measured on 12 briefs: gpt-6-sol drew best, Sonnet was a reliable second, gpt-6-luna could not draw circuits at all.
-  illustrator: { primary: { provider: 'codex', model: 'gpt-6-sol', effort: 'medium' }, fallback: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } },
+  bulk: { primary: HAIKU, fallback: LUNA },
+  vision: { primary: { ...SONNET, effort: 'low' }, fallback: LUNA },
+  evidence: { primary: HAIKU, fallback: LUNA },
+  student: { primary: HAIKU, fallback: LUNA },
+  planner: { primary: OPUS, fallback: { ...SOL, effort: 'high' } },
   // Claude only: it is the CLI whose tools the builder can switch off for web runs.
-  research: { primary: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }, fallback: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' } },
+  research: { primary: OPUS, fallback: SONNET },
+  // Measured on 5 sections: Opus 5.6 first, Gemini Neon second, Gemini Helium third.
+  writer: { primary: OPUS, fallback: NEON },
+  exercises: { primary: SONNET, fallback: NEON },
+  editor: { primary: { ...SONNET, effort: 'low' }, fallback: { ...LUNA, effort: 'medium' } },
+  // Not measured on these models. On 12 briefs of the older ones gpt-6-sol drew best, and gpt-6-luna could not draw circuits at all.
+  illustrator: { primary: OPUS, fallback: SOL },
+  checker: { primary: SONNET, fallback: { provider: 'codex', model: 'gpt-6.1-terra', effort: 'medium' } },
+  reviewer: { primary: SOL, fallback: NEON },
+  // No GPT fallback: the reviewer already spends the GPT quota, and a chapter review goes on without this read when it fails.
+  crossReviewer: { primary: OPUS, fallback: SONNET },
+  verifier: { primary: SONNET, fallback: NEON },
 };
 
 // ---------- Settings ----------

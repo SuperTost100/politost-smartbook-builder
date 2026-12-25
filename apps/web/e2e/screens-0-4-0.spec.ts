@@ -1,7 +1,7 @@
 // States of the screens built from the 0.4.0 mockup: Book setup, Sources, Review, Connections and the Run panel's warnings.
 // Every test runs on the in-browser API mock; the tests override only the routes whose answer they need.
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { ROLES, ROLE_LABELS } from '@smartbuilder/domain';
+import { DEFAULT_ROUTES, JOBS, ROLE_LABELS, type Role, type RoleRoute } from '@smartbuilder/domain';
 import { mockApi, mockData } from './mocks';
 
 const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -292,8 +292,7 @@ test.describe('Book setup', () => {
     await expect(page.getByText('the jobs that start on Claude never use their fallback for this book')).toBeVisible();
     await expect(page.getByText('Any other failure, such as a timeout, is retried and then stops the task.')).toBeVisible();
     await page.goto('/connections');
-    await expect(page.getByText('For that book the roles that start on Claude never use their fallback')).toBeVisible();
-    await expect(page.getByText('any other failure is retried and then stops the task')).toBeVisible();
+    await expect(page.getByText('A book set to pause when Claude runs out waits for Claude instead.')).toBeVisible();
   });
 
   test('the setup page works from the keyboard and does not overflow at 390 px', async ({ page }) => {
@@ -1373,10 +1372,12 @@ test.describe('Connections: usage and routing', () => {
     const answerWith = (refreshing: boolean, models: string[]) => ({ refreshing, providers: [{ provider: 'claude', label: 'Claude', installed: true, version: '2', signedIn: true, models: models.map((id) => ({ id, label: id, efforts: [] })), capabilities: { images: true, schema: 'native', system: true }, error: null, usage: [], limit: null }], notebooklm: { installed: false, signedIn: false, account: null, usage: [], error: null, loginCommand: '' }, libreoffice: { installed: true, path: '/usr/bin/soffice' }, stock: { pixabay: false, pexels: false }, node: 'v24', dataDir: '/data' });
     await page.route(/\/api\/connections$/, (route) => answer(route, reads++ ? answerWith(false, ['claude-new', 'claude-sonnet-5']) : answerWith(true, ['claude-sonnet-5'])));
     await page.goto('/connections');
-    const model = page.getByLabel('Plan the book, primary model');
-    await expect(page.getByRole('button', { name: 'Checking…' })).toBeDisabled();
-    await expect(model.locator('option')).toHaveText(['claude-sonnet-5', 'claude-opus-5-5 (not in the list)']);
-    await expect(model.locator('option')).toHaveText(['claude-new', 'claude-sonnet-5', 'claude-opus-5-5 (not in the list)']);
+    const plan = page.getByRole('button', { name: /^Plan, first choice/ });
+    await expect(plan).toHaveAccessibleName('Plan, first choice: claude-opus-5-5, Claude, not in its list, medium effort');
+    await plan.click();
+    const models = page.getByRole('dialog', { name: 'Plan, first choice' }).getByRole('group', { name: 'Claude' }).getByRole('button');
+    await expect(models).toHaveText(['claude-new', 'claude-sonnet-5', 'claude-opus-5-5 (not in the list)']); // the open list takes the new answer too
+    await expect(models.nth(2)).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'Check again' })).toBeEnabled();
     expect(reads).toBe(2);
   });
@@ -1388,11 +1389,95 @@ test.describe('Connections: usage and routing', () => {
     await noOverflow(page);
   });
 
-  test('the routing list has one entry for every role of the role table, with no code change here', async ({ page }) => {
+  /** The settings the page saves, on top of the default models. */
+  const mockSettings = async (page: Page, routes: Partial<Record<Role, RoleRoute>> = {}) => {
+    let settings = { routes: { ...DEFAULT_ROUTES, ...routes }, evidenceMode: 'local', concurrency: { claude: 2, codex: 2 } };
+    await page.route(/\/api\/settings$/, (route) => {
+      if (route.request().method() === 'PUT') settings = { ...settings, ...route.request().postDataJSON() };
+      return answer(route, settings);
+    });
+    return () => settings.routes;
+  };
+  const claude = (model: string, effort = 'medium') => ({ provider: 'claude', model, effort });
+
+  test('the page has the five jobs, and Advanced has every step, also one the saved settings lack', async ({ page }) => {
     // The saved settings of the mock lack the two newest roles, as the settings of an older version do.
     await page.goto('/connections');
-    await expect(page.locator('.cn-role__name')).toHaveCount(ROLES.length);
-    const names = await page.locator('.cn-role__name').allTextContents();
-    expect(names).toEqual(ROLES.map((r) => ROLE_LABELS[r].label));
+    const section = page.getByRole('region', { name: 'Models' });
+    await expect(section.locator('.cn-job__name:visible')).toHaveText(JOBS.map((j) => j.label));
+    await section.getByText('Advanced', { exact: false }).first().click();
+    await expect(page).toHaveURL(/\?advanced=1$/);
+    await expect(section.locator('.cn-steps .cn-job__name')).toHaveText(JOBS.flatMap((j) => j.roles.map((r) => ROLE_LABELS[r].label)));
+    await page.reload();
+    await expect(section.locator('.cn-steps')).toHaveAttribute('open', '');
+  });
+
+  test('a job changes its steps but not the ones set separately, also when its model passes through theirs', async ({ page }) => {
+    const base = { primary: claude('claude-opus-5-5') };
+    const own = { primary: claude('claude-sonnet-5') };
+    const saved = await mockSettings(page, { writer: base, editor: base, exercises: own });
+    await page.goto('/connections');
+    await expect(page.getByText('Set separately: Exercises (Sonnet 5)')).toBeVisible();
+    await page.getByRole('button', { name: /^Write, first choice/ }).click();
+    const picker = page.getByRole('dialog', { name: 'Write, first choice' });
+    await expect(picker.getByText('84% of the week used')).toBeVisible();
+    await picker.getByRole('button', { name: 'Sonnet 5', exact: true }).click(); // now the same as Exercises
+    await expect.poll(() => saved().writer.primary).toEqual(own.primary);
+    await picker.getByRole('button', { name: 'high' }).click();
+    await expect.poll(() => [saved().writer.primary, saved().editor.primary, saved().exercises.primary]).toEqual([claude('claude-sonnet-5', 'high'), claude('claude-sonnet-5', 'high'), own.primary]);
+    await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Exercises (Sonnet 5, medium effort)' }).click();
+    await expect(page.getByRole('button', { name: /^Exercises, first choice/ })).toBeFocused();
+    await page.getByRole('button', { name: 'Use the same as Write' }).click();
+    await expect.poll(() => saved().exercises.primary).toEqual(claude('claude-sonnet-5', 'high'));
+  });
+
+  test('a model is found and picked with the keyboard, and Esc goes back to the button', async ({ page }) => {
+    const saved = await mockSettings(page);
+    await page.goto('/connections');
+    const button = page.getByRole('button', { name: /^Draw, first choice/ });
+    await button.focus();
+    await page.keyboard.press('Enter');
+    const field = page.getByRole('textbox', { name: 'Find a model' });
+    await expect(field).toBeFocused();
+    await page.keyboard.press('Enter'); // with nothing typed, Enter picks nothing
+    await page.keyboard.type('opus 5.5');
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('button', { name: 'Opus 5.5', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowDown'); // the last one: stays
+    await page.keyboard.press('ArrowUp');
+    await expect(field).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAccessibleName('Draw, first choice: Opus 5.5, Claude, medium effort');
+    await expect.poll(() => saved().illustrator.primary).toEqual(claude('claude-opus-5-5'));
+  });
+
+  test('research offers only Claude and keeps its model when Plan moves to another plan; a second model can be none', async ({ page }) => {
+    const saved = await mockSettings(page);
+    await page.goto('/connections?advanced=1');
+    await page.getByRole('button', { name: /^Plan, first choice/ }).click();
+    await page.getByRole('dialog', { name: 'Plan, first choice' }).getByRole('button', { name: 'GPT-6 Sol' }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Outside research, if unavailable/ }).click();
+    const picker = page.getByRole('dialog', { name: 'Outside research, if unavailable' });
+    await expect(picker.getByRole('group', { name: 'Codex' })).toHaveCount(0);
+    await picker.getByRole('button', { name: 'None' }).click();
+    await expect.poll(() => [saved().planner.primary.model, saved().research]).toEqual(['gpt-6-sol', { primary: DEFAULT_ROUTES.research.primary }]);
+  });
+
+  test('the suggested models come back with one click, which can be undone, and a change made just before leaving is saved', async ({ page }) => {
+    const mine = { primary: claude('claude-sonnet-5') };
+    const saved = await mockSettings(page, { writer: mine });
+    await page.goto('/connections');
+    const suggest = page.getByRole('button', { name: 'Use suggested models' });
+    await suggest.click();
+    await expect(suggest).toBeDisabled();
+    await expect.poll(() => saved().writer).toEqual(DEFAULT_ROUTES.writer);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('link', { name: 'Smart Builder' }).click();
+    await expect.poll(() => saved().writer).toEqual(mine);
   });
 });

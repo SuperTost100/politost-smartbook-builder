@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { DEFAULT_ROUTES, ROLES, ROLE_LABELS, type Role, type RoleRoute, type Route, type Settings } from '@smartbuilder/domain';
-import type { ConnectionsResponse, ProbeResult, ProviderStatus, ProviderUsage, UsageSummary } from '@smartbuilder/domain';
+import type { ConnectionsResponse, ProviderStatus, ProviderUsage, Settings, UsageSummary } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk, useConnections, useSettings, useUsage } from '../../lib/queries';
 import { useDocumentTitle } from '../../lib/hooks';
@@ -9,6 +8,8 @@ import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { compactCount, dateTime } from '../../lib/format';
+import { Models } from './Models';
+import { useSettingsDraft, type SettingsDraft } from './settingsDraft';
 import './connections.css';
 
 const LOGIN_CMD: Record<string, string> = { claude: 'claude auth login', codex: 'codex login' };
@@ -33,14 +34,14 @@ function providerAdvice(p: ProviderStatus): { tone: 'success' | 'warning' | 'dan
   }
   if (p.error) return { tone: 'warning', text: `${p.label} answered with a problem: ${p.error}` };
   if (p.limit) return { tone: 'warning', text: `${p.label} has reached its usage limit: ${p.limit} Roles that have a fallback use it until the limit resets${p.provider === 'claude' ? ', except in a book set to pause when Claude runs out, which waits for the reset' : ''}.` };
-  if (p.signedIn === null) return { tone: 'warning', text: `${p.label} is installed, but sign-in could not be checked. Try a model test below.` };
+  if (p.signedIn === null) return { tone: 'warning', text: `${p.label} is installed, but sign-in could not be checked. Try a model test under Models, Advanced.` };
   return { tone: 'success', text: `${p.label} is ready.` };
 }
 
 export default function ConnectionsPage() {
   useDocumentTitle('Connections');
   const conn = useConnections();
-  const settings = useSettings();
+  const draft = useSettingsDraft(useSettings().data);
   const usage = useUsage();
   const qc = useQueryClient();
   const [checking, setChecking] = useState(false);
@@ -87,6 +88,8 @@ export default function ConnectionsPage() {
       {conn.isLoading && <><p className="ui-muted" role="status">Checking the tools installed on this computer. This can take a few seconds.</p><div className="ui-skeleton" style={{ height: 200 }} /></>}
       {conn.error && <div className="ui-banner ui-banner--danger" role="alert"><div className="ui-banner__body"><span className="ui-banner__title">Connections did not load</span><span>{errorText(conn.error)}</span></div></div>}
 
+      {c && draft.settings && <Models providers={c.providers} draft={{ ...draft, settings: draft.settings }} />}
+
       {c && (
         <section aria-label="Providers" className="cn-cards">
           {c.providers.map((p) => <ProviderCard key={p.provider} p={p} />)}
@@ -101,8 +104,7 @@ export default function ConnectionsPage() {
 
       {c && (
         <>
-
-          {settings.data && <Routing connections={c} settings={settings.data} onSaved={(s) => qc.setQueryData(qk.settings, s)} />}
+          {draft.settings && <EvidenceAndConcurrency connections={c} settings={draft.settings} change={draft.change} />}
 
           <section className="ui-card ui-card--pad cn-section" aria-label="This computer">
             <h2 className="ui-panel-title">This computer</h2>
@@ -306,89 +308,18 @@ function UsageRow({ p, labels }: { p: ProviderUsage; labels: Record<string, stri
   );
 }
 
-function Routing({ connections, settings, onSaved }: { connections: ConnectionsResponse; settings: Settings; onSaved: (s: Settings) => void }) {
-  const [local, setLocal] = useState<Settings>(settings);
-  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const [err, setErr] = useState('');
-  const timer = useRef<number | undefined>(undefined);
-  const pending = useRef<Partial<Settings> | null>(null);
-  const [probes, setProbes] = useState<Partial<Record<Role, ProbeResult | 'running' | { error: string }>>>({});
-
-  useEffect(() => { setLocal(settings); }, [settings]);
-
-  const save = useMutation({
-    mutationFn: (body: Partial<Settings>) => api('PUT /api/settings', { body }),
-    onMutate: () => setState('saving'),
-    onSuccess: (s) => { setState('saved'); onSaved(s); },
-    onError: (e) => { setState('error'); setErr(errorText(e)); },
-  });
-
-  const flush = useCallback(async () => {
-    window.clearTimeout(timer.current);
-    const body = pending.current;
-    pending.current = null;
-    if (body) await save.mutateAsync(body).catch(() => undefined);
-  }, [save]);
-
-  const change = (patch: Partial<Settings>) => {
-    setLocal((s) => ({ ...s, ...patch }));
-    pending.current = { ...pending.current, ...patch };
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void flush(), 500);
-  };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  // The list follows ROLES, so a role added there shows up here even when the saved settings do not have it yet.
-  const routeOf = (role: Role): RoleRoute => local.routes[role] ?? DEFAULT_ROUTES[role];
-  const setRoute = (role: Role, slot: 'primary' | 'fallback', route: Route | undefined) => {
-    const cur: RoleRoute = routeOf(role);
-    const next: RoleRoute = { ...cur, [slot]: route };
-    if (slot === 'fallback' && !route) delete next.fallback;
-    change({ routes: { ...local.routes, [role]: next } });
-  };
-
-  const probe = async (role: Role) => {
-    setProbes((p) => ({ ...p, [role]: 'running' }));
-    await flush();
-    try { const r = await api('POST /api/connections/probe', { body: { role } }); setProbes((p) => ({ ...p, [role]: r })); }
-    catch (e) { setProbes((p) => ({ ...p, [role]: { error: errorText(e) } })); }
-  };
-
-  const providerKeys = [...new Set([...connections.providers.map((p) => p.provider), ...Object.keys(local.concurrency)])];
-
+function EvidenceAndConcurrency({ connections, settings, change }: { connections: ConnectionsResponse; settings: Settings; change: SettingsDraft['change'] }) {
+  const providerKeys = [...new Set([...connections.providers.map((p) => p.provider), ...Object.keys(settings.concurrency)])];
   return (
     <>
-      <section className="ui-card ui-card--pad cn-section" aria-label="Model routing">
-        <div className="cn-section__head">
-          <div><h2 className="ui-panel-title">Model routing</h2><p className="ui-muted">Which model does each job. The fallback takes over when the primary is unavailable or out of quota. A book can choose to pause when Claude runs out. For that book the roles that start on Claude never use their fallback: a usage limit pauses the run until it resets, and any other failure is retried and then stops the task.</p></div>
-          <span className={`cn-state${state === 'error' ? ' is-error' : ''}`} role="status" aria-live="polite">{state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' : state === 'error' ? `Couldn't save — ${err}` : ''}</span>
-        </div>
-        <ul className="cn-roles">
-          {ROLES.map((role) => (
-            <li key={role} className="cn-role">
-              <div className="cn-role__what">
-                <h3 className="cn-role__name">{ROLE_LABELS[role].label}</h3>
-                <p className="ui-muted cn-role__help">{ROLE_LABELS[role].help}</p>
-                <div className="ui-row">
-                  <button type="button" className="ui-btn ui-btn--sm" onClick={() => void probe(role)} disabled={probes[role] === 'running'}>{probes[role] === 'running' ? <><span className="ui-spinner" />Testing…</> : 'Test'}</button>
-                  <ProbeText p={probes[role]} />
-                </div>
-              </div>
-              <RouteSelect label={`${ROLE_LABELS[role].label}, primary`} title="Primary" providers={connections.providers} value={routeOf(role).primary} onChange={(r) => setRoute(role, 'primary', r)} />
-              <RouteSelect label={`${ROLE_LABELS[role].label}, fallback`} title="Fallback" providers={connections.providers} value={routeOf(role).fallback} optional onChange={(r) => setRoute(role, 'fallback', r)} />
-            </li>
-          ))}
-        </ul>
-      </section>
-
       <section className="ui-card ui-card--pad cn-section" aria-label="Evidence mode">
         <h2 className="ui-panel-title">Evidence</h2>
         <fieldset className="cn-fieldset">
           <legend className="ui-sr">Evidence mode</legend>
-          <label className="cn-radio"><input type="radio" name="evmode" checked={local.evidenceMode === 'notebooklm'} onChange={() => change({ evidenceMode: 'notebooklm' })} /><span><strong>NotebookLM</strong><br /><span className="ui-muted">Answers come with cited passages, located on the source pages. Needs a signed-in NotebookLM.</span></span></label>
-          <label className="cn-radio"><input type="radio" name="evmode" checked={local.evidenceMode === 'local'} onChange={() => change({ evidenceMode: 'local' })} /><span><strong>Local</strong><br /><span className="ui-muted">Searches the pages on this computer and has the evidence reader model quote them. Nothing goes to NotebookLM.</span></span></label>
+          <label className="cn-radio"><input type="radio" name="evmode" checked={settings.evidenceMode === 'notebooklm'} onChange={() => change({ evidenceMode: 'notebooklm' })} /><span><strong>NotebookLM</strong><br /><span className="ui-muted">Answers come with cited passages, located on the source pages. Needs a signed-in NotebookLM.</span></span></label>
+          <label className="cn-radio"><input type="radio" name="evmode" checked={settings.evidenceMode === 'local'} onChange={() => change({ evidenceMode: 'local' })} /><span><strong>Local</strong><br /><span className="ui-muted">Searches the pages on this computer and has the evidence reader model quote them. Nothing goes to NotebookLM.</span></span></label>
         </fieldset>
-        {local.evidenceMode === 'notebooklm' && !connections.notebooklm.signedIn && <div className="ui-banner ui-banner--warning">NotebookLM is not signed in, so drafting will wait for you. Sign in above, or switch to Local.</div>}
+        {settings.evidenceMode === 'notebooklm' && !connections.notebooklm.signedIn && <div className="ui-banner ui-banner--warning">NotebookLM is not signed in, so drafting will wait for you. Sign in above, or switch to Local.</div>}
       </section>
 
       <section className="ui-card ui-card--pad cn-section" aria-label="Concurrency">
@@ -398,56 +329,11 @@ function Routing({ connections, settings, onSaved }: { connections: ConnectionsR
           {providerKeys.map((k) => (
             <div key={k} className="ui-field">
               <label className="ui-field__label ui-mono" htmlFor={`cc-${k}`}>{k}</label>
-              <input id={`cc-${k}`} type="number" min={1} max={8} className="ui-input ui-input--sm" value={local.concurrency[k] ?? 1} onChange={(e) => change({ concurrency: { ...local.concurrency, [k]: Math.max(1, Math.min(8, Math.round(Number(e.target.value) || 1))) } })} />
+              <input id={`cc-${k}`} type="number" min={1} max={8} className="ui-input ui-input--sm" value={settings.concurrency[k] ?? 1} onChange={(e) => change({ concurrency: { ...settings.concurrency, [k]: Math.max(1, Math.min(8, Math.round(Number(e.target.value) || 1))) } })} />
             </div>
           ))}
         </div>
       </section>
     </>
-  );
-}
-
-function ProbeText({ p }: { p: ProbeResult | 'running' | { error: string } | undefined }) {
-  if (!p || p === 'running') return null;
-  if ('error' in p) return <span className="cn-probe is-bad" role="status">{p.error}</span>;
-  return <span className={`cn-probe ${p.ok ? 'is-ok' : 'is-bad'}`} role="status">{p.ok ? 'Works' : 'Failed'} · {(p.ms / 1000).toFixed(1)} s · {p.detail}</span>;
-}
-
-function RouteSelect({ label, title, providers, value, onChange, optional }: { label: string; title: string; providers: ProviderStatus[]; value: Route | undefined; onChange: (r: Route | undefined) => void; optional?: boolean }) {
-  const provider = providers.find((p) => p.provider === value?.provider);
-  const models = provider?.models ?? [];
-  const model = models.find((m) => m.id === value?.model);
-  const efforts = model?.efforts ?? [];
-  const pick = (providerId: string) => {
-    if (!providerId) return onChange(undefined);
-    const p = providers.find((x) => x.provider === providerId);
-    const m = p?.models[0];
-    onChange({ provider: providerId, model: m?.id ?? '', effort: m?.efforts.includes('medium') ? 'medium' : undefined });
-  };
-  return (
-    <fieldset className="cn-route">
-      <legend className="ui-meta">{title}</legend>
-      <label className="ui-field"><span className="ui-sr">{label} provider</span>
-        <select className="ui-select ui-select--sm" value={value?.provider ?? ''} onChange={(e) => pick(e.target.value)}>
-          {optional && <option value="">None</option>}
-          {providers.map((p) => <option key={p.provider} value={p.provider} disabled={!p.installed && p.provider !== value?.provider}>{p.label}{p.installed ? '' : ' (not installed)'}</option>)}
-          {value && !provider && <option value={value.provider}>{value.provider}</option>}
-        </select></label>
-      {value && (
-        <>
-          <label className="ui-field"><span className="ui-sr">{label} model</span>
-            <select className="ui-select ui-select--sm" value={value.model} onChange={(e) => { const m = models.find((x) => x.id === e.target.value); onChange({ provider: value.provider, model: e.target.value, effort: m && value.effort && m.efforts.includes(value.effort) ? value.effort : undefined }); }}>
-              {models.map((m) => <option key={m.id} value={m.id}>{m.label || m.id}</option>)}
-              {!model && <option value={value.model}>{!value.model ? 'Choose a model' : models.length ? `${value.model} (not in the list)` : value.model}</option>}
-            </select></label>
-          {efforts.length > 0 && (
-            <label className="ui-field"><span className="ui-sr">{label} effort</span>
-              <select className="ui-select ui-select--sm" value={value.effort ?? ''} onChange={(e) => onChange({ ...value, effort: e.target.value || undefined })}>
-                <option value="">Default effort</option>{efforts.map((x) => <option key={x} value={x}>{x} effort</option>)}
-              </select></label>
-          )}
-        </>
-      )}
-    </fieldset>
   );
 }

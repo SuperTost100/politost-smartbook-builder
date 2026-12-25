@@ -94,7 +94,7 @@ function windowLabel(w: UsageWindow, fallback: string): string {
 
 function usageWindows(u: RateLimits): ProviderStatus['usage'] {
   const windows: [UsageWindow | undefined, string][] = [[u.primary, 'Short window'], [u.secondary, 'Long window']];
-  return windows.flatMap(([w, name]) => (w ? [{ window: windowLabel(w, name), usedPercent: w.usedPercent, resetsAt: w.resetsAt ?? null }] : []));
+  return windows.flatMap(([w, name]) => (w ? [{ window: windowLabel(w, name), weekly: w.windowMinutes === 10_080, usedPercent: w.usedPercent, resetsAt: w.resetsAt ?? null }] : []));
 }
 
 export function findOnPath(names: string[], extra: string[] = []): string | null {
