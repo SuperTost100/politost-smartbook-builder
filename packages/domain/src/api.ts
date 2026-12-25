@@ -24,6 +24,8 @@ export interface ProviderStatus {
 }
 
 export interface ConnectionsResponse {
+  /** The answer is over a minute old and a new check is running, so ask again shortly. */
+  refreshing: boolean;
   providers: ProviderStatus[];
   notebooklm: { installed: boolean; signedIn: boolean; account: string | null; usage: { window: string; remaining: string }[]; error: string | null; loginCommand: string };
   libreoffice: { installed: boolean; path: string | null };
@@ -108,6 +110,7 @@ export interface Api {
 
   'GET /api/settings': { res: Settings };
   'PUT /api/settings': { body: Partial<Settings>; res: Settings };
+  /** Answers at once with the last check. `fresh=1` waits for a new one. */
   'GET /api/connections': { res: ConnectionsResponse };
   /** Model calls of the last `days` days (default 30) per provider, from the usage the builder recorded. */
   'GET /api/usage': { res: UsageSummary };

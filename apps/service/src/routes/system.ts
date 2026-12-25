@@ -5,6 +5,7 @@ import type { AppContext } from '../context.ts';
 import { usageSummary } from '../repo/index.ts';
 import { saveStockKeys } from '../figures/stock.ts';
 import { deps } from './deps.ts';
+import { HttpError } from '../server.ts';
 import { parse } from './util.ts';
 
 // Built from the field schemas: settingsSchema.partial() would fill in defaults and overwrite saved values.
@@ -36,7 +37,12 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: AppContext) {
     return ctx.saveSettings(next);
   });
 
-  app.get('/api/connections', async () => deps.getConnections(ctx));
+  app.get('/api/connections', async (req) => {
+    const fresh = parse(z.object({ fresh: z.literal('1').optional() }), req.query).fresh === '1';
+    // A fresh check starts every CLI, so like a mutation it needs the header another site cannot send.
+    if (fresh && req.headers['x-smartbuilder'] !== '1') throw new HttpError(403, 'csrf', 'Missing x-smartbuilder header.');
+    return deps.getConnections(ctx, { fresh });
+  });
 
   app.get('/api/usage', async (req) => usageSummary(ctx, parse(z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }), req.query).days));
 

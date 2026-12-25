@@ -70,9 +70,8 @@ export async function api<K extends keyof Api & string>(route: K, ...args: Needs
   const space = route.indexOf(' ');
   const method = route.slice(0, space);
   const url = withQuery(fillPath(route.slice(space + 1), opts.params), opts.query);
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { 'x-smartbuilder': '1' };
   const init: RequestInit = { method, headers, signal: opts.signal };
-  if (method !== 'GET') headers['x-smartbuilder'] = '1';
   if (opts.form) {
     init.body = opts.form;
   } else if (opts.body !== undefined) {

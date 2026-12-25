@@ -54,6 +54,7 @@ export type Step = (input: RunInput) => Partial<RunResult> | Error | Promise<Par
 
 /** A scripted funnel: each run() call consumes the next step. */
 export class FakeFunnel implements FunnelLike {
+  refresh?: () => void;
   calls: RunInput[] = [];
   steps: Step[] = [];
   providers: FunnelLike['providers'] = {
@@ -114,7 +115,7 @@ export class FakeFunnel implements FunnelLike {
   }
 
   async models(id: never): Promise<ModelInfo[]> {
-    return [{ id: `${String(id)}-model`, name: `${String(id)} model`, provider: id, efforts: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], contextWindows: [], fast: false, source: 'manifest' }];
+    return [{ id: `${String(id)}-model`, name: `${String(id)} model`, provider: id, efforts: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], contextWindows: [], fast: false, source: 'cli' }];
   }
 }
 

@@ -6,7 +6,7 @@ import { FunnelError } from 'cli-funnel';
 import { DEFAULT_ROUTES, ROLES, type Role } from '@smartbuilder/domain';
 import { z } from 'zod';
 import { TaskError } from '../queue/queue.ts';
-import { setNlmRunner } from '../evidence/nlm.ts';
+import { notebookStatus, resetNlmCache, setNlmRunner } from '../evidence/nlm.ts';
 import { callTimeoutMs, classifyError, FollowUpError, getConnections, llmTuning, openRole, parseRetryAfter, probeRole, resetConnectionsCache, resetLlmState, runRole, SessionEndedError, setFunnel, withRole } from './index.ts';
 import { FakeFunnel, makeCtx, seedProject, usageOf } from './testkit.ts';
 import { resetHomeWarnings } from './homes.ts';
@@ -565,6 +565,76 @@ describe('probe and connections', () => {
     const again = await getConnections(kit.ctx);
     assert.equal(again.providers[2].installed, false, 'cached for 60 s');
     assert.ok(usageCalls >= 1);
+  });
+
+  test('an old answer comes at once while a new check runs behind it, and fresh waits for the new one', async (t) => {
+    let nlm = 'not installed';
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: nlm }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    assert.equal((await getConnections(kit.ctx)).refreshing, false);
+    fake.installed.agent = true;
+    t.mock.timers.tick(61_000);
+    const old = await getConnections(kit.ctx);
+    assert.deepEqual([old.refreshing, old.providers[2].installed], [true, false]);
+    await new Promise((r) => setTimeout(r, 50));
+    const next = await getConnections(kit.ctx);
+    assert.deepEqual([next.refreshing, next.providers[2].installed], [false, true]);
+    fake.installed.agent = false;
+    assert.equal((await getConnections(kit.ctx)).providers[2].installed, true, 'kept for a minute');
+    let forgot = 0;
+    fake.refresh = () => { forgot++; };
+    nlm = 'signed out meanwhile';
+    const fresh = await getConnections(kit.ctx, { fresh: true });
+    assert.deepEqual([fresh.refreshing, fresh.providers[2].installed, forgot], [false, false, 1]);
+    assert.match(fresh.notebooklm.error ?? '', /signed out meanwhile/);
+  });
+
+  test('a NotebookLM call that failed starts a new check, also within the minute', async () => {
+    let nlm = 'before';
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: nlm }));
+    await getConnections(kit.ctx);
+    nlm = 'login expired';
+    resetNlmCache(); // What nlmCall does when a call fails.
+    assert.equal((await getConnections(kit.ctx)).refreshing, true);
+    await new Promise((r) => setTimeout(r, 50));
+    const next = await getConnections(kit.ctx);
+    assert.deepEqual([next.refreshing, next.notebooklm.error], [false, 'login expired']);
+    nlm = 'seen by a run';
+    resetNlmCache();
+    await notebookStatus(); // An evidence task checks before Connections does.
+    assert.equal((await getConnections(kit.ctx)).notebooklm.error, 'seen by a run');
+  });
+
+  test('a fresh check does not join an ordinary one, and two fresh checks share one', async () => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    const overview = fake.overview;
+    let checks = 0;
+    fake.overview = async () => { checks++; return overview.call(fake); };
+    await Promise.all([getConnections(kit.ctx), getConnections(kit.ctx, { fresh: true }), getConnections(kit.ctx, { fresh: true })]);
+    assert.equal(checks, 2);
+  });
+
+  test('a failed check behind an old answer shows its error on the next request', async (t) => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    await getConnections(kit.ctx);
+    fake.overview = async () => { throw new Error('no answer'); };
+    t.mock.timers.tick(61_000);
+    assert.equal((await getConnections(kit.ctx)).refreshing, true);
+    await new Promise((r) => setTimeout(r, 50));
+    await assert.rejects(getConnections(kit.ctx), /no answer/);
+  });
+
+  test('models the CLI no longer lists are left out, and a list that is only the built-in one says so', async () => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    const entry = (id: string, source: 'cli' | 'manifest') => ({ id, name: id, provider: 'claude' as const, efforts: [], contextWindows: [], fast: false, source });
+    fake.models = async () => [entry('new', 'cli'), entry('gone', 'manifest')];
+    const live = (await getConnections(kit.ctx)).providers[0];
+    assert.deepEqual([live.models.map((m) => m.id), live.error], [['new'], null]);
+    fake.models = async () => [entry('gone', 'manifest')];
+    const builtIn = (await getConnections(kit.ctx, { fresh: true })).providers[0];
+    assert.deepEqual(builtIn.models.map((m) => m.id), ['gone']);
+    assert.match(builtIn.error ?? '', /older built-in list/);
   });
 
   test('getConnections shows the Codex usage windows and a reached limit', async () => {

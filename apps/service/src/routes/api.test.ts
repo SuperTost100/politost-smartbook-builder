@@ -23,6 +23,7 @@ describe('security hooks', () => {
     const res = await t.app.inject({ method: 'POST', url: '/api/projects', payload: projectBody('csrf'), headers: { 'content-type': 'application/json' } });
     assert.equal(res.statusCode, 403);
     assert.equal(JSON.parse(res.body).error.code, 'csrf');
+    assert.equal((await t.app.inject({ method: 'GET', url: '/api/connections?fresh=1' })).statusCode, 403, 'a fresh check starts every CLI');
   });
   it('refuses an Origin of "null" instead of failing with a server error', async () => {
     const res = await t.app.inject({ method: 'POST', url: '/api/projects', payload: projectBody('null-origin'), headers: { 'content-type': 'application/json', 'x-smartbuilder': '1', origin: 'null' } });

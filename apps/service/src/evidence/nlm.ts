@@ -189,12 +189,16 @@ export interface NotebookStatus { installed: boolean; signedIn: boolean; account
 
 interface UsageReport { windows: { window: string; percent_used: number; percent_remaining: number; resets_at: string }[]; tier?: string }
 
-let statusCache: { at: number; value: NotebookStatus; tier: string | null } | null = null;
+let statusChecks = 0;
+let statusCache: { at: number; check: number; value: NotebookStatus; tier: string | null } | null = null;
 const STATUS_TTL_MS = 60_000;
 
 export function resetNlmCache() {
   statusCache = null;
 }
+
+/** The answer of the last check, by whoever asked. Null once a failed call has made it doubtful, until the next check. */
+export const lastNlmStatus = () => statusCache?.value ?? null;
 
 async function fetchUsage(): Promise<UsageReport | null> {
   try {
@@ -220,6 +224,7 @@ export async function usageRetryAfter(): Promise<number | undefined> {
 /** NotebookLM availability for the Connections screen. Cached for 60 s unless fresh is set. */
 export async function notebookStatus(opts: { fresh?: boolean } = {}): Promise<NotebookStatus> {
   if (!opts.fresh && statusCache && Date.now() - statusCache.at < STATUS_TTL_MS) return statusCache.value;
+  const check = ++statusChecks;
   const fail = (installed: boolean, error: string): NotebookStatus => ({ installed, signedIn: false, account: null, usage: [], error });
   let value: NotebookStatus;
   let tier: string | null = null;
@@ -247,7 +252,8 @@ export async function notebookStatus(opts: { fresh?: boolean } = {}): Promise<No
   } catch (err) {
     value = err instanceof NlmMissingError ? fail(false, 'The nlm command was not found. Install notebooklm-mcp-cli.') : fail(true, err instanceof Error ? err.message : String(err));
   }
-  statusCache = { at: Date.now(), value, tier };
+  // Two checks can overlap: the one that started last has the newer answer, whichever ends first.
+  if (!statusCache || statusCache.check < check) statusCache = { at: Date.now(), check, value, tier };
   return value;
 }
 

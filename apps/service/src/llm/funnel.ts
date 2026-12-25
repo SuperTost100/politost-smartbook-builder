@@ -1,5 +1,6 @@
 // One cli-funnel instance per process, created on first use. Tests inject a fake.
 import type { Config } from '../config.ts';
+import { claudeProvider } from './claudeModels.ts';
 import { codexEnv } from './homes.ts';
 import { createFunnel, type Capabilities, type LiveSessionInfo, type ModelInfo, type ProcessOptions, type ProviderOverview, type RateLimits, type RunInput, type RunResult } from 'cli-funnel';
 
@@ -9,6 +10,8 @@ export interface FunnelLike {
   providers: Record<string, { displayName: string; capabilities: Capabilities }>;
   overview(): Promise<ProviderOverview[]>;
   models(id: never): Promise<ModelInfo[]>;
+  /** Forgets the installations and model lists it keeps for a minute. */
+  refresh?(): void;
   sessions(): LiveSessionInfo[];
   closeSession(sessionId: string, provider?: never): boolean;
   rateLimits(id: never, opts?: ProcessOptions): Promise<RateLimits>;
@@ -19,10 +22,10 @@ let usageCache = new Map<string, { at: number; value: Promise<RateLimits | null>
 const USAGE_CACHE_MS = 60_000;
 
 export function getFunnel(): FunnelLike {
-  // The model catalog is bundled and can lag behind the CLIs; routes may name newer models.
+  // A model list can lag behind its CLI; routes may name newer models.
   // Claude Code, Codex and Antigravity keep their process after a turn, so a repair turn in the same session skips the startup.
   // runRole closes each session when its route is done and openRole's handle when the caller closes it; idleMs only catches one that was left open.
-  instance ??= createFunnel({ allowUnlistedModels: true, sessions: { keepAlive: true, idleMs: 60_000 } }) as unknown as FunnelLike;
+  instance ??= createFunnel({ providers: { claude: claudeProvider }, allowUnlistedModels: true, sessions: { keepAlive: true, idleMs: 60_000 } }) as unknown as FunnelLike;
   return instance;
 }
 

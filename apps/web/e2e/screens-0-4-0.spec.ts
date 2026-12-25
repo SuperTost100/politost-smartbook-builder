@@ -1357,7 +1357,7 @@ test.describe('Connections: usage and routing', () => {
   test('the usage table shows when the connections request fails, and Check again reads both again', async ({ page }) => {
     let usageReads = 0;
     let connectionReads = 0;
-    await page.route(/\/api\/connections$/, (route) => { connectionReads++; return answer(route, { error: { code: 'boom', message: 'The tools could not be checked.' } }, 500); });
+    await page.route(/\/api\/connections(\?|$)/, (route) => { connectionReads++; return answer(route, { error: { code: 'boom', message: 'The tools could not be checked.' } }, 500); });
     await page.route(/\/api\/usage$/, (route) => { usageReads++; return route.fallback(); });
     await page.goto('/connections');
     await expect(page.getByRole('alert').filter({ hasText: 'The tools could not be checked.' })).toBeVisible();
@@ -1366,6 +1366,19 @@ test.describe('Connections: usage and routing', () => {
     const [usage0, connections0] = [usageReads, connectionReads];
     await page.getByRole('button', { name: 'Check again' }).click();
     await expect.poll(() => [usageReads > usage0, connectionReads > connections0]).toEqual([true, true]);
+  });
+
+  test('an old answer shows at once and is replaced when the new check is done; a saved model the CLI dropped says so', async ({ page }) => {
+    let reads = 0;
+    const answerWith = (refreshing: boolean, models: string[]) => ({ refreshing, providers: [{ provider: 'claude', label: 'Claude', installed: true, version: '2', signedIn: true, models: models.map((id) => ({ id, label: id, efforts: [] })), capabilities: { images: true, schema: 'native', system: true }, error: null, usage: [], limit: null }], notebooklm: { installed: false, signedIn: false, account: null, usage: [], error: null, loginCommand: '' }, libreoffice: { installed: true, path: '/usr/bin/soffice' }, stock: { pixabay: false, pexels: false }, node: 'v24', dataDir: '/data' });
+    await page.route(/\/api\/connections$/, (route) => answer(route, reads++ ? answerWith(false, ['claude-new', 'claude-sonnet-5']) : answerWith(true, ['claude-sonnet-5'])));
+    await page.goto('/connections');
+    const model = page.getByLabel('Plan the book, primary model');
+    await expect(page.getByRole('button', { name: 'Checking…' })).toBeDisabled();
+    await expect(model.locator('option')).toHaveText(['claude-sonnet-5', 'claude-opus-5-5 (not in the list)']);
+    await expect(model.locator('option')).toHaveText(['claude-new', 'claude-sonnet-5', 'claude-opus-5-5 (not in the list)']);
+    await expect(page.getByRole('button', { name: 'Check again' })).toBeEnabled();
+    expect(reads).toBe(2);
   });
 
   test('the usage table scrolls inside its box on a phone', async ({ page }) => {

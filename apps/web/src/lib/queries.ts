@@ -68,7 +68,7 @@ export const useProgram = (pid: string | undefined) =>
   });
 export const useAlignment = (pid: string | undefined, poll = false) =>
   useQuery({ queryKey: qk.alignment(pid ?? ''), queryFn: () => api('GET /api/projects/:id/alignment', { params: { id: pid! } }), enabled: !!pid, refetchInterval: poll ? 4000 : false });
-export const useConnections = () => useQuery({ queryKey: qk.connections, queryFn: () => api('GET /api/connections'), staleTime: 15_000 });
+export const useConnections = () => useQuery({ queryKey: qk.connections, queryFn: () => api('GET /api/connections'), staleTime: 15_000, refetchInterval: (q) => (q.state.data?.refreshing ? 1500 : false) });
 export const useUsage = () => useQuery({ queryKey: qk.usage, queryFn: () => api('GET /api/usage'), staleTime: 15_000 });
 export const useSettings = () => useQuery({ queryKey: qk.settings, queryFn: () => api('GET /api/settings') });
 
