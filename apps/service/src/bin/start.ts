@@ -2,6 +2,7 @@ import { networkInterfaces, hostname } from 'node:os';
 import { lockDataDir, parseArgs } from '../config.ts';
 import { createContext } from '../context.ts';
 import { buildServer, lanToken } from '../server.ts';
+import { getConnections } from '../llm/index.ts';
 import { registerHandlers } from '../pipeline/index.ts';
 import { failInterruptedReadings } from '../repo/links.ts';
 import { resumeFiles } from '../pipeline/files.ts';
@@ -22,6 +23,8 @@ await app.listen({ host: config.host, port: config.port });
 ctx.queue.start();
 resumeFiles(ctx);
 resumeReading(ctx);
+// So that Connections and the model names open without waiting for the CLIs. A failure shows when a page asks.
+getConnections(ctx).catch(() => undefined);
 
 const lines = [`PoliTost Smart Builder ${config.version.replace('-', ' ')}`, `Data: ${config.dataDir}`];
 if (config.lan) {

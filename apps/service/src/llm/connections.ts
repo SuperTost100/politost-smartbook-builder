@@ -3,7 +3,7 @@ import { accessSync, constants } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import type { ConnectionsResponse, ProviderStatus } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
-import { notebookStatus, NLM_LOGIN_COMMAND } from '../evidence/nlm.ts';
+import { notebookStatus, NLM_LOGIN_COMMAND, type NotebookStatus } from '../evidence/nlm.ts';
 import { stockKeys } from '../figures/stock.ts';
 import type { RateLimits, UsageWindow } from 'cli-funnel';
 import { accountUsage, getFunnel, type FunnelLike } from './funnel.ts';
@@ -11,32 +11,63 @@ import { accountUsage, getFunnel, type FunnelLike } from './funnel.ts';
 const CLI_PROVIDERS = ['claude', 'codex', 'agent', 'antigravity'];
 const CACHE_MS = 60_000;
 
-type Detected = Omit<ProviderStatus, 'usage' | 'limit'>;
-let cache: { at: number; funnel: FunnelLike; value: Detected[] } | null = null;
+/** What the CLIs answered at one moment. Asking them all takes seconds, most of it NotebookLM and Antigravity. */
+interface Snapshot { at: number; funnel: FunnelLike; providers: ProviderStatus[]; notebooklm: NotebookStatus }
+let cache: Snapshot | null = null;
+let running: { funnel: FunnelLike; value: Promise<Snapshot> } | null = null;
 
 export function resetConnectionsCache() {
   cache = null;
+  running = null;
 }
 
-async function detectProviders(funnel: FunnelLike): Promise<Detected[]> {
+/** Asks every CLI and keeps the answer. Callers share a check that is under way, except a fresh one, which starts its own. */
+function check(ctx: AppContext, fresh: boolean): Promise<Snapshot> {
+  const funnel = getFunnel();
+  if (!fresh && running?.funnel === funnel) return running.value;
+  if (fresh) funnel.refresh?.();
+  const value = Promise.all([detectProviders(funnel, ctx), notebookStatus({ fresh })]).then(
+    ([providers, notebooklm]) => {
+      const snapshot: Snapshot = { at: Date.now(), funnel, providers, notebooklm };
+      if (running?.value === value) [cache, running] = [snapshot, null];
+      return snapshot;
+    },
+    (err) => {
+      // Without the old answer the next request waits for its own check, and shows the error if that fails too.
+      if (running?.value === value) [cache, running] = [null, null];
+      throw err;
+    },
+  );
+  running = { funnel, value };
+  return value;
+}
+
+async function detectProviders(funnel: FunnelLike, ctx: AppContext): Promise<ProviderStatus[]> {
   const overview = await funnel.overview();
   const byId = new Map(overview.map((o) => [o.id as string, o]));
   return Promise.all(
-    CLI_PROVIDERS.filter((id) => byId.has(id)).map(async (id): Promise<Detected> => {
+    CLI_PROVIDERS.filter((id) => byId.has(id)).map(async (id): Promise<ProviderStatus> => {
       const o = byId.get(id)!;
       const caps = o.capabilities;
       const installed = o.installation.installed;
       let models: ProviderStatus['models'] = [];
       let error: string | null = null;
+      let builtIn = false;
       if (installed) {
         try {
-          models = (await funnel.models(id as never)).map((m) => ({ id: m.id, label: m.name, efforts: m.efforts.map((e) => e.id) }));
+          const all = await funnel.models(id as never);
+          // cli-funnel adds the models of its bundled list. When the CLI answered, the ones it did not name are gone.
+          const live = all.filter((m) => m.source === 'cli');
+          builtIn = all.length > 0 && live.length === 0;
+          models = (builtIn ? all : live).map((m) => ({ id: m.id, label: m.name, efforts: m.efforts.map((e) => e.id) }));
         } catch (err) {
           error = `Could not list models: ${err instanceof Error ? err.message : String(err)}`;
         }
       }
       if (!installed) error = o.installation.detail ?? `${o.displayName} is not installed.`;
       else if (o.auth && !o.auth.loggedIn && !error) error = o.auth.detail ?? 'Not signed in.';
+      else if (builtIn && !error) error = 'It did not list its models, so the builder shows an older built-in list. Signing in again or updating it may fix this.';
+      const usage = installed && o.auth?.loggedIn ? await accountUsage(id, ctx.config) : null;
       return {
         provider: id,
         label: o.displayName,
@@ -46,6 +77,8 @@ async function detectProviders(funnel: FunnelLike): Promise<Detected[]> {
         models,
         capabilities: { images: caps.images, schema: caps.schema, system: caps.system !== undefined },
         error,
+        usage: usage ? usageWindows(usage) : [],
+        limit: usage?.limit?.detail ?? null,
       };
     }),
   );
@@ -78,22 +111,21 @@ export function findOnPath(names: string[], extra: string[] = []): string | null
   return null;
 }
 
-export async function getConnections(ctx: AppContext): Promise<ConnectionsResponse> {
-  const funnel = getFunnel();
-  if (!cache || cache.funnel !== funnel || Date.now() - cache.at > CACHE_MS) {
-    cache = { at: Date.now(), funnel, value: await detectProviders(funnel) };
-  }
-  const nb = await notebookStatus();
+/**
+ * The last answer of the CLIs, at once. One older than a minute comes with `refreshing` while a new check runs behind it.
+ * Waits for the check only when there is no answer yet, or when `fresh` asks for a new one.
+ */
+export async function getConnections(ctx: AppContext, opts: { fresh?: boolean } = {}): Promise<ConnectionsResponse> {
+  const kept = !opts.fresh && cache?.funnel === getFunnel() ? cache : null;
+  const refreshing = kept !== null && Date.now() - kept.at > CACHE_MS;
+  if (refreshing) check(ctx, false).catch(() => undefined);
+  const { providers, notebooklm } = kept ?? (await check(ctx, opts.fresh ?? false));
   const soffice = findOnPath(['soffice', 'libreoffice'], ['/Applications/LibreOffice.app/Contents/MacOS/soffice']);
   const keys = stockKeys(ctx);
-  // Usage changes with every run, so it is read on each request (accountUsage caches it for a minute).
-  const providers = await Promise.all(cache.value.map(async (p): Promise<ProviderStatus> => {
-    const u = p.installed && p.signedIn ? await accountUsage(p.provider, ctx.config) : null;
-    return { ...p, usage: u ? usageWindows(u) : [], limit: u?.limit?.detail ?? null };
-  }));
   return {
+    refreshing,
     providers,
-    notebooklm: { ...nb, loginCommand: NLM_LOGIN_COMMAND },
+    notebooklm: { ...notebooklm, loginCommand: NLM_LOGIN_COMMAND },
     libreoffice: { installed: soffice !== null, path: soffice },
     stock: { pixabay: !!keys.pixabay, pexels: !!keys.pexels },
     node: process.version,

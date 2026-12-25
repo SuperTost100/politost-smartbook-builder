@@ -567,6 +567,46 @@ describe('probe and connections', () => {
     assert.ok(usageCalls >= 1);
   });
 
+  test('an old answer comes at once while a new check runs behind it, and fresh waits for the new one', async (t) => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    assert.equal((await getConnections(kit.ctx)).refreshing, false);
+    fake.installed.agent = true;
+    t.mock.timers.tick(61_000);
+    const old = await getConnections(kit.ctx);
+    assert.deepEqual([old.refreshing, old.providers[2].installed], [true, false]);
+    await new Promise((r) => setTimeout(r, 50));
+    const next = await getConnections(kit.ctx);
+    assert.deepEqual([next.refreshing, next.providers[2].installed], [false, true]);
+    fake.installed.agent = false;
+    assert.equal((await getConnections(kit.ctx)).providers[2].installed, true, 'kept for a minute');
+    const fresh = await getConnections(kit.ctx, { fresh: true });
+    assert.deepEqual([fresh.refreshing, fresh.providers[2].installed], [false, false]);
+  });
+
+  test('a failed check behind an old answer shows its error on the next request', async (t) => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    await getConnections(kit.ctx);
+    fake.overview = async () => { throw new Error('no answer'); };
+    t.mock.timers.tick(61_000);
+    assert.equal((await getConnections(kit.ctx)).refreshing, true);
+    await new Promise((r) => setTimeout(r, 50));
+    await assert.rejects(getConnections(kit.ctx), /no answer/);
+  });
+
+  test('models the CLI no longer lists are left out, and a list that is only the built-in one says so', async () => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    const entry = (id: string, source: 'cli' | 'manifest') => ({ id, name: id, provider: 'claude' as const, efforts: [], contextWindows: [], fast: false, source });
+    fake.models = async () => [entry('new', 'cli'), entry('gone', 'manifest')];
+    const live = (await getConnections(kit.ctx)).providers[0];
+    assert.deepEqual([live.models.map((m) => m.id), live.error], [['new'], null]);
+    fake.models = async () => [entry('gone', 'manifest')];
+    const builtIn = (await getConnections(kit.ctx, { fresh: true })).providers[0];
+    assert.deepEqual(builtIn.models.map((m) => m.id), ['gone']);
+    assert.match(builtIn.error ?? '', /older built-in list/);
+  });
+
   test('getConnections shows the Codex usage windows and a reached limit', async () => {
     setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
     fake.usage.codex = {

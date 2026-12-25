@@ -114,7 +114,7 @@ export class FakeFunnel implements FunnelLike {
   }
 
   async models(id: never): Promise<ModelInfo[]> {
-    return [{ id: `${String(id)}-model`, name: `${String(id)} model`, provider: id, efforts: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], contextWindows: [], fast: false, source: 'manifest' }];
+    return [{ id: `${String(id)}-model`, name: `${String(id)} model`, provider: id, efforts: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], contextWindows: [], fast: false, source: 'cli' }];
   }
 }
 

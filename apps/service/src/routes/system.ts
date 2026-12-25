@@ -36,7 +36,7 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: AppContext) {
     return ctx.saveSettings(next);
   });
 
-  app.get('/api/connections', async () => deps.getConnections(ctx));
+  app.get('/api/connections', async (req) => deps.getConnections(ctx, { fresh: parse(z.object({ fresh: z.literal('1').optional() }), req.query).fresh === '1' }));
 
   app.get('/api/usage', async (req) => usageSummary(ctx, parse(z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }), req.query).days));
 

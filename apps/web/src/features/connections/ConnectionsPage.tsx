@@ -48,7 +48,14 @@ export default function ConnectionsPage() {
   const [stopped, setStopped] = useState(false);
   const toast = useToast();
 
-  const check = async () => { setChecking(true); try { await Promise.all([conn.refetch(), usage.refetch()]); } finally { setChecking(false); } };
+  const check = async () => {
+    setChecking(true);
+    try {
+      const [fresh] = await Promise.all([api('GET /api/connections', { query: { fresh: 1 } }), usage.refetch()]);
+      qc.setQueryData(qk.connections, fresh);
+    } catch (e) { toast(errorText(e), { tone: 'danger' }); } finally { setChecking(false); }
+  };
+  const busy = checking || conn.data?.refreshing === true;
   const stop = useMutation({
     mutationFn: () => api('POST /api/shutdown'),
     onSuccess: () => { setStopOpen(false); setStopped(true); },
@@ -72,7 +79,7 @@ export default function ConnectionsPage() {
           <p className="ui-lede">The model tools installed on this computer and how the work is shared between them.</p>
         </div>
         <div className="ui-page__actions">
-          <button type="button" className="ui-btn" onClick={() => void check()} disabled={checking}>{checking ? <><span className="ui-spinner" />Checking…</> : <><Icon name="refresh" />Check again</>}</button>
+          <button type="button" className="ui-btn" onClick={() => void check()} disabled={busy}>{busy ? <><span className="ui-spinner" />Checking…</> : <><Icon name="refresh" />Check again</>}</button>
         </div>
       </div>
 
@@ -430,7 +437,7 @@ function RouteSelect({ label, title, providers, value, onChange, optional }: { l
           <label className="ui-field"><span className="ui-sr">{label} model</span>
             <select className="ui-select ui-select--sm" value={value.model} onChange={(e) => { const m = models.find((x) => x.id === e.target.value); onChange({ provider: value.provider, model: e.target.value, effort: m && value.effort && m.efforts.includes(value.effort) ? value.effort : undefined }); }}>
               {models.map((m) => <option key={m.id} value={m.id}>{m.label || m.id}</option>)}
-              {!model && <option value={value.model}>{value.model || 'Choose a model'}</option>}
+              {!model && <option value={value.model}>{!value.model ? 'Choose a model' : models.length ? `${value.model} (not in the list)` : value.model}</option>}
             </select></label>
           {efforts.length > 0 && (
             <label className="ui-field"><span className="ui-sr">{label} effort</span>
