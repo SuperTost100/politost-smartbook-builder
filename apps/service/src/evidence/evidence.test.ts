@@ -114,6 +114,17 @@ describe('notebookStatus', () => {
     assert.equal(nlm.calls.length, before);
     resetNlmCache();
   });
+  test('of two checks that overlap, the one that started last is kept, whichever ends first', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() }); // Both start in the same millisecond.
+    for (const lastEndsFirst of [true, false]) {
+      const finish: (() => void)[] = [];
+      setNlmRunner(() => new Promise((done) => { const n = finish.length; finish.push(() => done({ code: 1, stdout: '', stderr: `answer ${n}` })); }));
+      const checks = [notebookStatus({ fresh: true }), notebookStatus({ fresh: true })];
+      for (const i of lastEndsFirst ? [1, 0] : [0, 1]) { finish[i](); await checks[i]; }
+      assert.equal((await notebookStatus()).error, 'answer 1');
+    }
+    resetNlmCache();
+  });
 });
 
 function seedFiles() {

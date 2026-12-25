@@ -189,7 +189,8 @@ export interface NotebookStatus { installed: boolean; signedIn: boolean; account
 
 interface UsageReport { windows: { window: string; percent_used: number; percent_remaining: number; resets_at: string }[]; tier?: string }
 
-let statusCache: { at: number; startedAt: number; value: NotebookStatus; tier: string | null } | null = null;
+let statusChecks = 0;
+let statusCache: { at: number; check: number; value: NotebookStatus; tier: string | null } | null = null;
 const STATUS_TTL_MS = 60_000;
 
 export function resetNlmCache() {
@@ -220,7 +221,7 @@ export async function usageRetryAfter(): Promise<number | undefined> {
 /** NotebookLM availability for the Connections screen. Cached for 60 s unless fresh is set. */
 export async function notebookStatus(opts: { fresh?: boolean } = {}): Promise<NotebookStatus> {
   if (!opts.fresh && statusCache && Date.now() - statusCache.at < STATUS_TTL_MS) return statusCache.value;
-  const startedAt = Date.now();
+  const check = ++statusChecks;
   const fail = (installed: boolean, error: string): NotebookStatus => ({ installed, signedIn: false, account: null, usage: [], error });
   let value: NotebookStatus;
   let tier: string | null = null;
@@ -249,7 +250,7 @@ export async function notebookStatus(opts: { fresh?: boolean } = {}): Promise<No
     value = err instanceof NlmMissingError ? fail(false, 'The nlm command was not found. Install notebooklm-mcp-cli.') : fail(true, err instanceof Error ? err.message : String(err));
   }
   // Two checks can overlap: the one that started last has the newer answer, whichever ends first.
-  if (!statusCache || statusCache.startedAt <= startedAt) statusCache = { at: Date.now(), startedAt, value, tier };
+  if (!statusCache || statusCache.check < check) statusCache = { at: Date.now(), check, value, tier };
   return value;
 }
 

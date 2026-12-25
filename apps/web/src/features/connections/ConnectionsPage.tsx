@@ -51,9 +51,9 @@ export default function ConnectionsPage() {
   const check = async () => {
     setChecking(true);
     try {
-      const [fresh] = await Promise.all([api('GET /api/connections', { query: { fresh: 1 } }), usage.refetch()]);
-      await qc.cancelQueries({ queryKey: qk.connections }); // An older request still under way would replace the fresh answer.
-      qc.setQueryData(qk.connections, fresh);
+      await Promise.all([api('GET /api/connections', { query: { fresh: 1 } }), usage.refetch()]);
+      // The service keeps the fresh answer, so asking again is quick, and it replaces a request sent before the check.
+      await qc.invalidateQueries({ queryKey: qk.connections });
     } catch (e) { toast(errorText(e), { tone: 'danger' }); } finally { setChecking(false); }
   };
   const busy = checking || (conn.data?.refreshing === true && !conn.isError);
