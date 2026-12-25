@@ -1542,11 +1542,23 @@ test.describe('Connections: usage and routing', () => {
     await expect(page.getByText('The settings could not be saved. The disk is full.')).toBeVisible();
     await expect(page.getByText('Not saved')).toBeVisible();
     await expect(draw).toHaveAccessibleName(/Opus 5\.5/);
+    // The service still has the old model, so testing the new one now would answer for the wrong one.
+    let probes = 0;
+    await page.route(/\/api\/connections\/probe$/, (route) => { probes++; return answer(route, { ok: true, ms: 1000, detail: 'wrong model' }); });
+    await page.locator('.cn-steps > summary').click();
+    await page.getByRole('button', { name: 'Test Figures' }).click();
+    await expect(page.getByText('The disk is full.')).toHaveCount(2);
+    await expect(page.getByRole('button', { name: 'Test Figures' })).toBeEnabled();
+    expect(probes).toBe(0);
     fail = false;
     await pick('Sonnet 5');
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     await expect(draw).toHaveAccessibleName(/Sonnet 5/);
     expect(saved().illustrator).toEqual(mine);
+    await page.getByRole('link', { name: 'Smart Builder' }).click();
+    await page.getByRole('link', { name: 'Connections' }).click();
+    await expect(draw).toBeVisible();
+    await expect(page.getByText('Saved', { exact: true })).toHaveCount(0);
   });
 
   test('a test that ends after its model was changed does not answer for the new one', async ({ page }) => {

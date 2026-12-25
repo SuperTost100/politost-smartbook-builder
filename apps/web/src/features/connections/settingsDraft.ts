@@ -12,8 +12,8 @@ export interface SettingsDraft {
   settings: Settings | undefined;
   state: 'idle' | 'saving' | 'saved' | 'error';
   change: (patch: SettingsPatch) => void;
-  /** Saves what is still waiting. */
-  flush: () => Promise<void>;
+  /** Saves what is still waiting, and answers with the settings the service has now. */
+  flush: () => Promise<Settings | undefined>;
   /** The settings as they are now, also for a callback that outlives the page. */
   latest: () => Settings | undefined;
 }
@@ -60,7 +60,7 @@ export function useSettingsDraft(saved: Settings | undefined): SettingsDraft {
         toast(`The settings could not be saved. ${errorText(e)}`, { tone: 'danger' });
       }
     });
-    return sending;
+    return sending.then(() => qc.getQueryData<Settings>(qk.settings));
   }, [qc, toast]);
 
   const change = useCallback((patch: SettingsPatch) => {
@@ -71,8 +71,8 @@ export function useSettingsDraft(saved: Settings | undefined): SettingsDraft {
   }, [flush]);
 
   useEffect(() => {
-    if (state === 'saved') state = 'idle'; // of an earlier visit
     pages.add(render);
+    if (state === 'saved') show('idle'); // of an earlier visit
     return () => { pages.delete(render); };
   }, []);
 
