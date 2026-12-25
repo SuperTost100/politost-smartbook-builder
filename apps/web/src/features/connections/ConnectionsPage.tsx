@@ -56,7 +56,7 @@ export default function ConnectionsPage() {
       await qc.invalidateQueries({ queryKey: qk.connections });
     } catch (e) { toast(errorText(e), { tone: 'danger' }); } finally { setChecking(false); }
   };
-  const busy = checking || (conn.data?.refreshing === true && !conn.isError);
+  const busy = checking || conn.isLoading || (conn.data?.refreshing === true && !conn.isError);
   const stop = useMutation({
     mutationFn: () => api('POST /api/shutdown'),
     onSuccess: () => { setStopOpen(false); setStopped(true); },
