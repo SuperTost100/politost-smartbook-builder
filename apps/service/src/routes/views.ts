@@ -1,6 +1,8 @@
 // Manuscript read models: outline + current text + proposals + evidence + issues + compiled Markdown.
 import { formatModelText, numberChapters, type ChapterInput } from '@smartbuilder/content';
-import type { ChapterView, EvidencePacket, Outline, SectionView } from '@smartbuilder/domain';
+import { figureNumber, imageFilename } from '@smartbuilder/content/blocks';
+import { mapSection, quoteState } from '@smartbuilder/content/sectionBlocks';
+import type { BookContents, EvidencePacket, Outline, PlacedFigure, SectionView } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
@@ -127,35 +129,79 @@ function withLinkAddresses(packets: Map<string, EvidencePacket>, links: Map<stri
   return packets;
 }
 
-function viewsFor(ctx: AppContext, projectId: string, outline: Outline, only?: { chapterIndex: number; sectionIndex: number | null }) {
+function viewOf(ctx: AppContext, projectId: string, outline: Outline, only: { chapterIndex: number; sectionIndex: number | null }): SectionView {
   const heads = currentHeads(ctx, projectId);
   const proposals = pendingProposals(ctx, projectId);
   const evidence = withLinkAddresses(latestEvidenceByNode(ctx, projectId), publicLinkSources(ctx, projectId));
   const issues = activeIssuesByNode(ctx, projectId);
   const { known, opts } = bookContext(ctx, projectId, outline, heads);
-  const view = (chapterId: string, nodeId: string, title: string, compiled: string): SectionView => ({
-    chapterId, sectionId: nodeId, title, current: heads.get(nodeId) ?? null, proposal: proposals.get(nodeId) ?? null,
-    evidence: evidence.get(nodeId) ?? null, issues: issues.get(nodeId) ?? [], compiled,
-  });
-  const out: { chapter: ChapterView; intro: SectionView }[] = [];
-  outline.chapters.forEach((c, i) => {
-    if (only && only.chapterIndex !== i) return;
-    const compiled = compileSections(chapterInput(outline, i, heads), known, opts, only ? (only.sectionIndex ?? -1) : undefined);
-    out.push({
-      chapter: {
-        chapterId: c.id, number: i + 1, title: c.title, intro: heads.get(c.id) ?? null,
-        sections: c.sections.map((s) => view(c.id, s.id, s.title, compiled.sections[s.id] ?? '')),
-      },
-      intro: view(c.id, c.id, c.title, compiled.intro),
-    });
-  });
+  const c = outline.chapters[only.chapterIndex];
+  const compiled = compileSections(chapterInput(outline, only.chapterIndex, heads), known, opts, only.sectionIndex ?? -1);
+  const s = only.sectionIndex === null ? null : c.sections[only.sectionIndex];
+  const nodeId = s?.id ?? c.id;
+  return {
+    chapterId: c.id, sectionId: nodeId, title: s?.title ?? c.title, current: heads.get(nodeId) ?? null, proposal: proposals.get(nodeId) ?? null,
+    evidence: evidence.get(nodeId) ?? null, issues: issues.get(nodeId) ?? [], compiled: s ? compiled.sections[s.id] ?? '' : compiled.intro,
+  };
+}
+
+/** The chapters and sections of the book without their text, for the screens that only list them. */
+export function buildContents(ctx: AppContext, projectId: string): BookContents {
+  const outline = outlineOf(ctx, projectId);
+  if (!outline) return { chapters: [], formulaNumbers: {} };
+  const heads = currentHeads(ctx, projectId);
+  const proposals = pendingProposals(ctx, projectId);
+  const issues = activeIssuesByNode(ctx, projectId);
+  const hasText = (id: string) => !!heads.get(id)?.markdown.trim();
+  return {
+    chapters: outline.chapters.map((c, i) => ({
+      chapterId: c.id, number: i + 1, title: c.title, hasIntro: heads.has(c.id), hasText: hasText(c.id) || c.sections.some((s) => hasText(s.id)),
+      sections: c.sections.map((s) => ({ sectionId: s.id, title: s.title, drafted: heads.has(s.id), proposal: proposals.has(s.id), openIssues: issues.get(s.id)?.length ?? 0 })),
+    })),
+    formulaNumbers: bookNumbering(outline, heads, getProject(ctx, projectId).language).formulaNumbers,
+  };
+}
+
+/** The source and compiled blocks of the introduction and of each section of the chapters that `wanted` accepts. */
+function* mappedNodes(ctx: AppContext, projectId: string, wanted: (nodeIds: string[]) => boolean) {
+  const outline = outlineOf(ctx, projectId);
+  if (!outline) return;
+  const heads = currentHeads(ctx, projectId);
+  const { known, opts } = bookContext(ctx, projectId, outline, heads);
+  for (const [i, c] of outline.chapters.entries()) {
+    if (!wanted([c.id, ...c.sections.map((s) => s.id)])) continue;
+    const compiled = compileSections(chapterInput(outline, i, heads), known, opts);
+    for (const id of [c.id, ...c.sections.map((s) => s.id)]) {
+      const current = heads.get(id);
+      if (current) yield { nodeId: id, blocks: mapSection({ current, compiled: id === c.id ? compiled.intro : compiled.sections[id] ?? '' }).blocks };
+    }
+  }
+}
+
+/** The figures the current text of the book shows. An older copy of a figure, or one no text uses, is not a figure of the book. */
+export function placedFigures(ctx: AppContext, projectId: string): PlacedFigure[] {
+  const out: PlacedFigure[] = [];
+  for (const { nodeId, blocks } of mappedNodes(ctx, projectId, () => true)) {
+    for (const b of blocks) {
+      const filename = b.kind === 'image' ? imageFilename(b.source) : null;
+      if (filename) out.push({ nodeId, block: b.index, filename, number: figureNumber(b.compiled) });
+    }
+  }
   return out;
 }
 
-export function buildManuscript(ctx: AppContext, projectId: string): ChapterView[] {
-  const outline = outlineOf(ctx, projectId);
-  if (!outline) return [];
-  return viewsFor(ctx, projectId, outline).map((v) => v.chapter);
+/** The open and proposed issues of the text whose quote is no longer in their section as it was reported. */
+export function issueQuotes(ctx: AppContext, projectId: string): Record<string, 'changed' | 'gone'> {
+  const issues = activeIssuesByNode(ctx, projectId);
+  const out: Record<string, 'changed' | 'gone'> = {};
+  for (const { nodeId, blocks } of mappedNodes(ctx, projectId, (ids) => ids.some((id) => issues.has(id)))) {
+    for (const issue of issues.get(nodeId) ?? []) {
+      // An issue of an exercise quotes the exercise, not the chapter it is filed under.
+      const state = issue.questionId ? null : quoteState(issue, blocks);
+      if (state) out[issue.id] = state;
+    }
+  }
+  return out;
 }
 
 export function buildSectionView(ctx: AppContext, projectId: string, nodeId: string): SectionView {
@@ -163,8 +209,7 @@ export function buildSectionView(ctx: AppContext, projectId: string, nodeId: str
   const node = findNode(outline, nodeId);
   if (!node) throw new HttpError(404, 'not_found', 'This section is not in the outline.', 'Reload the page.');
   const sectionIndex = node.kind === 'section' ? outline.chapters[node.chapterIndex].sections.findIndex((s) => s.id === nodeId) : null;
-  const [v] = viewsFor(ctx, projectId, outline, { chapterIndex: node.chapterIndex, sectionIndex });
-  return node.kind === 'chapter-intro' ? v.intro : v.chapter.sections[sectionIndex!];
+  return viewOf(ctx, projectId, outline, { chapterIndex: node.chapterIndex, sectionIndex });
 }
 
 export function previewChapter(ctx: AppContext, projectId: string, chapterId: string): { markdown: string; number: number; assets: Record<string, string> } {

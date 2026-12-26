@@ -158,6 +158,19 @@ const pageSvg = (label: string) => `<svg xmlns="http://www.w3.org/2000/svg" widt
 
 export function mockData() { return { projects, resources, topics, outline, chapters, programData, alignmentData }; }
 
+type MockSection = { sectionId: string; title: string; current: unknown; proposal: unknown; issues: unknown[] };
+
+/** GET /contents for chapters given as section views, as the service lists them. */
+export function contentsOf(list: { chapterId: string; number: number; title: string; sections: MockSection[] }[]) {
+  return {
+    chapters: list.map((c) => ({
+      chapterId: c.chapterId, number: c.number, title: c.title, hasIntro: false, hasText: c.sections.some((s) => !!s.current),
+      sections: c.sections.map((s) => ({ sectionId: s.sectionId, title: s.title, drafted: !!s.current, proposal: !!s.proposal, openIssues: s.issues.length })),
+    })),
+    formulaNumbers: {},
+  };
+}
+
 export async function mockApi(page: Page, opts: { empty?: boolean; program?: boolean; alignment?: boolean; staleReport?: boolean; evidenceMode?: 'notebooklm' | 'local' } = {}) {
   // Course program and alignment keep their state for the life of the page, like the service would.
   type Program = CourseProgram;
@@ -220,7 +233,8 @@ export async function mockApi(page: Page, opts: { empty?: boolean; program?: boo
       { id: 'q2', projectId: 'p1', kind: 'exam', origin: 'authentic', resourceId: 'rs2', pageFrom: 2, pageTo: 2, examGroup: 'Esame del 9 giugno 2023', examDate: null, number: '2', statement: 'Calcolare $\\lim_{x\\to0}\\frac{\\sin x}{x}$.', hint: '', solution: '', difficulty: 'facile', topicIds: ['t2'], chapterId: null, status: 'verified', checks: [], rev: 1, createdAt: ago(900), updatedAt: ago(900) },
     ]);
     if (/\/issues$/.test(path)) return json([issue, issue2]);
-    if (/\/manuscript$/.test(path)) return json(chapters);
+    if (/\/contents$/.test(path)) return json(contentsOf(chapters));
+    if (/\/issues\/quotes$/.test(path)) return json({});
     const sec = /\/sections\/(\w+)$/.exec(path);
     if (sec && method === 'GET') return json(chapters.flatMap((c) => c.sections).find((s) => s.sectionId === sec[1]) ?? chapters[0].sections[0]);
     if (/\/chapters\/\w+\/preview$/.test(path)) return json({ markdown: compiled1, number: 1, assets: {} });

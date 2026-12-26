@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { constants } from 'node:zlib';
+import compress from '@fastify/compress';
 import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
@@ -37,6 +40,9 @@ function sameToken(a: string | undefined, b: string) {
 export async function buildServer(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 20 * 1024 * 1024, trustProxy: false });
   await app.register(cookie);
+  // Books are often opened from another computer over a slow link, and their JSON shrinks to a fifth. Brotli's default quality (11)
+  // takes seconds on a long list; 4 takes milliseconds and is still smaller than gzip. The event stream hijacks its reply, so it is not touched.
+  await app.register(compress, { encodings: ['br', 'gzip'], brotliOptions: { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } } });
   await app.register(multipart, { limits: { fileSize: 300 * 1024 * 1024, files: 20 } });
   const token = ctx.config.lan ? lanToken(ctx) : null;
 
@@ -85,7 +91,11 @@ export async function buildServer(ctx: AppContext): Promise<FastifyInstance> {
   await registerRoutes(app, ctx);
 
   if (existsSync(ctx.config.webDist)) {
-    await app.register(fastifyStatic, { root: ctx.config.webDist, wildcard: false });
+    await app.register(fastifyStatic, {
+      root: ctx.config.webDist, wildcard: false,
+      // Vite puts a hash of the content in the name of every file in assets/, so a new build never reuses a name. The rest is asked for again.
+      setHeaders: (reply, path) => { if (path.startsWith(join(ctx.config.webDist, 'assets') + sep)) reply.header('cache-control', 'public, max-age=31536000, immutable'); },
+    });
     app.setNotFoundHandler((req, reply) => {
       if (req.url.startsWith('/api/')) return reply.status(404).send({ error: { code: 'not_found', message: 'Not found' } });
       return reply.sendFile('index.html');

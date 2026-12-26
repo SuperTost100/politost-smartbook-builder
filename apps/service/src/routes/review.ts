@@ -16,6 +16,7 @@ import {
 } from '../repo/index.ts';
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
+import { issueQuotes } from './views.ts';
 
 export function buildReport(compiled: CompiledBook): ValidationReport {
   const findings = compiled.findings;
@@ -253,6 +254,8 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
     const q = parse(z.object({ status: z.enum(['open', 'proposed', 'fixed', 'accepted', 'dismissed']).optional(), nodeId: z.string().optional() }), req.query);
     return listIssues(ctx, projectOf(ctx, req), q);
   });
+
+  app.get('/api/projects/:id/issues/quotes', async (req) => issueQuotes(ctx, projectOf(ctx, req)));
 
   // A finding filed from outside the builder (a review of the published book, a reader's report). It is an open issue like
   // any other: the list shows it, and "Fix selected issues" fixes it with the same checks. Its quote must be text of the

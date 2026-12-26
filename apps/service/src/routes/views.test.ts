@@ -138,6 +138,48 @@ test('the compiled text of an introduction is its heading and its own blocks, wi
 
   const intro = (await t.req('GET', `/api/projects/${p.id}/sections/c1`)).body;
   assert.deepEqual(splitBlocks(intro.compiled).map((b) => b.text), ['## p1 | Introduzione', 'Primo paragrafo.', 'Secondo paragrafo.', 'Terzo paragrafo.']);
-  const manuscript = (await t.req('GET', `/api/projects/${p.id}/manuscript`)).body;
-  assert.equal(manuscript[0].sections[0].compiled, '## p2 | Prima\n\nTesto della sezione.');
+  const section = (await t.req('GET', `/api/projects/${p.id}/sections/s1`)).body;
+  assert.equal(section.compiled, '## p2 | Prima\n\nTesto della sezione.');
+});
+
+test('the contents, the placed figures and the issue quotes carry what the screens need without the text of the book', async () => {
+  const p = (await t.req('POST', '/api/projects', projectBody('contents'))).body;
+  const outline = { chapters: [
+    { id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }, { id: 's2', title: 'Seconda' }] },
+    { id: 'c2', slug: 'due', title: 'Due', sections: [{ id: 's3', title: 'Terza' }] },
+  ] };
+  const rev = (await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null })).body;
+  await t.req('POST', `/api/projects/${p.id}/outline/approve`, { revId: rev.id });
+  const put = (node: string, markdown: string, kind = 'section', status = 'current') =>
+    t.ctx.db.insert('content_revisions', { id: newId(), project_id: p.id, node_id: node, kind, markdown, origin: 'human', status, citations: {}, created_at: now() });
+  const image = (name: string) => `:::image{src="assets/${name}.svg" alt="${name}" caption="Un disegno"}\n:::`;
+  put('c1', `Il capitolo si apre qui.\n\n${image('apertura')}`, 'chapter-intro');
+  put('s1', `Il guadagno resta costante nella banda passante.\n\n:::formula{key="guadagno" label="Guadagno"}\n$$G = 1$$\n:::\n\n${image('banda')}`);
+  put('s1', 'Una proposta.', 'section', 'proposal');
+  const issue = (id: string, quote: string, more: Record<string, unknown> = {}) =>
+    t.ctx.db.insert('review_issues', { id, project_id: p.id, node_id: 's1', source: 'review', severity: 'major', category: 'math', quote, message: 'm', created_at: now(), ...more });
+  issue('same', 'Il guadagno resta costante nella banda passante.');
+  issue('changed', 'Il guadagno resta costante nella banda passante. Poi scende di colpo.');
+  issue('gone', 'Una frase che il testo non contiene in nessun punto.');
+  issue('closed', 'Una frase che il testo non contiene in nessun punto.', { status: 'fixed' });
+  issue('of-exercise', 'Una frase dello svolgimento, che il capitolo non contiene.', { question_id: null, node_id: 'c2' });
+
+  const res = await t.req('GET', `/api/projects/${p.id}/contents`);
+  assert.deepEqual(res.body, {
+    chapters: [
+      { chapterId: 'c1', number: 1, title: 'Uno', hasIntro: true, hasText: true, sections: [
+        { sectionId: 's1', title: 'Prima', drafted: true, proposal: true, openIssues: 3 },
+        { sectionId: 's2', title: 'Seconda', drafted: false, proposal: false, openIssues: 0 },
+      ] },
+      { chapterId: 'c2', number: 2, title: 'Due', hasIntro: false, hasText: false, sections: [{ sectionId: 's3', title: 'Terza', drafted: false, proposal: false, openIssues: 0 }] },
+    ],
+    formulaNumbers: { guadagno: '1.1' },
+  });
+
+  assert.deepEqual((await t.req('GET', `/api/projects/${p.id}/placed-figures`)).body, [
+    { nodeId: 'c1', block: 1, filename: 'apertura.svg', number: '1.1' },
+    { nodeId: 's1', block: 2, filename: 'banda.svg', number: '1.2' },
+  ]);
+
+  assert.deepEqual((await t.req('GET', `/api/projects/${p.id}/issues/quotes`)).body, { changed: 'changed', gone: 'gone' });
 });

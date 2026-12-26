@@ -4,10 +4,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { textWithMathToPlain } from '@politost/content-core';
 import { isGraphNote, type Asset, type IssueSeverity, type IssueSource, type IssueStatus, type ReviewIssue } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
-import { qk, useAssets, useIssues, useManuscript, useProject, useQuestions } from '../../lib/queries';
+import { qk, useAssets, useContents, useIssueQuotes, useIssues, useProject, useQuestions } from '../../lib/queries';
 import { figureOfIssue } from '../../lib/figureIssue';
-import { formulaNumbers, readable } from '../../lib/readable';
-import { OPEN_ISSUE, QUOTE_NOTE, mapSection, quoteState } from '../../lib/blocks';
+import { readable } from '../../lib/readable';
+import { OPEN_ISSUE, QUOTE_NOTE } from '../../lib/blocks';
 import { plural, timeAgo } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { runState } from '../sources/model';
@@ -33,10 +33,10 @@ export default function ReviewPage() {
   useDocumentTitle('Review');
   const pid = useBookId();
   const issuesQ = useIssues(pid);
-  const manuscript = useManuscript(pid);
-  const numbers = useMemo(() => formulaNumbers(manuscript.data), [manuscript.data]);
-  // The blocks of each section, to say on a card when its quote changed or left the text (as the Manuscript does).
-  const blocksOf = useMemo(() => new Map((manuscript.data ?? []).flatMap((c) => c.sections.map((s) => [s.sectionId, mapSection(s).blocks] as const))), [manuscript.data]);
+  const contents = useContents(pid).data;
+  const numbers = contents?.formulaNumbers;
+  // Says on a card when its quote changed or left the text, as the Manuscript does.
+  const quotes = useIssueQuotes(pid).data;
   const questions = useQuestions(pid);
   const project = useProject(pid);
   const assets = useAssets(pid);
@@ -53,12 +53,12 @@ export default function ReviewPage() {
 
   const sectionName = useMemo(() => {
     const m = new Map<string, string>();
-    for (const c of manuscript.data ?? []) {
+    for (const c of contents?.chapters ?? []) {
       m.set(c.chapterId, `Chapter ${c.number}`);
       c.sections.forEach((s, i) => m.set(s.sectionId, `${c.number}.${i + 1} ${s.title}`));
     }
     return m;
-  }, [manuscript.data]);
+  }, [contents]);
 
   const all = issuesQ.data ?? [];
   const shown = useMemo(() => all
@@ -91,7 +91,7 @@ export default function ReviewPage() {
   const reviewSamples = project.data?.options.reviewSamples ?? 2;
   const runReview = () => (sweepsDue > 0 ? setConfirmSweep(true) : review.mutate({}));
 
-  const refresh = () => { void qc.invalidateQueries({ queryKey: qk.issues(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.manuscript(pid) }); void qc.invalidateQueries({ queryKey: ['section', pid] }); };
+  const refresh = () => { void qc.invalidateQueries({ queryKey: qk.issues(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.contents(pid) }); void qc.invalidateQueries({ queryKey: ['section', pid] }); };
   const fixMany = useMutation({
     mutationFn: (ids: string[]) => api('POST /api/projects/:id/issues/fix', { params: { id: pid }, body: { issueIds: ids } }),
     onSuccess: (_r, ids) => { toast(`Fixing ${plural(ids.length, 'issue')}. Fixes are applied to the text; earlier versions stay in each section's history.`, { action: { label: 'Open run', to: `/books/${pid}/run` } }); setCleared(new Set()); refresh(); },
@@ -139,8 +139,7 @@ export default function ReviewPage() {
 
   const card = (i: ReviewIssue, compact = false) => {
     const figure = figureOfIssue(i, assets.data ?? []);
-    const blocks = OPEN_ISSUE.has(i.status) && !i.questionId && i.nodeId ? blocksOf.get(i.nodeId) : undefined;
-    const quoteNow = blocks ? quoteState(i, blocks) : null;
+    const quoteNow = OPEN_ISSUE.has(i.status) ? quotes?.[i.id] : undefined;
     const text = (
       <>
         {i.quote && <blockquote className="rv-quote"><MathText text={readable(i.quote, numbers)} /></blockquote>}

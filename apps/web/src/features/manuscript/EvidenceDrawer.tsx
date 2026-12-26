@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isGraphNote, type EvidenceNote, type ReviewIssue, type Resource, type SectionView } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
-import { qk, useManuscript } from '../../lib/queries';
-import { formulaNumbers, readable } from '../../lib/readable';
+import { qk, useContents } from '../../lib/queries';
+import { readable } from '../../lib/readable';
 import { MathText } from '../../components/MathText';
 import type { MappedBlock } from '../../lib/blocks';
 import { CiteMark } from '../../components/CiteMark';
@@ -137,10 +137,9 @@ function NoteCard({ n, note, resources, highlighted }: { n: number; note: Eviden
 /** `quoteNotes`: a line per issue whose quote changed or left the section's text. */
 export function IssueGroup({ title, pid, issues, block, onEdit, quoteNotes }: { title: string; pid: string; issues: ReviewIssue[]; block?: MappedBlock; onEdit?: (i: number) => void; quoteNotes?: Map<string, string> }) {
   const qc = useQueryClient();
-  const manuscript = useManuscript(pid);
-  const numbers = useMemo(() => formulaNumbers(manuscript.data), [manuscript.data]);
+  const numbers = useContents(pid).data?.formulaNumbers;
   const toast = useToast();
-  const refresh = () => { void qc.invalidateQueries({ queryKey: qk.issues(pid) }); void qc.invalidateQueries({ queryKey: ['section', pid] }); void qc.invalidateQueries({ queryKey: qk.manuscript(pid) }); };
+  const refresh = () => { void qc.invalidateQueries({ queryKey: qk.issues(pid) }); void qc.invalidateQueries({ queryKey: ['section', pid] }); void qc.invalidateQueries({ queryKey: qk.contents(pid) }); };
   const fix = useMutation({
     mutationFn: (id: string) => api('POST /api/projects/:id/issues/fix', { params: { id: pid }, body: { issueIds: [id] } }),
     onSuccess: () => { toast('Fix requested. It is applied to the text; earlier versions stay in the history.', { action: { label: 'Open run', to: `/books/${pid}/run` } }); refresh(); },

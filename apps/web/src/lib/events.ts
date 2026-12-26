@@ -23,22 +23,31 @@ const INVALIDATE: Record<string, string[]> = {
   'task.state': ['runs', 'run', 'project', 'projects', 'program', 'alignment', 'resources'],
   'task.progress': ['run'],
   'run.state': ['runs', 'run', 'project', 'projects', 'program', 'alignment'],
-  'content.saved': ['manuscript', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
-  'proposal.created': ['manuscript', 'section', 'history', 'issues'],
-  'proposal.decided': ['manuscript', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
-  'issue.created': ['issues', 'section', 'project', 'projects'],
-  'issue.updated': ['issues', 'section', 'project', 'projects'],
+  'content.saved': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
+  'proposal.created': ['contents', 'section', 'history', 'issues'],
+  'proposal.decided': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
+  'issue.created': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects'],
+  'issue.updated': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects'],
   'question.updated': ['questions', 'topics'],
   'asset.updated': ['assets', 'preview'],
   'enrichment.updated': ['enrichments'],
   'resource.state': ['resources', 'pages', 'page', 'source-index', 'links', 'project', 'projects'],
   'link.state': ['links', 'resources', 'pages', 'page', 'project', 'projects'],
-  'outline.created': ['outline', 'topics', 'project', 'projects'],
+  'outline.created': ['outline', 'contents', 'topics', 'project', 'projects'],
   'export.ready': ['exports', 'project', 'projects'],
 };
 
-function invalidateKeys(qc: QueryClient, keys: Iterable<string>) {
-  for (const k of keys) void qc.invalidateQueries({ queryKey: [k] });
+/**
+ * Refreshes each key and returns the keys left for later: one that is still downloading keeps its download, and is refreshed
+ * again after it. Starting over at every event would leave a slow connection with a pile of downloads and none that ends.
+ */
+export function refreshKeys(qc: QueryClient, keys: Iterable<string>): Set<string> {
+  const later = new Set<string>();
+  for (const k of keys) {
+    if (qc.isFetching({ queryKey: [k] }) > 0) later.add(k);
+    else void qc.invalidateQueries({ queryKey: [k] });
+  }
+  return later;
 }
 
 function taskSucceeded(raw: string): boolean {
@@ -84,10 +93,8 @@ export function useServiceEvents(projectId: string | undefined): StreamState {
     let timer: number | undefined;
 
     const flush = () => {
-      timer = undefined;
-      const keys = pending;
-      pending = new Set();
-      invalidateKeys(qc, keys);
+      pending = refreshKeys(qc, pending);
+      timer = pending.size ? window.setTimeout(flush, 500) : undefined;
     };
     const schedule = (keys: string[]) => {
       keys.forEach((k) => pending.add(k));

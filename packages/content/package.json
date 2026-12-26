@@ -9,6 +9,7 @@
     "./blocks": "./src/blocks.ts",
     "./plaintext": "./src/plaintext.ts",
     "./questionIds": "./src/questionIds.ts",
+    "./sectionBlocks": "./src/sectionBlocks.ts",
     "./sentences": "./src/sentences.ts"
   },
   "scripts": {
