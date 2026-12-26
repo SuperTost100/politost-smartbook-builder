@@ -28,7 +28,7 @@ export function DrawGhost({ pid, nodeId, runId, afterBlock, onDone }: { pid: str
   useEffect(() => {
     if (!status || !FINISHED.includes(status) || handled.current) return;
     handled.current = true;
-    for (const key of [['section', pid, nodeId], ['manuscript', pid], ['preview', pid], ['assets', pid], ['history', pid, nodeId]]) void qc.invalidateQueries({ queryKey: key });
+    for (const key of [['section', pid, nodeId], ['contents', pid], ['preview', pid], ['assets', pid], ['history', pid, nodeId]]) void qc.invalidateQueries({ queryKey: key });
     if (status === 'completed') {
       toast(`Figure added after block ${afterBlock + 1}. Select it and choose Edit figure to change the drawing.`);
       onDone();

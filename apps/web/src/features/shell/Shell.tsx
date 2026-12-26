@@ -5,8 +5,8 @@ import { Menu } from '../../components/Menu';
 import { Dialog } from '../../components/Dialog';
 import { describeError, isNotFound } from '../../lib/api';
 import { useServiceEvents } from '../../lib/events';
-import { useIssues, useProject, useProjects } from '../../lib/queries';
-import { runPill } from '../../lib/format';
+import { useProject, useProjects } from '../../lib/queries';
+import { plural, runPill } from '../../lib/format';
 import { useDocumentTitle, useScrollMore } from '../../lib/hooks';
 import { useTheme } from '../../lib/theme';
 import { RunView } from '../run/RunView';
@@ -58,7 +58,6 @@ function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean
   const [theme, toggleTheme] = useTheme();
   const project = useProject(bookId);
   const projects = useProjects();
-  const issues = useIssues(missing ? undefined : bookId);
   const [runOpen, setRunOpen] = useState(false);
   const navigate = useNavigate();
   const pill = runPill(project.data?.activeRun ?? null);
@@ -73,7 +72,7 @@ function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const openIssues = (issues.data ?? []).filter((i) => i.status === 'open').length;
+  const openIssues = project.data?.counts.openIssues ?? 0;
   // Tabs that don't fit scroll sideways: bring the open one into view and mark the side that has more.
   // The Review badge widens its tab when the issue count arrives, so that count re-runs both. Tabs the author scrolled meanwhile stay.
   const tabs = useRef<HTMLElement>(null);
@@ -83,7 +82,7 @@ function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean
   useEffect(() => { touched.current = false; }, [pathname, bookId]);
   useEffect(() => {
     if (!touched.current) tabs.current?.querySelector('.sh-tab.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
-  }, [pathname, bookId, issues.isSuccess]);
+  }, [pathname, bookId, project.isSuccess]);
   // A link inside the Run drawer (Go to Sources, a section) leads to another screen, which the drawer must not cover.
   useEffect(() => setRunOpen(false), [pathname]);
   useScrollMore(tabs, `${pathname}|${bookId}|${openIssues}`);
@@ -123,7 +122,7 @@ function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean
             {TABS.map((t) => (
               <NavLink key={t.to} to={`/books/${bookId}/${t.to}`} className="sh-tab">
                 {t.label}
-                {t.to === 'review' && openIssues > 0 && <span className="sh-tab__count" aria-label={`${openIssues} open issues`}>{openIssues}</span>}
+                {t.to === 'review' && openIssues > 0 && <span className="sh-tab__count" aria-label={`${plural(openIssues, 'issue')} to handle`}>{openIssues}</span>}
               </NavLink>
             ))}
           </nav>

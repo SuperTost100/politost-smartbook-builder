@@ -5,7 +5,7 @@ import { parseChapterMarkdown, type FormulaRef } from '@politost/content-core';
 import type { SectionView } from '@smartbuilder/domain';
 import { api, describeError, errorText, isNotFound } from '../../lib/api';
 import { resolveAssetFrom } from '../../lib/assets';
-import { qk, useAssets, useIssues, useManuscript, useProject, useResources, useRun } from '../../lib/queries';
+import { qk, useAssets, useContents, useProject, useResources, useRun } from '../../lib/queries';
 import { OPEN_ISSUE, QUOTE_NOTE, blockOfIssue, figureNumber, imageFilename, mapSection, quoteState } from '../../lib/blocks';
 import { timeAgo } from '../../lib/format';
 import { useBookId, useDocumentTitle, useMediaQuery } from '../../lib/hooks';
@@ -37,12 +37,11 @@ export default function ManuscriptPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  const ms = useManuscript(pid);
+  const contents = useContents(pid);
   const project = useProject(pid);
   const resources = useResources(pid);
-  const issuesQ = useIssues(pid);
   const assetsQ = useAssets(pid);
-  const chapters = ms.data ?? [];
+  const chapters = useMemo(() => contents.data?.chapters ?? [], [contents.data]);
 
   const narrow = useMediaQuery('(max-width: 1099px)');
   const [railOpen, setRailOpen] = useState(() => localStorage.getItem(RAIL_KEY) !== 'closed');
@@ -61,7 +60,7 @@ export default function ManuscriptPage() {
   const flat = useMemo(() => chapters.flatMap((c) => c.sections.map((s) => ({ c, s }))), [chapters]);
   useEffect(() => {
     if (nodeId || flat.length === 0) return;
-    const first = flat.find((x) => x.s.current)?.s ?? flat[0].s;
+    const first = flat.find((x) => x.s.drafted)?.s ?? flat[0].s;
     navigate(`/books/${pid}/manuscript/${first.sectionId}${search.toString() ? `?${search}` : ''}`, { replace: true });
   }, [nodeId, flat, navigate, pid, search]);
 
@@ -252,7 +251,7 @@ export default function ManuscriptPage() {
 
   const setSectionData = (sv: SectionView) => {
     qc.setQueryData(qk.section(pid, nodeId!), sv);
-    void qc.invalidateQueries({ queryKey: qk.manuscript(pid) });
+    void qc.invalidateQueries({ queryKey: qk.contents(pid) });
     void qc.invalidateQueries({ queryKey: qk.preview(pid, sv.chapterId) });
     void qc.invalidateQueries({ queryKey: qk.issues(pid) });
   };
@@ -280,8 +279,8 @@ export default function ManuscriptPage() {
   const toggleRail = () => { const next = !railOpen; setRailOpen(next); localStorage.setItem(RAIL_KEY, next ? 'open' : 'closed'); };
   const selBlock = sel !== null ? blocks[sel] : undefined;
 
-  if (ms.isLoading) return <div className="ms-empty"><div className="ui-skeleton" style={{ height: 200, width: 'min(640px, 90%)' }} /></div>;
-  if (ms.error) return <div className="ms-empty"><div className="ui-banner ui-banner--danger" role="alert">{errorText(ms.error)}</div></div>;
+  if (contents.isLoading) return <div className="ms-empty"><div className="ui-skeleton" style={{ height: 200, width: 'min(640px, 90%)' }} /></div>;
+  if (contents.error) return <div className="ms-empty"><div className="ui-banner ui-banner--danger" role="alert">{errorText(contents.error)}</div></div>;
   if (chapters.length === 0) {
     return (
       <div className="ms-empty">
@@ -461,7 +460,7 @@ export default function ManuscriptPage() {
       )}
       {nodeId && <HistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} pid={pid} nodeId={nodeId} currentId={section?.current?.id ?? null} onRestored={setSectionData} />}
       {project.data?.options.figures && <FiguresDialog open={figuresOpen} onClose={() => setFiguresOpen(false)} pid={pid} nodeId={section?.current && loc && loc.index >= 0 ? nodeId ?? null : null} sectionTitle={title} chapter={loc?.chapter ?? null} />}
-      {nodeId && <FigureDialog open={figureAt !== null} onClose={closeFigure} pid={pid} nodeId={nodeId} section={section} blockIndex={openAt} number={openAt === null ? null : figureNumber(blocks[openAt]?.compiled ?? null)} />}
+      {nodeId && <FigureDialog open={figureAt !== null} onClose={closeFigure} pid={pid} nodeId={nodeId} section={section} blockIndex={openAt} number={openAt === null || !mapped?.aligned ? null : figureNumber(blocks[openAt]?.compiled ?? null)} />}
       {report.dialog}
       {nodeId && <RegenerateDialog open={!!regen} onClose={() => setRegen(null)} pid={pid} nodeId={nodeId} selection={regen?.selection} label={regen?.selection ? 'Regenerate selection' : 'Regenerate section'} />}
     </div>

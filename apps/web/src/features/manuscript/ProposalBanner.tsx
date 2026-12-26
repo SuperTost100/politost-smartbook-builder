@@ -38,7 +38,7 @@ export function ProposalBanner({ pid, nodeId, section, onResolved }: { pid: stri
   });
   const reload = useMutation({
     mutationFn: () => qc.fetchQuery({ queryKey: qk.section(pid, nodeId), queryFn: () => api('GET /api/projects/:id/sections/:nodeId', { params: { id: pid, nodeId } }), staleTime: 0 }),
-    onSuccess: () => { setStale(null); void qc.invalidateQueries({ queryKey: qk.manuscript(pid) }); },
+    onSuccess: () => { setStale(null); void qc.invalidateQueries({ queryKey: qk.contents(pid) }); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
 

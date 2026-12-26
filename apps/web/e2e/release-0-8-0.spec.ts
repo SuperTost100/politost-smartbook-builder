@@ -464,7 +464,7 @@ test('on a phone the open tab is in view when the count of open issues arrives l
   const issue = await request.post(`/api/projects/${book}/issues`, { headers: H, data: { nodeId: 's1', quote: 'Una frase da segnalare.', message: 'Prova.', severity: 'minor' } });
   expect(issue.ok(), await issue.text()).toBeTruthy();
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.route(/\/issues$/, async (route) => { await new Promise((r) => setTimeout(r, 800)); await route.continue(); });
+  await page.route(new RegExp(`/api/projects/${book}$`), async (route) => { await new Promise((r) => setTimeout(r, 800)); await route.continue(); });
   await page.goto(`/books/${book}/export`);
   await expect(page.locator('.sh-tab__count')).toBeVisible();
   const strip = page.locator('.sh-tabs');
@@ -476,7 +476,7 @@ test('on a phone the tabs the author scrolled stay where they are when the issue
   await page.setViewportSize({ width: 375, height: 812 });
   let answer = () => {};
   const asked = new Promise<void>((r) => { answer = r; });
-  await page.route(/\/issues$/, async (route) => { await asked; await route.continue(); });
+  await page.route(new RegExp(`/api/projects/${book}$`), async (route) => { await asked; await route.continue(); });
   await page.goto(`/books/${book}/sources`);
   const strip = page.locator('.sh-tabs');
   await expect(strip.locator('.active')).toBeVisible();
@@ -484,7 +484,7 @@ test('on a phone the tabs the author scrolled stay where they are when the issue
   await page.mouse.wheel(150, 0);
   const at = () => strip.evaluate((el) => el.scrollLeft);
   await expect.poll(at).toBe(150);
-  const came = page.waitForResponse(/\/issues$/);
+  const came = page.waitForResponse(new RegExp(`/api/projects/${book}$`));
   answer();
   await came;
   await page.waitForTimeout(300);

@@ -55,12 +55,44 @@ export interface HistoryRevision extends ContentRevision {
   figureNote: string | null;
 }
 
-export interface ChapterView {
+/** A section in a list of sections: what the list shows, without the text. */
+export interface SectionEntry {
+  sectionId: string;
+  title: string;
+  /** The section has a current revision. */
+  drafted: boolean;
+  /** An AI proposal waits for the author. */
+  proposal: boolean;
+  /** Open and proposed issues on the section. */
+  openIssues: number;
+}
+
+export interface ChapterEntry {
   chapterId: string;
   number: number;
   title: string;
-  intro: ContentRevision | null;
-  sections: SectionView[];
+  hasIntro: boolean;
+  /** Some of the chapter's text is not blank, so the export holds the chapter. */
+  hasText: boolean;
+  sections: SectionEntry[];
+}
+
+/** The chapters and sections of a book without their text. A screen that shows the text of a section asks for that section. */
+export interface BookContents {
+  chapters: ChapterEntry[];
+  /** The number the reader shows for each formula key of the book ("decibel" → "1.11"). */
+  formulaNumbers: Record<string, string>;
+}
+
+/** A figure the current text of the book shows, one for each image block. */
+export interface PlacedFigure {
+  /** The section, or the chapter for its introduction. */
+  nodeId: string;
+  /** The image block, counted as the editor counts blocks. */
+  block: number;
+  filename: string;
+  /** The number the reader shows, when the figure has one. */
+  number: string | null;
 }
 
 /** Where a validation finding sits in the app: a section (or chapter introduction) or a question. */
@@ -187,7 +219,8 @@ export interface Api {
   /** Resolve a waiting_for_user task (gates, logins). */
   'POST /api/tasks/:taskId/resolve': { body: { decision: 'continue' | 'skip' }; res: TaskRow };
 
-  'GET /api/projects/:id/manuscript': { res: ChapterView[] };
+  'GET /api/projects/:id/contents': { res: BookContents };
+  'GET /api/projects/:id/placed-figures': { res: PlacedFigure[] };
   'GET /api/projects/:id/sections/:nodeId': { res: SectionView };
   /** Saves a human edit. 409 when baseRevId is not the current revision. */
   'PUT /api/projects/:id/sections/:nodeId': { body: { markdown: string; baseRevId: string | null }; res: SectionView };
@@ -259,6 +292,8 @@ export interface Api {
   'POST /api/projects/:id/alignment/restore': { body: { reportId: string; nodeId: string }; res: AlignmentReport };
 
   'GET /api/projects/:id/issues': { res: ReviewIssue[] };
+  /** Open and proposed issues of the text whose quote changed or left its section, by issue id. An issue whose quote is still there is not listed. */
+  'GET /api/projects/:id/issues/quotes': { res: Record<string, 'changed' | 'gone'> };
   /** File a finding on a section or chapter introduction. The quote must lie inside one block of its current text. */
   'POST /api/projects/:id/issues': { body: { nodeId: string; quote: string; message: string; suggestion?: string; severity?: IssueSeverity }; res: ReviewIssue };
   'PATCH /api/issues/:iid': { body: { status: ReviewIssue['status']; resolution?: string }; res: ReviewIssue };

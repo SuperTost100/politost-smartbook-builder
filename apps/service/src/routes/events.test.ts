@@ -38,6 +38,13 @@ async function readSse(url: string, headers: Record<string, string>, until: (tex
 const ids = (text: string) => [...text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
 
 describe('GET /api/events', () => {
+  it('is not compressed, so an event arrives when it happens', async () => {
+    const ac = new AbortController();
+    const res = await fetch(`${base}/api/events`, { headers: { 'accept-encoding': 'gzip, br' }, signal: ac.signal });
+    assert.equal(res.headers.get('content-encoding'), null);
+    ac.abort();
+  });
+
   it('replays events after Last-Event-ID, then continues live, without duplicates', async () => {
     const e1 = t.ctx.events.emit('log', { n: 1 }, { projectId: 'p1' });
     const e2 = t.ctx.events.emit('log', { n: 2 }, { projectId: 'p1' });

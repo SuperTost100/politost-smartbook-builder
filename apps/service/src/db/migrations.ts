@@ -438,4 +438,8 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE review_issues ADD COLUMN figure TEXT;
   `,
+  // 17: the review state of a book reads the results of its chapter reviews. Without this index the books list read every finished task of every book.
+  `
+  CREATE INDEX tasks_project_kind ON tasks(project_id, kind, state);
+  `,
 ];

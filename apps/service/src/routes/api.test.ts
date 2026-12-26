@@ -414,10 +414,10 @@ describe('sections', () => {
       const events = t.ctx.events.since(0, projectId).filter((e) => e.type === 'content.saved');
       assert.equal(events.length, 3);
 
-      const manuscript = (await t.req('GET', `/api/projects/${projectId}/manuscript`)).body;
-      assert.equal(manuscript.length, 1);
-      assert.equal(manuscript[0].sections.length, 2);
-      assert.equal(manuscript[0].sections[0].current.markdown, 'Primo testo');
+      const contents = (await t.req('GET', `/api/projects/${projectId}/contents`)).body;
+      assert.equal(contents.chapters.length, 1);
+      assert.deepEqual(contents.chapters[0].sections.map((s: { drafted: boolean }) => s.drafted), [true, false]);
+      assert.equal(JSON.stringify(contents).includes('Primo testo'), false, 'the list of sections does not carry their text');
       assert.equal((await t.req('GET', `${url.replace('s1', 'zzz')}`)).status, 404);
 
       const preview = (await t.req('GET', `/api/projects/${projectId}/chapters/c1/preview`)).body;

@@ -866,7 +866,9 @@ async function reviewData(page: Page, issues: unknown[], opts: { review?: 'compl
   // The service says where the review stands: clean when every chapter was reviewed and nothing serious is open.
   const serious = (issues as { severity?: string; status?: string }[]).filter((i) => i.severity !== 'minor' && i.status === 'open').length;
   const standing = opts.review === 'none' ? null : { clean: serious === 0, openSerious: serious, reviewedAt: ago(3) };
-  await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: null, review: standing }));
+  const active = (issues as { status?: string }[]).filter((i) => i.status === 'open' || i.status === 'proposed').length;
+  const book = mockData().projects[0];
+  await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...book, counts: { ...book.counts, openIssues: active }, activeRun: null, review: standing }));
 }
 
 test.describe('Review: minor notes', () => {
@@ -1264,7 +1266,7 @@ test.describe('Reader preview', () => {
     await page.getByRole('link', { name: 'Reader preview' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/preview\/c1$/);
     // The chapters arrive late after the reload, as on a slow connection.
-    await page.route(/\/api\/projects\/p1\/manuscript$/, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.fallback(); });
+    await page.route(/\/api\/projects\/p1\/contents$/, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.fallback(); });
     await page.reload();
     await page.getByText('Back to editing').click();
     await expect(page).toHaveURL(/\/books\/p1\/manuscript\/s2$/);

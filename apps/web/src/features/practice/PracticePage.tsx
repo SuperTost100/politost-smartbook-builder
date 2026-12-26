@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { numberQuestions } from '@smartbuilder/content/questionIds';
 import type { Difficulty, Question, QuestionKind, QuestionOrigin, QuestionStatus, Topic } from '@smartbuilder/domain';
 import { api, errorText, isConflict } from '../../lib/api';
-import { qk, useManuscript, useProject, useQuestions, useTopics } from '../../lib/queries';
+import { qk, useContents, useProject, useQuestions, useTopics } from '../../lib/queries';
 import { plural } from '../../lib/format';
 import { useBookId, useDocumentTitle, useFocusWhenLost } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
@@ -43,7 +43,7 @@ export default function PracticePage() {
   const questions = useQuestions(pid);
   const topics = useTopics(pid);
   const project = useProject(pid);
-  const manuscript = useManuscript(pid);
+  const contents = useContents(pid).data;
   const qc = useQueryClient();
   const toast = useToast();
 
@@ -59,10 +59,10 @@ export default function PracticePage() {
   // The number each question has in the exported book, which is what Export and the reader call it. As in the export, the book
   // holds the questions with a text whose chapter has text.
   const bookIds = useMemo(() => {
-    const chapters = new Map((manuscript.data ?? []).filter((c) => c.intro?.markdown.trim() || c.sections.some((s) => s.current?.markdown.trim())).map((c) => [c.chapterId, c.number]));
+    const chapters = new Map((contents?.chapters ?? []).filter((c) => c.hasText).map((c) => [c.chapterId, c.number]));
     const inBook = (questions.data ?? []).filter((q) => q.chapterId && chapters.has(q.chapterId) && q.statement.trim());
     return new Map((['exercise', 'exam'] as const).flatMap((kind) => numberQuestions(kind, inBook, chapters)).map((x) => [x.q.id, x.id]));
-  }, [manuscript.data, questions.data]);
+  }, [contents, questions.data]);
   const topicList = topics.data ?? [];
   const opts = project.data?.options;
 
@@ -115,7 +115,7 @@ export default function PracticePage() {
         <label className="pr-filter"><span className="ui-sr">Chapter</span>
           <select className="ui-select ui-select--sm" value={chapter} onChange={(e) => setChapter(e.target.value)}>
             <option value="">All chapters</option>
-            {(manuscript.data ?? []).map((c) => <option key={c.chapterId} value={c.chapterId}>{c.number}. {c.title}</option>)}
+            {(contents?.chapters ?? []).map((c) => <option key={c.chapterId} value={c.chapterId}>{c.number}. {c.title}</option>)}
           </select></label>
         <label className="pr-filter"><span className="ui-sr">Topic</span>
           <select className="ui-select ui-select--sm" value={topic} onChange={(e) => setTopic(e.target.value)}>
@@ -163,7 +163,7 @@ export default function PracticePage() {
             })}
           </ul>
         </div>
-        {selected && <QuestionEditor key={selected.id} q={selected} bookId={bookIds.get(selected.id)} reveal={opened.current === selected.id ? openings : 0} pid={pid} topics={topicList} chapters={manuscript.data ?? []} onClose={() => select(null)} />}
+        {selected && <QuestionEditor key={selected.id} q={selected} bookId={bookIds.get(selected.id)} reveal={opened.current === selected.id ? openings : 0} pid={pid} topics={topicList} chapters={contents?.chapters ?? []} onClose={() => select(null)} />}
       </div>
     </div>
   );

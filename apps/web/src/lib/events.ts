@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { hashKey, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { ServiceEvent } from '@smartbuilder/domain';
 import { apiUrl } from './api';
 
@@ -23,22 +23,31 @@ const INVALIDATE: Record<string, string[]> = {
   'task.state': ['runs', 'run', 'project', 'projects', 'program', 'alignment', 'resources'],
   'task.progress': ['run'],
   'run.state': ['runs', 'run', 'project', 'projects', 'program', 'alignment'],
-  'content.saved': ['manuscript', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
-  'proposal.created': ['manuscript', 'section', 'history', 'issues'],
-  'proposal.decided': ['manuscript', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
-  'issue.created': ['issues', 'section', 'project', 'projects'],
-  'issue.updated': ['issues', 'section', 'project', 'projects'],
+  'content.saved': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
+  'proposal.created': ['contents', 'section', 'history', 'issues'],
+  'proposal.decided': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
+  'issue.created': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects'],
+  'issue.updated': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects'],
   'question.updated': ['questions', 'topics'],
   'asset.updated': ['assets', 'preview'],
   'enrichment.updated': ['enrichments'],
   'resource.state': ['resources', 'pages', 'page', 'source-index', 'links', 'project', 'projects'],
   'link.state': ['links', 'resources', 'pages', 'page', 'project', 'projects'],
-  'outline.created': ['outline', 'topics', 'project', 'projects'],
+  'outline.created': ['outline', 'contents', 'topics', 'project', 'projects'],
   'export.ready': ['exports', 'project', 'projects'],
 };
 
-function invalidateKeys(qc: QueryClient, keys: Iterable<string>) {
-  for (const k of keys) void qc.invalidateQueries({ queryKey: [k] });
+/**
+ * Refreshes the queries under each key and returns the keys of those left for later: one that is still downloading keeps its
+ * download, and is refreshed again after it. Starting over at every event would leave a slow connection with a pile of
+ * downloads and none that ends.
+ */
+export function refreshKeys(qc: QueryClient, keys: Iterable<QueryKey>): QueryKey[] {
+  // Every match is found before any is refreshed: two keys can name the same query, and the refresh of one would look like a download to the other.
+  const hit = new Set([...keys].flatMap((queryKey) => qc.getQueryCache().findAll({ queryKey })));
+  const busy = new Set([...hit].filter((q) => q.state.fetchStatus === 'fetching'));
+  void qc.invalidateQueries({ predicate: (q) => hit.has(q) && !busy.has(q) });
+  return [...busy].map((q) => q.queryKey);
 }
 
 function taskSucceeded(raw: string): boolean {
@@ -75,24 +84,25 @@ export type StreamState = 'connecting' | 'live' | 'reconnecting';
 export function useServiceEvents(projectId: string | undefined): StreamState {
   const qc = useQueryClient();
   const [state, setState] = useState<StreamState>('connecting');
+  // Kept across a change of book: the new stream does not repeat the events of the old one.
+  const pending = useRef(new Map<string, QueryKey>());
 
   useEffect(() => {
     const url = apiUrl('GET /api/events', { query: { projectId } });
     const es = new EventSource(url);
     let hadError = false;
-    let pending = new Set<string>();
     let timer: number | undefined;
 
     const flush = () => {
-      timer = undefined;
-      const keys = pending;
-      pending = new Set();
-      invalidateKeys(qc, keys);
+      const later = refreshKeys(qc, pending.current.values());
+      pending.current = new Map(later.map((k) => [hashKey(k), k]));
+      timer = later.length ? window.setTimeout(flush, 500) : undefined;
     };
-    const schedule = (keys: string[]) => {
-      keys.forEach((k) => pending.add(k));
+    const schedule = (keys: QueryKey[]) => {
+      keys.forEach((k) => pending.current.set(hashKey(k), k));
       if (timer === undefined) timer = window.setTimeout(flush, 200);
     };
+    if (pending.current.size) schedule([]);
 
     let errTimer: number | undefined;
     es.onopen = () => {
@@ -100,7 +110,7 @@ export function useServiceEvents(projectId: string | undefined): StreamState {
       setState('live');
       if (hadError) {
         hadError = false;
-        void qc.invalidateQueries();
+        schedule([[]]); // the empty key names every query
       }
     };
     es.onerror = () => {
@@ -110,7 +120,7 @@ export function useServiceEvents(projectId: string | undefined): StreamState {
     };
     const onMessage = (e: MessageEvent<string>) => {
       const keys = eventKeys(e.type, e.data);
-      if (keys.length) schedule(keys);
+      if (keys.length) schedule(keys.map((k) => [k]));
     };
     es.onmessage = onMessage;
     for (const t of EVENT_TYPES) es.addEventListener(t, onMessage as EventListener);

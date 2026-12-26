@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { preprocessContent } from '@politost/content-core';
 import { api, describeError, errorText, isNotFound } from '../../lib/api';
-import { qk, useManuscript } from '../../lib/queries';
+import { qk, useContents } from '../../lib/queries';
 import { resolveAssetFrom } from '../../lib/assets';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
@@ -17,8 +17,8 @@ export default function PreviewPage() {
   const { chapterId } = useParams();
   const navigate = useNavigate();
   const { hash, state } = useLocation();
-  const ms = useManuscript(pid);
-  const chapters = ms.data ?? [];
+  const contents = useContents(pid);
+  const chapters = contents.data?.chapters ?? [];
   const idx = chapters.findIndex((c) => c.chapterId === chapterId);
   const chapter = chapters[idx];
 
@@ -44,7 +44,7 @@ export default function PreviewPage() {
   // The chapters must have loaded to tell which: until then the button waits. Without them (a failed load) it trusts the origin.
   const from = (state as { from?: unknown } | null)?.from;
   const origin = typeof from === 'string' ? from : undefined;
-  const back = ms.isPending ? null
+  const back = contents.isPending ? null
     : chapter ? (origin && (origin === chapter.chapterId || chapter.sections.some((s) => s.sectionId === origin)) ? origin : chapter.sections[0]?.sectionId)
       : origin;
   // An unknown chapter (idx -1) has no neighbours: chapters[0] is not the one after it.

@@ -108,6 +108,14 @@ Four calls still return long text in a JSON string: the generated exercises, the
 
   A `FollowUpError` or an answer that does not hold up keeps the first draft, and an abort of the task propagates. The task result has `selfCheck: 'ok' | 'corrected' | 'kept' | 'skipped'` and, for a rejected correction, `selfCheckNote` with the reason. Its usage rows have the writer role and attempt 2 within the call.
 
+## What a screen downloads
+
+The builder is often used from another computer over a slow link, so a screen asks only for what it shows.
+
+- **Lists carry no text.** `GET /api/projects/:id/contents` returns the chapters and sections with their state and the book's formula numbers, about 6 KB for a book of 13 chapters. The text of a section comes from its own endpoint. `placed-figures` lists the figures in the text for Extras, and `issues/quotes` lists the issues whose quoted sentence changed or left the text for Review. The service works both out from the compiled book, so the browser never needs the whole of it.
+- **One download at a time.** An event marks the lists it changed, and the app reads them again. A list that is still downloading is left to finish and is read once more afterwards, however many events arrived meanwhile (`apps/web/src/lib/events.ts`). Leaving a screen stops the download of its issues, assets and questions.
+- **Compressed and kept.** The service compresses its answers with Brotli or gzip. The app's files carry a hash of their content in their names, so the browser keeps them for good, and it asks for `index.html` every time. The event stream is not compressed, because its events must arrive at once.
+
 ## Evidence
 
 Sources are split into pages (`pages` + FTS5). NotebookLM answers come with `cited_text`, and the builder locates each passage on a page and drops what it cannot find. Without NotebookLM, FTS5 picks candidate pages and the evidence-reader model returns verbatim quotes that are checked the same way. Pages whose text layer garbles math are transcribed by a vision model on demand and cached.

@@ -1,9 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { IssueSeverity } from '@smartbuilder/domain';
 import { ApiRequestError, api, errorText } from '../../lib/api';
-import { qk, useManuscript, useProject } from '../../lib/queries';
-import { formulaNumbers, readable } from '../../lib/readable';
+import { qk, useContents, useProject } from '../../lib/queries';
+import { readable } from '../../lib/readable';
 import { Dialog } from '../../components/Dialog';
 import { MathText } from '../../components/MathText';
 import { useToast } from '../../components/Toast';
@@ -28,8 +28,8 @@ type Errors = { section?: string; quote?: string; message?: string; form?: strin
 export function FindingDialog({ open, onClose, pid, target }: { open: boolean; onClose: () => void; pid: string; target?: FindingTarget | null }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const manuscript = useManuscript(pid);
-  const numbers = useMemo(() => formulaNumbers(manuscript.data), [manuscript.data]);
+  const contents = useContents(pid).data;
+  const numbers = contents?.formulaNumbers;
   const project = useProject(pid);
   const id = useId();
   const [nodeId, setNodeId] = useState('');
@@ -69,7 +69,7 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
     onSuccess: (fix) => {
       void qc.invalidateQueries({ queryKey: qk.issues(pid) });
       void qc.invalidateQueries({ queryKey: qk.project(pid) });
-      void qc.invalidateQueries({ queryKey: qk.manuscript(pid) });
+      void qc.invalidateQueries({ queryKey: qk.contents(pid) });
       void qc.invalidateQueries({ queryKey: ['section', pid] });
       if (!fix) toast('Added to Review.');
       else if (fix.started) { toast('Added to Review. The fix has started.', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); }
@@ -131,9 +131,9 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
               <label className="ui-field__label" htmlFor={`${id}-section`}>Section</label>
               <select ref={sectionRef} id={`${id}-section`} className="ui-select" value={nodeId} onChange={(e) => { setNodeId(e.target.value); setErrors((x) => ({ ...x, section: undefined, quote: undefined })); }} aria-invalid={!!errors.section} aria-describedby={described('section')}>
                 <option value="">Choose a section</option>
-                {(manuscript.data ?? []).map((c) => (
+                {(contents?.chapters ?? []).map((c) => (
                   <optgroup key={c.chapterId} label={`${c.number} ${c.title}`}>
-                    {c.sections.map((s, i) => <option key={s.sectionId} value={s.sectionId} disabled={!s.current}>{`${c.number}.${i + 1} ${s.title}${s.current ? '' : ' (no text yet)'}`}</option>)}
+                    {c.sections.map((s, i) => <option key={s.sectionId} value={s.sectionId} disabled={!s.drafted}>{`${c.number}.${i + 1} ${s.title}${s.drafted ? '' : ' (no text yet)'}`}</option>)}
                   </optgroup>
                 ))}
               </select>

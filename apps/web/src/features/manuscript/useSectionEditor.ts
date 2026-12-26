@@ -165,7 +165,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     onMutate: (v) => { if (v.nodeId === live.current.nodeId) setState({ kind: 'saving' }); },
     onSuccess: (sv, saved) => {
       qc.setQueryData(qk.section(pid, saved.nodeId), sv);
-      void qc.invalidateQueries({ queryKey: qk.manuscript(pid) });
+      void qc.invalidateQueries({ queryKey: qk.contents(pid) });
       void qc.invalidateQueries({ queryKey: qk.history(pid, saved.nodeId) });
       void qc.invalidateQueries({ queryKey: qk.preview(pid, sv.chapterId) });
       void qc.invalidateQueries({ queryKey: qk.issues(pid) });

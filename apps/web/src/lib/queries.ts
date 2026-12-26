@@ -19,7 +19,9 @@ export const qk = {
   outline: (pid: string) => ['outline', pid] as const,
   runs: (pid: string) => ['runs', pid] as const,
   run: (rid: string) => ['run', rid] as const,
-  manuscript: (pid: string) => ['manuscript', pid] as const,
+  contents: (pid: string) => ['contents', pid] as const,
+  placedFigures: (pid: string) => ['placed-figures', pid] as const,
+  issueQuotes: (pid: string) => ['issue-quotes', pid] as const,
   section: (pid: string, nodeId: string) => ['section', pid, nodeId] as const,
   history: (pid: string, nodeId: string) => ['history', pid, nodeId] as const,
   preview: (pid: string, chapterId: string) => ['preview', pid, chapterId] as const,
@@ -48,14 +50,19 @@ export const useRuns = (pid: string | undefined) =>
 /** `poll` is a safety net for a live run in case the event stream is down. */
 export const useRun = (runId: string | undefined, poll = false) =>
   useQuery({ queryKey: qk.run(runId ?? ''), queryFn: () => api('GET /api/runs/:runId', { params: { runId: runId! } }), enabled: !!runId, refetchInterval: poll ? 6000 : false });
-export const useManuscript = (pid: string | undefined) =>
-  useQuery({ queryKey: qk.manuscript(pid ?? ''), queryFn: () => api('GET /api/projects/:id/manuscript', { params: { id: pid! } }), enabled: !!pid });
+/** The chapters and sections without their text, and the formula numbers. */
+export const useContents = (pid: string | undefined) =>
+  useQuery({ queryKey: qk.contents(pid ?? ''), queryFn: () => api('GET /api/projects/:id/contents', { params: { id: pid! } }), enabled: !!pid });
+/** What became of the quotes of the open issues: the ones that changed or left the text. */
+export const useIssueQuotes = (pid: string) =>
+  useQuery({ queryKey: qk.issueQuotes(pid), queryFn: () => api('GET /api/projects/:id/issues/quotes', { params: { id: pid } }) });
+// The three long lists pass their signal on, so leaving the screen stops a download nobody waits for.
 export const useIssues = (pid: string | undefined) =>
-  useQuery({ queryKey: qk.issues(pid ?? ''), queryFn: () => api('GET /api/projects/:id/issues', { params: { id: pid! } }), enabled: !!pid });
+  useQuery({ queryKey: qk.issues(pid ?? ''), queryFn: ({ signal }) => api('GET /api/projects/:id/issues', { params: { id: pid! }, signal }), enabled: !!pid });
 export const useAssets = (pid: string | undefined) =>
-  useQuery({ queryKey: qk.assets(pid ?? ''), queryFn: () => api('GET /api/projects/:id/assets', { params: { id: pid! } }), enabled: !!pid });
+  useQuery({ queryKey: qk.assets(pid ?? ''), queryFn: ({ signal }) => api('GET /api/projects/:id/assets', { params: { id: pid! }, signal }), enabled: !!pid });
 export const useQuestions = (pid: string | undefined) =>
-  useQuery({ queryKey: qk.questions(pid ?? ''), queryFn: () => api('GET /api/projects/:id/questions', { params: { id: pid! } }), enabled: !!pid });
+  useQuery({ queryKey: qk.questions(pid ?? ''), queryFn: ({ signal }) => api('GET /api/projects/:id/questions', { params: { id: pid! }, signal }), enabled: !!pid });
 export const useExports = (pid: string | undefined) =>
   useQuery({ queryKey: qk.exports(pid ?? ''), queryFn: () => api('GET /api/projects/:id/exports', { params: { id: pid! } }), enabled: !!pid });
 /** `poll` is a safety net while a run that writes the program or the report is active. */
@@ -77,16 +84,11 @@ export function useInvalidate() {
   return (...keys: (readonly unknown[])[]) => keys.forEach((k) => void qc.invalidateQueries({ queryKey: k as unknown[] }));
 }
 
-export function invalidateProject(qc: QueryClient, pid: string) {
-  for (const k of ['project', 'projects', 'runs', 'run']) void qc.invalidateQueries({ queryKey: [k] });
-  void qc.invalidateQueries({ queryKey: ['manuscript', pid] });
-}
-
 export type { Res };
 export { useMutation };
 
 /** A section the service just returned after a change of its figures: the page shows it at once, and everything built from it is read again. */
 export function applySectionView(qc: QueryClient, pid: string, sv: Res<'GET /api/projects/:id/sections/:nodeId'>) {
   qc.setQueryData(qk.section(pid, sv.sectionId), sv);
-  for (const key of [qk.manuscript(pid), qk.preview(pid, sv.chapterId), qk.history(pid, sv.sectionId), qk.issues(pid), qk.assets(pid)]) void qc.invalidateQueries({ queryKey: key });
+  for (const key of [qk.contents(pid), qk.preview(pid, sv.chapterId), qk.history(pid, sv.sectionId), qk.issues(pid), qk.assets(pid)]) void qc.invalidateQueries({ queryKey: key });
 }

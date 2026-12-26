@@ -9,7 +9,7 @@ import { figureNotes } from '../figures/historyNote.ts';
 import { HttpError } from '../server.ts';
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
-import { buildManuscript, buildSectionView, previewChapter, relint, requireOutline } from './views.ts';
+import { buildContents, buildSectionView, placedFigures, previewChapter, relint, requireOutline } from './views.ts';
 
 function nodeOf(ctx: AppContext, projectId: string, nodeId: string) {
   const node = findNode(requireOutline(ctx, projectId), nodeId);
@@ -22,7 +22,9 @@ function changed(ctx: AppContext, projectId: string, nodeId: string, rev: Conten
 }
 
 export function registerManuscriptRoutes(app: FastifyInstance, ctx: AppContext) {
-  app.get('/api/projects/:id/manuscript', async (req) => buildManuscript(ctx, projectOf(ctx, req)));
+  app.get('/api/projects/:id/contents', async (req) => buildContents(ctx, projectOf(ctx, req)));
+
+  app.get('/api/projects/:id/placed-figures', async (req) => placedFigures(ctx, projectOf(ctx, req)));
 
   app.get('/api/projects/:id/sections/:nodeId', async (req) => buildSectionView(ctx, projectOf(ctx, req), idParam(req, 'nodeId')));
 

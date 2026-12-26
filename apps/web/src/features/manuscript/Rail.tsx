@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { ChapterView } from '@smartbuilder/domain';
+import type { ChapterEntry } from '@smartbuilder/domain';
 import { Icon } from '../../components/Icon';
 import { STATUS_LABEL, sectionStatus, type SectionStatus } from './status';
 
@@ -22,7 +22,7 @@ export function StatusGlyph({ status }: { status: SectionStatus }) {
 
 interface Props {
   pid: string;
-  chapters: ChapterView[];
+  chapters: ChapterEntry[];
   currentId: string | undefined;
   draftingTitles: string[];
   onNavigate?: () => void;
@@ -85,7 +85,7 @@ export function Rail({ pid, chapters, currentId, draftingTitles, onNavigate }: P
               </button>
               {open && (
                 <ul className="rl-sections">
-                  {c.intro && (
+                  {c.hasIntro && (
                     <li>
                       <Link className="rl-section" data-rail-item="section" data-chapter={c.chapterId} to={`/books/${pid}/manuscript/${c.chapterId}`} aria-current={currentId === c.chapterId ? 'page' : undefined} onClick={onNavigate}>
                         <StatusGlyph status="drafted" /><span className="ui-wrap">Introduction</span>

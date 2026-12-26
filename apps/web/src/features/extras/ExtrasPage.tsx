@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { splitBlocks } from '@smartbuilder/content/blocks';
 import { TextWithMath } from '../../reader/TextWithMath';
-import type { Asset, ChapterView, Enrichment, QuestionCheck } from '@smartbuilder/domain';
+import type { Asset, ChapterEntry, Enrichment, PlacedFigure, QuestionCheck } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
-import { figureNumber, imageFilename, mapSection } from '../../lib/blocks';
-import { qk, useManuscript } from '../../lib/queries';
+import { qk, useAssets, useContents } from '../../lib/queries';
 import { useBookId, useDocumentTitle, useFocusWhenLost } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
@@ -24,9 +22,10 @@ export default function ExtrasPage() {
   // On a phone the tabs scroll sideways, so the selected one is brought into view.
   const tabList = useRef<HTMLDivElement>(null);
   useEffect(() => { tabList.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [tab]);
-  const assets = useQuery({ queryKey: qk.assets(pid), queryFn: () => api('GET /api/projects/:id/assets', { params: { id: pid } }) });
-  const manuscript = useManuscript(pid);
-  const placed = useMemo(() => placedFigures(manuscript.data ?? [], assets.data ?? []), [manuscript.data, assets.data]);
+  const assets = useAssets(pid);
+  const contents = useContents(pid);
+  const figures = useQuery({ queryKey: qk.placedFigures(pid), queryFn: () => api('GET /api/projects/:id/placed-figures', { params: { id: pid } }) });
+  const placed = useMemo(() => withAssets(figures.data ?? [], contents.data?.chapters ?? [], assets.data ?? []), [figures.data, contents.data, assets.data]);
   const enr = useQuery({ queryKey: qk.enrichments(pid), queryFn: () => api('GET /api/projects/:id/enrichments', { params: { id: pid } }) });
   const ide = (enr.data ?? []).filter((e) => e.kind === 'ide');
   const graphs = (enr.data ?? []).filter((e) => e.kind === 'graph');
@@ -47,7 +46,7 @@ export default function ExtrasPage() {
           <button key={t} ref={tab === t ? selectedTab : undefined} type="button" role="tab" className="ui-tab" aria-selected={tab === t} onClick={() => setParams({ tab: t }, { replace: true })}>{l}</button>
         ))}
       </div>
-      {tab === 'figures' && <Figures pid={pid} placed={placed} loading={assets.isLoading || manuscript.isLoading} error={assets.error ?? manuscript.error} />}
+      {tab === 'figures' && <Figures pid={pid} placed={placed} loading={assets.isLoading || contents.isLoading || figures.isLoading} error={assets.error ?? contents.error ?? figures.error} />}
       {tab === 'ide' && <EnrichmentList pid={pid} items={ide} loading={enr.isLoading} error={enr.error} kind="ide" />}
       {tab === 'graphs' && <EnrichmentList pid={pid} items={graphs} loading={enr.isLoading} error={enr.error} kind="graph" />}
     </div>
@@ -67,19 +66,14 @@ function Checks({ checks }: { checks: QuestionCheck[] }) {
 
 interface Placed { key: string; asset: Asset; nodeId: string; where: string; number: string | null }
 
-/** The figures the current text of the book shows, one entry for each image block. An older copy of a figure, or one no text uses, is not a figure of the book. */
-function placedFigures(chapters: ChapterView[], assets: Asset[]): Placed[] {
+/** The placed figures whose asset is known, with the section they are in. */
+function withAssets(figures: PlacedFigure[], chapters: ChapterEntry[], assets: Asset[]): Placed[] {
   const byFile = new Map(assets.map((a) => [a.filename, a]));
-  const out: Placed[] = [];
-  const add = (nodeId: string, where: string, source: string, compiled: string | null, at: number) => {
-    const asset = byFile.get(imageFilename(source) ?? '');
-    if (asset) out.push({ key: `${nodeId}:${at}`, asset, nodeId, where, number: figureNumber(compiled) });
-  };
-  for (const c of chapters) {
-    splitBlocks(c.intro?.markdown ?? '').forEach((b, i) => { if (b.kind === 'image') add(c.chapterId, `${c.number}. ${c.title}, introduction`, b.text, null, i); });
-    c.sections.forEach((s, i) => { for (const b of mapSection(s).blocks) if (b.kind === 'image') add(s.sectionId, `${c.number}.${i + 1} ${s.title}`, b.source, b.compiled, b.index); });
-  }
-  return out;
+  const where = new Map(chapters.flatMap((c) => [[c.chapterId, `${c.number}. ${c.title}, introduction`] as const, ...c.sections.map((s, i) => [s.sectionId, `${c.number}.${i + 1} ${s.title}`] as const)]));
+  return figures.flatMap((f) => {
+    const asset = byFile.get(f.filename);
+    return asset ? [{ key: `${f.nodeId}:${f.block}`, asset, nodeId: f.nodeId, where: where.get(f.nodeId) ?? 'the text', number: f.number }] : [];
+  });
 }
 
 function Figures({ pid, placed, loading, error }: { pid: string; placed: Placed[]; loading: boolean; error: unknown }) {

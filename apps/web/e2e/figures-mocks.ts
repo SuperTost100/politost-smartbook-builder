@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { contentsOf } from './mocks';
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
@@ -136,7 +137,8 @@ export async function mockFigureApi(page: Page, o: { stock?: boolean; assetsFail
       return route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }, body: `retry: 600000\n\n${sent ? ': connected\n\n' : saved}` });
     }
     if (method === 'GET' && path === '/api/projects/p1/sections/s1') return json(sectionView());
-    if (method === 'GET' && path === '/api/projects/p1/manuscript') return json([{ chapterId: 'c1', number: 1, title: 'Limiti', intro: null, sections: [sectionView()] }]);
+    if (method === 'GET' && path === '/api/projects/p1/contents') return json(contentsOf([{ chapterId: 'c1', number: 1, title: 'Limiti', sections: [sectionView()] }]));
+    if (method === 'GET' && path === '/api/projects/p1/placed-figures') return json(blocks.flatMap((b, i) => (b.startsWith('fig:') ? [{ nodeId: 's1', block: i, filename: figs.get(b.slice(4))!.filename, number: `1.${i}` }] : [])));
     if (method === 'GET' && path === '/api/projects/p1/sections/s1/history') {
       // Newest first. Every figure action left a version, and the service says in a note what each one did.
       const head = sectionView().current;
