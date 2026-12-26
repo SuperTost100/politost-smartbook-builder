@@ -18,7 +18,7 @@
       <button type="button" data-var="a" aria-pressed="true"></button>
       <button type="button" data-var="b" aria-pressed="false"></button>
     </div>
-    <button type="button" class="mb" data-act="decisions">Decisions</button>
+    <button type="button" class="mb" data-act="decisions">Decisions (6 open)</button>
   </div>
   <div class="mbar-b">
     <button type="button" class="mb ic" data-act="prev" aria-label="Previous screen">&lsaquo;</button>
@@ -29,11 +29,10 @@
 
 <dialog id="decisions" aria-labelledby="dec-h">
   <div class="dlg-h">
-    <h2 id="dec-h">Decisions in this round</h2>
+    <h2 id="dec-h">Questions and notes of this round</h2>
     <button type="button" class="btn sm" data-act="closeDec">Close</button>
   </div>
-  <p class="mut">Each marker on the wireframes points to one of these. Where a decision has two alternatives, the A and B switch in the bottom bar shows both on that screen. Answer by number.</p>
-  <ol id="dec-list" class="dec-list"></ol>
+  <div id="dec-body"></div>
 </dialog>
 
 <script src="wire.js"></script>
