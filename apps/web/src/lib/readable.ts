@@ -19,6 +19,6 @@ export function readable(text: string, numbers?: Record<string, string>): string
   return outside(text, LITERAL, (part) => part
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, '')
     .replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, '$1')
-    .replace(/\{\{formula:@([^}\n]+)\}\}/g, (_, key: string) => `(${numbers?.[key] ?? 'formula'})`)
+    .replace(/\{\{formula:@([^}\n]+)\}\}/g, (_, key: string) => `(${numbers && Object.hasOwn(numbers, key) ? numbers[key] : 'formula'})`)
     .replace(/\{\{formula:(\d+(?:\.\d+)*)\}\}/g, '($1)'));
 }

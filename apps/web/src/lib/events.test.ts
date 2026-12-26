@@ -29,11 +29,14 @@ test('events that arrive during a download wait for it, then the list is read on
   const stop = observer.subscribe(() => {});
   const settle = () => new Promise((r) => setTimeout(r, 5));
   await settle();
-  let pending = refreshKeys(qc, ['questions', 'topics']);
-  pending = refreshKeys(qc, new Set([...pending, 'questions']));
-  assert.deepEqual([...pending], ['questions']);
+  // Another book's list under the same key is idle, so it does not wait for this download.
+  qc.setQueryData(['questions', 'p2'], 1);
+  let pending = refreshKeys(qc, [['questions'], ['topics']]);
+  assert.equal(qc.getQueryState(['questions', 'p2'])!.isInvalidated, true);
+  pending = refreshKeys(qc, pending);
+  assert.deepEqual(pending, [['questions', 'p1']]);
   finish[0](); await settle();
-  assert.deepEqual([...refreshKeys(qc, pending)], [], 'the change that came during the download is read after it');
+  assert.deepEqual(refreshKeys(qc, pending), [], 'the change that came during the download is read after it');
   await settle(); finish[1](); await settle();
   assert.deepEqual([calls, most], [2, 1]);
   stop(); qc.clear();

@@ -139,7 +139,7 @@ export function IssueGroup({ title, pid, issues, block, onEdit, quoteNotes }: { 
   const qc = useQueryClient();
   const numbers = useContents(pid).data?.formulaNumbers;
   const toast = useToast();
-  const refresh = () => { void qc.invalidateQueries({ queryKey: qk.issues(pid) }); void qc.invalidateQueries({ queryKey: ['section', pid] }); void qc.invalidateQueries({ queryKey: qk.contents(pid) }); };
+  const refresh = () => { void qc.invalidateQueries({ queryKey: qk.issues(pid) }); void qc.invalidateQueries({ queryKey: ['section', pid] }); void qc.invalidateQueries({ queryKey: qk.contents(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); };
   const fix = useMutation({
     mutationFn: (id: string) => api('POST /api/projects/:id/issues/fix', { params: { id: pid }, body: { issueIds: [id] } }),
     onSuccess: () => { toast('Fix requested. It is applied to the text; earlier versions stay in the history.', { action: { label: 'Open run', to: `/books/${pid}/run` } }); refresh(); },

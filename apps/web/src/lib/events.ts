@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { hashKey, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import type { ServiceEvent } from '@smartbuilder/domain';
 import { apiUrl } from './api';
 
@@ -38,14 +38,16 @@ const INVALIDATE: Record<string, string[]> = {
 };
 
 /**
- * Refreshes each key and returns the keys left for later: one that is still downloading keeps its download, and is refreshed
- * again after it. Starting over at every event would leave a slow connection with a pile of downloads and none that ends.
+ * Refreshes the queries under each key and returns the keys of those left for later: one that is still downloading keeps its
+ * download, and is refreshed again after it. Starting over at every event would leave a slow connection with a pile of
+ * downloads and none that ends.
  */
-export function refreshKeys(qc: QueryClient, keys: Iterable<string>): Set<string> {
-  const later = new Set<string>();
-  for (const k of keys) {
-    if (qc.isFetching({ queryKey: [k] }) > 0) later.add(k);
-    else void qc.invalidateQueries({ queryKey: [k] });
+export function refreshKeys(qc: QueryClient, keys: Iterable<QueryKey>): QueryKey[] {
+  const later: QueryKey[] = [];
+  for (const queryKey of keys) {
+    const busy = new Set(qc.getQueryCache().findAll({ queryKey, fetchStatus: 'fetching' }));
+    later.push(...[...busy].map((q) => q.queryKey));
+    void qc.invalidateQueries({ queryKey, predicate: (q) => !busy.has(q) });
   }
   return later;
 }
@@ -84,22 +86,25 @@ export type StreamState = 'connecting' | 'live' | 'reconnecting';
 export function useServiceEvents(projectId: string | undefined): StreamState {
   const qc = useQueryClient();
   const [state, setState] = useState<StreamState>('connecting');
+  // Kept across a change of book: the new stream does not repeat the events of the old one.
+  const pending = useRef(new Map<string, QueryKey>());
 
   useEffect(() => {
     const url = apiUrl('GET /api/events', { query: { projectId } });
     const es = new EventSource(url);
     let hadError = false;
-    let pending = new Set<string>();
     let timer: number | undefined;
 
     const flush = () => {
-      pending = refreshKeys(qc, pending);
-      timer = pending.size ? window.setTimeout(flush, 500) : undefined;
+      const later = refreshKeys(qc, pending.current.values());
+      pending.current = new Map(later.map((k) => [hashKey(k), k]));
+      timer = later.length ? window.setTimeout(flush, 500) : undefined;
     };
     const schedule = (keys: string[]) => {
-      keys.forEach((k) => pending.add(k));
+      keys.forEach((k) => pending.current.set(hashKey([k]), [k]));
       if (timer === undefined) timer = window.setTimeout(flush, 200);
     };
+    if (pending.current.size) schedule([]);
 
     let errTimer: number | undefined;
     es.onopen = () => {

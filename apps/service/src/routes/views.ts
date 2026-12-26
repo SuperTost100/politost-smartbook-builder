@@ -173,18 +173,18 @@ function* mappedNodes(ctx: AppContext, projectId: string, wanted: (nodeIds: stri
     const compiled = compileSections(chapterInput(outline, i, heads), known, opts);
     for (const id of [c.id, ...c.sections.map((s) => s.id)]) {
       const current = heads.get(id);
-      if (current) yield { nodeId: id, blocks: mapSection({ current, compiled: id === c.id ? compiled.intro : compiled.sections[id] ?? '' }).blocks };
+      if (current) yield { nodeId: id, ...mapSection({ current, compiled: id === c.id ? compiled.intro : compiled.sections[id] ?? '' }) };
     }
   }
 }
 
-/** The figures the current text of the book shows. An older copy of a figure, or one no text uses, is not a figure of the book. */
+/** The figures the current text of the book shows. Where the compiled blocks do not line up with the source, the number is not known. An older copy of a figure, or one no text uses, is not a figure of the book. */
 export function placedFigures(ctx: AppContext, projectId: string): PlacedFigure[] {
   const out: PlacedFigure[] = [];
-  for (const { nodeId, blocks } of mappedNodes(ctx, projectId, () => true)) {
+  for (const { nodeId, blocks, aligned } of mappedNodes(ctx, projectId, () => true)) {
     for (const b of blocks) {
       const filename = b.kind === 'image' ? imageFilename(b.source) : null;
-      if (filename) out.push({ nodeId, block: b.index, filename, number: figureNumber(b.compiled) });
+      if (filename) out.push({ nodeId, block: b.index, filename, number: aligned ? figureNumber(b.compiled) : null });
     }
   }
   return out;

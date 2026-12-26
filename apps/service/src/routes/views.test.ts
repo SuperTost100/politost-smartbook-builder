@@ -182,4 +182,8 @@ test('the contents, the placed figures and the issue quotes carry what the scree
   ]);
 
   assert.deepEqual((await t.req('GET', `/api/projects/${p.id}/issues/quotes`)).body, { changed: 'changed', gone: 'gone' });
+
+  // The compiler drops the empty formula, so the blocks after it no longer line up and each figure would get the next one's number.
+  put('s2', `:::formula{key="vuota" label="Vuota"}\n:::\n\n${image('primo')}\n\n${image('secondo')}`);
+  assert.deepEqual((await t.req('GET', `/api/projects/${p.id}/placed-figures`)).body.filter((f: { nodeId: string }) => f.nodeId === 's2').map((f: { number: string | null }) => f.number), [null, null]);
 });
