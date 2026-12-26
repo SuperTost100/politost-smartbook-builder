@@ -46,7 +46,13 @@ export function forgetUsage() {
 export function accountUsage(provider: string, config: Config): Promise<RateLimits | null> {
   const hit = usageCache.get(provider);
   if (hit && Date.now() - hit.at < USAGE_CACHE_MS) return hit.value;
-  const value = getFunnel().rateLimits(provider as never, { signal: AbortSignal.timeout(USAGE_TIMEOUT_MS), ...(provider === 'codex' ? { env: codexEnv(config) } : {}) }).catch(() => null);
+  // The answer does not wait for the CLI to stop: a process it started can keep its output open after the signal.
+  const stop = new AbortController();
+  const late = new Promise<null>((resolve) => {
+    setTimeout(() => { stop.abort(); resolve(null); }, USAGE_TIMEOUT_MS).unref();
+  });
+  const asked = getFunnel().rateLimits(provider as never, { signal: stop.signal, ...(provider === 'codex' ? { env: codexEnv(config) } : {}) }).catch(() => null);
+  const value = Promise.race([asked, late]);
   usageCache.set(provider, { at: Date.now(), value });
   return value;
 }

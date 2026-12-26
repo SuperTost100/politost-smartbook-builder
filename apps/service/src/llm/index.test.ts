@@ -599,6 +599,18 @@ describe('probe and connections', () => {
     assert.equal(fake.rateLimitOptions.length, asked * 2);
   });
 
+  test('a CLI that never answers about its usage is stopped after 15 seconds and left out', async (t) => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    const signals: AbortSignal[] = [];
+    fake.rateLimits = (_id, opts) => { signals.push(opts!.signal!); return new Promise(() => {}); };
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const answer = getConnections(kit.ctx);
+    while (signals.length < 2) await new Promise((r) => setImmediate(r)); // Claude and Codex are signed in
+    t.mock.timers.tick(15_000);
+    assert.deepEqual((await answer).providers.map((p) => p.usage), [[], [], [], []]);
+    assert.ok(signals.every((s) => s.aborted));
+  });
+
   test('a NotebookLM call that failed starts a new check, also within the minute', async () => {
     let nlm = 'before';
     setNlmRunner(async () => ({ code: 1, stdout: '', stderr: nlm }));
