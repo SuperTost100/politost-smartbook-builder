@@ -116,7 +116,7 @@ export default function OutlinePage() {
   const approved = !!current?.approvedAt && !dirty;
   const hasSources = resources.length > 0;
   // The plan is made from the topic map, and a run without one fails.
-  const unmapped = hasSources && topicsQ.data?.length === 0;
+  const unmapped = hasSources && !topicsQ.error && topicsQ.data?.length === 0;
   // When the topics cannot be loaded the button stays on: the service checks them too, and says what is missing.
   const canPlan = hasSources && !unmapped && !topicsQ.isPending;
   const planHint = !hasSources ? 'Add and read a source first' : unmapped ? 'Map the topics on Sources first' : canPlan ? undefined : 'Loading the topics…';
@@ -225,7 +225,7 @@ export default function OutlinePage() {
               onExclude={(item, reason) => update((o) => ({ ...o, programExclusions: [...o.programExclusions.filter((e) => e.item !== item), ...(reason !== null ? [{ item, reason }] : [])] }))}
             />
           )}
-          <Coverage outline={draft} topics={topics} total={examSessionTotal(questionsQ.data ?? [])} onExclude={(topicId, reason) => update((o) => ({ ...o, exclusions: [...o.exclusions.filter((e) => e.topicId !== topicId), ...(reason !== null ? [{ topicId, reason }] : [])] }))} loading={topicsQ.isLoading} error={topicsQ.data ? null : topicsQ.error} />
+          <Coverage outline={draft} topics={topics} total={examSessionTotal(questionsQ.data ?? [])} onExclude={(topicId, reason) => update((o) => ({ ...o, exclusions: [...o.exclusions.filter((e) => e.topicId !== topicId), ...(reason !== null ? [{ topicId, reason }] : [])] }))} loading={topicsQ.isLoading} error={topics.length ? null : topicsQ.error} />
         </aside>
       </div>
 
