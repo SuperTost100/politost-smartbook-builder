@@ -168,13 +168,17 @@ function questionsToRead(ctx: AppContext, resourceId: string, examGroup: string 
 
 const wordsOf = (s: string) => new Set(s.normalize('NFKC').toLowerCase().match(/\p{L}{3,}/gu) ?? []);
 
-/** Whether the text layer wrote `word` with a few wrong letters in `text` ("circui7o" for "circuito"): as long, and at most one character in four differs. */
-const misread = (word: string, text: string[]) => text.some((t) => t.length === word.length && [...t].filter((c, i) => c !== word[i]).length * 4 <= word.length);
+/**
+ * Whether the text layer wrote digits for some letters of `word` in `text` ("circui7o" for "circuito").
+ * shortcut: a letter read as another letter doesn't count, because "derivata" and "derivate" differ in the same way. Such a
+ * question is left to the author. Upgrade when a real file has one.
+ */
+const misread = (word: string, text: string[]) => text.some((t) => t.length === word.length && /\p{L}/u.test(t) && [...t].every((c, i) => c === word[i] || /\d/.test(c)));
 
 /**
  * Whether a reading holds the text of another exercise: nearly all the words of one of `others` that `own`, the statement the
  * split stored for this question, does not have. It is true for a swapped exercise and for a whole paper put under one number.
- * When nearly all those words are in `own` with a few wrong letters, the two are one exercise printed in two papers.
+ * When nearly all those words are in `own` with digits for letters, the two are one exercise printed in two papers.
  * shortcut: exercises that differ in less than 40% of their words, or in fewer than 4, are not told apart, nor is a swap with
  * an exercise that is not stored, so their only guard is the prompt. A right reading is refused when it repeats text the split
  * stored with a neighbour (a shared preamble, a part b stored on its own). Upgrade when a real file has one of these.
@@ -956,7 +960,8 @@ export async function questionVerify(ctx: AppContext, t: TaskContext) {
   const q = rowToQuestion(r);
   if (!q.statement.trim() || !q.solution.trim()) return { skipped: 'missing statement or solution' };
   // A check of the text the import kept says nothing about the pages, and it would delete the issue that asks the author to look at them.
-  if ((t.deps[`import:${q.id}`] as { readable?: boolean } | null | undefined)?.readable === false) return { skipped: 'the question could not be read from its pages' };
+  // Text the author typed in since then is checked.
+  if (!r.edited_at && (t.deps[`import:${q.id}`] as { readable?: boolean } | null | undefined)?.readable === false) return { skipped: 'the question could not be read from its pages' };
   // The check queued after a fix has nothing new to look at when the fix wrote no words or numbers and nobody edited the
   // question since: a skipped fix records the rev it left (the formatter may have changed the layout, which keeps the checks).
   if (Object.entries(t.deps).some(([key, r]) => key.startsWith('qfix:') && !!r && typeof r === 'object' && 'skipped' in r && (r as { rev?: number }).rev === q.rev)) return { skipped: 'the fix changed no words or numbers' };

@@ -1920,6 +1920,11 @@ describe('4c. one extraction call per exam session', () => {
     assert.deepEqual(await questionVerify(ctx, verify), { skipped: 'the question could not be read from its pages' });
     assert.equal(fake.calls.length, 0);
     assert.equal(issues(`id = 'unread'`).length, 1);
+    // The author typed the exercise in before the check started, so there is a new text to check.
+    ctx.db.run(`UPDATE questions SET edited_at = ? WHERE id = ?`, now(), id);
+    fake.next(...Array.from({ length: 6 }, () => () => { throw new Error('checked'); }));
+    await questionVerify(ctx, verify).catch(() => {});
+    assert.ok(fake.calls.length > 0);
   });
 
   test('a question printed in two papers is read right although the text layer of one copy has wrong letters', () => {
@@ -1936,6 +1941,9 @@ describe('4c. one extraction call per exam session', () => {
     const frame = 'Descrivere dettagliatamente e schematicamente il funzionamento dell\'amplificatore operazionale';
     const sum = `${frame} per somma pesata delle tensioni`;
     assert.equal(holdsAnotherExercise(sum, `${frame} con retroazione negativa ingresso invertente`, [sum]), true);
+    // Singular and plural are not misread letters.
+    const plural = 'Calcolare le derivate parziali rispetto a $x$ e $y$ delle funzioni $f(x,y)=xy$ e $g(x,y)=x-y$.';
+    assert.equal(holdsAnotherExercise(plural, 'Calcolare la derivata parziale rispetto a $x$ della funzione $f(x,y)=x^2+y^2$.', [plural]), true);
   });
 
   test('the same question in two papers, and a statement whose text layer is garbled, are read as they are', () => {

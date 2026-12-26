@@ -44,7 +44,7 @@ export function RunView({ projectId, asked }: { projectId: string; asked?: strin
   const runs = useRuns(projectId);
   const project = useProject(projectId);
   const [picked, setPicked] = useState<string | null>(null);
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState<string | null>(null);
 
   const list = useMemo(() => [...(runs.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [runs.data]);
   const activeId = list.find((r) => !TERMINAL_RUN.has(r.status))?.id;
@@ -156,7 +156,7 @@ export function RunView({ projectId, asked }: { projectId: string; asked?: strin
           {run.status === 'pausing' && <button type="button" className="ui-btn" disabled><span className="ui-spinner" />Pausing…</button>}
           {run.status === 'paused' && <button type="button" className="ui-btn ui-btn--accent" onClick={() => control.mutate('resume')} disabled={control.isPending}><Icon name="play" />Resume</button>}
           {run.status === 'cancelling' && <button type="button" className="ui-btn" disabled><span className="ui-spinner" />Cancelling…</button>}
-          {live && run.status !== 'cancelling' && <button type="button" className="ui-btn ui-btn--danger" onClick={() => setConfirmCancel(true)}>Cancel</button>}
+          {live && run.status !== 'cancelling' && <button type="button" className="ui-btn ui-btn--danger" onClick={() => setConfirmCancel(run.id)}>Cancel</button>}
           {retryable > 0 && <button type="button" className="ui-btn" onClick={() => control.mutate('retry')} disabled={control.isPending}><Icon name="refresh" />Retry failed</button>}
           {!live && canGenerate && undrafted > 0 && <button type="button" className="ui-btn ui-btn--accent" onClick={() => start.mutate('generate')}>{`Draft ${plural(undrafted, 'remaining section')}`}</button>}
         </div>
@@ -269,14 +269,15 @@ export function RunView({ projectId, asked }: { projectId: string; asked?: strin
       </section>
 
       <ConfirmDialog
-        open={confirmCancel}
+        // The question is about one run: when that run ends, the panel can show another one.
+        open={live && confirmCancel === selectedId}
         title="Cancel this run"
         message="Queued tasks are dropped and running tasks are asked to stop. Text already written is kept. You can start a new run afterwards."
         confirmLabel="Cancel run"
         cancelLabel="Keep running"
         danger
-        onClose={() => setConfirmCancel(false)}
-        onConfirm={() => { setConfirmCancel(false); control.mutate('cancel'); }}
+        onClose={() => setConfirmCancel(null)}
+        onConfirm={() => { setConfirmCancel(null); control.mutate('cancel'); }}
       />
     </div>
   );
