@@ -979,6 +979,10 @@ test.describe('Review: minor notes', () => {
     await page.getByRole('button', { name: 'Fix selected issues (1)' }).click();
     await page.getByRole('link', { name: 'Open run' }).click();
     await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Regenerating');
+    // The panel of the header is about the active run its pill names, not about the run in the page's address.
+    await page.locator('.sh-pill').click();
+    await expect(page.getByRole('dialog', { name: 'Run' }).locator('.rn-run[aria-current="true"]')).toContainText('Reviewing');
+    await page.keyboard.press('Escape');
     await page.locator('.rn-run').filter({ hasText: 'Reviewing' }).click();
     await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Reviewing');
   });

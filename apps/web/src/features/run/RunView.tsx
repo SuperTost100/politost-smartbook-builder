@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import type { RunSummary, TaskRow, TaskState } from '@smartbuilder/domain';
 import { api, describeError } from '../../lib/api';
 import { qk, useProject, useRun, useRuns } from '../../lib/queries';
@@ -37,7 +37,8 @@ function quotaTitle(waiting: NonNullable<RunSummary['waiting']>, tasks: TaskRow[
   return when ? `Waiting for ${provider} quota — resumes at ${when}` : `Waiting for ${provider} quota — resumes when the limit resets`;
 }
 
-export function RunView({ projectId }: { projectId: string }) {
+/** `asked`: the run to show first, instead of the active one. */
+export function RunView({ projectId, asked }: { projectId: string; asked?: string | null }) {
   const toast = useToast();
   const qc = useQueryClient();
   const runs = useRuns(projectId);
@@ -47,8 +48,6 @@ export function RunView({ projectId }: { projectId: string }) {
 
   const list = useMemo(() => [...(runs.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [runs.data]);
   const activeId = list.find((r) => !TERMINAL_RUN.has(r.status))?.id;
-  // "Open run" after a fix names its run, which is not always the newest one: a fix can join a run that was already going.
-  const asked = useSearchParams()[0].get('run');
   const selectedId = picked ?? list.find((r) => r.id === asked)?.id ?? activeId ?? list[0]?.id;
   const summary = list.find((r) => r.id === selectedId);
   const live = !!summary && !TERMINAL_RUN.has(summary.status);
