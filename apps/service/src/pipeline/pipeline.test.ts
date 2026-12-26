@@ -4324,6 +4324,35 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
     assert.equal(ctx.queue.runSummary(ctx.queue.createRun(P, 'plan', []))!.fixesIssues, false);
   });
 
+  test('an issue being fixed is not sent to a second fix, and each fix task names what it works on', () => {
+    // Audit of 26 December 2026: Review kept the issues of a running fix ticked, and a second click started them again. The Run
+    // screen listed "Fix 1 issue" and "Fix an exercise" without saying where.
+    seedOutline([['c1', ['s1', 's2']]]);
+    seedRevision('s1', 'Una frase.');
+    (ctx.queue as unknown as { wake(): void }).wake = () => undefined;
+    ctx.db.insert('questions', { id: 'q1', project_id: P, kind: 'exercise', origin: 'generated', chapter_id: 'c1', statement: 'Calcola.', topic_ids: [], status: 'issue', checks: [], rev: 1, created_at: now(), updated_at: now() });
+    const issue = (id: string, more: Record<string, unknown> = {}) => ctx.db.insert('review_issues', { id, project_id: P, node_id: 's1', source: 'review', severity: 'major', category: 'correctness', quote: 'Una frase.', message: 'm', status: 'open', resolution: '', created_at: now(), ...more });
+    issue('i1'); issue('i2'); issue('i3', { node_id: 'c1', question_id: 'q1' });
+    const labels = (runId: string) => ctx.db.all<{ label: string }>('SELECT label FROM tasks WHERE run_id = ? ORDER BY rowid', runId).map((t) => t.label);
+    const fixing = () => listIssues(ctx, P).filter((i) => i.fixing).map((i) => i.id);
+    const title = (id: string) => effectiveOutline(ctx, P)!.revision.outline.chapters[0].sections.find((s) => s.id === id)!.title;
+
+    const first = startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i3'] }).id;
+    assert.deepEqual(labels(first), [`Fix 1 issue in "${title('s1')}"`, 'Fix exercise E1.1', 'Check exercise E1.1 after the fix']);
+    assert.deepEqual(fixing(), ['i1', 'i3']);
+    assert.equal(startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i3'] }).id, first, 'a second click joins the run');
+
+    const second = startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i2'] }).id;
+    assert.notEqual(second, first);
+    assert.deepEqual(ctx.db.all<{ input: string }>('SELECT input FROM tasks WHERE run_id = ?', second).map((t) => JSON.parse(t.input).issueIds), [['i2']]);
+    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i2'] }), /already being fixed/);
+
+    // A fix that ended without closing its issue leaves it free for another try.
+    ctx.db.run(`UPDATE tasks SET state = 'succeeded' WHERE run_id = ?`, first);
+    assert.deepEqual(fixing(), ['i2']);
+    assert.notEqual(startRun(ctx, P, 'regenerate', { issueIds: ['i1'] }).id, first);
+  });
+
   test('a fix of a wrong formula rewrites its body under the same key', () => {
     const base = { language: 'it', blocks: '[B0]\nx', requests: '1. y', evidence: '', knownFormulas: '', sectionIds: '' };
     assert.match(patchPrompt({ ...base, minimal: true }).system, /When a formula is wrong, rewrite its body in the same block and keep its key/);

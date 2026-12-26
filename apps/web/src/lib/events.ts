@@ -22,7 +22,8 @@ const INVALIDATE: Record<string, string[]> = {
   // `resources` is here because a split with AI replaces a file's questions and its counts while the run is still going.
   'task.state': ['runs', 'run', 'project', 'projects', 'program', 'alignment', 'resources'],
   'task.progress': ['run'],
-  'run.state': ['runs', 'run', 'project', 'projects', 'program', 'alignment'],
+  // A run that starts or ends changes which issues are being fixed.
+  'run.state': ['issues', 'section', 'runs', 'run', 'project', 'projects', 'program', 'alignment'],
   'content.saved': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
   'proposal.created': ['contents', 'section', 'history', 'issues'],
   'proposal.decided': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects'],

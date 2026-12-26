@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { textWithMathToPlain } from '@politost/content-core';
 import { isGraphNote, type Asset, type IssueSeverity, type IssueSource, type IssueStatus, type ReviewIssue } from '@smartbuilder/domain';
+import { bookQuestionIds } from '@smartbuilder/content/questionIds';
 import { api, apiUrl, errorText } from '../../lib/api';
 import { qk, useAssets, useContents, useIssueQuotes, useIssues, useProject, useQuestions } from '../../lib/queries';
 import { figureOfIssue } from '../../lib/figureIssue';
@@ -38,6 +39,8 @@ export default function ReviewPage() {
   // Says on a card when its quote changed or left the text, as the Manuscript does.
   const quotes = useIssueQuotes(pid).data;
   const questions = useQuestions(pid);
+  const questionById = useMemo(() => new Map((questions.data ?? []).map((q) => [q.id, q])), [questions.data]);
+  const questionIds = useMemo(() => bookQuestionIds(contents?.chapters ?? [], questions.data ?? []), [contents, questions.data]);
   const project = useProject(pid);
   const assets = useAssets(pid);
   const qc = useQueryClient();
@@ -67,8 +70,8 @@ export default function ReviewPage() {
   const open = all.filter((i) => i.status === 'open');
   const openCount = open.length;
   const proposedCount = all.filter((i) => i.status === 'proposed').length;
-  // A graph finding is fixed in Extras, so it is never sent to the AI fix of the text.
-  const selectable = (i: ReviewIssue) => i.status === 'open' && !isGraphNote(i.category);
+  // A graph finding is fixed in Extras, so it is never sent to the AI fix of the text. An issue that a run is fixing is not sent twice.
+  const selectable = (i: ReviewIssue) => i.status === 'open' && !i.fixing && !isGraphNote(i.category);
   const picked = (i: ReviewIssue) => selectable(i) && !cleared.has(i.id);
   const fixable = shown.filter(picked);
   const main = shown.filter((i) => i.severity !== 'minor');
@@ -117,14 +120,14 @@ export default function ReviewPage() {
   const allPicked = openShown.length > 0 && openShown.every(picked);
 
   const location = (i: ReviewIssue) => {
-    if (i.nodeId) {
-      const name = sectionName.get(i.nodeId) ?? 'Section';
-      return <Link to={`/books/${pid}/manuscript/${i.nodeId}?issue=${i.id}`} className="rv-loc ui-wrap">{name}</Link>;
-    }
+    const section = i.nodeId ? sectionName.get(i.nodeId) : undefined;
+    // An issue of an exercise is filed under its chapter too, so the exercise comes first: that is where the problem is.
     if (i.questionId) {
-      const q = (questions.data ?? []).find((x) => x.id === i.questionId);
-      return <Link to={`/books/${pid}/practice?tab=${q?.kind === 'exam' ? 'exam' : 'exercise'}&q=${i.questionId}`} className="rv-loc ui-wrap">{q ? `${q.kind === 'exam' ? 'Exam question' : 'Exercise'} ${q.number ?? ''}`.trim() : 'Question'}</Link>;
+      const q = questionById.get(i.questionId);
+      const name = `${q?.kind === 'exam' ? 'Exam question' : 'Exercise'} ${questionIds.get(i.questionId) ?? ''}`.trim();
+      return <><Link to={`/books/${pid}/practice?tab=${q?.kind === 'exam' ? 'exam' : 'exercise'}&q=${i.questionId}`} className="rv-loc ui-wrap">{name}</Link>{section && <span className="ui-muted"> in {section}</span>}</>;
     }
+    if (i.nodeId) return <Link to={`/books/${pid}/manuscript/${i.nodeId}?issue=${i.id}`} className="rv-loc ui-wrap">{section ?? 'Section'}</Link>;
     return <span className="ui-muted">Whole book</span>;
   };
 
@@ -172,6 +175,7 @@ export default function ReviewPage() {
             <span className="ui-badge ui-badge--mono">{i.source}</span>
             <span className="ui-muted rv-cat">{i.category}</span>
             <span className={`ui-badge${i.status === 'open' ? '' : i.status === 'fixed' || i.status === 'accepted' ? ' ui-badge--success' : i.status === 'proposed' ? ' ui-badge--info' : ''}`}>{i.status}</span>
+            {i.fixing && <span className="ui-badge ui-badge--info">being fixed</span>}
             <span className="ui-muted rv-time">{timeAgo(i.createdAt)}</span>
           </div>
           <div className="rv-where"><span className="ui-meta">Where</span> {location(i)}</div>

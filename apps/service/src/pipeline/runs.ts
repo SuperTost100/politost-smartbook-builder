@@ -7,7 +7,11 @@ import { HttpError } from '../server.ts';
 import type { TaskSpec } from '../queue/queue.ts';
 import { isFormatIssue } from './formatting.ts';
 import { headRevision, loadOutline, loadProject } from './util.ts';
-import { effectiveOutline } from '../repo/outline.ts';
+import { bookQuestionIds } from '@smartbuilder/content/questionIds';
+import { issuesBeingFixed } from '../repo/issues.ts';
+import { effectiveOutline, findNode } from '../repo/outline.ts';
+import { listQuestions } from '../repo/questions.ts';
+import { buildContents } from '../routes/views.ts';
 import { inBookSql } from '../repo/util.ts';
 
 export interface RunScope {
@@ -50,7 +54,19 @@ export function startRun(ctx: AppContext, projectId: string, kind: RunSummary['k
       ctx.db.run(`UPDATE projects SET stage = 'drafting', updated_at = ? WHERE id = ?`, now(), projectId);
       break;
     }
-    case 'regenerate': runId = ctx.queue.createRun(projectId, 'regenerate', regenerateSpecs(ctx, projectId, scope)); break;
+    case 'regenerate': {
+      // An issue that an unfinished run still has to fix is left to that run, so a second click cannot rewrite the passage twice.
+      const busy = scope.issueIds?.length ? issuesBeingFixed(ctx, projectId) : new Map<string, string>();
+      const fresh = scope.issueIds?.filter((id) => !busy.has(id));
+      if (scope.issueIds?.length && !fresh!.length && !scope.nodeIds?.length) {
+        const owners = new Set(scope.issueIds.map((id) => busy.get(id)!));
+        if (owners.size > 1) throw new HttpError(409, 'already_fixing', 'These issues are already being fixed in other runs.', 'Wait for those runs to finish, or open them from the Run panel.');
+        runId = [...owners][0]!;
+        break;
+      }
+      runId = ctx.queue.createRun(projectId, 'regenerate', regenerateSpecs(ctx, projectId, { ...scope, issueIds: fresh }));
+      break;
+    }
     case 'research': {
       if (!project.options.outsideMaterial) throw new HttpError(409, 'outside_off', 'Outside material is off for this book.', 'Turn on "Use verified outside material" in Setup, then try again.');
       // The given sections, or every drafted section of the given chapters (all chapters when none are given).
@@ -271,12 +287,24 @@ export function generateSpecs(ctx: AppContext, projectId: string, chapterIds?: s
   return specs;
 }
 
+/** What the Run screen calls each exercise with a number in the book: "exercise E3.2", "exam question X2023-1". */
+function questionNames(ctx: AppContext, projectId: string): Map<string, string> {
+  const questions = listQuestions(ctx, projectId);
+  const kind = new Map(questions.map((q) => [q.id, q.kind === 'exam' ? 'exam question' : 'exercise']));
+  return new Map([...bookQuestionIds(buildContents(ctx, projectId).chapters, questions)].map(([id, number]) => [id, `${kind.get(id)} ${number}`]));
+}
+
 export function regenerateSpecs(ctx: AppContext, projectId: string, scope: RunScope): TaskSpec[] {
   const stamp = Date.now().toString(36);
   const specs: TaskSpec[] = [];
   let graphNotes = 0;
+  const outline = effectiveOutline(ctx, projectId)?.revision.outline;
+  const inNode = (nodeId: string) => {
+    const node = outline && findNode(outline, nodeId);
+    return !node ? '' : node.kind === 'section' ? ` in "${node.title}"` : ` in the introduction of "${node.title}"`;
+  };
   for (const nodeId of scope.nodeIds ?? []) {
-    specs.push({ kind: 'section.revise', key: `revise:${nodeId}:${stamp}`, label: 'Regenerate the selection', input: { nodeId, instruction: scope.instruction ?? '', selection: scope.selection ?? '' }, pool: 'writer' });
+    specs.push({ kind: 'section.revise', key: `revise:${nodeId}:${stamp}`, label: `Regenerate the selection${inNode(nodeId)}`, input: { nodeId, instruction: scope.instruction ?? '', selection: scope.selection ?? '' }, pool: 'writer' });
   }
   if (scope.issueIds?.length) {
     const issues = ctx.db.all<{ id: string; node_id: string | null; question_id: string | null; category: string; source: string; severity: string; status: string }>(`SELECT id, node_id, question_id, category, source, severity, status FROM review_issues WHERE project_id = ? AND id IN (${scope.issueIds.map(() => '?').join(',')})`, projectId, ...scope.issueIds);
@@ -297,14 +325,16 @@ export function regenerateSpecs(ctx: AppContext, projectId: string, scope: RunSc
       else if (i.node_id && i.category === 'program-off') offByNode.set(i.node_id, [...(offByNode.get(i.node_id) ?? []), i.id]);
       else if (i.node_id) byNode.set(i.node_id, [...(byNode.get(i.node_id) ?? []), i.id]);
     }
-    for (const [nodeId, ids] of byNode) specs.push({ kind: 'section.revise', key: `fix:${nodeId}:${stamp}`, label: `Fix ${ids.length} issue${ids.length > 1 ? 's' : ''}`, input: { nodeId, issueIds: ids }, pool: 'editor' });
+    for (const [nodeId, ids] of byNode) specs.push({ kind: 'section.revise', key: `fix:${nodeId}:${stamp}`, label: `Fix ${ids.length} issue${ids.length > 1 ? 's' : ''}${inNode(nodeId)}`, input: { nodeId, issueIds: ids }, pool: 'editor' });
     for (const [nodeId, ids] of offByNode) {
-      specs.push({ kind: 'section.revise', key: `fix-off:${nodeId}:${stamp}`, label: `Handle ${ids.length} off-program passage${ids.length > 1 ? 's' : ''}`, input: { nodeId, issueIds: ids }, pool: 'editor', deps: byNode.has(nodeId) ? [`fix:${nodeId}:${stamp}`] : [] });
+      specs.push({ kind: 'section.revise', key: `fix-off:${nodeId}:${stamp}`, label: `Handle ${ids.length} off-program passage${ids.length > 1 ? 's' : ''}${inNode(nodeId)}`, input: { nodeId, issueIds: ids }, pool: 'editor', deps: byNode.has(nodeId) ? [`fix:${nodeId}:${stamp}`] : [] });
     }
+    const names = byQuestion.size ? questionNames(ctx, projectId) : null;
     for (const [questionId, ids] of byQuestion) {
-      specs.push({ kind: 'question.revise', key: `qfix:${questionId}:${stamp}`, label: 'Fix an exercise', input: { questionId, issueIds: ids }, pool: 'editor' });
+      const name = names?.get(questionId) ?? 'an exercise';
+      specs.push({ kind: 'question.revise', key: `qfix:${questionId}:${stamp}`, label: `Fix ${name}`, input: { questionId, issueIds: ids }, pool: 'editor' });
       if (formatOnly.has(questionId)) continue;
-      specs.push({ kind: 'question.verify', key: `qverify:${questionId}:${stamp}`, label: 'Check the corrected exercise', input: { questionId }, deps: [`qfix:${questionId}:${stamp}`], pool: 'checker' });
+      specs.push({ kind: 'question.verify', key: `qverify:${questionId}:${stamp}`, label: `Check ${name} after the fix`, input: { questionId }, deps: [`qfix:${questionId}:${stamp}`], pool: 'checker' });
     }
   }
   if (!specs.length && graphNotes) throw new HttpError(409, 'graph_notes', 'A graph finding is not fixed by the AI fix of the text.', 'Redraw the graph or fix it in Extras, then press Validate again.');
