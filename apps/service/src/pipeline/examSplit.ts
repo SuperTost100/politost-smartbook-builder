@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { SplitWarning } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
-import { findDate, isSolutionMarker, joinLines, plainLines, sessionName, type QuestionRow } from '../extract/segment.ts';
+import { findDate, isSolutionMarker, joinLines, plainLines, sessionName, splitQuestions, type QuestionRow } from '../extract/segment.ts';
 import { runRole } from '../llm/index.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { questionsChanged } from '../repo/questions.ts';
@@ -96,6 +96,27 @@ export function storeAuthenticQuestions(ctx: AppContext, projectId: string, reso
 export function workedOnQuestions(ctx: AppContext, resourceId: string): number {
   return ctx.db.get<{ n: number }>(
     `SELECT COUNT(*) AS n FROM questions WHERE resource_id = ? AND origin = 'authentic' AND (edited_at IS NOT NULL OR imported_at IS NOT NULL OR status != 'draft')`, resourceId)?.n ?? 0;
+}
+
+/**
+ * Splits exercise collections again when the vision model has read pages of them, because a text layer loses symbols such as
+ * Ω and the drawings. A file is replaced only when an item it has is not in the new split, so an item the author deleted stays
+ * deleted. It waits until none of its pages is queued or being read, and a file with an item that was edited, checked or
+ * placed in a chapter stays as it is.
+ */
+export function splitReadCollections(ctx: AppContext, resourceId?: string): void {
+  const files = ctx.db.all<{ id: string; project_id: string }>(
+    `SELECT r.id, r.project_id FROM resources r WHERE r.role = 'exercises' AND (? IS NULL OR r.id = ?) AND ${inBookSql('r')}
+       AND EXISTS (SELECT 1 FROM pages p WHERE p.resource_id = r.id AND p.transcript IS NOT NULL)
+       AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.resource_id = r.id AND p.vision_state IN ('queued', 'reading'))
+       AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.resource_id = r.id AND q.chapter_id IS NOT NULL)`, resourceId ?? null, resourceId ?? null);
+  for (const r of files) {
+    const key = (q: { number: string | null; statement: string; solution: string }) => JSON.stringify([q.number, q.statement, q.solution]);
+    const rows = splitQuestions(ctx, r.id).rows;
+    const fresh = new Set(rows.map(key));
+    const stored = ctx.db.all<{ number: string | null; statement: string; solution: string }>(`SELECT number, statement, solution FROM questions WHERE resource_id = ? AND origin = 'authentic'`, r.id);
+    if (rows.length && stored.some((q) => !fresh.has(key(q)))) storeAuthenticQuestions(ctx, r.project_id, r.id, rows, { keepWorkedOn: true });
+  }
 }
 
 // ---------- split with AI ----------

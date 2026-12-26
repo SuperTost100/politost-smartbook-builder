@@ -10,6 +10,7 @@ import { HttpError } from '../server.ts';
 import { getResource, listPages } from '../repo/resources.ts';
 import { notReady } from '../repo/errors.ts';
 import { inBookSql } from '../repo/util.ts';
+import { splitReadCollections } from './examSplit.ts';
 
 /** Collaborator that tests replace: the vision model. */
 export const readingDeps = { transcribe: (ctx: AppContext, resourceId: string, idx: number) => transcribePage(ctx, resourceId, idx, { force: true }) };
@@ -105,6 +106,7 @@ async function readOne(ctx: AppContext, projectId: string, resourceId: string, i
     emit(ctx, projectId, resourceId, idx, 'failed');
     if (retryAt) scheduleRetry(ctx, projectId, resourceId, idx, retryAt);
   }
+  splitReadCollections(ctx, resourceId);
 }
 
 function scheduleRetry(ctx: AppContext, projectId: string, resourceId: string, idx: number, at: Date): void {
@@ -140,6 +142,7 @@ export function resumeReading(ctx: AppContext): void {
      WHERE p.vision_state = 'failed' AND p.vision_retry_at IS NOT NULL`,
   );
   for (const w of waiting) scheduleRetry(ctx, w.project_id, w.resource_id, Number(w.idx), new Date(w.at));
+  splitReadCollections(ctx);
 }
 
 /** Stops the retry timers (tests and shutdown). */

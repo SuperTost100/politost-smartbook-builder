@@ -556,6 +556,17 @@ test('exercise sheets with plain "Esercizio N" and no heading become one group p
   assert.equal(segmentExams('r4', pages).length, 0);
 });
 
+test('"Esercizio n. 1" gives the number, and "Parte 1" on the cover of a sheet is not an exercise', () => {
+  const pages = [
+    { idx: 0, text: 'Amplificatori operazionali\nParte 1\n(versione del 14-4-2012)' },
+    { idx: 1, text: 'Esercizio n. 1\nR1 = 2 k\nEsercizio n° 2\nR1 = 3 k\nEsercizio N.3\nR1 = 4 k' },
+  ];
+  const q = segmentExams('r6', pages, { label: 'oa1', kind: 'exercise', untitled: true });
+  assert.deepEqual(q.map((x) => `${x.number} p${x.pageFrom}`), ['1 p1', '2 p1', '3 p1']);
+  // A paper made of parts keeps them.
+  assert.deepEqual(segmentExams('r7', [{ idx: 0, text: 'Parte A\nUno.\nParte B\nDue.' }], { label: 'x', kind: 'exercise', untitled: true }).map((x) => x.number), ['A', 'B']);
+});
+
 // The layout of a "DBQuiz" file: "N) statement", options "a)" to "d)" (one may be split from its text), no answer key in the text.
 const QUIZ_PAGES = [
   { idx: 0, text: 'Quiz fisica 1\nMEMO: VERIFICATA DUBBIO\n\n1) Sistema aperto, per avere lavoro massimo:\na) Nessuna\nb) Adiabatico\nc) Irreversibile\nd) Reversibile\n\n2) Gas a trasformazione reversibile da A a B. T=kS. Valore di Qab\nscambiato?\n\na) Qab= k*(Sb\n\n^2-Sa\n\n^2)\nb) Qab= TbSb - TaSa\nc)\nQab= k/2* (Sb\n\n^2-Sa\n\n^2)\nd) Qab= 0\n\n3) Un grave di massa m, in moto in un fluido, è soggetto a una forza F=-kv. Che dimensioni ha m/k?\n\na) [T]^-1\nb) [L][T]^-1\nc) [L]' },

@@ -3,9 +3,10 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createContext } from '../context.ts';
-import { storeResource } from '../extract/index.ts';
+import { splitQuestions, storeResource } from '../extract/index.ts';
 import { makePdf } from '../extract/testkit.ts';
 import { setEvidenceDeps } from '../evidence/index.ts';
+import { storeAuthenticQuestions } from '../pipeline/examSplit.ts';
 import { extractFiles, filesIdle } from '../pipeline/files.ts';
 import { pauseReading, readingDeps, readingIdle, readPages, resumeReading, stopReadingTimers } from '../pipeline/pageReading.ts';
 import { TaskError } from '../queue/queue.ts';
@@ -219,6 +220,51 @@ describe('reading pages with AI', () => {
       readingDeps.transcribe = original;
       stopping.db.close();
       restarted.db.close();
+    }
+  });
+
+  it('splits an exercise file again from its pages as the model read them, and leaves one the author worked on', async () => {
+    const { projectId, rid } = await addDeck('read-exercises');
+    const db = t.ctx.db;
+    db.run(`UPDATE resources SET role = 'exercises' WHERE id = ?`, rid);
+    db.run(`UPDATE pages SET text = 'Esercizio n. ' || (idx + 1) || char(10) || 'R1 = 2 k' || char(61527), transcript = NULL WHERE resource_id = ?`, rid);
+    const stored = () => db.all<{ id: string; statement: string }>('SELECT id, statement FROM questions WHERE resource_id = ? ORDER BY rowid', rid);
+    const split = () => storeAuthenticQuestions(t.ctx, projectId, rid, splitQuestions(t.ctx, rid).rows);
+    const original = readingDeps.transcribe;
+    const answer = (text: (idx: number) => string) => {
+      readingDeps.transcribe = async (ctx, id, idx) => { ctx.db.run('UPDATE pages SET transcript = ?, transcript_at = ? WHERE resource_id = ? AND idx = ?', text(idx), new Date(Date.now() + 5).toISOString(), id, idx); return undefined as never; };
+    };
+    const read = async (pages: number[]) => { readPages(t.ctx, rid, pages); await readingIdle(projectId); };
+    try {
+      split();
+      assert.match(stored()[0].statement, /\uf057/);
+      answer((idx) => `## Esercizio n. ${idx + 1}\n\n$R_1 = 2\\ \\text{k}\\Omega$`);
+      await read([0, 1, 2]);
+      assert.deepEqual(stored().map((q) => q.statement), [1, 2, 3].map((n) => `Esercizio n. ${n}\n$R_1 = 2\\ \\text{k}\\Omega$`));
+
+      // Pages read before the file was split, by a builder that split the text layer: the next start puts that right, once.
+      db.run(`UPDATE questions SET statement = 'R1 = 2 k' || char(61527) WHERE resource_id = ?`, rid);
+      resumeReading(t.ctx);
+      const fixed = stored();
+      assert.match(fixed[0].statement, /Omega/);
+      db.run('DELETE FROM questions WHERE id = ?', fixed[2].id);
+      resumeReading(t.ctx);
+      assert.deepEqual(stored().map((q) => q.id), fixed.slice(0, 2).map((q) => q.id), 'a deleted exercise does not come back');
+      split();
+
+      // A reading that loses a heading does not lose the exercise.
+      answer(() => 'Pagina illeggibile.');
+      await read([1]);
+      assert.equal(stored().length, 3);
+
+      // An edited exercise stays, and so does the rest of its file.
+      const before = stored();
+      db.run(`UPDATE questions SET edited_at = created_at, statement = 'Mio testo.' WHERE id = ?`, before[0].id);
+      answer((idx) => `## Esercizio n. ${idx + 1}\n\nNuovo.`);
+      await read([0, 1, 2]);
+      assert.deepEqual(stored().map((q) => q.id), before.map((q) => q.id));
+    } finally {
+      readingDeps.transcribe = original;
     }
   });
 
