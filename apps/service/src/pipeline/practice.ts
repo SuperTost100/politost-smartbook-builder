@@ -172,7 +172,7 @@ const wordsOf = (s: string) => new Set(s.normalize('NFKC').toLowerCase().match(/
  * Whether a reading holds the text of another exercise: nearly all the words of one of `others` that `own`, the statement the
  * split stored for this question, does not have. It is true for a swapped exercise and for a whole paper put under one number.
  * shortcut: exercises that differ in less than 40% of their words, or in fewer than 4, are not told apart, nor is a swap with
- * an exercise that was deleted, so their only guard is the prompt. A right reading is refused when it repeats text the split
+ * an exercise that is not stored, so their only guard is the prompt. A right reading is refused when it repeats text the split
  * stored with a neighbour (a shared preamble, a part b stored on its own). Upgrade when a real file has one of these.
  */
 export function holdsAnotherExercise(read: string, own: string, others: string[]): boolean {

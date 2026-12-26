@@ -1898,7 +1898,7 @@ describe('4c. one extraction call per exam session', () => {
     assert.equal(row(id).chapter_id, 'c1');
   });
 
-  test('two questions of a real file on the same topic, with nearly half of their words in common, are told apart', () => {
+  test('two questions on the same topic that share more than half of their words are told apart', () => {
     const own = 'Descrivere che cosa si intende per campionamento di un segnale analogico e quando conserva la informazione.';
     const other = 'Descrivere che cosa si intende per quantizzazione di un segnale analogico, quale errore introduce e perché.';
     assert.equal(holdsAnotherExercise(other, own, [other]), true);
