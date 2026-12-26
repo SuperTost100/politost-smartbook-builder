@@ -983,8 +983,14 @@ test.describe('Review: minor notes', () => {
     await page.locator('.sh-pill').click();
     await expect(page.getByRole('dialog', { name: 'Run' }).locator('.rn-run[aria-current="true"]')).toContainText('Reviewing');
     await page.keyboard.press('Escape');
-    await page.locator('.rn-run').filter({ hasText: 'Reviewing' }).click();
+    await page.locator('.rn-run').filter({ hasText: 'Regenerating' }).click();
+    // A link to another run wins over the run picked by hand: here to the page without a run, which shows the active one.
+    await page.locator('.sh-pill').click();
+    await page.getByRole('link', { name: 'Open as a page' }).click();
+    await expect(page).toHaveURL(/\/run$/);
     await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Reviewing');
+    await page.locator('.rn-run').filter({ hasText: 'Regenerating' }).click();
+    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Regenerating');
   });
 
   test('Practice starts with the questions, and the counts per topic open on request', async ({ page }) => {

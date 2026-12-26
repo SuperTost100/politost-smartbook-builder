@@ -10,7 +10,7 @@ export default function RunPage() {
   return (
     <div className="ui-page ui-page--narrow">
       <h1 className="ui-screen-title">Run</h1>
-      <RunView projectId={id!} asked={asked} />
+      <RunView key={asked} projectId={id!} asked={asked} />
     </div>
   );
 }
