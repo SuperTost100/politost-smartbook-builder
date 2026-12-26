@@ -37,7 +37,8 @@ function quotaTitle(waiting: NonNullable<RunSummary['waiting']>, tasks: TaskRow[
   return when ? `Waiting for ${provider} quota — resumes at ${when}` : `Waiting for ${provider} quota — resumes when the limit resets`;
 }
 
-export function RunView({ projectId }: { projectId: string }) {
+/** `asked`: the run to show first, instead of the active one. */
+export function RunView({ projectId, asked }: { projectId: string; asked?: string | null }) {
   const toast = useToast();
   const qc = useQueryClient();
   const runs = useRuns(projectId);
@@ -47,7 +48,7 @@ export function RunView({ projectId }: { projectId: string }) {
 
   const list = useMemo(() => [...(runs.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [runs.data]);
   const activeId = list.find((r) => !TERMINAL_RUN.has(r.status))?.id;
-  const selectedId = picked ?? activeId ?? list[0]?.id;
+  const selectedId = picked ?? list.find((r) => r.id === asked)?.id ?? activeId ?? list[0]?.id;
   const summary = list.find((r) => r.id === selectedId);
   const live = !!summary && !TERMINAL_RUN.has(summary.status);
   const detail = useRun(selectedId, live);

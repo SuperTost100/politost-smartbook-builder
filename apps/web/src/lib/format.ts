@@ -133,6 +133,6 @@ export function runPill(run: RunSummary | null): { text: string; tone: 'idle' | 
     case 'paused': return { text: 'Paused', tone: 'paused' };
     case 'pausing': return { text: 'Pausing…', tone: 'paused' };
     case 'cancelling': return { text: 'Cancelling…', tone: 'paused' };
-    default: return { text: `${RUN_KIND_LABEL[run.kind].split(' ')[0]}${progress}`, tone: 'running' };
+    default: return { text: `${(run.fixesIssues ? runTitle(run) : RUN_KIND_LABEL[run.kind]).split(' ')[0]}${progress}`, tone: 'running' };
   }
 }

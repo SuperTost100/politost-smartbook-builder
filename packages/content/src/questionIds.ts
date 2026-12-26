@@ -34,3 +34,16 @@ export function numberQuestions<Q extends Pick<Question, 'id' | 'kind' | 'chapte
     return { q, chapter, id: year ? `X${year}-${nextN(`X${year}`)}` : `X${nextN('X')}` };
   });
 }
+
+/**
+ * The number of each question in the exported book, by question id. As in the export, the book holds the questions with a
+ * statement whose chapter has text; any other question has no number yet.
+ */
+export function bookQuestionIds(
+  chapters: { chapterId: string; number: number; hasText: boolean }[],
+  questions: Pick<Question, 'id' | 'kind' | 'chapterId' | 'examDate' | 'number' | 'statement'>[],
+): Map<string, string> {
+  const numbers = new Map(chapters.filter((c) => c.hasText).map((c) => [c.chapterId, c.number]));
+  const inBook = questions.filter((q) => q.chapterId && numbers.has(q.chapterId) && q.statement.trim());
+  return new Map((['exercise', 'exam'] as const).flatMap((kind) => numberQuestions(kind, inBook, numbers)).map((x) => [x.q.id, x.id]));
+}

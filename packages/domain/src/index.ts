@@ -744,6 +744,8 @@ export interface ReviewIssue {
   message: string;
   suggestion: string;
   status: IssueStatus;
+  /** A run that has not finished holds the issue: its fix is queued, running, paused or waiting. */
+  fixing?: boolean;
   resolution: string;
   createdAt: string;
 }

@@ -12,21 +12,34 @@ export function mapIssue(r: Rec): ReviewIssue {
   };
 }
 
+/** Each issue that a task of an unfinished run still has to fix, with that run. A cancelling run counts, because its running task can still finish and change the text. */
+export function issuesBeingFixed(ctx: AppContext, projectId: string): Map<string, string> {
+  const rows = ctx.db.all<{ issueId: string; runId: string }>(
+    `SELECT j.value AS issueId, t.run_id AS runId FROM runs r JOIN tasks t ON t.run_id = r.id, json_each(t.input, '$.issueIds') j
+     WHERE r.project_id = ? AND r.status IN ('running', 'pausing', 'paused', 'waiting', 'cancelling') AND t.state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped')`, projectId);
+  return new Map(rows.map((r) => [r.issueId, r.runId]));
+}
+
+const mapIssues = (ctx: AppContext, projectId: string, rows: Rec[]): ReviewIssue[] => {
+  const fixing = issuesBeingFixed(ctx, projectId);
+  return rows.map((r) => (fixing.has(r.id) ? { ...mapIssue(r), fixing: true } : mapIssue(r)));
+};
+
 export function listIssues(ctx: AppContext, projectId: string, filter: { status?: ReviewIssue['status']; nodeId?: string } = {}): ReviewIssue[] {
   const where = ['project_id = ?'];
   const params: string[] = [projectId];
   if (filter.status) { where.push('status = ?'); params.push(filter.status); }
   if (filter.nodeId) { where.push('node_id = ?'); params.push(filter.nodeId); }
-  return ctx.db.all<Rec>(`SELECT * FROM review_issues WHERE ${where.join(' AND ')} ORDER BY rowid`, ...params).map(mapIssue);
+  return mapIssues(ctx, projectId, ctx.db.all<Rec>(`SELECT * FROM review_issues WHERE ${where.join(' AND ')} ORDER BY rowid`, ...params));
 }
 
 /** Open and proposed issues grouped by node, for the manuscript view. */
 export function activeIssuesByNode(ctx: AppContext, projectId: string): Map<string, ReviewIssue[]> {
   const out = new Map<string, ReviewIssue[]>();
-  for (const r of ctx.db.all<Rec>(`SELECT * FROM review_issues WHERE project_id = ? AND node_id IS NOT NULL AND status IN ('open', 'proposed') ORDER BY rowid`, projectId)) {
-    const list = out.get(r.node_id) ?? [];
-    list.push(mapIssue(r));
-    out.set(r.node_id, list);
+  for (const issue of mapIssues(ctx, projectId, ctx.db.all<Rec>(`SELECT * FROM review_issues WHERE project_id = ? AND node_id IS NOT NULL AND status IN ('open', 'proposed') ORDER BY rowid`, projectId))) {
+    const list = out.get(issue.nodeId!) ?? [];
+    list.push(issue);
+    out.set(issue.nodeId!, list);
   }
   return out;
 }

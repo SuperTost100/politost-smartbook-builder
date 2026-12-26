@@ -88,8 +88,8 @@ export default function ExportPage() {
   });
   const fix = useMutation({
     mutationFn: () => api('POST /api/projects/:id/validate/fix', { params: { id: pid } }),
-    onSuccess: () => {
-      toast('Fixing the validation problems. The report is checked again when the run is done.', { action: { label: 'Open run', to: `/books/${pid}/run` } });
+    onSuccess: (run) => {
+      toast('Fixing the validation problems. The report is checked again when the run is done.', { action: { label: 'Open run', to: `/books/${pid}/run?run=${run.id}` } });
       void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.issues(pid) });
     },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
