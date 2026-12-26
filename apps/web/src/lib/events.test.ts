@@ -10,6 +10,14 @@ test('a task that succeeded refreshes the topics, so a finished Map topics shows
   assert.ok(!eventKeys('task.state', running).includes('topics'));
 });
 
+test('a task that ends refreshes the issues it was fixing, also when it failed and its run goes on', () => {
+  const keys = (state: string) => eventKeys('task.state', JSON.stringify({ type: 'task.state', data: { state, kind: 'section.revise' } }));
+  for (const state of ['succeeded', 'failed', 'cancelled']) {
+    assert.ok(keys(state).includes('issues') && keys(state).includes('section'), state);
+  }
+  assert.ok(!keys('running').includes('issues'));
+});
+
 test('an event whose data has no type is read by its name', () => {
   assert.deepEqual(eventKeys('task.progress', 'not json'), ['run']);
   assert.deepEqual(eventKeys('message', 'not json'), []);

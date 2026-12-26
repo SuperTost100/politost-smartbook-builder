@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { renderInlineFragment } from '@politost/content-core';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { numberQuestions } from '@smartbuilder/content/questionIds';
+import { bookQuestionIds } from '@smartbuilder/content/questionIds';
 import type { Difficulty, Question, QuestionKind, QuestionOrigin, QuestionStatus, Topic } from '@smartbuilder/domain';
 import { api, errorText, isConflict } from '../../lib/api';
 import { qk, useContents, useProject, useQuestions, useTopics } from '../../lib/queries';
@@ -56,13 +56,8 @@ export default function PracticePage() {
   const ofTab = all.filter((q) => q.kind === tab);
   const shown = ofTab.filter((q) => (!chapter || q.chapterId === chapter) && (!topic || q.topicIds.includes(topic)) && (!origin || q.origin === origin) && (!status || q.status === status));
   const selected = all.find((q) => q.id === selectedId);
-  // The number each question has in the exported book, which is what Export and the reader call it. As in the export, the book
-  // holds the questions with a text whose chapter has text.
-  const bookIds = useMemo(() => {
-    const chapters = new Map((contents?.chapters ?? []).filter((c) => c.hasText).map((c) => [c.chapterId, c.number]));
-    const inBook = (questions.data ?? []).filter((q) => q.chapterId && chapters.has(q.chapterId) && q.statement.trim());
-    return new Map((['exercise', 'exam'] as const).flatMap((kind) => numberQuestions(kind, inBook, chapters)).map((x) => [x.q.id, x.id]));
-  }, [contents, questions.data]);
+  // The number each question has in the exported book, which is what Export and the reader call it.
+  const bookIds = useMemo(() => bookQuestionIds(contents?.chapters ?? [], questions.data ?? []), [contents, questions.data]);
   const topicList = topics.data ?? [];
   const opts = project.data?.options;
 
@@ -171,18 +166,25 @@ export default function PracticePage() {
 
 function Coverage({ questions, topics, tab, target, onPick, active }: { questions: Question[]; topics: Topic[]; tab: QuestionKind; target?: { exercisesPerTopic: number; exercisesPerHotTopic: number }; onPick: (id: string) => void; active: string }) {
   if (topics.length === 0) return null;
+  const rows = topics.map((t) => ({
+    t, actual: questions.filter((q) => q.topicIds.includes(t.id)).length,
+    goal: tab === 'exercise' && target ? (t.priority === 'high' ? target.exercisesPerHotTopic : target.exercisesPerTopic) : 0,
+  }));
+  const goals = rows.some((r) => r.goal > 0);
+  const short = rows.filter((r) => r.actual < r.goal).length;
   return (
-    <section aria-label="Coverage per topic" className="pr-cov">
-      <h2 className="ui-meta">{tab === 'exercise' ? 'Exercises per topic: actual of target' : 'Exam questions per topic'}</h2>
+    <details className="pr-cov">
+      <summary>
+        <Icon name="chevron-right" size={16} className="pr-cov__chev" />
+        <span>{tab === 'exercise' ? 'Exercises per topic' : 'Exam questions per topic'}</span>
+        <span className="pr-cov__hint">{short > 0 ? `${short} of ${plural(rows.length, 'topic')} below target` : goals ? `${plural(rows.length, 'topic')}, all at target` : plural(rows.length, 'topic')}</span>
+      </summary>
       <ul className="pr-cov__list">
-        {topics.map((t) => {
-          const actual = questions.filter((q) => q.topicIds.includes(t.id)).length;
-          const goal = tab === 'exercise' && target ? (t.priority === 'high' ? target.exercisesPerHotTopic : target.exercisesPerTopic) : 0;
+        {rows.map(({ t, actual, goal }) => {
           const pct = goal ? Math.min(100, Math.round((actual / goal) * 100)) : actual ? 100 : 0;
-          const short = goal > 0 && actual < goal;
           return (
             <li key={t.id}>
-              <button type="button" className={`pr-cov__item${short ? ' is-short' : ''}`} aria-pressed={active === t.id} onClick={() => onPick(t.id)} title={`Filter by ${t.name}`}>
+              <button type="button" className={`pr-cov__item${actual < goal ? ' is-short' : ''}`} aria-pressed={active === t.id} onClick={() => onPick(t.id)} title={`Filter by ${t.name}`}>
                 <span className="pr-cov__name ui-wrap">{t.name}{t.priority === 'high' && <span className="ui-badge ui-badge--accent">high</span>}</span>
                 <span className="pr-cov__bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></span>
                 <span className="pr-cov__n ui-mono">{goal ? `${actual}/${goal}` : actual}<span className="ui-sr"> of {goal || 'no target'}</span></span>
@@ -191,7 +193,7 @@ function Coverage({ questions, topics, tab, target, onPick, active }: { question
           );
         })}
       </ul>
-    </section>
+    </details>
   );
 }
 

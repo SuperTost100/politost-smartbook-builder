@@ -142,7 +142,7 @@ export function IssueGroup({ title, pid, issues, block, onEdit, quoteNotes }: { 
   const refresh = () => { void qc.invalidateQueries({ queryKey: qk.issues(pid) }); void qc.invalidateQueries({ queryKey: ['section', pid] }); void qc.invalidateQueries({ queryKey: qk.contents(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); };
   const fix = useMutation({
     mutationFn: (id: string) => api('POST /api/projects/:id/issues/fix', { params: { id: pid }, body: { issueIds: [id] } }),
-    onSuccess: () => { toast('Fix requested. It is applied to the text; earlier versions stay in the history.', { action: { label: 'Open run', to: `/books/${pid}/run` } }); refresh(); },
+    onSuccess: (run) => { toast('Fix requested. It is applied to the text; earlier versions stay in the history.', { action: { label: 'Open run', to: `/books/${pid}/run?run=${run.id}` } }); refresh(); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
   const accept = useMutation({
@@ -169,7 +169,7 @@ export function IssueGroup({ title, pid, issues, block, onEdit, quoteNotes }: { 
               {block && onEdit && <button type="button" className="ui-btn ui-btn--sm" onClick={() => onEdit(block.index)}><Icon name="edit" />Edit</button>}
               {isGraphNote(i.category)
                 ? <Link to={`/books/${pid}/extras?tab=graphs`} className="ui-btn ui-btn--sm">Open in Extras</Link>
-                : <button type="button" className="ui-btn ui-btn--sm" onClick={() => fix.mutate(i.id)} disabled={fix.isPending || i.status === 'proposed'}><Icon name="sparkle" />Ask AI to fix</button>}
+                : <button type="button" className="ui-btn ui-btn--sm" onClick={() => fix.mutate(i.id)} disabled={fix.isPending || i.status === 'proposed' || i.fixing}><Icon name="sparkle" />{i.fixing ? 'Being fixed' : 'Ask AI to fix'}</button>}
               <button type="button" className="ui-btn ui-btn--sm" onClick={() => accept.mutate(i.id)} disabled={accept.isPending}>Accept as is</button>
             </div>
           </li>

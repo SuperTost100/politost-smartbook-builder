@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canRetryTask, retryableCount, runTitle } from './format.ts';
+import { canRetryTask, retryableCount, runPill, runTitle } from './format.ts';
 
 test('a review run is named for what it was started for', () => {
   assert.equal(runTitle({ kind: 'review', reviewScope: { mode: 'changed' } }), 'Reviewing');
@@ -17,6 +17,9 @@ test('a run without a recorded scope keeps the name of its kind', () => {
   assert.equal(runTitle({ kind: 'generate', reviewScope: null }), 'Drafting');
   assert.equal(runTitle({ kind: 'regenerate', fixesIssues: true }), 'Fixing issues');
   assert.equal(runTitle({ kind: 'regenerate', fixesIssues: false }), 'Regenerating');
+  const run = { id: 'r', projectId: 'p', kind: 'regenerate', status: 'running', createdAt: '', finishedAt: null, counts: { running: 1, succeeded: 2 }, waiting: null, warnings: [] } as const;
+  assert.equal(runPill({ ...run, warnings: [], fixesIssues: true }).text, 'Fixing 2/3', 'the pill and the Run screen use the same word');
+  assert.equal(runPill({ ...run, warnings: [], fixesIssues: false }).text, 'Regenerating 2/3');
   assert.equal(runTitle({ kind: 'regenerate' }), 'Regenerating');
 });
 

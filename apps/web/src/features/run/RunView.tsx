@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import type { RunSummary, TaskRow, TaskState } from '@smartbuilder/domain';
 import { api, describeError } from '../../lib/api';
 import { qk, useProject, useRun, useRuns } from '../../lib/queries';
@@ -47,7 +47,9 @@ export function RunView({ projectId }: { projectId: string }) {
 
   const list = useMemo(() => [...(runs.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [runs.data]);
   const activeId = list.find((r) => !TERMINAL_RUN.has(r.status))?.id;
-  const selectedId = picked ?? activeId ?? list[0]?.id;
+  // "Open run" after a fix names its run, which is not always the newest one: a fix can join a run that was already going.
+  const asked = useSearchParams()[0].get('run');
+  const selectedId = picked ?? list.find((r) => r.id === asked)?.id ?? activeId ?? list[0]?.id;
   const summary = list.find((r) => r.id === selectedId);
   const live = !!summary && !TERMINAL_RUN.has(summary.status);
   const detail = useRun(selectedId, live);

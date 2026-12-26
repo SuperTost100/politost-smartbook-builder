@@ -952,6 +952,48 @@ test.describe('Review: minor notes', () => {
     expect(sent!.issueIds).toEqual(expect.arrayContaining(['m1', 'b1']));
   });
 
+  test('an issue of an exercise opens the exercise, and an issue that a run is fixing is not sent again', async ({ page }) => {
+    await reviewData(page, [
+      issue('q', 'major', { nodeId: 'c1', questionId: 'q1', message: 'The answer of the exercise is wrong.' }),
+      issue('busy', 'major', { fixing: true, message: 'A run is fixing this.' }),
+    ]);
+    await page.goto('/books/p1/review');
+    await expect(page.getByRole('button', { name: 'Fix selected issues (1)' })).toBeEnabled();
+    await expect(page.getByRole('checkbox', { name: 'Select issue: A run is fixing this.' })).toHaveCount(0);
+    await expect(page.locator('.rv-item', { hasText: 'A run is fixing this.' })).toContainText('being fixed');
+    const where = page.locator('.rv-item', { hasText: 'The answer of the exercise is wrong.' }).locator('.rv-where');
+    await expect(where).toContainText('Exam question X2023-1 in Chapter 1');
+    await where.getByRole('link').click();
+    await expect(page).toHaveURL(/\/practice\?tab=exam&q=q1$/);
+    await expect(page.locator('.pr-item[aria-current="true"]')).toContainText('X2023-1');
+  });
+
+  test('Open run after a fix shows the run that holds the issue, also when a newer run is active', async ({ page }) => {
+    await reviewData(page, [issue('late', 'major', { message: 'An older run holds this.' })]);
+    const run = (id: string, minutes: number, kind: string) => ({ id, projectId: 'p1', kind, status: 'running', createdAt: ago(minutes), finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] });
+    const runs = [run('rNew', 1, 'review'), run('rOld', 9, 'regenerate')];
+    await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, runs));
+    await page.route(/\/api\/runs\/\w+$/, (route) => answer(route, { ...runs.find((r) => route.request().url().endsWith(r.id)), tasks: [], usage: [] }));
+    await page.route(/\/issues\/fix$/, (route) => answer(route, runs[1]));
+    await page.goto('/books/p1/review');
+    await page.getByRole('button', { name: 'Fix selected issues (1)' }).click();
+    await page.getByRole('link', { name: 'Open run' }).click();
+    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Regenerating');
+    await page.locator('.rn-run').filter({ hasText: 'Reviewing' }).click();
+    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Reviewing');
+  });
+
+  test('Practice starts with the questions, and the counts per topic open on request', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/books/p1/practice?tab=exam');
+    const counts = page.locator('details.pr-cov');
+    await expect(counts).not.toHaveAttribute('open', '');
+    await expect(page.locator('.pr-cov__item').first()).toBeHidden();
+    await counts.locator('summary').click();
+    await page.locator('.pr-cov__item').first().click();
+    await expect(page.locator('.pr-cov__item').first()).toHaveAttribute('aria-pressed', 'true');
+  });
+
   test('the Review tab counts every open issue, minor ones too', async ({ page }) => {
     await reviewData(page, [...issues, issue('d1', 'minor', { status: 'dismissed' })]);
     await page.goto('/books/p1/review');
