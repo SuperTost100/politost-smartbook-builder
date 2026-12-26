@@ -4,7 +4,18 @@ Tost's verdicts on each mockup round of the redesign, newest round first. A deci
 
 ## UX round 2: a book that is already written
 
-Round 2 is in `ux-2/index.html` and waits for Tost's answers to its six open questions (Q1 to Q6 in the "Decisions" panel), so this section has no verdict table yet.
+Round 2 is in `ux-2/index.html`. Tost answered its six questions (Q1 to Q6 in the "Decisions" panel) on 2026-12-26 and chose the recommended option each time.
+
+| Question | Screen | Verdict |
+|---|---|---|
+| Q1 Where the questions live | Write | Inside Write, which gets two views, Chapters and Questions. The path stays at six steps. |
+| Q2 How Review groups findings | Review | By kind of problem (A), with one answer for a whole group. |
+| Q3 What the final export waits for | Export | Every finding must be fixed, accepted as it is, or dismissed. |
+| Q4 An AI rewrite he asks for | Write | Applied at once when it passes the checks, with before and after and Undo. |
+| Q5 Fix while another fix job runs | Review | The new fix joins the queue. |
+| Q6 The list of questions | Write | Folded by chapter and topic (A), with the count against the target. |
+
+Nothing from round 2 is left open.
 
 ### Refreshed on 26 December 2026
 
