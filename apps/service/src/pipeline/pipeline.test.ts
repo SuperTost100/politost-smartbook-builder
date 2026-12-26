@@ -1932,6 +1932,10 @@ describe('4c. one extraction call per exam session', () => {
     const other = 'Descrivere che cosa si intende per quantizzazione di un segnale analogico, quale errore introduce e perché.';
     assert.equal(holdsAnotherExercise(other, own, [other]), true);
     assert.equal(holdsAnotherExercise(own, own, [other]), false);
+    // Most letters are the same here, because the two questions open with the same long words.
+    const frame = 'Descrivere dettagliatamente e schematicamente il funzionamento dell\'amplificatore operazionale';
+    const sum = `${frame} per somma pesata delle tensioni`;
+    assert.equal(holdsAnotherExercise(sum, `${frame} con retroazione negativa ingresso invertente`, [sum]), true);
   });
 
   test('the same question in two papers, and a statement whose text layer is garbled, are read as they are', () => {

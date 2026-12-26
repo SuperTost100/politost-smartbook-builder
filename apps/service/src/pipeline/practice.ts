@@ -168,25 +168,13 @@ function questionsToRead(ctx: AppContext, resourceId: string, examGroup: string 
 
 const wordsOf = (s: string) => new Set(s.normalize('NFKC').toLowerCase().match(/\p{L}{3,}/gu) ?? []);
 
-/** How much of two texts is the same, from 0 to 1, by their groups of three characters: a wrong letter costs three groups, not a whole word. */
-function likeness(a: string, b: string): number {
-  const groups = (s: string) => {
-    const t = s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-    return Array.from({ length: Math.max(0, t.length - 2) }, (_, i) => t.slice(i, i + 3));
-  };
-  const x = groups(a); const y = groups(b);
-  const left = new Map<string, number>();
-  for (const g of y) left.set(g, (left.get(g) ?? 0) + 1);
-  let common = 0;
-  for (const g of x) { const n = left.get(g) ?? 0; if (n) { common++; left.set(g, n - 1); } }
-  return x.length + y.length ? (2 * common) / (x.length + y.length) : 0;
-}
+/** Whether the text layer wrote `word` with a few wrong letters in `text` ("circui7o" for "circuito"): as long, and at most one character in four differs. */
+const misread = (word: string, text: string[]) => text.some((t) => t.length === word.length && [...t].filter((c, i) => c !== word[i]).length * 4 <= word.length);
 
 /**
  * Whether a reading holds the text of another exercise: nearly all the words of one of `others` that `own`, the statement the
  * split stored for this question, does not have. It is true for a swapped exercise and for a whole paper put under one number.
- * An exercise at least 70% alike is the same one printed in two papers, with letters the text layer got wrong: on 26 December 2026
- * none of the 42,474 pairs of different questions this check tells apart in seven books was that much alike.
+ * When nearly all those words are in `own` with a few wrong letters, the two are one exercise printed in two papers.
  * shortcut: exercises that differ in less than 40% of their words, or in fewer than 4, are not told apart, nor is a swap with
  * an exercise that is not stored, so their only guard is the prompt. A right reading is refused when it repeats text the split
  * stored with a neighbour (a shared preamble, a part b stored on its own). Upgrade when a real file has one of these.
@@ -195,10 +183,11 @@ export function holdsAnotherExercise(read: string, own: string, others: string[]
   const ownWords = wordsOf(own);
   if (ownWords.size < 4) return false;
   const readWords = wordsOf(read);
+  const ownText = own.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   return others.some((o) => {
-    if (likeness(own, o) >= 0.7) return false;
     const all = wordsOf(o);
     const foreign = [...all].filter((w) => !ownWords.has(w));
+    if (foreign.filter((w) => misread(w, ownText)).length >= 0.8 * foreign.length) return false;
     return foreign.length >= Math.max(4, all.size * 0.4) && foreign.filter((w) => readWords.has(w)).length >= 0.8 * foreign.length;
   });
 }
