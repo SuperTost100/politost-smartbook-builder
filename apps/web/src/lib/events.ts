@@ -73,7 +73,7 @@ export function eventKeys(name: string, raw: string): string[] {
   const state = type === 'task.state' ? taskState(raw) : undefined;
   if (state === 'succeeded') keys.push(...TASK_SUCCEEDED_KEYS);
   // A task that ends lets go of the issues it was fixing, also while its run goes on.
-  if (state === 'succeeded' || state === 'failed' || state === 'cancelled') keys.push('issues', 'section');
+  if (['succeeded', 'failed', 'cancelled', 'skipped'].includes(String(state))) keys.push('issues', 'section');
   return keys;
 }
 

@@ -58,16 +58,13 @@ export function startRun(ctx: AppContext, projectId: string, kind: RunSummary['k
       // An issue that an unfinished run still has to fix is left to that run, so a second click cannot rewrite the passage twice.
       const busy = scope.issueIds?.length ? issuesBeingFixed(ctx, projectId) : new Map<string, string>();
       const fresh = scope.issueIds?.filter((id) => !busy.has(id));
-      if (scope.issueIds?.length && !fresh!.length && !scope.nodeIds?.length) {
-        const owners = new Set(scope.issueIds.map((id) => busy.get(id)!));
-        const owner = [...owners][0]!;
-        // A run that is being cancelled will not finish the work, so there is nothing to join.
-        if (owners.size > 1 || ctx.db.get(`SELECT id FROM runs WHERE id = ? AND status = 'cancelling'`, owner)) {
-          throw new HttpError(409, 'already_fixing', 'These issues are already being fixed in other runs.', 'Wait for those runs to stop, or open them from the Run panel.');
-        }
-        runId = owner;
-        break;
+      const owners = [...new Set(scope.issueIds?.flatMap((id) => busy.get(id) ?? []))];
+      const joins = !!owners.length && !fresh!.length && !scope.nodeIds?.length;
+      // A run that is being cancelled will not finish the work, so its issues can be neither joined nor left to it.
+      if ((joins && owners.length > 1) || owners.some((id) => ctx.db.get(`SELECT id FROM runs WHERE id = ? AND status = 'cancelling'`, id))) {
+        throw new HttpError(409, 'already_fixing', 'Some of these issues are already being fixed in another run.', 'Wait for that run to stop, or open it from the Run panel.');
       }
+      if (joins) { runId = owners[0]!; break; }
       runId = ctx.queue.createRun(projectId, 'regenerate', regenerateSpecs(ctx, projectId, { ...scope, issueIds: fresh }));
       break;
     }

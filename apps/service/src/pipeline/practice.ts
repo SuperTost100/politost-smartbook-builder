@@ -169,8 +169,16 @@ function questionsToRead(ctx: AppContext, resourceId: string, examGroup: string 
 const wordsOf = (s: string) => new Set(s.normalize('NFKC').toLowerCase().match(/\p{L}{3,}/gu) ?? []);
 
 /**
+ * Whether the text layer wrote digits for some letters of `word` in `text` ("circui7o" for "circuito").
+ * shortcut: a letter read as another letter doesn't count, because "derivata" and "derivate" differ in the same way. Such a
+ * question is left to the author. Upgrade when a real file has one.
+ */
+const misread = (word: string, text: string[]) => text.some((t) => t.length === word.length && /\p{L}/u.test(t) && [...t].every((c, i) => c === word[i] || /\d/.test(c)));
+
+/**
  * Whether a reading holds the text of another exercise: nearly all the words of one of `others` that `own`, the statement the
  * split stored for this question, does not have. It is true for a swapped exercise and for a whole paper put under one number.
+ * When nearly all those words are in `own` with digits for letters, the two are one exercise printed in two papers.
  * shortcut: exercises that differ in less than 40% of their words, or in fewer than 4, are not told apart, nor is a swap with
  * an exercise that is not stored, so their only guard is the prompt. A right reading is refused when it repeats text the split
  * stored with a neighbour (a shared preamble, a part b stored on its own). Upgrade when a real file has one of these.
@@ -179,29 +187,30 @@ export function holdsAnotherExercise(read: string, own: string, others: string[]
   const ownWords = wordsOf(own);
   if (ownWords.size < 4) return false;
   const readWords = wordsOf(read);
+  const ownText = own.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   return others.some((o) => {
     const all = wordsOf(o);
     const foreign = [...all].filter((w) => !ownWords.has(w));
+    if (foreign.filter((w) => misread(w, ownText)).length >= 0.8 * foreign.length) return false;
     return foreign.length >= Math.max(4, all.size * 0.4) && foreign.filter((w) => readWords.has(w)).length >= 0.8 * foreign.length;
   });
 }
 
-/** `examReadParser` for these questions, which also sends back a reading that holds another exercise of the same pages. `swapped` says whether the last answer did. */
+/** `examReadParser` for these questions, which also sends back a reading that holds another exercise of the same pages. `swapped` counts how many answers in a row did, up to the last one. */
 function readingParser(ctx: AppContext, questions: Question[]) {
   const parse = examReadParser(questions.map((q) => (q.number ?? '').trim()));
   const pages = new Set(questions.flatMap(importPages));
   const onPages = ctx.db.all(`SELECT * FROM questions WHERE resource_id = ? AND origin <> 'generated' AND page_from IS NOT NULL`, questions[0]!.resourceId)
     .map(rowToQuestion).filter((q) => importPages(q).some((p) => pages.has(p)));
-  const state = { swapped: false };
+  const state = { swapped: 0 };
   return {
     state,
     parse: (text: string): ReturnType<typeof parse> => {
-      state.swapped = false;
       const read = parse(text);
-      if (!read.ok) return read;
+      if (!read.ok) { state.swapped = 0; return read; }
       const i = questions.findIndex((q, k) => holdsAnotherExercise(read.data.exercises[k]!.statement, q.statement, onPages.filter((o) => o.id !== q.id).map((o) => o.statement)));
-      if (i < 0) return read;
-      state.swapped = true;
+      if (i < 0) { state.swapped = 0; return read; }
+      state.swapped++;
       return { ok: false, problem: `Exercise ${questions[i]!.number} holds the text of another exercise of these pages. Copy only the exercise that starts with: "${truncate(questions[i]!.statement.replace(/\s+/g, ' ').trim(), 300)}".` };
     },
   };
@@ -290,7 +299,8 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
       parse, projectId: question.projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
     }).catch((err: unknown) => {
       // The model gave another exercise twice. Its text must not take this question's place, and the chapter can go on without it.
-      if (state.swapped && err instanceof TaskError && err.kind === 'input') return null;
+      // After one such answer the error is the provider's, in the turn that asked for a correction.
+      if (state.swapped > 1 && err instanceof TaskError && err.kind === 'input') return null;
       throw err;
     });
     swapped = !read;
@@ -949,6 +959,9 @@ export async function questionVerify(ctx: AppContext, t: TaskContext) {
   if (!r) return { skipped: true };
   const q = rowToQuestion(r);
   if (!q.statement.trim() || !q.solution.trim()) return { skipped: 'missing statement or solution' };
+  // A check of the text the import kept says nothing about the pages, and it would delete the issue that asks the author to look at them.
+  // Text the author typed in since then is checked.
+  if (!r.edited_at && (t.deps[`import:${q.id}`] as { readable?: boolean } | null | undefined)?.readable === false) return { skipped: 'the question could not be read from its pages' };
   // The check queued after a fix has nothing new to look at when the fix wrote no words or numbers and nobody edited the
   // question since: a skipped fix records the rev it left (the formatter may have changed the layout, which keeps the checks).
   if (Object.entries(t.deps).some(([key, r]) => key.startsWith('qfix:') && !!r && typeof r === 'object' && 'skipped' in r && (r as { rev?: number }).rev === q.rev)) return { skipped: 'the fix changed no words or numbers' };
@@ -1141,9 +1154,10 @@ export async function questionRevise(ctx: AppContext, t: TaskContext) {
   // saved and the check queued after the fix does not run (it would see the same text), so the question keeps its issues.
   const notInText = new Map((data.problems ?? []).filter((p) => !p.inText && issues[p.number - 1]).map((p) => [issues[p.number - 1]!.id, p.why.trim()]));
   // The text that would be saved: the data of a statement that stays with the author are not changed by a fix made for the
-  // other issues selected with it.
-  const after = { statement: authorOnly.length ? q.statement : layout(data.statement), hint: layout(data.hint), solution: layout(data.solution) };
-  const same = after.statement === (authorOnly.length ? q.statement : layout(q.statement)) && after.hint === layout(q.hint) && after.solution === layout(q.solution);
+  // other issues, also when the data issue is not in this task because another run holds it.
+  const keepStatement = authorOnly.length > 0 || (q.origin !== 'generated' && !!ctx.db.get(`SELECT 1 FROM review_issues WHERE question_id = ? AND category = 'data' AND status = 'open' AND source <> 'lint'`, q.id));
+  const after = { statement: keepStatement ? q.statement : layout(data.statement), hint: layout(data.hint), solution: layout(data.solution) };
+  const same = after.statement === (keepStatement ? q.statement : layout(q.statement)) && after.hint === layout(q.hint) && after.solution === layout(q.solution);
   // A reference may go only when a problem names it (an unknown key the lint reported, in its message or its quote).
   const dropped = formulaRefs(`${q.statement}\n${q.hint}\n${q.solution}`).filter((r) => !`${after.statement}\n${after.hint}\n${after.solution}`.includes(r))
     .filter((r) => !issues.some((i) => `${i.message} ${i.quote}`.includes(r.replace(/^\{\{formula:@?|\}\}$/g, ''))));
