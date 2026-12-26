@@ -6,7 +6,7 @@ import { Dialog } from '../../components/Dialog';
 import { describeError, isNotFound } from '../../lib/api';
 import { useServiceEvents } from '../../lib/events';
 import { useProject, useProjects } from '../../lib/queries';
-import { runPill } from '../../lib/format';
+import { plural, runPill } from '../../lib/format';
 import { useDocumentTitle, useScrollMore } from '../../lib/hooks';
 import { useTheme } from '../../lib/theme';
 import { RunView } from '../run/RunView';
@@ -122,7 +122,7 @@ function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean
             {TABS.map((t) => (
               <NavLink key={t.to} to={`/books/${bookId}/${t.to}`} className="sh-tab">
                 {t.label}
-                {t.to === 'review' && openIssues > 0 && <span className="sh-tab__count" aria-label={`${openIssues} open issues`}>{openIssues}</span>}
+                {t.to === 'review' && openIssues > 0 && <span className="sh-tab__count" aria-label={`${plural(openIssues, 'issue')} to handle`}>{openIssues}</span>}
               </NavLink>
             ))}
           </nav>

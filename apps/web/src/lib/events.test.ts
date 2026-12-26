@@ -33,8 +33,10 @@ test('events that arrive during a download wait for it, then the list is read on
   qc.setQueryData(['questions', 'p2'], 1);
   let pending = refreshKeys(qc, [['questions'], ['topics']]);
   assert.equal(qc.getQueryState(['questions', 'p2'])!.isInvalidated, true);
-  pending = refreshKeys(qc, pending);
+  // A new event names the list again while it waits, and a reconnect names everything: still one more read, not three.
+  pending = refreshKeys(qc, [...pending, ['questions'], []]);
   assert.deepEqual(pending, [['questions', 'p1']]);
+  pending = [...pending, ['questions'], []];
   finish[0](); await settle();
   assert.deepEqual(refreshKeys(qc, pending), [], 'the change that came during the download is read after it');
   await settle(); finish[1](); await settle();

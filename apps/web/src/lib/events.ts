@@ -43,13 +43,11 @@ const INVALIDATE: Record<string, string[]> = {
  * downloads and none that ends.
  */
 export function refreshKeys(qc: QueryClient, keys: Iterable<QueryKey>): QueryKey[] {
-  const later: QueryKey[] = [];
-  for (const queryKey of keys) {
-    const busy = new Set(qc.getQueryCache().findAll({ queryKey, fetchStatus: 'fetching' }));
-    later.push(...[...busy].map((q) => q.queryKey));
-    void qc.invalidateQueries({ queryKey, predicate: (q) => !busy.has(q) });
-  }
-  return later;
+  // Every match is found before any is refreshed: two keys can name the same query, and the refresh of one would look like a download to the other.
+  const hit = new Set([...keys].flatMap((queryKey) => qc.getQueryCache().findAll({ queryKey })));
+  const busy = new Set([...hit].filter((q) => q.state.fetchStatus === 'fetching'));
+  void qc.invalidateQueries({ predicate: (q) => hit.has(q) && !busy.has(q) });
+  return [...busy].map((q) => q.queryKey);
 }
 
 function taskSucceeded(raw: string): boolean {
@@ -100,8 +98,8 @@ export function useServiceEvents(projectId: string | undefined): StreamState {
       pending.current = new Map(later.map((k) => [hashKey(k), k]));
       timer = later.length ? window.setTimeout(flush, 500) : undefined;
     };
-    const schedule = (keys: string[]) => {
-      keys.forEach((k) => pending.current.set(hashKey([k]), [k]));
+    const schedule = (keys: QueryKey[]) => {
+      keys.forEach((k) => pending.current.set(hashKey(k), k));
       if (timer === undefined) timer = window.setTimeout(flush, 200);
     };
     if (pending.current.size) schedule([]);
@@ -112,7 +110,7 @@ export function useServiceEvents(projectId: string | undefined): StreamState {
       setState('live');
       if (hadError) {
         hadError = false;
-        void qc.invalidateQueries();
+        schedule([[]]); // the empty key names every query
       }
     };
     es.onerror = () => {
@@ -122,7 +120,7 @@ export function useServiceEvents(projectId: string | undefined): StreamState {
     };
     const onMessage = (e: MessageEvent<string>) => {
       const keys = eventKeys(e.type, e.data);
-      if (keys.length) schedule(keys);
+      if (keys.length) schedule(keys.map((k) => [k]));
     };
     es.onmessage = onMessage;
     for (const t of EVENT_TYPES) es.addEventListener(t, onMessage as EventListener);
