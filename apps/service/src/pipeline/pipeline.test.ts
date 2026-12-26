@@ -13,7 +13,7 @@ import type { AppContext } from '../context.ts';
 import { commitAiRevision, sectionDraft } from './draft.ts';
 import { outlineNodeIds } from './util.ts';
 import { chapterEnrich, enrichGraph, enrichIde, saveEnrichment } from './enrich.ts';
-import { chapterPractice, practiceDone, practiceGenerate, questionImport, questionRevise, questionVerify, sessionImport, sessionImportKey, sessionGivesWay, problemSeverity, quoteFound, itemProblems, verifyVerdict, correctionRefused, reconcileMismatches, recheckConsistency, measuredData, placeholderProblems, unclearedMissing, typedValue, restates, differentResultBlocker, type CheckProblem, type OpenMismatch, type VerifyAnswer } from './practice.ts';
+import { chapterPractice, holdsAnotherExercise, practiceDone, practiceGenerate, questionImport, questionRevise, questionVerify, sessionImport, sessionImportKey, sessionGivesWay, problemSeverity, quoteFound, itemProblems, verifyVerdict, correctionRefused, reconcileMismatches, recheckConsistency, measuredData, placeholderProblems, unclearedMissing, typedValue, restates, differentResultBlocker, type CheckProblem, type OpenMismatch, type VerifyAnswer } from './practice.ts';
 import { labelResources, resourceIndex, resourceQuestions, topicsMap } from './prepare.ts';
 import { chapterReview, mergeRepeats, sectionRevise } from './review.ts';
 import { sectionFigures } from './figures.ts';
@@ -1842,6 +1842,57 @@ describe('4c. one extraction call per exam session', () => {
       assert.ok(!/\\[nt]\b|\\n\\n/.test(row(id).statement.replace(/\$[^$]*\$/g, '')), 'no literal \\n outside math');
       assert.deepEqual(lintQuestionText(row(id).statement, { file: 's', language: 'it' }).filter((f) => f.rule === 'literal-escape'), []);
     }
+  });
+
+  // Four papers under one heading on one page, each numbered from 1 (a professor's collection of theory questions).
+  const sharedPage = () => {
+    const papers = [
+      ['Disegnare lo schema del circuito noto come amplificatore non invertente.', 'Descrivere come ottenere un flip-flop a partire da porte logiche NAND.'],
+      ['Definire le soglie logiche e spiegare che cosa sono i margini di rumore.', 'Spiegare il campionamento e quando conserva tutta la informazione del segnale.'],
+    ];
+    seedResource(ctx, { projectId: P, id: 'r-exam', role: 'exams' });
+    seedPage(ctx, 'r-exam', 0, 'x', `Tutte le domande\n\n${papers.map((qs) => qs.map((s, i) => `${i + 1}. ${s}`).join('\n')).join('\n\n')}`);
+    const ids = papers.map((qs, v) => qs.map((s, i) => q({ origin: 'authentic', kind: 'exam', resource_id: 'r-exam', page_from: 0, page_to: 0, exam_group: `Domande - versione ${v + 1}`, number: String(i + 1), statement: `${i + 1}. ${s}`, solution: '', topic_ids: [T] })));
+    return { papers, ids };
+  };
+  const readPaper = (v: number) => sessionImport(ctx, startTask('question.session', { resourceId: 'r-exam', examGroup: `Domande - versione ${v}` }, { key: sessionImportKey('r-exam', `Domande - versione ${v}`) }));
+  const given = (qs: string[]) => examRead(...qs.map((statement, i) => ({ number: String(i + 1), statement, solution: 'Fatto.' })));
+
+  test('papers that share a page and its numbers: the model is told how each exercise starts, and the text of another paper is sent back', async () => {
+    const { papers, ids } = sharedPage();
+    fake.next(given(papers[0]!), given(papers[1]!));
+    const result = await readPaper(2) as { extracted: Record<string, { statement: string }> };
+    assert.match(fake.calls[0]!.prompt, /Esercizio 1: 1\. Definire le soglie logiche/);
+    assert.equal(fake.calls.length, 2, 'the first paper was answered, so there is a repair turn');
+    assert.match(fake.calls[1]!.prompt, /Exercise 1 holds the text of another exercise/);
+    assert.equal(result.extracted[ids[1]![0]!]!.statement, papers[1]![0]);
+  });
+
+  test('a read that puts a whole paper under one number is sent back too', async () => {
+    const { papers } = sharedPage();
+    fake.next(given([papers[1]!.join('\n\n'), papers[1]![1]!]), given(papers[1]!));
+    await readPaper(2);
+    assert.match(fake.calls[1]!.prompt, /Exercise 1 holds the text of another exercise/);
+  });
+
+  test('a single read that gives another exercise twice leaves the question out of the book with an issue, and keeps its own text', async () => {
+    const { papers, ids } = sharedPage();
+    const id = ids[1]![0]!;
+    ctx.db.run(`UPDATE questions SET chapter_id = 'c1' WHERE id = ?`, id);
+    const wrong = examRead({ number: '1', statement: papers[0]![0]!, solution: 'Fatto.' });
+    fake.next(wrong, wrong);
+    assert.deepEqual(await questionImport(ctx, startTask('question.import', { questionId: id })), { readable: false });
+    assert.match(fake.calls[0]!.prompt, /1\. Definire le soglie logiche/);
+    assert.equal(row(id).statement, `1. ${papers[1]![0]}`);
+    assert.equal(row(id).chapter_id, null);
+    assert.match(issues().at(-1)!.message, /another exercise/);
+  });
+
+  test('the same question in two papers, and a statement whose text layer is garbled, are read as they are', () => {
+    const own = 'Quanti flip-flop servono per una macchina a stati finiti a 6 stati?';
+    assert.equal(holdsAnotherExercise(own, `3. ${own}`, [`4. ${own}`]), false);
+    assert.equal(holdsAnotherExercise(own, '3. Q u a n t i f l i p', [`4. ${own}`]), false, 'too few words to compare');
+    assert.equal(holdsAnotherExercise('Calcolare il limite della funzione per x che tende a zero.', '1. Calcolare il limite della funzione', ['1. Calcolare il limite della successione al variare del parametro']), false);
   });
 
   test('a session over the page limit, or two questions with one number, is not sent to the model', async () => {

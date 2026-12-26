@@ -975,7 +975,16 @@ export function parseQuestionText(text: string): { ok: true; data: { statement: 
   return { ok: true, data };
 }
 
-export function authenticExtractPrompt(p: { language: string; examGroup: string; number: string; statementPages: string; solutionPages: string }) {
+/**
+ * How each exercise starts, as the split stored it. Papers printed under one heading can share a page and start again from
+ * number 1, and the "versione 2" in their session name is the builder's own, so a number and a session do not say which one is meant.
+ */
+const exerciseStarts = (exercises: { number: string; statement: string }[]) => {
+  const known = exercises.filter((e) => e.statement.trim());
+  return known.length ? `\nHow each exercise starts, from the text layer of the file (words and math may be garbled):\n${known.map((e) => `Esercizio ${e.number}: ${e.statement.replace(/\s+/g, ' ').trim().slice(0, 300)}`).join('\n')}\nThe pages can also print other papers that use the same numbers. Find each exercise by this text, not by its number alone, and never copy an exercise of another paper. Copy its wording from the pages, not from this list.\n` : '';
+};
+
+export function authenticExtractPrompt(p: { language: string; examGroup: string; number: string; statement: string; statementPages: string; solutionPages: string }) {
   return {
     system: `You copy one exercise and its official solution from transcribed exam pages, faithfully, in the original language. You fix only obvious transcription glitches.\n\n${formatRules(p.language, 'exercise')}`,
     prompt: `Session: ${p.examGroup}
@@ -986,13 +995,13 @@ ${p.statementPages}
 
 Pages with the solution (SVOLGIMENTO), may be the same pages:
 ${p.solutionPages}
-
+${exerciseStarts([p])}
 Copy "Esercizio ${p.number}" of this session: its statement (all its parts, without the points and without its heading line) and its official solution. ${examAnswerRule}`,
   };
 }
 
-/** All the listed exercises of one exam session in a single call, from the same pages. `exercises` carries each stored question's number and its text-layer solution, if any. */
-export function sessionExtractPrompt(p: { language: string; examGroup: string; exercises: { number: string; solutionText: string }[]; pages: string }) {
+/** All the listed exercises of one exam session in a single call, from the same pages. `exercises` carries each stored question's number, its statement as the split left it, and its text-layer solution, if any. */
+export function sessionExtractPrompt(p: { language: string; examGroup: string; exercises: { number: string; statement: string; solutionText: string }[]; pages: string }) {
   const layer = p.exercises.filter((e) => e.solutionText.trim()).map((e) => `Esercizio ${e.number} (text layer, math may be garbled):\n${e.solutionText}`).join('\n\n');
   return {
     system: `You copy the exercises of one exam session and their official solutions from transcribed exam pages, faithfully, in the original language. You fix only obvious transcription glitches.\n\n${formatRules(p.language, 'exercise')}`,
@@ -1001,7 +1010,7 @@ Exercises to copy: ${p.exercises.map((e) => e.number).join(', ')}
 
 Pages of the session (statements and solutions):
 ${p.pages}
-${layer ? `\nText layer of the official solutions, which may help where the page transcription is unclear:\n${layer}\n` : ''}
+${layer ? `\nText layer of the official solutions, which may help where the page transcription is unclear:\n${layer}\n` : ''}${exerciseStarts(p.exercises)}
 Copy "Esercizio <number>" of this session for each listed number: its statement (all its parts, without the points and without its heading line) and its official solution. ${examAnswerRule} Never add an exercise that is not listed.`,
   };
 }

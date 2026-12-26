@@ -166,6 +166,46 @@ function questionsToRead(ctx: AppContext, resourceId: string, examGroup: string 
     .filter((r) => !(r.imported_at && String(r.solution).trim())).map(rowToQuestion);
 }
 
+const wordsOf = (s: string) => new Set(s.normalize('NFKC').toLowerCase().match(/\p{L}{3,}/gu) ?? []);
+
+/**
+ * Whether a reading holds the text of another exercise: nearly all the words of one of `others` that `own`, the statement the
+ * split stored for this question, does not have. It is true for a swapped exercise and for a whole paper put under one number.
+ * shortcut: exercises that differ in less than half of their words, or in fewer than 4, are not told apart, so their only
+ * guard is the prompt. Upgrade when a real file has such a swap.
+ */
+export function holdsAnotherExercise(read: string, own: string, others: string[]): boolean {
+  const ownWords = wordsOf(own);
+  if (ownWords.size < 4) return false;
+  const readWords = wordsOf(read);
+  return others.some((o) => {
+    const all = wordsOf(o);
+    const foreign = [...all].filter((w) => !ownWords.has(w));
+    return foreign.length >= Math.max(4, all.size / 2) && foreign.filter((w) => readWords.has(w)).length >= 0.8 * foreign.length;
+  });
+}
+
+/** `examReadParser` for these questions, which also sends back a reading that holds another exercise of the same pages. `swapped` says whether the last answer did. */
+function readingParser(ctx: AppContext, questions: Question[]) {
+  const parse = examReadParser(questions.map((q) => (q.number ?? '').trim()));
+  const pages = new Set(questions.flatMap(importPages));
+  const onPages = ctx.db.all(`SELECT * FROM questions WHERE resource_id = ? AND origin <> 'generated' AND page_from IS NOT NULL`, questions[0]!.resourceId)
+    .map(rowToQuestion).filter((q) => importPages(q).some((p) => pages.has(p)));
+  const state = { swapped: false };
+  return {
+    state,
+    parse: (text: string): ReturnType<typeof parse> => {
+      state.swapped = false;
+      const read = parse(text);
+      if (!read.ok) return read;
+      const i = questions.findIndex((q, k) => holdsAnotherExercise(read.data.exercises[k]!.statement, q.statement, onPages.filter((o) => o.id !== q.id).map((o) => o.statement)));
+      if (i < 0) return read;
+      state.swapped = true;
+      return { ok: false, problem: `Exercise ${questions[i]!.number} holds the text of another exercise of these pages. Copy only the exercise that starts with: "${truncate(questions[i]!.statement.replace(/\s+/g, ' ').trim(), 300)}".` };
+    },
+  };
+}
+
 const pageText = (p: { label: string; transcript: string | null; text: string }) => `--- page ${p.label} ---\n${p.transcript ?? p.text}`;
 
 /**
@@ -199,10 +239,10 @@ export async function sessionImport(ctx: AppContext, t: TaskContext) {
     if (text.length > MAX_SESSION_CHARS) return { fallback: `the pages hold ${text.length} characters, more than ${MAX_SESSION_CHARS}` };
     t.progress(`Reading ${questions.length} exercises of ${examGroup ?? 'the session'} together`);
     const project = loadProject(ctx, t.task.projectId);
-    // The parser accepts only an answer that has every listed number once and no other, in the listed order.
+    // The parser accepts only an answer that has every listed number once and no other, in the listed order, each with its own text.
     const { data, route } = await runRole(ctx, {
-      role: 'bulk', ...sessionExtractPrompt({ language: project.language, examGroup: examGroup ?? '', exercises: questions.map((q, i) => ({ number: numbers[i]!, solutionText: truncate(q.solution, 4000) })), pages: text }),
-      parse: examReadParser(numbers), projectId: t.task.projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
+      role: 'bulk', ...sessionExtractPrompt({ language: project.language, examGroup: examGroup ?? '', exercises: questions.map((q, i) => ({ number: numbers[i]!, statement: q.statement, solutionText: truncate(q.solution, 4000) })), pages: text }),
+      parse: readingParser(ctx, questions).parse, projectId: t.task.projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
     });
     return { exercises: questions.length, model: route.model, extracted: Object.fromEntries(questions.map((q, i) => { const e = data.exercises[i]!; return [q.id, { statement: e.statement, solution: e.solution, readable: e.readable }]; })) };
   } catch (err) {
@@ -238,23 +278,30 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
   const session = sessionRead(t, question);
   let data = session?.read ?? null;
   const models: string[] = session?.model ? [session.model] : [];
+  let swapped = false;
   if (!data) {
     const pages: string[] = [];
     for (const idx of importPages(question)) pages.push(pageText(await transcribePage(ctx, question.resourceId, idx, { signal: t.signal, runId: t.task.runId, taskId: t.task.id })));
     const solutionPages = question.solution ? `(text layer, math may be garbled)\n${truncate(question.solution, 6000)}` : '(same pages)';
+    const { parse, state } = readingParser(ctx, [question]);
     const read = await runRole(ctx, {
-      role: 'bulk', ...authenticExtractPrompt({ language: project.language, examGroup: question.examGroup ?? '', number: question.number ?? '', statementPages: pages.join('\n\n'), solutionPages }),
-      parse: examReadParser([question.number ?? '']), projectId: question.projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
+      role: 'bulk', ...authenticExtractPrompt({ language: project.language, examGroup: question.examGroup ?? '', number: question.number ?? '', statement: question.statement, statementPages: pages.join('\n\n'), solutionPages }),
+      parse, projectId: question.projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
+    }).catch((err: unknown) => {
+      // The model gave another exercise twice. Its text must not take this question's place, and the chapter can go on without it.
+      if (state.swapped && err instanceof TaskError && err.kind === 'input') return null;
+      throw err;
     });
-    data = read.data.exercises[0]!;
-    models.push(read.route.model);
+    swapped = !read;
+    data = read ? read.data.exercises[0]! : { statement: '', solution: '', readable: false };
+    if (read) models.push(read.route.model);
   }
   if (!data.readable) {
     // Out of the book until the author types it in: its raw text-layer statement is garbled.
     const changed = ctx.db.run(`UPDATE questions SET status = 'issue', chapter_id = NULL, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?`, now(), question.id, rev).changes;
     if (!changed) return { stale: true };
     questionsChanged(ctx, question.projectId, [question.id]);
-    addIssue(ctx, question, 'major', 'unreadable', 'This exam question could not be read from its pages, so it was left out of the book.', 'Open the source pages, type the statement and solution in Practice, and assign it to a chapter.');
+    addIssue(ctx, question, 'major', 'unreadable', swapped ? 'The model read another exercise of the same pages in place of this exam question, so it was left out of the book.' : 'This exam question could not be read from its pages, so it was left out of the book.', 'Open the source pages, type the statement and solution in Practice, and assign it to a chapter.');
     return { readable: false };
   }
   const checks = [...question.checks, { method: 'lint' as const, ok: true, detail: 'imported' }];

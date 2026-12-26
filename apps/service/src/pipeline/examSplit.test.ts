@@ -521,8 +521,8 @@ describe('the exam readers tell the model to leave out heading lines', () => {
   const SENTENCE = 'A statement and a solution carry the text only, without the heading line that names the exercise ("Problema 2.", "Esercizio 2") and without the word that opens the solutions ("Soluzioni", "Svolgimento").';
 
   test('the session reader and the per-question reader both carry the sentence', () => {
-    const session = sessionExtractPrompt({ language: 'it', examGroup: 'Giugno', exercises: [{ number: '1', solutionText: '' }], pages: 'p' });
-    const single = authenticExtractPrompt({ language: 'it', examGroup: 'Giugno', number: '1', statementPages: 'p', solutionPages: 'p' });
+    const session = sessionExtractPrompt({ language: 'it', examGroup: 'Giugno', exercises: [{ number: '1', statement: '', solutionText: '' }], pages: 'p' });
+    const single = authenticExtractPrompt({ language: 'it', examGroup: 'Giugno', number: '1', statement: '', statementPages: 'p', solutionPages: 'p' });
     assert.ok(session.prompt.includes(SENTENCE));
     assert.ok(single.prompt.includes(SENTENCE));
   });
