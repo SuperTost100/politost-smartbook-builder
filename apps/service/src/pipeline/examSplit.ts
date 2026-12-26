@@ -63,27 +63,33 @@ export function splitResult(ctx: AppContext, resourceId: string): Record<string,
  * excluded source is not a copy, and one whose source was deleted but that stayed because the author edited it is. The regex splitter and the AI split both store through here.
  * With `keepWorkedOn` nothing is replaced when a question of the file was edited or checked, which is tested inside the
  * same transaction as the replacement so an edit made while a model call was pending is not lost.
+ * With `keepIds` a question that was there before, by session and number, keeps its id with the next revision, so an editor
+ * open on it stays open with what the author typed, and saving says that the question changed.
  */
-export function storeAuthenticQuestions(ctx: AppContext, projectId: string, resourceId: string, rows: QuestionRow[], opts: { keepWorkedOn?: boolean } = {}) {
+export function storeAuthenticQuestions(ctx: AppContext, projectId: string, resourceId: string, rows: QuestionRow[], opts: { keepWorkedOn?: boolean; keepIds?: boolean } = {}) {
   let inserted = 0;
   let duplicates = 0;
   let refused = false;
   const insertedIds: string[] = [];
   ctx.db.tx(() => {
     if (opts.keepWorkedOn && workedOnQuestions(ctx, resourceId)) { refused = true; return; }
+    const before = opts.keepIds ? ctx.db.all<{ id: string; rev: number; exam_group: string | null; number: string | null }>(`SELECT id, rev, exam_group, number FROM questions WHERE resource_id = ? AND origin = 'authentic' ORDER BY rowid`, resourceId) : [];
     ctx.db.run(`DELETE FROM questions WHERE resource_id = ? AND origin = 'authentic'`, resourceId);
     for (const q of rows) {
       const dup = q.kind === 'exam' && q.examDate && q.number
         ? ctx.db.get(`SELECT id FROM questions WHERE project_id = ? AND kind = 'exam' AND exam_group = ? AND number = ? AND (resource_id IS NULL OR resource_id != ?) AND ${COUNTED_QUESTION_SQL}`, projectId, q.examGroup, q.number, resourceId)
         : undefined;
       if (dup) { duplicates++; continue; }
-      const id = newId();
+      const at = before.findIndex((b) => b.exam_group === q.examGroup && b.number === q.number);
+      const old = at >= 0 ? before.splice(at, 1)[0] : undefined;
+      const id = old?.id ?? newId();
+      const t = now();
       insertedIds.push(id);
       ctx.db.insert('questions', {
         id, project_id: projectId, kind: q.kind, origin: 'authentic', resource_id: resourceId,
         page_from: q.pageFrom, page_to: q.pageTo, exam_group: q.examGroup, exam_date: q.examDate, number: q.number,
         statement: q.statement, hint: q.hint ?? '', solution: q.solution ?? '', difficulty: q.difficulty ?? 'medio',
-        topic_ids: [], chapter_id: null, status: 'draft', checks: [], rev: 1, created_at: now(), updated_at: now(),
+        topic_ids: [], chapter_id: null, status: 'draft', checks: [], rev: (old?.rev ?? 0) + 1, created_at: t, updated_at: t,
       });
       inserted++;
     }
@@ -102,7 +108,8 @@ export function workedOnQuestions(ctx: AppContext, resourceId: string): number {
  * Splits exercise collections again when the vision model has read pages of them, because a text layer loses symbols such as
  * Ω and the drawings, and an image-only page has none. It replaces every item of the file, so it only takes a file whose
  * items are all as the split left them: none was saved, formatted, checked, placed in a chapter, deleted or handed to a task.
- * It also waits until no page of the file is queued or being read.
+ * It also waits until no page of the file is queued or being read. An item this function replaced has a later revision too, but
+ * its two dates are the same, which no other change leaves.
  */
 export function splitReadCollections(ctx: AppContext, resourceId?: string): void {
   const files = ctx.db.all<{ id: string; project_id: string; filename: string }>(
@@ -110,15 +117,16 @@ export function splitReadCollections(ctx: AppContext, resourceId?: string): void
        AND json_extract(r.meta, '$.itemDeleted') IS NULL
        AND EXISTS (SELECT 1 FROM pages p WHERE p.resource_id = r.id AND p.transcript IS NOT NULL)
        AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.resource_id = r.id AND p.vision_state IN ('queued', 'reading'))
-       AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.resource_id = r.id AND (q.rev > 1 OR q.chapter_id IS NOT NULL))
+       AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.resource_id = r.id AND ((q.rev > 1 AND q.updated_at != q.created_at) OR q.chapter_id IS NOT NULL))
        AND NOT EXISTS (SELECT 1 FROM tasks t JOIN questions q ON q.id = json_extract(t.input, '$.questionId')
          WHERE q.resource_id = r.id AND t.state NOT IN ('succeeded', 'failed', 'cancelled'))`, resourceId ?? null, resourceId ?? null);
   for (const r of files) {
     try {
-      const text = (qs: Pick<QuestionRow, 'number' | 'statement' | 'hint' | 'solution'>[]) => JSON.stringify(qs.map((q) => [q.number, q.statement, q.hint, q.solution]));
+      type Row = Pick<QuestionRow, 'number' | 'statement' | 'hint' | 'solution' | 'examGroup' | 'examDate' | 'pageFrom' | 'pageTo'>;
+      const text = (qs: Row[]) => JSON.stringify(qs.map((q) => [q.number, q.statement, q.hint, q.solution, q.examGroup, q.examDate, q.pageFrom, q.pageTo]));
       const rows = splitQuestions(ctx, r.id).rows;
-      const stored = ctx.db.all<Pick<QuestionRow, 'number' | 'statement' | 'hint' | 'solution'>>(`SELECT number, statement, hint, solution FROM questions WHERE resource_id = ? AND origin = 'authentic' ORDER BY rowid`, r.id);
-      if (rows.length && text(rows) !== text(stored)) storeAuthenticQuestions(ctx, r.project_id, r.id, rows, { keepWorkedOn: true });
+      const stored = ctx.db.all<Row>(`SELECT number, statement, hint, solution, exam_group AS examGroup, exam_date AS examDate, page_from AS pageFrom, page_to AS pageTo FROM questions WHERE resource_id = ? AND origin = 'authentic' ORDER BY rowid`, r.id);
+      if (rows.length && text(rows) !== text(stored)) storeAuthenticQuestions(ctx, r.project_id, r.id, rows, { keepWorkedOn: true, keepIds: true });
     } catch (err) {
       // The items stay as they were, and the other files still get their turn. At a start this must not stop the builder.
       console.error(`The exercises of ${r.filename} could not be split again.`, err);

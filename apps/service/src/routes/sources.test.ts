@@ -239,9 +239,20 @@ describe('reading pages with AI', () => {
     try {
       split();
       assert.match(stored()[0].statement, /\uf057/);
+      const open = stored()[0].id;
       answer((idx) => `## Esercizio n. ${idx + 1}\n\n$R_1 = 2\\ \\text{k}\\Omega$`);
       await read([0, 1, 2]);
       assert.deepEqual(stored().map((q) => q.statement), [1, 2, 3].map((n) => `Esercizio n. ${n}\n$R_1 = 2\\ \\text{k}\\Omega$`));
+
+      // An editor open on an exercise keeps it, and saving what was typed there says that the exercise changed.
+      assert.equal(stored()[0].id, open);
+      assert.throws(() => updateQuestion(t.ctx, open, 1, { statement: 'Mio testo.' }), /changed somewhere else/);
+      // Reading a page once more still updates a file that was split again.
+      answer((idx) => `## Esercizio n. ${idx + 1}\n\nRiletto.`);
+      await read([0]);
+      assert.match(stored()[0].statement, /Riletto/);
+      answer((idx) => `## Esercizio n. ${idx + 1}\n\n$\\Omega$`);
+      await read([0]);
 
       // Pages read before the file was split, by a builder that split the text layer: the next start puts that right.
       db.run(`UPDATE questions SET statement = 'R1 = 2 k' || char(61527) WHERE resource_id = ?`, rid);
@@ -268,6 +279,7 @@ describe('reading pages with AI', () => {
       const kept = async (what: string, touch: (id: string) => void) => {
         split();
         db.run(`UPDATE questions SET statement = 'Vecchio.' WHERE resource_id = ?`, rid);
+        await new Promise((r) => setTimeout(r, 3)); // the author comes later than the split
         touch(stored()[0].id);
         const before = stored();
         await read([0, 1, 2]);

@@ -667,8 +667,10 @@ export function splitQuestions(ctx: AppContext, resourceId: string): ExamSplit &
     const text = splitCollection(resourceId, pages, label);
     if (!pages.some((p) => p.transcript)) return out(text);
     const read = splitCollection(resourceId, pages.map((p) => ({ idx: p.idx, text: p.transcript || p.text })), label);
-    const numbers = new Set(read.map((q) => q.number));
-    return out(read.length >= text.length && text.every((q) => numbers.has(q.number)) ? read : text);
+    // Each exercise of the text layer takes its own one of the reading: the same number can appear in several groups, or twice in one.
+    const left = read.map((q) => `${q.examGroup}#${q.number}`);
+    const kept = text.every((q) => { const i = left.indexOf(`${q.examGroup}#${q.number}`); if (i >= 0) left.splice(i, 1); return i >= 0; });
+    return out(kept ? read : text);
   }
   const quiz = segmentQuiz(resourceId, pages);
   return out([...segmentExams(resourceId, pages, { label, untitled: !quiz.length }), ...quiz]);
