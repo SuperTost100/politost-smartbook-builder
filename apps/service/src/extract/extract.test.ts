@@ -563,7 +563,8 @@ test('"Esercizio n. 1" gives the number, and "Parte 1" on the cover of a sheet i
   ];
   const q = segmentExams('r6', pages, { label: 'oa1', kind: 'exercise', untitled: true });
   assert.deepEqual(q.map((x) => `${x.number} p${x.pageFrom}`), ['1 p1', '2 p1', '3 p1']);
-  // A paper made of parts keeps them.
+  // "Parte A" inside an exercise is a piece of it, and a paper made of parts keeps them.
+  assert.deepEqual(segmentExams('r7', [{ idx: 0, text: 'Parte 1\nEsercizio 1\nStudiare il circuito.\nParte A\nCalcolare R.' }], { label: 'x', kind: 'exercise', untitled: true }).map((x) => x.number), ['1', 'A']);
   assert.deepEqual(segmentExams('r7', [{ idx: 0, text: 'Parte A\nUno.\nParte B\nDue.' }], { label: 'x', kind: 'exercise', untitled: true }).map((x) => x.number), ['A', 'B']);
 });
 

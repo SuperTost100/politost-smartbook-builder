@@ -131,6 +131,8 @@ export function deleteQuestion(ctx: AppContext, id: string): void {
     const ids = ctx.db.all<{ id: string }>('SELECT id FROM review_issues WHERE question_id = ?', id).map((r) => r.id);
     ctx.db.run('DELETE FROM review_issues WHERE question_id = ?', id);
     ctx.db.run('DELETE FROM questions WHERE id = ?', id);
+    // The file is not split again by itself, which would bring the question back (`splitReadCollections`).
+    if (q.origin === 'authentic' && q.resourceId) ctx.db.run(`UPDATE resources SET meta = json_set(meta, '$.itemDeleted', json('true')) WHERE id = ?`, q.resourceId);
     return ids;
   });
   issuesChanged(ctx, q.projectId, issues);

@@ -426,7 +426,8 @@ export function splitExams(resourceId: string, pages: PageText[], opts: SegmentO
   for (const g of groups) {
     if (!g.statements.length) continue;
     // "Parte 1" on the cover of a sheet of "Esercizio 1", "Esercizio 2", … is the title of the sheet.
-    if (kind === 'exercise' && g.statements.some((s) => s.word !== 'parte')) g.statements = g.statements.filter((s) => s.word !== 'parte');
+    // Only the ones before the first exercise: "Parte A" inside an exercise holds a piece of it.
+    if (kind === 'exercise') g.statements.splice(0, Math.max(0, g.statements.findIndex((s) => s.word !== 'parte')));
     let examGroup = g.key;
     if ((seen.get(g.key) ?? 0) > 1) {
       const n = (counter.get(g.key) ?? 0) + 1;
@@ -652,7 +653,7 @@ export function segmentNumberedQuiz(resourceId: string, pages: PageText[], label
 /**
  * Split an exam/exercise resource into authentic questions with page ranges and exam sessions. Text-layer heuristics; the statements
  * of an exam may be garbled until the run reads them from the page images. No run does that for an exercise collection, so its
- * pages count as the vision model read them, unless that text gives fewer exercises than the text layer.
+ * pages count as the vision model read them, unless that text loses an exercise the text layer has.
  */
 export function splitQuestions(ctx: AppContext, resourceId: string): ExamSplit & { role: string } {
   const res = ctx.db.get<{ role: string; filename: string }>('SELECT role, filename FROM resources WHERE id = ?', resourceId);
@@ -666,7 +667,8 @@ export function splitQuestions(ctx: AppContext, resourceId: string): ExamSplit &
     const text = splitCollection(resourceId, pages, label);
     if (!pages.some((p) => p.transcript)) return out(text);
     const read = splitCollection(resourceId, pages.map((p) => ({ idx: p.idx, text: p.transcript || p.text })), label);
-    return out(read.length >= text.length ? read : text);
+    const numbers = new Set(read.map((q) => q.number));
+    return out(read.length >= text.length && text.every((q) => numbers.has(q.number)) ? read : text);
   }
   const quiz = segmentQuiz(resourceId, pages);
   return out([...segmentExams(resourceId, pages, { label, untitled: !quiz.length }), ...quiz]);

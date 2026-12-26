@@ -268,7 +268,7 @@ function QuestionEditor({ q, bookId, reveal, pid, topics, chapters, onClose }: {
         </div>
       )}
 
-      {isCollectionItem(q) && <p className="ui-muted">This exercise comes from one of your files. The model that writes exercises may see it as an example. To put it in the book, choose a chapter below.</p>}
+      {isCollectionItem(q) && <p className="ui-muted">This exercise comes from one of your files. The model that writes exercises may see it as an example. To put it in the book, choose a chapter that already has text below.</p>}
 
       <div className="ui-tabs" role="tablist" aria-label="Question part">
         {(q.kind === 'exam' ? ['statement', 'solution'] as Field[] : ['statement', 'hint', 'solution'] as Field[]).map((f) => <button key={f} type="button" role="tab" className="ui-tab" aria-selected={field === f} onClick={() => setField(f)}>{f[0].toUpperCase() + f.slice(1)}{draft[f] ? '' : ' (empty)'}</button>)}

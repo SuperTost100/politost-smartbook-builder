@@ -10,6 +10,7 @@ import { storeAuthenticQuestions } from '../pipeline/examSplit.ts';
 import { extractFiles, filesIdle } from '../pipeline/files.ts';
 import { pauseReading, readingDeps, readingIdle, readPages, resumeReading, stopReadingTimers } from '../pipeline/pageReading.ts';
 import { TaskError } from '../queue/queue.ts';
+import { deleteQuestion, updateQuestion } from '../repo/questions.ts';
 import { installFakes, multipart, projectBody, startApp, type TestApp } from './testkit.ts';
 
 const PROSE = ['Il corso presenta i concetti principali della materia', 'e mostra come applicarli a casi reali con esempi.'];
@@ -242,27 +243,41 @@ describe('reading pages with AI', () => {
       await read([0, 1, 2]);
       assert.deepEqual(stored().map((q) => q.statement), [1, 2, 3].map((n) => `Esercizio n. ${n}\n$R_1 = 2\\ \\text{k}\\Omega$`));
 
-      // Pages read before the file was split, by a builder that split the text layer: the next start puts that right, once.
+      // Pages read before the file was split, by a builder that split the text layer: the next start puts that right.
       db.run(`UPDATE questions SET statement = 'R1 = 2 k' || char(61527) WHERE resource_id = ?`, rid);
       resumeReading(t.ctx);
-      const fixed = stored();
-      assert.match(fixed[0].statement, /Omega/);
-      db.run('DELETE FROM questions WHERE id = ?', fixed[2].id);
-      resumeReading(t.ctx);
-      assert.deepEqual(stored().map((q) => q.id), fixed.slice(0, 2).map((q) => q.id), 'a deleted exercise does not come back');
-      split();
+      assert.match(stored()[0].statement, /Omega/);
 
-      // A reading that loses a heading does not lose the exercise.
+      // An exercise found only on the page image is added, although the others did not change.
+      db.run(`UPDATE pages SET text = '' WHERE resource_id = ? AND idx = 2`, rid);
+      db.run(`DELETE FROM questions WHERE resource_id = ? AND number = '3'`, rid);
+      resumeReading(t.ctx);
+      assert.equal(stored().length, 3);
+      db.run(`UPDATE pages SET text = 'Esercizio n. 3' WHERE resource_id = ? AND idx = 2`, rid);
+
+      // A reading that loses a heading, or reads another number, does not lose the exercise.
       answer(() => 'Pagina illeggibile.');
       await read([1]);
       assert.equal(stored().length, 3);
+      answer(() => '## Esercizio n. 7');
+      await read([1]);
+      assert.match(stored()[1].statement, /^Esercizio n\. 2/);
 
-      // An edited exercise stays, and so does the rest of its file.
-      const before = stored();
-      db.run(`UPDATE questions SET edited_at = created_at, statement = 'Mio testo.' WHERE id = ?`, before[0].id);
+      // Whatever was done to one exercise keeps the file as it is.
       answer((idx) => `## Esercizio n. ${idx + 1}\n\nNuovo.`);
-      await read([0, 1, 2]);
-      assert.deepEqual(stored().map((q) => q.id), before.map((q) => q.id));
+      const kept = async (what: string, touch: (id: string) => void) => {
+        split();
+        db.run(`UPDATE questions SET statement = 'Vecchio.' WHERE resource_id = ?`, rid);
+        touch(stored()[0].id);
+        const before = stored();
+        await read([0, 1, 2]);
+        assert.deepEqual(stored(), before, what);
+      };
+      const rev = (id: string) => db.get<{ rev: number }>('SELECT rev FROM questions WHERE id = ?', id)!.rev;
+      await kept('edited', (id) => updateQuestion(t.ctx, id, rev(id), { statement: 'Mio testo.' }));
+      await kept('difficulty saved', (id) => updateQuestion(t.ctx, id, rev(id), { difficulty: 'difficile' }));
+      await kept('being checked', (id) => t.ctx.queue.createRun(projectId, 'review', [{ kind: 'question.verify', key: 'v', label: 'Check', input: { questionId: id } }]));
+      await kept('deleted', (id) => deleteQuestion(t.ctx, id));
     } finally {
       readingDeps.transcribe = original;
     }

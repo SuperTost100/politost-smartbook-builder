@@ -100,22 +100,29 @@ export function workedOnQuestions(ctx: AppContext, resourceId: string): number {
 
 /**
  * Splits exercise collections again when the vision model has read pages of them, because a text layer loses symbols such as
- * Ω and the drawings. A file is replaced only when an item it has is not in the new split, so an item the author deleted stays
- * deleted. It waits until none of its pages is queued or being read, and a file with an item that was edited, checked or
- * placed in a chapter stays as it is.
+ * Ω and the drawings, and an image-only page has none. It replaces every item of the file, so it only takes a file whose
+ * items are all as the split left them: none was saved, formatted, checked, placed in a chapter, deleted or handed to a task.
+ * It also waits until no page of the file is queued or being read.
  */
 export function splitReadCollections(ctx: AppContext, resourceId?: string): void {
-  const files = ctx.db.all<{ id: string; project_id: string }>(
-    `SELECT r.id, r.project_id FROM resources r WHERE r.role = 'exercises' AND (? IS NULL OR r.id = ?) AND ${inBookSql('r')}
+  const files = ctx.db.all<{ id: string; project_id: string; filename: string }>(
+    `SELECT r.id, r.project_id, r.filename FROM resources r WHERE r.role = 'exercises' AND (? IS NULL OR r.id = ?) AND ${inBookSql('r')}
+       AND json_extract(r.meta, '$.itemDeleted') IS NULL
        AND EXISTS (SELECT 1 FROM pages p WHERE p.resource_id = r.id AND p.transcript IS NOT NULL)
        AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.resource_id = r.id AND p.vision_state IN ('queued', 'reading'))
-       AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.resource_id = r.id AND q.chapter_id IS NOT NULL)`, resourceId ?? null, resourceId ?? null);
+       AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.resource_id = r.id AND (q.rev > 1 OR q.chapter_id IS NOT NULL))
+       AND NOT EXISTS (SELECT 1 FROM tasks t JOIN questions q ON q.id = json_extract(t.input, '$.questionId')
+         WHERE q.resource_id = r.id AND t.state NOT IN ('succeeded', 'failed', 'cancelled'))`, resourceId ?? null, resourceId ?? null);
   for (const r of files) {
-    const key = (q: { number: string | null; statement: string; solution: string }) => JSON.stringify([q.number, q.statement, q.solution]);
-    const rows = splitQuestions(ctx, r.id).rows;
-    const fresh = new Set(rows.map(key));
-    const stored = ctx.db.all<{ number: string | null; statement: string; solution: string }>(`SELECT number, statement, solution FROM questions WHERE resource_id = ? AND origin = 'authentic'`, r.id);
-    if (rows.length && stored.some((q) => !fresh.has(key(q)))) storeAuthenticQuestions(ctx, r.project_id, r.id, rows, { keepWorkedOn: true });
+    try {
+      const text = (qs: Pick<QuestionRow, 'number' | 'statement' | 'hint' | 'solution'>[]) => JSON.stringify(qs.map((q) => [q.number, q.statement, q.hint, q.solution]));
+      const rows = splitQuestions(ctx, r.id).rows;
+      const stored = ctx.db.all<Pick<QuestionRow, 'number' | 'statement' | 'hint' | 'solution'>>(`SELECT number, statement, hint, solution FROM questions WHERE resource_id = ? AND origin = 'authentic' ORDER BY rowid`, r.id);
+      if (rows.length && text(rows) !== text(stored)) storeAuthenticQuestions(ctx, r.project_id, r.id, rows, { keepWorkedOn: true });
+    } catch (err) {
+      // The items stay as they were, and the other files still get their turn. At a start this must not stop the builder.
+      console.error(`The exercises of ${r.filename} could not be split again.`, err);
+    }
   }
 }
 
