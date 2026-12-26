@@ -117,8 +117,9 @@ export default function OutlinePage() {
   const hasSources = resources.length > 0;
   // The plan is made from the topic map, and a run without one fails.
   const unmapped = hasSources && topicsQ.data?.length === 0;
-  const canPlan = hasSources && topics.length > 0;
-  const planHint = !hasSources ? 'Add and read a source first' : unmapped ? 'Map the topics on Sources first' : canPlan ? undefined : topicsQ.error ? 'The topics did not load. Reload the page.' : 'Loading the topics…';
+  // When the topics cannot be loaded the button stays on: the service checks them too, and says what is missing.
+  const canPlan = hasSources && !unmapped && !topicsQ.isPending;
+  const planHint = !hasSources ? 'Add and read a source first' : unmapped ? 'Map the topics on Sources first' : canPlan ? undefined : 'Loading the topics…';
   const running = project.data?.activeRun?.kind === 'plan' && !!project.data.activeRun && !['completed', 'failed', 'cancelled'].includes(project.data.activeRun.status);
 
   const update = (fn: (o: Outline) => Outline) => setDraft((d) => (d ? fn(d) : d));
@@ -224,7 +225,7 @@ export default function OutlinePage() {
               onExclude={(item, reason) => update((o) => ({ ...o, programExclusions: [...o.programExclusions.filter((e) => e.item !== item), ...(reason !== null ? [{ item, reason }] : [])] }))}
             />
           )}
-          <Coverage outline={draft} topics={topics} total={examSessionTotal(questionsQ.data ?? [])} onExclude={(topicId, reason) => update((o) => ({ ...o, exclusions: [...o.exclusions.filter((e) => e.topicId !== topicId), ...(reason !== null ? [{ topicId, reason }] : [])] }))} loading={topicsQ.isLoading} />
+          <Coverage outline={draft} topics={topics} total={examSessionTotal(questionsQ.data ?? [])} onExclude={(topicId, reason) => update((o) => ({ ...o, exclusions: [...o.exclusions.filter((e) => e.topicId !== topicId), ...(reason !== null ? [{ topicId, reason }] : [])] }))} loading={topicsQ.isLoading} error={topicsQ.data ? null : topicsQ.error} />
         </aside>
       </div>
 
@@ -451,7 +452,7 @@ function SourceIndexes({ resources }: { resources: Resource[] }) {
   );
 }
 
-function Coverage({ outline, topics, total, onExclude, loading }: { outline: Outline | null; topics: Topic[]; total: number; onExclude: (topicId: string, reason: string | null) => void; loading: boolean }) {
+function Coverage({ outline, topics, total, onExclude, loading, error }: { outline: Outline | null; topics: Topic[]; total: number; onExclude: (topicId: string, reason: string | null) => void; loading: boolean; error: Error | null }) {
   const qc = useQueryClient();
   const toast = useToast();
   const pid = useBookId();
@@ -483,7 +484,8 @@ function Coverage({ outline, topics, total, onExclude, loading }: { outline: Out
         {topics.length > 0 && <span className={`ui-badge ${gaps ? 'ui-badge--warning' : 'ui-badge--success'}`}>{gaps ? `${gaps} uncovered` : 'All covered'}</span>}
       </div>
       {loading && <div className="ui-skeleton" style={{ height: 120 }} />}
-      {!loading && topics.length === 0 && <p className="ui-muted ol-hint">Topics are found when sources are mapped. Run Map topics on the Sources screen.</p>}
+      {error && <div className="ui-banner ui-banner--danger" role="alert">The topics could not be loaded. {errorText(error)} Reload the page to try again.</div>}
+      {!loading && !error && topics.length === 0 && <p className="ui-muted ol-hint">Topics are found when sources are mapped. Run Map topics on the Sources screen.</p>}
       {topics.length > 0 && (
         <label className="ui-check"><input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} />Show uncovered only</label>
       )}

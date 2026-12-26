@@ -160,6 +160,16 @@ test.describe('Outline: before the topics are mapped', () => {
     await editor.getByRole('link', { name: 'Go to Sources' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/sources$/);
   });
+
+  test('topics that do not load are not called unmapped, and the outline can still be generated', async ({ page }) => {
+    await mockApi(page);
+    await page.route(/\/api\/projects\/p1\/outline$/, (route) => answer(route, { current: null, history: [] }));
+    await page.route(/\/api\/projects\/p1\/topics$/, (route) => answer(route, { error: { code: 'boom', message: 'The disk is full.' } }, 500));
+    await page.goto('/books/p1/outline');
+    await expect(page.getByRole('alert').filter({ hasText: 'The topics could not be loaded. The disk is full.' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Topics are found when sources are mapped')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Common index' }).getByRole('button', { name: 'Generate outline' })).toBeEnabled();
+  });
 });
 
 test.describe('Pages for a book or chapter that does not exist', () => {
