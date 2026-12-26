@@ -51,12 +51,11 @@ export function refreshKeys(qc: QueryClient, keys: Iterable<QueryKey>): QueryKey
   return [...busy].map((q) => q.queryKey);
 }
 
-function taskSucceeded(raw: string): boolean {
+function taskState(raw: string): unknown {
   try {
-    const ev = JSON.parse(raw) as Partial<ServiceEvent>;
-    return ev.data?.state === 'succeeded';
+    return (JSON.parse(raw) as Partial<ServiceEvent>).data?.state;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -71,7 +70,10 @@ export function eventKeys(name: string, raw: string): string[] {
   type = type && type in INVALIDATE ? type : (name !== 'message' ? name : undefined);
   const keys = type && INVALIDATE[type] ? [...INVALIDATE[type]] : [];
   // Safety net: whatever a finished task wrote, the screens showing it refresh even if its own event is missing.
-  if (type === 'task.state' && taskSucceeded(raw)) keys.push(...TASK_SUCCEEDED_KEYS);
+  const state = type === 'task.state' ? taskState(raw) : undefined;
+  if (state === 'succeeded') keys.push(...TASK_SUCCEEDED_KEYS);
+  // A task that ends lets go of the issues it was fixing, also while its run goes on.
+  if (state === 'succeeded' || state === 'failed' || state === 'cancelled') keys.push('issues', 'section');
   return keys;
 }
 

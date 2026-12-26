@@ -968,6 +968,21 @@ test.describe('Review: minor notes', () => {
     await expect(page.locator('.pr-item[aria-current="true"]')).toContainText('X2023-1');
   });
 
+  test('Open run after a fix shows the run that holds the issue, also when a newer run is active', async ({ page }) => {
+    await reviewData(page, [issue('late', 'major', { message: 'An older run holds this.' })]);
+    const run = (id: string, minutes: number, kind: string) => ({ id, projectId: 'p1', kind, status: 'running', createdAt: ago(minutes), finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] });
+    const runs = [run('rNew', 1, 'review'), run('rOld', 9, 'regenerate')];
+    await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, runs));
+    await page.route(/\/api\/runs\/\w+$/, (route) => answer(route, { ...runs.find((r) => route.request().url().endsWith(r.id)), tasks: [], usage: [] }));
+    await page.route(/\/issues\/fix$/, (route) => answer(route, runs[1]));
+    await page.goto('/books/p1/review');
+    await page.getByRole('button', { name: 'Fix selected issues (1)' }).click();
+    await page.getByRole('link', { name: 'Open run' }).click();
+    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Regenerating');
+    await page.locator('.rn-run').filter({ hasText: 'Reviewing' }).click();
+    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Reviewing');
+  });
+
   test('Practice starts with the questions, and the counts per topic open on request', async ({ page }) => {
     await mockApi(page);
     await page.goto('/books/p1/practice?tab=exam');

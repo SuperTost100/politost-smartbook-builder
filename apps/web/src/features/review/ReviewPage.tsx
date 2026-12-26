@@ -97,7 +97,7 @@ export default function ReviewPage() {
   const refresh = () => { void qc.invalidateQueries({ queryKey: qk.issues(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.contents(pid) }); void qc.invalidateQueries({ queryKey: qk.issueQuotes(pid) }); void qc.invalidateQueries({ queryKey: ['section', pid] }); };
   const fixMany = useMutation({
     mutationFn: (ids: string[]) => api('POST /api/projects/:id/issues/fix', { params: { id: pid }, body: { issueIds: ids } }),
-    onSuccess: (_r, ids) => { toast(`Fixing ${plural(ids.length, 'issue')}. Fixes are applied to the text; earlier versions stay in each section's history.`, { action: { label: 'Open run', to: `/books/${pid}/run` } }); setCleared(new Set()); refresh(); },
+    onSuccess: (run, ids) => { toast(`Fixing ${plural(ids.length, 'issue')}. Fixes are applied to the text; earlier versions stay in each section's history.`, { action: { label: 'Open run', to: `/books/${pid}/run?run=${run.id}` } }); setCleared(new Set()); refresh(); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
   const [confirmFull, setConfirmFull] = useState(false);

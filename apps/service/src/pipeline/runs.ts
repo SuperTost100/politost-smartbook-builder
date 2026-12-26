@@ -60,8 +60,12 @@ export function startRun(ctx: AppContext, projectId: string, kind: RunSummary['k
       const fresh = scope.issueIds?.filter((id) => !busy.has(id));
       if (scope.issueIds?.length && !fresh!.length && !scope.nodeIds?.length) {
         const owners = new Set(scope.issueIds.map((id) => busy.get(id)!));
-        if (owners.size > 1) throw new HttpError(409, 'already_fixing', 'These issues are already being fixed in other runs.', 'Wait for those runs to finish, or open them from the Run panel.');
-        runId = [...owners][0]!;
+        const owner = [...owners][0]!;
+        // A run that is being cancelled will not finish the work, so there is nothing to join.
+        if (owners.size > 1 || ctx.db.get(`SELECT id FROM runs WHERE id = ? AND status = 'cancelling'`, owner)) {
+          throw new HttpError(409, 'already_fixing', 'These issues are already being fixed in other runs.', 'Wait for those runs to stop, or open them from the Run panel.');
+        }
+        runId = owner;
         break;
       }
       runId = ctx.queue.createRun(projectId, 'regenerate', regenerateSpecs(ctx, projectId, { ...scope, issueIds: fresh }));

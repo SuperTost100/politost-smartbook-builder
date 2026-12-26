@@ -12,11 +12,11 @@ export function mapIssue(r: Rec): ReviewIssue {
   };
 }
 
-/** Each issue that a task of an unfinished run still has to fix, with that run. */
+/** Each issue that a task of an unfinished run still has to fix, with that run. A cancelling run counts, because its running task can still finish and change the text. */
 export function issuesBeingFixed(ctx: AppContext, projectId: string): Map<string, string> {
   const rows = ctx.db.all<{ issueId: string; runId: string }>(
     `SELECT j.value AS issueId, t.run_id AS runId FROM runs r JOIN tasks t ON t.run_id = r.id, json_each(t.input, '$.issueIds') j
-     WHERE r.project_id = ? AND r.status IN ('running', 'pausing', 'paused', 'waiting') AND t.state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped')`, projectId);
+     WHERE r.project_id = ? AND r.status IN ('running', 'pausing', 'paused', 'waiting', 'cancelling') AND t.state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped')`, projectId);
   return new Map(rows.map((r) => [r.issueId, r.runId]));
 }
 

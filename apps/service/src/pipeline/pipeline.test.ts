@@ -4347,6 +4347,11 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
     assert.deepEqual(ctx.db.all<{ input: string }>('SELECT input FROM tasks WHERE run_id = ?', second).map((t) => JSON.parse(t.input).issueIds), [['i2']]);
     assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i2'] }), /already being fixed/);
 
+    // A cancelled fix can still finish and change the text, so its issues stay held until its task stops. That run is not joined.
+    ctx.db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, second);
+    assert.deepEqual(fixing(), ['i1', 'i2', 'i3']);
+    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2'] }), /already being fixed/);
+
     // A fix that ended without closing its issue leaves it free for another try.
     ctx.db.run(`UPDATE tasks SET state = 'succeeded' WHERE run_id = ?`, first);
     assert.deepEqual(fixing(), ['i2']);
