@@ -149,7 +149,7 @@ export default function PracticePage() {
                 <li key={q.id}>
                   <button type="button" className="pr-item" data-qid={q.id} aria-current={q.id === selectedId} onClick={() => select(q.id)}>
                     <span className="pr-item__top">
-                      <span className="ui-mono pr-item__id">{bookIds.get(q.id) ?? 'No number yet'}{q.number ? `, no. ${q.number} in the exam` : ''}</span>
+                      <span className="ui-mono pr-item__id">{[bookIds.get(q.id) ?? (isCollectionItem(q) ? 'Not in the book' : 'No number yet'), sourceNumber(q)].filter(Boolean).join(', ')}</span>
                       <span className={`ui-badge ui-badge--${STATUS_TONE[q.status] || 'neutral'}`}>{q.status}</span>
                       <span className="ui-badge">{q.origin}</span>
                       <DifficultyTag level={q.difficulty} />
@@ -194,6 +194,12 @@ function Coverage({ questions, topics, tab, target, onPick, active }: { question
     </section>
   );
 }
+
+/** An exercise split from one of the author's exercise files. It has no chapter unless the author gives it one. */
+const isCollectionItem = (q: Question) => q.kind === 'exercise' && q.origin === 'authentic' && !!q.resourceId && !q.chapterId;
+
+/** The number a question has in its source: "no. 2 in the exam", "no. 3 in oa1". A number that carries its word needs no "no.": "Quesito 1 in the exam". */
+const sourceNumber = (q: Question) => q.number && `${/^\d/.test(q.number) ? 'no. ' : ''}${q.number} in ${q.kind === 'exercise' && q.examGroup ? q.examGroup : 'the exam'}`;
 
 type Field = 'statement' | 'hint' | 'solution';
 
@@ -250,7 +256,7 @@ function QuestionEditor({ q, bookId, reveal, pid, topics, chapters, onClose }: {
       <header className="pr-editor__head">
         <div className="ui-grow">
           <div className="ui-meta">{q.kind === 'exam' ? 'Exam question' : 'Exercise'}{q.examGroup ? ` · ${q.examGroup}` : ''}</div>
-          <h2 ref={heading} tabIndex={-1} className="ui-panel-title">{['Question', [bookId, q.number && `no. ${q.number} in the exam`].filter(Boolean).join(', ')].filter(Boolean).join(' ')}</h2>
+          <h2 ref={heading} tabIndex={-1} className="ui-panel-title">{['Question', [bookId, sourceNumber(q)].filter(Boolean).join(', ')].filter(Boolean).join(' ')}</h2>
         </div>
         <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label="Close editor" onClick={onClose}><Icon name="x" /></button>
       </header>
@@ -261,6 +267,8 @@ function QuestionEditor({ q, bookId, reveal, pid, topics, chapters, onClose }: {
             <div className="ui-banner__actions"><button type="button" className="ui-btn ui-btn--sm" onClick={() => void loadLatest()}>Load latest</button></div></div>
         </div>
       )}
+
+      {isCollectionItem(q) && <p className="ui-muted">This exercise comes from one of your files. The model that writes exercises may see it as an example. To put it in the book, choose a chapter that already has text below.</p>}
 
       <div className="ui-tabs" role="tablist" aria-label="Question part">
         {(q.kind === 'exam' ? ['statement', 'solution'] as Field[] : ['statement', 'hint', 'solution'] as Field[]).map((f) => <button key={f} type="button" role="tab" className="ui-tab" aria-selected={field === f} onClick={() => setField(f)}>{f[0].toUpperCase() + f.slice(1)}{draft[f] ? '' : ' (empty)'}</button>)}

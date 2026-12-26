@@ -74,8 +74,8 @@ interface Heading { key: string; date: string | null; numbered: boolean; variant
 
 // ---------- Exercise and session headings of papers from any course ----------
 
-/** Words that head an exercise ("Esercizio 1", "Problema 2", "Quesito 3", "Domanda 4", "Parte A"). */
-const EXERCISE = /^(?:(Soluzione|Svolgimento|Risoluzione)\s+(?:(?:dell['’]\s*)|(?:(?:del|della|dello|di)\s+))?)?(Esercizio|Problema|Quesito|Domanda|Parte)\s+(\d{1,2}|[A-Za-z]|[IVX]{2,4})\b(.*)$/iu;
+/** Words that head an exercise ("Esercizio 1", "Esercizio n. 1", "Problema 2", "Quesito 3", "Domanda 4", "Parte A"). */
+const EXERCISE = /^(?:(Soluzione|Svolgimento|Risoluzione)\s+(?:(?:dell['’]\s*)|(?:(?:del|della|dello|di)\s+))?)?(Esercizio|Problema|Quesito|Domanda|Parte)\s+(?:n\s*[.°º◦]{1,2}\s*(?=\d))?(\d{1,2}|[A-Za-z]|[IVX]{2,4})\b(.*)$/iu;
 /** "Soluzione 2", "Svolgimento 2": a solution that names only the number. */
 const SOLUTION_NUMBER = /^(?:Soluzione|Svolgimento|Risoluzione|SOLUZIONE|SVOLGIMENTO|RISOLUZIONE)\s+(\d{1,2})\b(.*)$/u;
 const SOLUTION_WORD = String.raw`(?:Soluzion[ei]|SOLUZION[EI]|Risoluzion[ei]|RISOLUZION[EI])`;
@@ -425,6 +425,9 @@ export function splitExams(resourceId: string, pages: PageText[], opts: SegmentO
   const rows: QuestionRow[] = [];
   for (const g of groups) {
     if (!g.statements.length) continue;
+    // "Parte 1" on the cover of a sheet of "Esercizio 1", "Esercizio 2", … is the title of the sheet.
+    // Only the ones before the first exercise: "Parte A" inside an exercise holds a piece of it.
+    if (kind === 'exercise') g.statements.splice(0, Math.max(0, g.statements.findIndex((s) => s.word !== 'parte')));
     let examGroup = g.key;
     if ((seen.get(g.key) ?? 0) > 1) {
       const n = (counter.get(g.key) ?? 0) + 1;
@@ -647,23 +650,38 @@ export function segmentNumberedQuiz(resourceId: string, pages: PageText[], label
   })));
 }
 
-/** Split an exam/exercise resource into authentic questions with page ranges and exam sessions. Text-layer heuristics; statements may be garbled until transcribed. */
+/**
+ * Split an exam/exercise resource into authentic questions with page ranges and exam sessions. Text-layer heuristics; the statements
+ * of an exam may be garbled until the run reads them from the page images. No run does that for an exercise collection, so its
+ * pages count as the vision model read them, unless that text loses an exercise the text layer has.
+ */
 export function splitQuestions(ctx: AppContext, resourceId: string): ExamSplit & { role: string } {
   const res = ctx.db.get<{ role: string; filename: string }>('SELECT role, filename FROM resources WHERE id = ?', resourceId);
   if (!res) throw new ExtractError('That source was not found. It may have been deleted.', 404, 'not_found');
-  const pages = ctx.db.all<PageText>('SELECT idx, text FROM pages WHERE resource_id = ? ORDER BY idx', resourceId);
+  const pages = ctx.db.all<PageText & { transcript: string | null }>('SELECT idx, text, transcript FROM pages WHERE resource_id = ? ORDER BY idx', resourceId);
   const label = res.filename.replace(/\.[^.]+$/, '').trim();
   const out = (rows: QuestionRow[], noHeading = false) => ({ rows, noHeading, role: res.role });
   if (res.role === 'exams') return { ...splitExams(resourceId, pages, { label, untitled: true }), role: res.role };
   if (!['exercises', 'mixed'].includes(res.role)) return out([]);
-  const quiz = segmentQuiz(resourceId, pages);
-  // Other quiz layout ("13) …" with options a) to e)), then exercise sheets ("Esercizio 1", "Esercizio 2", …) as one group per file.
   if (res.role === 'exercises') {
-    if (quiz.length) return out(quiz);
-    const numbered = segmentNumberedQuiz(resourceId, pages, label);
-    return numbered.length ? out(numbered) : out(segmentExams(resourceId, pages, { label, kind: 'exercise', untitled: true }));
+    const text = splitCollection(resourceId, pages, label);
+    if (!pages.some((p) => p.transcript)) return out(text);
+    const read = splitCollection(resourceId, pages.map((p) => ({ idx: p.idx, text: p.transcript || p.text })), label);
+    // Each exercise of the text layer takes its own one of the reading: the same number can appear in several groups, or twice in one.
+    const left = read.map((q) => `${q.examGroup}#${q.number}`);
+    const kept = text.every((q) => { const i = left.indexOf(`${q.examGroup}#${q.number}`); if (i >= 0) left.splice(i, 1); return i >= 0; });
+    return out(kept ? read : text);
   }
+  const quiz = segmentQuiz(resourceId, pages);
   return out([...segmentExams(resourceId, pages, { label, untitled: !quiz.length }), ...quiz]);
+}
+
+/** An exercise collection: a quiz, the other quiz layout ("13) …" with options a) to e)), or exercise sheets ("Esercizio 1", "Esercizio 2", …) as one group per file. */
+function splitCollection(resourceId: string, pages: PageText[], label: string): QuestionRow[] {
+  const quiz = segmentQuiz(resourceId, pages);
+  if (quiz.length) return quiz;
+  const numbered = segmentNumberedQuiz(resourceId, pages, label);
+  return numbered.length ? numbered : segmentExams(resourceId, pages, { label, kind: 'exercise', untitled: true });
 }
 
 export const segmentQuestions = (ctx: AppContext, resourceId: string): QuestionRow[] => splitQuestions(ctx, resourceId).rows;
