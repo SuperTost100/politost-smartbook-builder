@@ -6,7 +6,7 @@ import { getConnections } from '../llm/index.ts';
 import { registerHandlers } from '../pipeline/index.ts';
 import { failInterruptedReadings } from '../repo/links.ts';
 import { resumeFiles } from '../pipeline/files.ts';
-import { resumeReading } from '../pipeline/pageReading.ts';
+import { pauseReading, resumeReading } from '../pipeline/pageReading.ts';
 
 const config = parseArgs(process.argv.slice(2));
 const lock = lockDataDir(config);
@@ -44,6 +44,7 @@ async function shutdown() {
   if (stopping) return;
   stopping = true;
   console.log('Stopping. Running tasks resume on the next start.');
+  pauseReading(ctx);
   await ctx.queue.stop();
   await app.close();
   ctx.db.close();

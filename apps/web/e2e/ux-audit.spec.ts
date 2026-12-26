@@ -143,6 +143,35 @@ test.describe('Outline: while the outline is generated', () => {
   });
 });
 
+test.describe('Outline: before the topics are mapped', () => {
+  test('the page names the missing step and links to it, instead of starting a run that fails', async ({ page }) => {
+    await mockApi(page);
+    await page.route(/\/api\/projects\/p1\/outline$/, (route) => answer(route, { current: null, history: [] }));
+    let release = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    await page.route(/\/api\/projects\/p1\/topics$/, async (route) => { await held; return answer(route, []); });
+    await page.goto('/books/p1/outline');
+    const editor = page.getByRole('region', { name: 'Common index' });
+    await expect(editor.getByRole('button', { name: 'Generate outline' })).toBeDisabled(); // not known yet
+    release();
+    await expect(editor.getByText('they are not mapped yet')).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Generate outline' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Generate outline' })).toBeDisabled();
+    await editor.getByRole('link', { name: 'Go to Sources' }).click();
+    await expect(page).toHaveURL(/\/books\/p1\/sources$/);
+  });
+
+  test('topics that do not load are not called unmapped, and the outline can still be generated', async ({ page }) => {
+    await mockApi(page);
+    await page.route(/\/api\/projects\/p1\/outline$/, (route) => answer(route, { current: null, history: [] }));
+    await page.route(/\/api\/projects\/p1\/topics$/, (route) => answer(route, { error: { code: 'boom', message: 'The disk is full.' } }, 500));
+    await page.goto('/books/p1/outline');
+    await expect(page.getByRole('alert').filter({ hasText: 'The topics could not be loaded. The disk is full.' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Topics are found when sources are mapped')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Common index' }).getByRole('button', { name: 'Generate outline' })).toBeEnabled();
+  });
+});
+
 test.describe('Pages for a book or chapter that does not exist', () => {
   test.beforeEach(async ({ page }) => { await mockApi(page); });
 

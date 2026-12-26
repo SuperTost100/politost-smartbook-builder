@@ -115,6 +115,11 @@ export default function OutlinePage() {
   const resources = (resourcesQ.data ?? []).filter((r) => r.status === 'ready' && r.included);
   const approved = !!current?.approvedAt && !dirty;
   const hasSources = resources.length > 0;
+  // The plan is made from the topic map, and a run without one fails.
+  const unmapped = hasSources && !topicsQ.error && topicsQ.data?.length === 0;
+  // When the topics cannot be loaded the button stays on: the service checks them too, and says what is missing.
+  const canPlan = hasSources && !unmapped && !topicsQ.isPending;
+  const planHint = !hasSources ? 'Add and read a source first' : unmapped ? 'Map the topics on Sources first' : canPlan ? undefined : 'Loading the topics…';
   const running = project.data?.activeRun?.kind === 'plan' && !!project.data.activeRun && !['completed', 'failed', 'cancelled'].includes(project.data.activeRun.status);
 
   const update = (fn: (o: Outline) => Outline) => setDraft((d) => (d ? fn(d) : d));
@@ -129,7 +134,7 @@ export default function OutlinePage() {
           </p>
         </div>
         <div className="ui-page__actions">
-          <button type="button" className="ui-btn" onClick={() => plan.mutate()} disabled={!hasSources || plan.isPending || running} title={hasSources ? undefined : 'Add and read a source first'}>
+          <button type="button" className="ui-btn" onClick={() => plan.mutate()} disabled={!canPlan || plan.isPending || running} title={planHint}>
             {running ? <><span className="ui-spinner" />Generating outline…</> : 'Generate outline'}
           </button>
           <button type="button" className="ui-btn" onClick={() => save.mutate({ base: baseId })} disabled={!dirty || save.isPending}>Save</button>
@@ -173,9 +178,9 @@ export default function OutlinePage() {
           {outlineQ.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(outlineQ.error)}</div>}
           {!outlineQ.isLoading && draft === null && (
             <div className="ui-empty">
-              <p className="ui-empty__text">{running ? <><span className="ui-spinner" />The outline is being planned from your sources. It shows here when the run finishes.</> : hasSources ? 'No outline yet. Generate one from your sources, or start an empty one and write it yourself.' : 'An outline needs sources first. Add a source, then generate the outline.'}</p>
+              <p className="ui-empty__text">{running ? <><span className="ui-spinner" />The outline is being planned from your sources. It shows here when the run finishes.</> : unmapped ? 'The outline is planned from the topics in your sources, and they are not mapped yet. On Sources, read the pages it lists, then click Map topics.' : hasSources ? 'No outline yet. Generate one from your sources, or start an empty one and write it yourself.' : 'An outline needs sources first. Add a source, then generate the outline.'}</p>
               <div className="ui-row">
-                {running ? null : hasSources ? <button type="button" className="ui-btn ui-btn--accent" onClick={() => plan.mutate()} disabled={plan.isPending}>Generate outline</button> : <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Add sources</Link>}
+                {running ? null : unmapped ? <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Go to Sources</Link> : hasSources ? <button type="button" className="ui-btn ui-btn--accent" onClick={() => plan.mutate()} disabled={!canPlan || plan.isPending} title={planHint}>Generate outline</button> : <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Add sources</Link>}
                 <button type="button" className="ui-btn" onClick={() => { initial.current = null; setDraft({ ...emptyOutline(), chapters: [newChapter(1)] }); }}>Start an empty outline</button>
               </div>
             </div>
@@ -220,7 +225,7 @@ export default function OutlinePage() {
               onExclude={(item, reason) => update((o) => ({ ...o, programExclusions: [...o.programExclusions.filter((e) => e.item !== item), ...(reason !== null ? [{ item, reason }] : [])] }))}
             />
           )}
-          <Coverage outline={draft} topics={topics} total={examSessionTotal(questionsQ.data ?? [])} onExclude={(topicId, reason) => update((o) => ({ ...o, exclusions: [...o.exclusions.filter((e) => e.topicId !== topicId), ...(reason !== null ? [{ topicId, reason }] : [])] }))} loading={topicsQ.isLoading} />
+          <Coverage outline={draft} topics={topics} total={examSessionTotal(questionsQ.data ?? [])} onExclude={(topicId, reason) => update((o) => ({ ...o, exclusions: [...o.exclusions.filter((e) => e.topicId !== topicId), ...(reason !== null ? [{ topicId, reason }] : [])] }))} loading={topicsQ.isLoading} error={topics.length ? null : topicsQ.error} />
         </aside>
       </div>
 
@@ -447,7 +452,7 @@ function SourceIndexes({ resources }: { resources: Resource[] }) {
   );
 }
 
-function Coverage({ outline, topics, total, onExclude, loading }: { outline: Outline | null; topics: Topic[]; total: number; onExclude: (topicId: string, reason: string | null) => void; loading: boolean }) {
+function Coverage({ outline, topics, total, onExclude, loading, error }: { outline: Outline | null; topics: Topic[]; total: number; onExclude: (topicId: string, reason: string | null) => void; loading: boolean; error: Error | null }) {
   const qc = useQueryClient();
   const toast = useToast();
   const pid = useBookId();
@@ -479,7 +484,8 @@ function Coverage({ outline, topics, total, onExclude, loading }: { outline: Out
         {topics.length > 0 && <span className={`ui-badge ${gaps ? 'ui-badge--warning' : 'ui-badge--success'}`}>{gaps ? `${gaps} uncovered` : 'All covered'}</span>}
       </div>
       {loading && <div className="ui-skeleton" style={{ height: 120 }} />}
-      {!loading && topics.length === 0 && <p className="ui-muted ol-hint">Topics are found when sources are mapped. Run Map topics on the Sources screen.</p>}
+      {error && <div className="ui-banner ui-banner--danger" role="alert">The topics could not be loaded. {errorText(error)} Reload the page to try again.</div>}
+      {!loading && !error && topics.length === 0 && <p className="ui-muted ol-hint">Topics are found when sources are mapped. Run Map topics on the Sources screen.</p>}
       {topics.length > 0 && (
         <label className="ui-check"><input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} />Show uncovered only</label>
       )}
