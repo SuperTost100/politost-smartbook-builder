@@ -1888,6 +1888,23 @@ describe('4c. one extraction call per exam session', () => {
     assert.match(issues().at(-1)!.message, /another exercise/);
   });
 
+  test('a single read whose answer is malformed twice fails the task, and the question stays in the book', async () => {
+    const { ids } = sharedPage();
+    const id = ids[1]![0]!;
+    ctx.db.run(`UPDATE questions SET chapter_id = 'c1' WHERE id = ?`, id);
+    const malformed = () => ({ text: 'Non lo so.', usage: usageOf(10, 10) });
+    fake.next(malformed, malformed);
+    await assert.rejects(questionImport(ctx, startTask('question.import', { questionId: id })), (err: { kind?: string }) => err.kind === 'input');
+    assert.equal(row(id).chapter_id, 'c1');
+  });
+
+  test('two questions of a real file on the same topic, with nearly half of their words in common, are told apart', () => {
+    const own = 'Descrivere che cosa si intende per campionamento di un segnale analogico e quando conserva la informazione.';
+    const other = 'Descrivere che cosa si intende per quantizzazione di un segnale analogico, quale errore introduce e perché.';
+    assert.equal(holdsAnotherExercise(other, own, [other]), true);
+    assert.equal(holdsAnotherExercise(own, own, [other]), false);
+  });
+
   test('the same question in two papers, and a statement whose text layer is garbled, are read as they are', () => {
     const own = 'Quanti flip-flop servono per una macchina a stati finiti a 6 stati?';
     assert.equal(holdsAnotherExercise(own, `3. ${own}`, [`4. ${own}`]), false);
