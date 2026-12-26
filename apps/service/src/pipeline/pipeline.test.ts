@@ -23,7 +23,7 @@ import { toProviderSchema } from '../llm/schema.ts';
 import { generateSpecs, startRun } from './runs.ts';
 import { registerHandlers } from './index.ts';
 import { computePriorities } from './prepare.ts';
-import { acceptProposal, effectiveOutline, getProjectSummary, listResources, updateResource, rejectProposal, insertProposal, listEnrichments, listIssues, loadBookInput, repairQuestionText, saveHuman, sweepDue, updateEnrichmentPayload, updateQuestion } from '../repo/index.ts';
+import { acceptProposal, effectiveOutline, getProjectSummary, listResources, updateResource, rejectProposal, insertProposal, listEnrichments, listIssues, listRuns, loadBookInput, repairQuestionText, saveHuman, sweepDue, updateEnrichmentPayload, updateQuestion } from '../repo/index.ts';
 
 let fake: FakeFunnel;
 let kit: ReturnType<typeof makeCtx>;
@@ -1228,6 +1228,9 @@ describe('15l. the editor leaves correct text alone', () => {
     const sol = blocker(exam, 'Il lavoro vale −4,2 L·atm, non −4,3.');
     fake.next(answer({ statement: `${text.statement} A pressione costante.`, hint: '', solution: text.solution }));
     assert.deepEqual(await questionRevise(ctx, startTask('question.revise', { questionId: exam, issueIds: [data, sol] })), { skipped: 'The AI fix changed nothing', rev: 1 });
+    // The same when another run holds the data issue, so this fix was started without it.
+    fake.next(answer({ statement: `${text.statement} A pressione costante.`, hint: '', solution: text.solution }));
+    assert.deepEqual(await questionRevise(ctx, startTask('question.revise', { questionId: exam, issueIds: [sol] })), { skipped: 'The AI fix changed nothing', rev: 1 });
     assert.equal(row(exam).origin, 'authentic');
   });
 
@@ -1896,6 +1899,32 @@ describe('4c. one extraction call per exam session', () => {
     fake.next(malformed, malformed);
     await assert.rejects(questionImport(ctx, startTask('question.import', { questionId: id })), (err: { kind?: string }) => err.kind === 'input');
     assert.equal(row(id).chapter_id, 'c1');
+  });
+
+  test('a single read whose repair turn fails at the provider fails the task: one wrong answer is not two', async () => {
+    const { papers, ids } = sharedPage();
+    const id = ids[1]![0]!;
+    ctx.db.run(`UPDATE questions SET chapter_id = 'c1' WHERE id = ?`, id);
+    const refused = () => Object.assign(new Error('This model cannot be used here.'), { code: 'unsupported' });
+    fake.next(examRead({ number: '1', statement: papers[0]![0]!, solution: 'Fatto.' }), refused, refused, refused);
+    await assert.rejects(questionImport(ctx, startTask('question.import', { questionId: id })), /cannot be used here/);
+    assert.equal(row(id).chapter_id, 'c1');
+    assert.equal(issues().length, 0);
+  });
+
+  test('the check of a question whose import could not read it leaves the issue of the import alone', async () => {
+    const id = q({ origin: 'authentic', kind: 'exam', status: 'issue' });
+    ctx.db.insert('review_issues', { id: 'unread', project_id: P, node_id: null, question_id: id, source: 'verification', severity: 'major', category: 'unreadable', quote: '', message: 'm', suggestion: 's', status: 'open', resolution: '', created_at: now() });
+    const verify = startTask('question.verify', { questionId: id });
+    verify.deps = { [`import:${id}`]: { readable: false } };
+    assert.deepEqual(await questionVerify(ctx, verify), { skipped: 'the question could not be read from its pages' });
+    assert.equal(fake.calls.length, 0);
+    assert.equal(issues(`id = 'unread'`).length, 1);
+  });
+
+  test('a question printed in two papers is read right although the text layer of one copy has wrong letters', () => {
+    const right = 'Descrivere il funzionamento del circuito amplificatore invertente ideale.';
+    assert.equal(holdsAnotherExercise(right, 'Descrivere il funzi0namento del circui7o amplifica7ore inver7ente idea1e.', [right]), false);
   });
 
   test('two questions on the same topic that share more than half of their words are told apart', () => {
@@ -4419,6 +4448,14 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
     ctx.db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, second);
     assert.deepEqual(fixing(), ['i1', 'i2', 'i3']);
     assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2'] }), /already being fixed/);
+    issue('i4');
+    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2', 'i4'] }), /already being fixed/, 'nothing is left out in silence');
+    assert.equal(fixing().includes('i4'), false);
+
+    // A long pause does not take an unfinished run off the list, which "Open run" and the Run pill read.
+    for (let i = 0; i < 51; i++) ctx.db.insert('runs', { id: `later${i}`, project_id: P, kind: 'review', status: 'completed', snapshot: {}, created_at: now() });
+    assert.ok(listRuns(ctx, P).some((r) => r.id === first));
+    assert.equal(listRuns(ctx, P).filter((r) => r.id.startsWith('later')).length, 50);
 
     // A fix that ended without closing its issue leaves it free for another try.
     ctx.db.run(`UPDATE tasks SET state = 'succeeded' WHERE run_id = ?`, first);

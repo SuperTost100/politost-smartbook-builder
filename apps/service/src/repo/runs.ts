@@ -3,8 +3,10 @@ import type { AppContext } from '../context.ts';
 import { notFound } from './errors.ts';
 import type { Rec } from './util.ts';
 
+/** The latest runs, and every older one that has not finished: it can still be opened, resumed or joined by a new fix. */
 export function listRuns(ctx: AppContext, projectId: string, limit = 50): RunSummary[] {
-  return ctx.db.all<Rec>('SELECT id FROM runs WHERE project_id = ? ORDER BY rowid DESC LIMIT ?', projectId, limit)
+  return ctx.db.all<Rec>(`SELECT id FROM runs WHERE project_id = ? AND (status NOT IN ('completed', 'failed', 'cancelled')
+      OR rowid IN (SELECT rowid FROM runs WHERE project_id = ? ORDER BY rowid DESC LIMIT ?)) ORDER BY rowid DESC`, projectId, projectId, limit)
     .map((r) => ctx.queue.runSummary(r.id)).filter((r): r is RunSummary => !!r);
 }
 

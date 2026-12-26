@@ -12,7 +12,7 @@ test('a task that succeeded refreshes the topics, so a finished Map topics shows
 
 test('a task that ends refreshes the issues it was fixing, also when it failed and its run goes on', () => {
   const keys = (state: string) => eventKeys('task.state', JSON.stringify({ type: 'task.state', data: { state, kind: 'section.revise' } }));
-  for (const state of ['succeeded', 'failed', 'cancelled']) {
+  for (const state of ['succeeded', 'failed', 'cancelled', 'skipped']) {
     assert.ok(keys(state).includes('issues') && keys(state).includes('section'), state);
   }
   assert.ok(!keys('running').includes('issues'));
