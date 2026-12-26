@@ -191,9 +191,9 @@ async function startConversation<T>(ctx: AppContext, opts: RunRoleOptions<T>): P
   // there again, so it starts on the next route instead of waiting for the timeout once more.
   if (opts.taskId && candidates.length > 1 && timedOutBefore(ctx, opts.taskId, opts.role, candidates[0])) candidates = [...candidates.slice(1), candidates[0]];
 
-  // Codex reports its usage windows, so a full one sends the role to the next route without a failed call first.
+  // Codex answers quickly about its usage windows, so a full one sends the role to the next route without a failed call first. The others are found full by a call.
   if (candidates.length > 1) {
-    await Promise.all(candidates.map(async (c) => {
+    await Promise.all(candidates.filter((c) => c.provider === 'codex').map(async (c) => {
       const limit = (await accountUsage(c.provider, ctx.config))?.limit;
       if (limit) coolDown(c.provider, { retryAfterMs: limitWaitMs(limit), reported: true });
     }));

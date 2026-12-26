@@ -619,7 +619,7 @@ describe('the student reader pass runs after the self-check', () => {
     assert.deepEqual(r.studentStuckPoints, stuckPoints);
     assert.equal(current('s1'), patchedMd.replace(' [[n1]]', ''));
     assert.equal(fake.calls.length, 3);
-    assert.equal(fake.calls[1].selection.model, 'gpt-6-luna', 'student role uses its default codex route');
+    assert.equal(fake.calls[1].selection.model, DEFAULT_ROUTES.student.primary.model, 'the student role uses its default route');
     assert.doesNotMatch(fake.calls[1].prompt, /\[\[n1\]\]/, 'citation markers are stripped before the student reads');
     assert.equal(fake.calls[2].sessionId, 'w1', 'the student patch goes to the same writer conversation');
     assert.match(fake.calls[2].prompt, /A first-year student got stuck at these places/);

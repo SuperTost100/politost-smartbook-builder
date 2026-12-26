@@ -79,7 +79,7 @@ describe('the compile, repair and look loop', () => {
     assert.deepEqual(r.first.source, GOOD);
     assert.match(r.svg, /<svg/);
     assert.equal(fake.calls.length, 2);
-    assert.equal(fake.calls[0].selection.model, 'gpt-6-sol');
+    assert.equal(fake.calls[0].selection.model, DEFAULT_ROUTES.illustrator.primary.model);
     assert.equal(fake.calls[0].selection.effort, 'medium');
     assert.match(fake.calls[0].prompt, /Book language: Italian\. Circuit symbols: European/);
     assert.match(fake.calls[0].prompt, /Caption: Un cerchio\nFamily: sketch\nWhat the figure shows:\nA circle with a radius of 8 pt\./);

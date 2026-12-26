@@ -25,18 +25,18 @@ Smart Builder calls the tools through [cli-funnel](https://github.com/SuperTost1
 
 | Tool | Sign in | Used by default for |
 |---|---|---|
-| Claude Code | `claude` then `/login` | Section text and blocker fixes (Sonnet), the second opinion on every review finding (Sonnet), the cross review of each chapter next to GPT-6-Sol (Opus), the outline once per book (Opus), outside research (Sonnet) |
-| Codex | `codex login` | Everything routine on GPT-6-Luna: classification, page reading, exercises, introductions, non-blocker fixes, first solution checks. GPT-6-Sol reviews chapters, draws figures (the illustrator) and gives a second opinion when a solution check finds a problem |
-| Antigravity | `agy` (version 1.5.0 or newer) | Fallback for classification and the local evidence reader (Gemini Flash) |
+| Claude Code | `claude` then `/login` | Most of the work. Opus 5.6 writes the outline and the sections, draws the figures, searches the web and reads each chapter a second time. Sonnet 5.6 reads pages, writes exercises and small fixes, checks solutions and confirms review findings. Haiku 5.5 sorts exercises and finds quotes |
+| Codex | `codex login` | The chapter review and the second opinion on a solution that a check found wrong (GPT-6.2-Sol). It also takes over from Claude for reading, planning, drawing and small fixes |
+| Antigravity | `agy` (version 1.5.0 or newer) | Takes over the writing and the review when Claude or Codex is out of quota (Gemini Neon) |
 | Cursor Agent | `cursor-agent login` | Nothing by default |
 
-Each job (a *role*) has a primary model and a fallback, and you change them under **Connections**. The defaults spend the expensive models only where a student would notice: Sonnet writes the section text and fixes blockers in it, and fixes change only the paragraphs involved. Everything else runs on GPT-6-Luna, with GPT-6-Sol as a second opinion. A few rules behind the defaults:
+The work is split into five jobs: read and sort, plan, write, draw, and check. Each has a first choice and a second model that takes over, and you change them under **Connections**. The jobs are made of 14 smaller steps (the *roles* in the code), and **Advanced** on the same page sets a model for a single step. Changing the model of a job also changes its steps, except the ones set separately (the job lists them), which stay as they are. A few rules behind the defaults:
 
 - The reviewer should come from a different vendor than the writer, so it does not share the writer's blind spots. The same goes for the second opinion and the reviewer.
 - Reading pages needs a model that accepts images (Claude, Codex or Antigravity).
 - Calls through Cursor to Claude models are billed at API prices, so use Claude Code for those.
-- When a subscription hits its limit, the task waits and resumes after the reset, or switches to the role's fallback. Nothing is lost. A provider that reported a limit gets no further calls until its reset, and the Connections screen shows the usage windows of Codex.
-- A book can stay on Claude whatever happens: *When Claude usage runs out* in Book setup removes the fallback of every role that starts on Claude for that book, so its tasks wait for the reset.
+- When a subscription hits its limit, the task waits and resumes after the reset, or switches to the second model. Nothing is lost. A provider that reported a limit gets no further calls until its reset, and Connections shows how much of the week each plan has used (Claude Code, Codex and Antigravity).
+- A book can stay on Claude whatever happens: *When Claude usage runs out* in Book setup removes the second model of every step that starts on Claude for that book, so its tasks wait for the reset.
 
 ### The service's own CLI homes
 
@@ -57,7 +57,7 @@ Settings live in two places.
 
 **Connections** holds what belongs to the computer and applies to every book:
 
-- *Model routing*: the primary and fallback model of each role, with a **Test** button per role.
+- *Models*: the first choice and the second model of each job, and under **Advanced** of each step, with a **Test** button per step.
 - *Evidence*: NotebookLM or Local.
 - *Concurrency*: how many tasks each provider runs at once, 1 to 8. Lower it if you hit usage limits.
 - *Stock photos*: a free [Pixabay](https://pixabay.com/api/docs/) or [Pexels](https://www.pexels.com/api/) key. Wikimedia Commons needs none and is always searched. The keys are stored in the data folder, and the service never sends them back to the browser.

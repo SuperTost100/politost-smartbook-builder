@@ -13,14 +13,6 @@
 .cn-section__head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
 .cn-state { font-size: 13px; color: var(--ink-muted); min-height: 20px; }
 .cn-state.is-error { color: var(--danger); }
-.cn-roles { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.cn-role { display: grid; grid-template-columns: minmax(220px, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 20px; padding: 14px 0; border-top: 1px solid var(--border); align-items: start; }
-.cn-role:first-child { border-top: 0; padding-top: 0; }
-.cn-role__what { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.cn-role__name { font-size: 15px; font-weight: 600; }
-.cn-role__help { font-size: 13px; }
-.cn-route { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.cn-route legend { padding: 0; margin-bottom: 6px; }
 .cn-probe { font-size: 13px; overflow-wrap: anywhere; }
 .cn-probe.is-ok { color: var(--success); }
 .cn-probe.is-bad { color: var(--danger); }
@@ -32,7 +24,71 @@
 .cn-dl dt { color: var(--ink-muted); font-size: 14px; }
 .cn-dl dd { margin: 0; min-width: 0; }
 .cn-note { font-size: 13px; margin-top: 6px; }
-@media (max-width: 900px) { .cn-role { grid-template-columns: minmax(0, 1fr); gap: 10px; } }
+
+/* Models: a row per job, and under Advanced a row per step. */
+.cn-lede { max-width: 72ch; }
+.cn-jobs { list-style: none; margin: 0; padding: 0; }
+.cn-job { display: grid; grid-template-columns: minmax(240px, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px 20px; align-items: start; padding: 16px 0; border-top: 1px solid var(--border); }
+.cn-job--head { padding: 0 0 8px; border-top: 0; font-size: 13px; font-weight: 550; color: var(--ink-muted); }
+.cn-job__name { font-size: 16px; font-weight: 650; }
+.cn-job__help { margin-top: 2px; font-size: 14px; color: var(--ink-muted); }
+.cn-job__own { margin-top: 6px; font-size: 13.5px; }
+.cn-job__own .ui-btn, .cn-job__actions .ui-btn { display: inline; font-size: 13.5px; line-height: 20px; white-space: normal; text-align: left; }
+.cn-job__actions { margin-top: 4px; gap: 4px 14px; }
+.cn-job.is-flash { border-color: transparent; border-radius: 8px; background: var(--accent-soft); box-shadow: 0 0 0 8px var(--accent-soft); }
+
+.cn-steps { border-top: 1px solid var(--border); }
+.cn-steps > summary { padding: 14px 0 0; cursor: pointer; font-size: 15px; font-weight: 600; }
+.cn-steps > summary > span { font-size: 14px; font-weight: 400; color: var(--ink-muted); }
+.cn-steps__job { margin: 20px 0 0; font-size: 14px; font-weight: 650; }
+.cn-steps .cn-job { padding: 10px 0; }
+.cn-steps .cn-job:first-child { border-top: 0; }
+.cn-steps .cn-job__name { font-size: 14.5px; font-weight: 600; }
+.cn-steps .cn-job__help { font-size: 13px; }
+
+.cn-pick__column { display: none; margin-bottom: 4px; font-size: 13px; font-weight: 550; color: var(--ink-muted); }
+.cn-pick__button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 48px; padding: 6px 14px; border: 1px solid var(--border-control); border-radius: var(--radius-md); background: var(--page); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.cn-pick__button:hover { border-color: var(--ink-muted); }
+.cn-pick__button:active { background: var(--surface-raised); }
+.cn-pick__button > span { min-width: 0; overflow-wrap: anywhere; }
+.cn-pick__button strong { display: block; font-size: 14.5px; font-weight: 600; line-height: 1.3; }
+.cn-pick__button small { display: block; font-size: 13px; line-height: 1.3; color: var(--ink-muted); }
+.cn-pick__button svg { flex: none; color: var(--ink-muted); }
+
+/* Under its button where the browser can anchor it, else a sheet at the bottom of the window. */
+.cn-pop { position: fixed; inset: auto 12px 12px; width: 372px; max-width: calc(100vw - 24px); height: min(520px, calc(100dvh - 24px)); margin: 0 auto; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-overlay); color: var(--ink); box-shadow: var(--shadow-overlay); }
+.cn-pop:popover-open { display: flex; }
+.cn-pop:focus { outline: none; }
+@supports (position-area: block-end) {
+  /* The height follows the room on that side. The smallest height is what makes it flip to the other one. */
+  .cn-pop { inset: auto; margin: 6px 0; height: min(520px, 100% - 12px); min-height: min(360px, 60dvh); position-area: block-end span-inline-end; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; }
+}
+.cn-pop__body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.cn-pop__body > .ui-input { width: auto; margin: 10px 10px 6px; flex: none; }
+.cn-pop__list { position: relative; flex: 1; min-height: 0; padding: 0 6px 8px; overflow: auto; overscroll-behavior: contain; }
+.cn-pop__plan { display: flex; justify-content: space-between; gap: 8px; padding: 10px 10px 4px; font-size: 13px; font-weight: 600; color: var(--ink-muted); }
+.cn-pop__plan > span + span { font-weight: 400; }
+.cn-pop__plan > span.is-warn { color: var(--warning); }
+.cn-pop__item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px; padding: 4px 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: 14.5px; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.cn-pop__item:hover, .cn-pop__item:focus-visible { background: var(--surface-raised); }
+.cn-pop__item:focus-visible { outline-offset: -2px; }
+.cn-pop__item[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-text); }
+.cn-pop__item svg { flex: none; }
+.cn-pop__none { padding: 14px 10px; font-size: 14px; color: var(--ink-muted); }
+.cn-pop__efforts { flex: none; padding: 10px 12px 12px; border-top: 1px solid var(--border); font-size: 13px; color: var(--ink-muted); }
+.cn-pop__efforts > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.cn-pop__efforts button { min-height: 32px; padding: 0 9px; border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: none; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.cn-pop__efforts button:hover { background: var(--surface-raised); }
+.cn-pop__efforts button[aria-pressed='true'] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+@media (max-width: 800px) {
+  .cn-job { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .cn-job--head { display: none; }
+  .cn-save { flex-direction: row-reverse; justify-content: flex-end; }
+  @supports (position-area: block-end) { .cn-pop { position-area: block-end span-all; position-try-fallbacks: flip-block; } }
+  .cn-pick__column { display: block; }
+  .cn-pop__body > .ui-input { min-height: 44px; font-size: 16px; }
+  .cn-pop__item, .cn-pop__efforts button { min-height: 44px; }
+}
 
 .cn-details > summary { cursor: pointer; font-size: 14px; font-weight: 550; }
 .cn-details .cn-models { max-height: 240px; overflow: auto; margin-top: 8px; }

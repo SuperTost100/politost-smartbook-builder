@@ -20,6 +20,8 @@ export interface FunnelLike {
 let instance: FunnelLike | null = null;
 let usageCache = new Map<string, { at: number; value: Promise<RateLimits | null> }>();
 const USAGE_CACHE_MS = 60_000;
+/** Antigravity needs about 2.5 seconds. The Connections page waits for this answer the first time. */
+const USAGE_TIMEOUT_MS = 15_000;
 
 export function getFunnel(): FunnelLike {
   // A model list can lag behind its CLI; routes may name newer models.
@@ -35,12 +37,22 @@ export function setFunnel(fake: FunnelLike | null) {
   usageCache = new Map();
 }
 
-/** The account's usage windows, read at most once a minute. Null for providers that cannot report them (only Codex can). Read through the same Codex home as the calls. */
+/** Makes the next accountUsage ask the CLIs again. */
+export function forgetUsage() {
+  usageCache.clear();
+}
+
+/** The account's usage windows, read at most once a minute. Null when the provider cannot report them or does not answer in time. Codex is asked through the same home as the calls. */
 export function accountUsage(provider: string, config: Config): Promise<RateLimits | null> {
-  if (provider !== 'codex') return Promise.resolve(null);
   const hit = usageCache.get(provider);
   if (hit && Date.now() - hit.at < USAGE_CACHE_MS) return hit.value;
-  const value = getFunnel().rateLimits(provider as never, { env: codexEnv(config) }).catch(() => null);
+  // The answer does not wait for the CLI to stop: a process it started can keep its output open after the signal.
+  const stop = new AbortController();
+  const late = new Promise<null>((resolve) => {
+    setTimeout(() => { stop.abort(); resolve(null); }, USAGE_TIMEOUT_MS).unref();
+  });
+  const asked = getFunnel().rateLimits(provider as never, { signal: stop.signal, ...(provider === 'codex' ? { env: codexEnv(config) } : {}) }).catch(() => null);
+  const value = Promise.race([asked, late]);
   usageCache.set(provider, { at: Date.now(), value });
   return value;
 }

@@ -520,7 +520,8 @@ describe('probe and connections', () => {
     kit.ctx.saveSettings({ routes: DEFAULT_ROUTES });
     const r = await probeRole(kit.ctx, 'illustrator');
     assert.equal(r.ok, true);
-    assert.match(r.detail, /codex\/gpt-6-sol/);
+    const { provider, model } = DEFAULT_ROUTES.illustrator.primary;
+    assert.ok(r.detail.startsWith(`${provider}/${model} `), r.detail);
   });
 
   test('probeRole reports failure with the action', async () => {
@@ -589,6 +590,27 @@ describe('probe and connections', () => {
     assert.match(fresh.notebooklm.error ?? '', /signed out meanwhile/);
   });
 
+  test('a fresh check reads the weekly usage again, also within its minute', async () => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    await getConnections(kit.ctx, { fresh: true });
+    const asked = fake.rateLimitOptions.length;
+    assert.ok(asked > 0);
+    await getConnections(kit.ctx, { fresh: true });
+    assert.equal(fake.rateLimitOptions.length, asked * 2);
+  });
+
+  test('a CLI that never answers about its usage is stopped after 15 seconds and left out', async (t) => {
+    setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
+    const signals: AbortSignal[] = [];
+    fake.rateLimits = (_id, opts) => { signals.push(opts!.signal!); return new Promise(() => {}); };
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const answer = getConnections(kit.ctx);
+    while (signals.length < 2) await new Promise((r) => setImmediate(r)); // Claude and Codex are signed in
+    t.mock.timers.tick(15_000);
+    assert.deepEqual((await answer).providers.map((p) => p.usage), [[], [], [], []]);
+    assert.ok(signals.every((s) => s.aborted));
+  });
+
   test('a NotebookLM call that failed starts a new check, also within the minute', async () => {
     let nlm = 'before';
     setNlmRunner(async () => ({ code: 1, stdout: '', stderr: nlm }));
@@ -637,7 +659,7 @@ describe('probe and connections', () => {
     assert.match(builtIn.error ?? '', /older built-in list/);
   });
 
-  test('getConnections shows the Codex usage windows and a reached limit', async () => {
+  test('getConnections shows the usage windows of every provider that reports them, and a reached limit', async () => {
     setNlmRunner(async () => ({ code: 1, stdout: '', stderr: 'not installed' }));
     fake.usage.codex = {
       provider: 'codex' as never,
@@ -645,12 +667,16 @@ describe('probe and connections', () => {
       secondary: { usedPercent: 10, windowMinutes: 10080 },
       limit: { kind: 'rate', detail: '5-hour window is full.' },
     };
-    const codex = (await getConnections(kit.ctx)).providers.find((p) => p.provider === 'codex')!;
+    fake.usage.claude = { provider: 'claude' as never, secondary: { usedPercent: 29, windowMinutes: 10080 } };
+    const { providers } = await getConnections(kit.ctx);
+    const codex = providers.find((p) => p.provider === 'codex')!;
     assert.deepEqual(codex.usage, [
-      { window: '5 hours', usedPercent: 100, resetsAt: '2026-10-16T16:33:51.000Z' },
-      { window: '7 days', usedPercent: 10, resetsAt: null },
+      { window: '5 hours', weekly: false, usedPercent: 100, resetsAt: '2026-10-16T16:33:51.000Z' },
+      { window: '7 days', weekly: true, usedPercent: 10, resetsAt: null },
     ]);
     assert.equal(codex.limit, '5-hour window is full.');
+    assert.deepEqual(providers.find((p) => p.provider === 'claude')!.usage, [{ window: '7 days', weekly: true, usedPercent: 29, resetsAt: null }]);
+    assert.deepEqual(providers.find((p) => p.provider === 'antigravity')?.usage ?? [], [], 'a provider that does not answer has no windows');
   });
 });
 
@@ -672,7 +698,7 @@ describe('lean homes for the CLIs', () => {
     assert.deepEqual(fake.calls.map((c) => c.env), [{ CODEX_HOME: home }, undefined, { CODEX_HOME: home }]);
     assert.equal(readlinkSync(join(home, 'auth.json')), join(process.env.CODEX_HOME!, 'auth.json'));
     // accountUsage runs when a role has a fallback: it reads the usage windows through the same home.
-    assert.deepEqual(fake.rateLimitOptions[0], { env: { CODEX_HOME: home } });
+    assert.deepEqual(fake.rateLimitOptions.map((o) => o?.env), [{ CODEX_HOME: home }], 'only Codex is asked before a call');
   });
 
   test('a login that Codex rewrote during a call is back in the real place as soon as the call ends', async () => {
@@ -770,10 +796,9 @@ describe('one limit per provider', () => {
   }
 
   test('seven role pools on one provider never run more calls than its limit', async () => {
-    setRoutes({}, { codex: 2 });
+    const codexRoles = ROLES.slice(0, 7);
+    setRoutes(Object.fromEntries(codexRoles.map((r) => [r, { primary: route('codex') }])), { codex: 2 });
     const { state, step } = busy();
-    const codexRoles = ROLES.filter((r) => kit.ctx.settings().routes[r].primary.provider === 'codex');
-    assert.ok(codexRoles.length >= 6, 'the default routes put many roles on Codex');
     fake.steps.push(...Array.from({ length: 24 }, () => step));
     await Promise.all(Array.from({ length: 24 }, (_, i) => runRole(kit.ctx, { ...base, role: codexRoles[i % codexRoles.length] })));
     assert.equal(state.peakPerProvider.codex, 2);
@@ -1203,8 +1228,8 @@ describe('a parse function instead of a schema', () => {
   });
 });
 
-test('no default route names the older Claude Sonnet', () => {
+test('no default route names an older Claude model', () => {
   const models = Object.values(DEFAULT_ROUTES).flatMap((r) => [r.primary, r.fallback]).filter((x) => x?.provider === 'claude').map((x) => x!.model);
   assert.ok(models.length >= 6);
-  for (const m of models) assert.ok(['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'].includes(m), m);
+  for (const m of models) assert.ok(['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5'].includes(m), m);
 });

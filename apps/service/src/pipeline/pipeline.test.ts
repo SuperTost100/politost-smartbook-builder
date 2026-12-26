@@ -4103,8 +4103,9 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
       verdicts({ severity: 'minor' }, { severity: 'major' }, { severity: 'minor' }, { severity: 'major' }),
     );
     const r = await review();
-    assert.deepEqual([r.samples, r.sampleModels, r.chapterRead, r.crossModel, r.model, r.merged, r.issues, r.lowered], [2, ['gpt-6-sol', 'gpt-6-sol'], true, 'claude-opus-5-5', 'gpt-6-sol', 1, 4, 1]);
-    assert.deepEqual(fake.calls.slice(0, 3).map((c) => c.selection.model), ['gpt-6-sol', 'gpt-6-sol', 'claude-opus-5-5']);
+    const [reviewer, cross] = [DEFAULT_ROUTES.reviewer.primary.model, DEFAULT_ROUTES.crossReviewer.primary.model];
+    assert.deepEqual([r.samples, r.sampleModels, r.chapterRead, r.crossModel, r.model, r.merged, r.issues, r.lowered], [2, [reviewer, reviewer], true, cross, reviewer, 1, 4, 1]);
+    assert.deepEqual(fake.calls.slice(0, 3).map((c) => c.selection.model), [reviewer, reviewer, cross]);
     assert.equal(fake.calls[0].prompt, fake.calls[1].prompt, 'every sample reads the same prompt');
     assert.match(fake.calls[0].system ?? '', /Report every error you find; there is no limit\./);
     assert.doesNotMatch(fake.calls[0].system ?? '', /fewer, solid issues/);
@@ -4173,7 +4174,7 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
     assert.match(prompt, /ISSUES ALREADY FIXED[\s\S]*Ipotesi mancante/);
     assert.match(prompt, /ISSUES STILL OPEN[\s\S]*Resta aperto/);
     assert.match(prompt, /MISTAKES FIXED IN OTHER CHAPTERS[\s\S]*Un estremo interno non richiede la derivabilità/);
-    assert.equal(fake.calls[6].selection.model, 'claude-opus-5-5');
+    assert.equal(fake.calls[6].selection.model, DEFAULT_ROUTES.crossReviewer.primary.model);
     assert.deepEqual(issues(`source = 'review' AND status = 'open'`).map((i) => i.message).sort(), ['Resta aperto', 'Stesso errore altrove']);
 
     // The next fix makes the chapter due again, but the review queued at the end of a generate run does not ask: one call on the changed text.
@@ -4261,11 +4262,12 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
     samples(2);
     seedOutline([['c1', ['s1']]]);
     const r1 = seedRevision('s1', 'Una frase.');
-    // The first reviewer call hits the Codex limit: both samples run on the fallback (Sonnet).
+    // The first reviewer call hits the Codex limit: both samples run on the fallback.
     fake.next(quota(), answer({ issues: [] }), answer({ issues: [] }), crossNone);
     const first = await review();
     done(first);
-    assert.deepEqual([first.samples, first.sampleModels, first.chapterRead], [2, ['claude-sonnet-5-5', 'claude-sonnet-5-5'], undefined]);
+    const fallback = DEFAULT_ROUTES.reviewer.fallback!.model;
+    assert.deepEqual([first.samples, first.sampleModels, first.chapterRead], [2, [fallback, fallback], undefined]);
     assert.equal(sweepDue(ctx, P, 'c1', ['c1', 's1'], heads(r1)), true, 'the chapter still needs a read on the reviewer model');
   });
 
@@ -4472,7 +4474,7 @@ describe('chemistry figures: structures and photos', () => {
     assert.equal(JSON.parse(a.spec).shows, shows);
     assert.match(current('s1'), new RegExp(`src="assets/${a.filename}"`));
     assert.doesNotMatch(current('s1'), /s1-partitore\.svg/);
-    assert.equal(fake.calls[2].selection.model, 'gpt-6-sol', 'the third call is the illustrator');
+    assert.equal(fake.calls[2].selection.model, DEFAULT_ROUTES.illustrator.primary.model, 'the third call is the illustrator');
     assert.match(fake.calls[2].prompt, /What the figure shows:\nA voltage divider/);
   });
 

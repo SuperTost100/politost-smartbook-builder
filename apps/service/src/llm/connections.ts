@@ -6,7 +6,7 @@ import type { AppContext } from '../context.ts';
 import { lastNlmStatus, notebookStatus, NLM_LOGIN_COMMAND, type NotebookStatus } from '../evidence/nlm.ts';
 import { stockKeys } from '../figures/stock.ts';
 import type { RateLimits, UsageWindow } from 'cli-funnel';
-import { accountUsage, getFunnel, type FunnelLike } from './funnel.ts';
+import { accountUsage, forgetUsage, getFunnel, type FunnelLike } from './funnel.ts';
 
 const CLI_PROVIDERS = ['claude', 'codex', 'agent', 'antigravity'];
 const CACHE_MS = 60_000;
@@ -25,7 +25,10 @@ export function resetConnectionsCache() {
 function check(ctx: AppContext, fresh: boolean): Promise<Snapshot> {
   const funnel = getFunnel();
   if (running?.funnel === funnel && (running.fresh || !fresh)) return running.value;
-  if (fresh) funnel.refresh?.();
+  if (fresh) {
+    funnel.refresh?.();
+    forgetUsage();
+  }
   const value = Promise.all([detectProviders(funnel, ctx), notebookStatus({ fresh })]).then(
     ([providers, notebooklm]) => {
       const snapshot: Snapshot = { at: Date.now(), funnel, providers, notebooklm };
@@ -94,7 +97,7 @@ function windowLabel(w: UsageWindow, fallback: string): string {
 
 function usageWindows(u: RateLimits): ProviderStatus['usage'] {
   const windows: [UsageWindow | undefined, string][] = [[u.primary, 'Short window'], [u.secondary, 'Long window']];
-  return windows.flatMap(([w, name]) => (w ? [{ window: windowLabel(w, name), usedPercent: w.usedPercent, resetsAt: w.resetsAt ?? null }] : []));
+  return windows.flatMap(([w, name]) => (w ? [{ window: windowLabel(w, name), weekly: w.windowMinutes === 10_080, usedPercent: w.usedPercent, resetsAt: w.resetsAt ?? null }] : []));
 }
 
 export function findOnPath(names: string[], extra: string[] = []): string | null {
