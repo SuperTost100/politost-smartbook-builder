@@ -198,7 +198,7 @@ describe('changed since the last export', () => {
   it('lists the questions that entered, left or changed chapter', async () => {
     compiles([]);
     const { projectId, outlineRevId } = await projectWithOutline(t, 'questions-move');
-    const outline = { chapters: [...sampleOutline.chapters, { id: 'c2', slug: 'derivate', title: 'Derivate', sections: [{ id: 's3', title: 'Regole' }] }] };
+    const outline = { chapters: [...sampleOutline.chapters, { id: 'c2', slug: 'derivate', title: 'Derivate', sections: [{ id: 's3', title: 'Regole', outside: true }] }] };
     const rev = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline, baseRevId: outlineRevId })).body;
     await t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: rev.id });
     saveHuman(t.ctx, projectId, 's1', 'Un testo.', null);
@@ -254,11 +254,11 @@ describe('changed since the last export', () => {
     };
     const list = async () => (await overview(projectId)).changed.map((c) => [c.id, c.kind, c.number, c.title, c.added, c.removed]);
 
-    await approve([{ ...sampleOutline.chapters[0], sections: [{ id: 's1', title: 'Definizione' }, { id: 's3', title: 'Esempi' }] }]);
+    await approve([{ ...sampleOutline.chapters[0], sections: [{ id: 's1', title: 'Definizione', outside: true }, { id: 's3', title: 'Esempi', outside: true }] }]);
     assert.deepEqual(await list(), [['s3', 'section', '1.2', 'Esempi', true, false], ['s2', 'section', '', 'Teoremi', false, true]]);
     assert.deepEqual((await t.req('GET', `/api/projects/${projectId}/export-overview/s2`)).body.parts, [{ field: null, before: 'Un teorema.', after: '' }]);
 
-    await approve([{ id: 'c2', slug: 'esempi', title: 'Esempi', sections: [{ id: 's3', title: 'Esempi' }] }]);
+    await approve([{ id: 'c2', slug: 'esempi', title: 'Esempi', sections: [{ id: 's3', title: 'Esempi', outside: true }] }]);
     assert.deepEqual(await list(), [
       ['s3', 'section', '1.1', 'Esempi', true, false], ['s1', 'section', '', 'Definizione', false, true], ['s2', 'section', '', 'Teoremi', false, true], [q, 'question', '', 'Exercise · Limiti', false, true],
     ]);
