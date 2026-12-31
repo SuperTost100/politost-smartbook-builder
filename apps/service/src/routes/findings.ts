@@ -6,7 +6,7 @@ import { splitBlocks } from '@smartbuilder/content';
 import { findingKind, fixLine, foundBy, plainMessage, type AnswerResult, type FindingDetail, type IssueStatus, type ReviewIssue, type SectionView } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
-import { currentFixJob, cutText, findingList, findingsOfKind, findingsOverview, getIssue, issuesBeingFixed, issuesChanged, outcomeText, bookPlaces, row, wasCut } from '../repo/index.ts';
+import { currentFixJob, cutText, findingList, findingsOfKind, findingsOverview, getIssue, issuesBeingFixed, issuesChanged, outcomeText, bookPlaces, row, wasCut, takeBackAnswers } from '../repo/index.ts';
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
 import { buildSectionView } from './views.ts';
@@ -54,7 +54,8 @@ export function registerFindingRoutes(app: FastifyInstance, ctx: AppContext) {
     // A finding in a job is answered by the job. One that has this answer already keeps it.
     const ids = issues.filter((i) => !held.has(i.id) && i.status !== status && (body.answer === 'open' ? i.status !== 'proposed' : true)).map((i) => i.id);
     if (!ids.length && issues.some((i) => held.has(i.id))) throw new HttpError(409, 'being_fixed', 'A job is fixing this finding, so it takes no other answer now.', 'Wait for the job, or stop it first.');
-    ctx.db.tx(() => { for (const id of ids) ctx.db.run('UPDATE review_issues SET status = ? WHERE id = ?', status, id); });
+    if (status === 'open') takeBackAnswers(ctx, projectId, ids);
+    else ctx.db.tx(() => { for (const id of ids) ctx.db.run('UPDATE review_issues SET status = ? WHERE id = ?', status, id); });
     issuesChanged(ctx, projectId, ids);
     return { ids, run: null, joined: false };
   });

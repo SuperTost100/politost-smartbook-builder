@@ -10,7 +10,7 @@ import type { AiChange } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { blockKeys, diffRuns, placesOf, replaceBlocks, sameKeys, sourceOf, type Run } from './passages.ts';
-import { issuesChanged } from './issues.ts';
+import { issuesChanged, UNDONE_BY_AUTHOR } from './issues.ts';
 import type { Rec } from './util.ts';
 
 type Citations = Record<string, string[]>;
@@ -31,8 +31,11 @@ export interface ChangeRow {
 export interface NewChanges {
   reason: AiChange['reason'];
   runId?: string | null;
-  /** `blocks`: the old blocks changed for this finding. Without any, the passage that holds its quote gets it, and failing that every passage. */
-  issues?: { id: string; quote?: string; blocks?: number[] }[];
+  /**
+   * `blocks`: the old blocks changed for this finding. `after`: for passages only added for it, how many old blocks stand before
+   * each. Without either, the passage that holds its quote gets the finding, and failing that every passage.
+   */
+  issues?: { id: string; quote?: string; blocks?: number[]; after?: number[] }[];
   /** `kept` when the author approved the text before it was applied. */
   state?: 'new' | 'kept';
 }
@@ -62,7 +65,7 @@ export function reopenFindings(ctx: AppContext, projectId: string, issueIds: str
   return ids;
 }
 
-export const UNDONE_BY_AUTHOR = 'The AI fix was undone, and the text is back as it was before it.';
+export { UNDONE_BY_AUTHOR };
 
 const decide = (ctx: AppContext, row: ChangeRow, to: 'kept' | 'undone') =>
   ctx.db.run('UPDATE ai_changes SET state = ?, block = NULL, covered_by = NULL, decided_at = ? WHERE id = ?', to, now(), row.id);
@@ -285,7 +288,7 @@ function insertPassages(ctx: AppContext, p: { projectId: string; nodeId: string;
   // A change that adds a block after block n is a run between n and n + 1.
   const holds = (r: Run, block: number) => (r.a0 === r.a1 ? block === r.a0 || block === r.a0 - 1 : block >= r.a0 && block < r.a1);
   const places = new Map(issues.map((i) => {
-    const named = runs.filter((r) => i.blocks?.some((n) => holds(r, n)));
+    const named = runs.filter((r) => i.blocks?.some((n) => holds(r, n)) || (r.a0 === r.a1 && i.after?.includes(r.a0)));
     const quoted = named.length || !i.quote?.trim() ? [] : runs.filter((r) => old.slice(r.a0, r.a1).some((b) => b.includes(i.quote!.trim())));
     return [i.id, named.length ? named : quoted.length ? quoted : runs] as const;
   }));

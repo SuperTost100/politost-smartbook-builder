@@ -749,10 +749,12 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
           const verdict = await checkOf(guarded.kept, `1. The author asked for this rewrite${t.task.input.selection ? ` of the passage "${cut(String(t.task.input.selection), 2000)}"` : ''}: ${t.task.input.instruction || 'write it better'}`, false);
           checked = true;
           const harmful = verdict.data.changes.find((c) => c.verdict === 'harmful' && guarded.kept.includes(c.block));
-          const missed = verdict.data.issues.find((i) => i.index === 1 && !i.fixed);
+          const answer = verdict.data.issues.find((i) => i.index === 1);
           const why = (reason: string) => (reason.trim() ? `: ${reason.trim().replace(/\.$/, '')}` : '');
           if (harmful) waitReason = `This rewrite waits for you because the check found a problem in it${why(harmful.reason)}.`;
-          else if (missed) waitReason = `This rewrite waits for you because the check found that it does not do what you asked${why(missed.reason)}.`;
+          else if (answer && !answer.fixed) waitReason = `This rewrite waits for you because the check found that it does not do what you asked${why(answer.reason)}.`;
+          else if (guarded.kept.some((b) => !verdict.data.changes.some((c) => c.block === b))) waitReason = 'This rewrite waits for you because the check gave no verdict on one of its changes.';
+          else if (!answer) waitReason = 'This rewrite waits for you because the check did not say whether it does what you asked.';
         } catch (err) {
           // As for a fix: when the check cannot run, the guards alone decide.
           if (!(err instanceof TaskError) || t.signal.aborted) throw err;

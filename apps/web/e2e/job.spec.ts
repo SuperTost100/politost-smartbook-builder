@@ -235,6 +235,28 @@ test('each fold and "Show more" download their list only when asked', async ({ p
   await expect(page.locator('.rn-run')).toHaveCount(1);
 });
 
+test('an open list follows the job while the page asks by itself, also when the job ends', async ({ page }) => {
+  // The mock API closes the event stream at once, so only the poll of the job brings news.
+  await mockApi(page);
+  const finished = done.slice(0, 12);
+  let status: 'running' | 'completed' = 'running';
+  await jobRoutes(page, () => jobView(runOf({ fixesIssues: true, status }), { done: partOf(finished) }), { pieces: { done: finished } });
+  await page.goto('/books/p1/run/r9');
+  await page.getByRole('button', { name: /^Done/ }).click();
+  const list = page.locator('.rn-folds .pt-fold').filter({ has: page.getByRole('button', { name: /^Done/ }) });
+  await list.getByRole('button', { name: 'Show more' }).click();
+  await expect(list.getByRole('listitem')).toHaveCount(12);
+
+  finished.push(...done.slice(12, 15));
+  await expect(list.getByRole('listitem')).toHaveCount(15, { timeout: 15_000 });
+
+  finished.push(...done.slice(15, 30));
+  status = 'completed';
+  await expect(list.getByRole('listitem')).toHaveCount(25, { timeout: 15_000 });
+  await list.getByRole('button', { name: 'Show more' }).click();
+  await expect(list.getByRole('listitem')).toHaveCount(30);
+});
+
 test('without an id the page shows the job that has not ended, and an unknown id says so calmly', async ({ page }) => {
   await mockApi(page);
   const old = runOf({ id: 'r8', status: 'completed', createdAt: new Date().toISOString() });

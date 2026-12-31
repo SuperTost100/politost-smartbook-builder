@@ -5,6 +5,7 @@ import type { AiChange } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { newId, now } from '../db/db.ts';
 import { makeCtx, seedProject } from '../llm/testkit.ts';
+import { relint } from '../routes/views.ts';
 import type { NewChanges } from './changeTracking.ts';
 import { acceptProposal, createQuestion, currentHead, decideChanges, getQuestion, insertProposal, listChanges, repairHead, repairQuestionText, restoreRevision, saveHuman, updateQuestion } from './index.ts';
 import { blockKeys, diffRuns, replaceBlocks, revertAll } from './passages.ts';
@@ -87,6 +88,19 @@ describe('undo', () => {
     assert.deepEqual([issueStatus('i1'), issueStatus('i2')], ['accepted', 'open']);
   });
 
+  test('a compile finding stays open through the lint of the save that brought the old text back', () => {
+    const takeBack: ((oldRevId: string, old: string) => void)[] = [(revId) => restoreRevision(ctx, P, S, revId), (_, old) => human(old)];
+    takeBack.forEach((back, n) => {
+      const old = doc(`Uno ${n}.`, 'Due.');
+      const rev = human(old);
+      issue(`c${n}`, 'fixed', { source: 'lint', category: 'compile:formula-ref-unknown' });
+      ai(doc(`Uno ${n}, corretto.`, 'Due.'), { issues: [{ id: `c${n}` }] });
+      back(rev.id, old);
+      relint(ctx, P, S);
+      assert.equal(issueStatus(`c${n}`), 'open');
+    });
+  });
+
   test('one of two changes, whichever it is; the other keeps its place and its Undo', () => {
     for (const first of [0, 1]) {
       human(doc('A.', 'B.', 'C.', 'D.'));
@@ -110,6 +124,22 @@ describe('undo', () => {
     assert.equal(text(), doc('A.', 'B, altro.', 'C.'));
     assert.equal(ctx.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM content_revisions')!.n, before + 1);
     assert.deepEqual(marks().map((c) => [c.runId, c.block]), [['run2', 1]]);
+  });
+
+  test('a bulk answer decides what the author saw: a change recorded after the newest of the list stays as it is', () => {
+    human(doc('A.', 'B.', 'C.', 'D.'));
+    ai(doc('A, nuovo.', 'B.', 'C, nuovo.', 'D.'));
+    // The two answers below go to the same job and to all jobs, so both dates are set by hand.
+    ctx.db.run(`UPDATE ai_changes SET created_at = '2026-12-31T10:00:00.000Z'`);
+    ai(doc('A, nuovo.', 'B, nuovo.', 'C, nuovo.', 'D.'));
+    ctx.db.run(`UPDATE ai_changes SET created_at = '2026-12-31T10:00:05.000Z' WHERE after = 'B, nuovo.'`);
+    const until = '2026-12-31T10:00:00.000Z';
+    assert.equal(decideChanges(ctx, P, { action: 'undo', runId: 'run1', until }).done.length, 2);
+    assert.equal(text(), doc('A.', 'B, nuovo.', 'C.', 'D.'));
+    assert.deepEqual(decideChanges(ctx, P, { action: 'keep', until }), { done: [], refused: [] });
+    assert.equal(marks().length, 1);
+    assert.equal(decideChanges(ctx, P, { action: 'keep', until: marks()[0]!.createdAt }).done.length, 1);
+    assert.equal(marks().length, 0);
   });
 
   test('after the author edited elsewhere: the edit stays, with its blank lines and spaces', () => {

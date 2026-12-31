@@ -3551,6 +3551,22 @@ describe('fixes are applied directly, behind guards and a cheap check', () => {
       assert.equal(listChanges(ctx, P).total, 0);
     });
 
+    test('it waits, with what happened, when the check leaves out a change or the answer to the instruction', async () => {
+      const silent: [unknown, string][] = [
+        [{ changes: [{ block: 0, verdict: 'good', reason: '' }], issues: [{ index: 1, fixed: true, reason: '' }] }, 'This rewrite waits for you because the check gave no verdict on one of its changes.'],
+        [{ changes: [{ block: 0, verdict: 'good', reason: '' }, { block: 1, verdict: 'good', reason: '' }], issues: [] }, 'This rewrite waits for you because the check did not say whether it does what you asked.'],
+      ];
+      seedRevision('s1', TWO);
+      for (const [verdict, reason] of silent) {
+        fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Primo, nuovo.' }, { block: 1, text: 'Secondo, nuovo.' }] }), answer(verdict));
+        const r = await rewrite();
+        assert.equal(r.status, 'proposal');
+        assert.equal(head().markdown, TWO);
+        assert.equal(revision(r.revId!).waitReason, reason);
+      }
+      assert.equal(listChanges(ctx, P).total, 0);
+    });
+
     test('one that changes nothing says so on its job, and leaves the text and the proposals alone', async () => {
       seedRevision('s1', TWO);
       fake.next(patchAnswer({ figures: [], changes: [] }));
@@ -4955,6 +4971,22 @@ describe('figures pass: figures for written sections, text untouched', () => {
       assert.equal(of('f1').status, 'fixed');
       assert.equal(of('f2').status, 'open');
       assert.match(of('f2').resolution, /No figure answered this issue/);
+    });
+
+    test('two findings with a figure each: each change carries its own finding, and Undo of one leaves the other answered', async () => {
+      seedOutline([['c1', ['s1']]]);
+      seedRevision('s1', "L'ammoniaca ha una coppia solitaria.\n\nAltro.\n\nFine.");
+      missing();
+      missing({ id: 'f2', quote: 'Altro.', message: 'Manca un secondo schema' });
+      const input = { nodeId: 's1', issueIds: ['f1', 'f2'], brief: '1. Manca la struttura\n2. Manca un secondo schema' };
+      fake.next(answer({ figures: [fig({ issue: 1 }), fig({ key: 'entalpia', kind: 'levels', caption: "Diagramma entalpico della formazione dell'acqua", alt: 'Diagramma', structure: null, levels, issue: 2, afterBlock: 2 })], noFigureReason: null }), answer(keepAll(2)));
+      await sectionFigures(ctx, startTask('section.figures', input));
+      const marks = listChanges(ctx, P).items;
+      assert.deepEqual(marks.map((c) => [c.block, c.issueIds]).sort(), [[1, ['f1']], [3, ['f2']]]);
+      ctx.db.run(`UPDATE tasks SET state = 'succeeded'`);
+      decideChanges(ctx, P, { action: 'undo', ids: [marks.find((c) => c.block === 1)!.id] });
+      const statusOf = (id: string) => ctx.db.get<{ status: string }>('SELECT status FROM review_issues WHERE id = ?', id)!.status;
+      assert.deepEqual([statusOf('f1'), statusOf('f2')], ['open', 'fixed']);
     });
 
     test('when the pass proposes none, or the section is full, the issue stays open with the reason', async () => {

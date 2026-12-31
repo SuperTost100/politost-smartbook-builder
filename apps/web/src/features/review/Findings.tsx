@@ -120,7 +120,9 @@ function Rows({ filter, label, mixed, kinds, pinned, empty, onAnswer, ...p }: Ro
     next.current = null;
   }, [ids, p.openId]);
 
-  if (q.error && !items.length) return <div className="rv-foot"><p className="rv-error" role="alert">{errorText(q.error)}</p><button type="button" className="ui-btn ui-btn--sm" onClick={() => void q.refetch()}>Try again</button></div>;
+  // The list itself did not load. A finding opened from a link can still be on screen, so the way to ask again is not tied to an empty list.
+  const failed = q.isLoadingError && <div className="rv-foot"><p className="rv-error" role="alert">{errorText(q.error)}</p><button type="button" className="ui-btn ui-btn--sm" onClick={() => void q.refetch()}>Try again</button></div>;
+  if (failed && !items.length) return failed;
   if (!q.data && !items.length) return <div className="rv-foot" aria-busy="true" aria-label="Loading the findings"><div className="ui-skeleton" style={{ height: 88, flex: 1 }} /></div>;
   if (!items.length) return <p className="rv-foot ui-muted">{empty ?? 'No finding of this kind is left.'}</p>;
   return (
@@ -128,6 +130,7 @@ function Rows({ filter, label, mixed, kinds, pinned, empty, onAnswer, ...p }: Ro
       <ul className="rv-rows" aria-label={label} ref={list}>
         {items.map((f) => <Row key={f.id} f={f} mixed={mixed} kinds={kinds} open={p.openId === f.id} {...p} onAnswer={answer} />)}
       </ul>
+      {failed}
       {left > 0 && <More left={left} loading={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()} />}
       {q.isFetchNextPageError && <p className="rv-foot rv-error" role="alert">{errorText(q.error)}</p>}
     </>

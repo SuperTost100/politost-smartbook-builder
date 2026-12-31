@@ -36,7 +36,7 @@ const rows = (pid: string, items: JobPiece[]) => items.map((p) => <PieceRow key=
 /** The first ten of the pieces still to do or done, and "Show more" for the others, 25 at a time. */
 export function PartList({ pid, runId, part, first }: { pid: string; runId: string; part: 'next' | 'done'; first: { total: number; items: JobPiece[] } }) {
   const [more, setMore] = useState(false);
-  if (more) return <AllPieces pid={pid} runId={runId} part={part} first={first.items} />;
+  if (more) return <AllPieces pid={pid} runId={runId} part={part} first={first} />;
   return (
     <>
       <ul className="rn-pieces">{rows(pid, first.items)}</ul>
@@ -45,10 +45,22 @@ export function PartList({ pid, runId, part, first }: { pid: string; runId: stri
   );
 }
 
+/** How many pieces a part has, and which stand first with how many findings. */
+const partMark = (total: number, items: JobPiece[]) => `${total} ${items.map((p) => `${p.id}:${p.findings.length}`).join()}`;
+
 /** Mounted by the first "Show more", so nothing is downloaded before it. */
-function AllPieces({ pid, runId, part, first }: { pid: string; runId: string; part: 'next' | 'done'; first: JobPiece[] }) {
+function AllPieces({ pid, runId, part, first }: { pid: string; runId: string; part: 'next' | 'done'; first: { total: number; items: JobPiece[] } }) {
   const q = useJobPieces(runId, part);
-  const items = q.data?.pages.flatMap((p) => p.items) ?? first;
+  const items = q.data?.pages.flatMap((p) => p.items) ?? first.items;
+  // Without the event stream only the job view is asked again, so the list is read again when the view no longer matches it.
+  // Once for each new view: when the events have already refreshed the list, the two match and nothing is downloaded.
+  const view = partMark(first.total, first.items);
+  const compared = useRef('');
+  useEffect(() => {
+    if (!q.data || q.isFetching || compared.current === view) return;
+    compared.current = view;
+    if (partMark(q.data.pages.at(-1)!.total, items.slice(0, first.items.length)) !== view) void q.refetch();
+  }, [view, q.isFetching]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = useRef<HTMLUListElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const hasButton = !q.data || q.hasNextPage;
