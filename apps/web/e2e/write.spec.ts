@@ -370,6 +370,15 @@ test('on a phone the chapters are one line that opens, and no state makes the pa
   await expect(page.getByRole('navigation', { name: 'Chapters and sections' })).toHaveCount(0);
 });
 
+test('on a phone a long line of code inside a sentence goes on the next line', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const code = 'function [y_1,y_2,...,y_n]=nome_function(x_1,x_2,...,x_m)';
+  await alter(page, '/sections/s1', (s) => ({ ...s, current: { ...s.current, markdown: `${s.current.markdown}\n\nLa prima riga è \`${code}\`, sempre.` } }));
+  await open(page);
+  await expect(page.locator('.sb-prose code', { hasText: code })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
 test('outside sources are offered in a section whose outline allows them, and not in the others of the same book', async ({ page }) => {
   const item = page.getByRole('menuitem', { name: 'Find outside sources with AI' });
   await open(page);

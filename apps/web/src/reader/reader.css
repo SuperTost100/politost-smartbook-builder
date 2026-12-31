@@ -197,4 +197,7 @@ button.sb-link, .smartbook-ref.sb-link { display: inline; padding: 0; border: 0;
 @media (max-width: 720px) {
   .reader-preview { padding: var(--space-6) var(--space-4); }
   .sb-chhead h1 { font-size: 26px; line-height: 32px; }
+  /* Code in a sentence can be longer than the screen, and the page must not scroll sideways for it. */
+  .sb-prose code { white-space: normal; overflow-wrap: anywhere; }
+  .sb-prose .content-code code { white-space: pre; overflow-wrap: normal; }
 }
