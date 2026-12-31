@@ -704,3 +704,18 @@ test('an older fix job that is retried does not rewrite a section next to the ne
   await j.queue.stop();
   assert.equal(j.seen.overlap, false);
 });
+
+test('a task still working in a job that was stopping when the service ended is over at the next start, and nothing of the job waits', async () => {
+  const { queue, projectId, db } = setup();
+  const issue = newId();
+  db.insert('review_issues', { id: issue, project_id: projectId, source: 'review', severity: 'major', category: 'math', message: 'm', status: 'open', created_at: now() });
+  const runId = queue.createRun(projectId, 'regenerate', [{ kind: 'section.revise', key: 'a', label: 'Fix', input: { nodeId: 's1', issueIds: [issue] } }]);
+  db.run(`UPDATE tasks SET state = 'running' WHERE run_id = ?`, runId);
+  db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, runId);
+  queue.start();
+  await queue.stop();
+  const task = db.get<{ state: string; finished_at: string | null }>('SELECT state, finished_at FROM tasks WHERE run_id = ?', runId)!;
+  assert.deepEqual([task.state, !!task.finished_at], ['cancelled', true]);
+  const run = queue.runSummary(runId)!;
+  assert.deepEqual([run.status, run.progress!.now, run.progress!.queued], ['cancelled', 0, 0]);
+});
