@@ -167,8 +167,8 @@ export interface FindingsOverview {
   /** Any job of the book that has not ended, this one or another. The checks wait for a fix job and for another check. */
   job: RunSummary | null;
   checks: {
-    /** The latest check that ended, and the numbers of the sections it read, the first ten at most. Null before the first one. */
-    last: { at: string; scope: ReviewScope | null; sections: string[]; chapters: number } | null;
+    /** The latest check that ended, and in how many chapters it read something. Null before the first one. */
+    last: { at: string; scope: ReviewScope; chapters: number } | null;
     review: ReviewState | null;
     /** Model calls that a sweep takes per chapter. */
     callsPerChapter: number;
@@ -197,6 +197,8 @@ export interface FindingDetail extends FindingRow {
   fix: string | null;
   hand: string | null;
   foundBy: string;
+  /** What is wrong, in Markdown source. */
+  message: string;
   /** The quoted text in full, as Markdown source. Empty when the finding has none. */
   quote: string;
   /** For a passage of the text: the quote changed, or it is no longer there. */

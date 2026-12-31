@@ -56,6 +56,13 @@ export interface TaskSpec {
   before?: string[];
 }
 
+/** The section or question a task of a fix job rewrites: two tasks with the same subject never run at the same time (see `mustWait`). */
+const subjectOf = (projectId: string, input: string): string | null => {
+  const i = json<{ nodeId?: unknown; questionId?: unknown }>(input, {});
+  const id = typeof i.questionId === 'string' ? i.questionId : typeof i.nodeId === 'string' ? i.nodeId : null;
+  return id && `${projectId}/${id}`;
+};
+
 export interface TaskContext {
   task: { id: string; runId: string; projectId: string; kind: string; key: string; label: string; input: Record<string, unknown>; attempts: number };
   signal: AbortSignal;
@@ -82,7 +89,7 @@ const TICK_MS = 400;
 export class Queue {
   readonly workerId = `${hostname()}:${process.pid}:${Date.now()}`;
   private handlers = new Map<string, Handler>();
-  private running = new Map<string, { abort: AbortController; pool: string; runId: string }>();
+  private running = new Map<string, { abort: AbortController; pool: string; runId: string; kind: string; subject: string | null }>();
   private timer: NodeJS.Timeout | null = null;
   private heartbeat: NodeJS.Timeout | null = null;
   private ticking = false;
@@ -158,6 +165,24 @@ export class Queue {
       this.db.run(`UPDATE runs SET status = 'running', finished_at = NULL WHERE id = ? AND status IN ('completed', 'failed')`, runId);
       return ids;
     });
+  }
+
+  /**
+   * Adds tasks to a job that is still going, on the author's request: they run in it as if they had been there from the start.
+   * A paused job stays paused. Returns false, and adds nothing, when the job has ended or is being cancelled: `addTasks` would
+   * open an ended job again. The caller may be inside a transaction, so the status read here is the one the tasks are added to.
+   */
+  join(runId: string, projectId: string, specs: TaskSpec[]): boolean {
+    const status = this.db.tx(() => {
+      const run = this.db.get<{ status: RunStatus }>('SELECT status FROM runs WHERE id = ?', runId);
+      if (!run || !['running', 'waiting', 'pausing', 'paused'].includes(run.status)) return null;
+      this.addTasks(runId, projectId, specs.map((s) => ({ ...s, input: { ...s.input, joined: true } })));
+      return run.status;
+    });
+    if (!status) return false;
+    this.events.emit('run.state', { status }, { projectId, runId });
+    this.wake();
+    return true;
   }
 
   pause(runId: string) {
@@ -314,14 +339,32 @@ export class Queue {
     return n;
   }
 
+  /**
+   * A section or a question is never rewritten by two tasks of fix jobs at the same time, also when one of the jobs was
+   * retried while another runs. A task that joined a job later (`join`) also waits for the earlier tasks of the same subject,
+   * so the check after a fix reads the text of that fix. Dependencies cannot say this: a task behind a failed one never runs,
+   * and the work a fix queues (its retry, a figure) does not exist yet when the other task joins. Earlier tasks that are
+   * stuck behind a failure or wait for the author hold nobody back. Plots are drawn next to each other: each is its own file.
+   */
+  private mustWait(c: TaskRecord & { run_kind: string; seq: number }): boolean {
+    if (c.run_kind !== 'regenerate') return false;
+    const subject = subjectOf(c.project_id, c.input);
+    if (!subject) return false;
+    for (const r of this.running.values()) if (r.subject === subject && !(r.kind === 'figure.plot' && c.kind === 'figure.plot')) return true;
+    if (!json<{ joined?: boolean }>(c.input, {}).joined) return false;
+    const earlier = this.db.all<{ id: string; input: string }>(`SELECT id, input FROM tasks WHERE run_id = ? AND rowid < ? AND state IN ('queued', 'retry_wait')`, c.run_id, c.seq)
+      .filter((t) => subjectOf(c.project_id, t.input) === subject);
+    return earlier.length > 0 && this.runnable(c.run_id, ['waiting_for_user', 'failed', 'cancelled'], earlier.map((t) => t.id)) > 0;
+  }
+
   private async tick() {
     if (this.ticking) return;
     this.ticking = true;
     try {
       const t = Date.now();
       this.db.run(`UPDATE tasks SET state = 'queued' WHERE state = 'retry_wait' AND retry_at <= ?`, t);
-      const candidates = this.db.all<TaskRecord>(`
-        SELECT t.* FROM tasks t JOIN runs r ON r.id = t.run_id
+      const candidates = this.db.all<TaskRecord & { run_kind: string; seq: number }>(`
+        SELECT t.*, t.rowid AS seq, r.kind AS run_kind FROM tasks t JOIN runs r ON r.id = t.run_id
         WHERE t.state = 'queued' AND r.status = 'running'
           AND NOT EXISTS (
             SELECT 1 FROM task_deps d JOIN tasks dt ON dt.id = d.dep_id
@@ -331,6 +374,7 @@ export class Queue {
         if (this.running.has(c.id)) continue;
         if (this.poolBusy(c.pool) >= this.poolLimit(c.pool)) continue;
         if (this.running.size >= MAX_RUNNING) break;
+        if (this.mustWait(c)) continue;
         this.claim(c);
       }
       this.settleRuns();
@@ -339,14 +383,14 @@ export class Queue {
     }
   }
 
-  private claim(c: TaskRecord) {
+  private claim(c: TaskRecord & { run_kind: string }) {
     const claimed = this.db.run(
       `UPDATE tasks SET state = 'running', lease_owner = ?, lease_until = ?, attempts = attempts + 1, started_at = ?, wait_reason = NULL WHERE id = ? AND state = 'queued'`,
       this.workerId, Date.now() + LEASE_MS, now(), c.id,
     );
     if (claimed.changes !== 1) return;
     const abort = new AbortController();
-    this.running.set(c.id, { abort, pool: c.pool, runId: c.run_id });
+    this.running.set(c.id, { abort, pool: c.pool, runId: c.run_id, kind: c.kind, subject: c.run_kind === 'regenerate' ? subjectOf(c.project_id, c.input) : null });
     this.emitTask(c, 'running');
     void this.execute({ ...c, attempts: c.attempts + 1 }, abort);
   }
@@ -458,7 +502,7 @@ export class Queue {
       const waiting = c.waiting_for_user ?? 0;
       // Work that can still happen without the author: not blocked, however far up the chain, by a failed or cancelled task
       // or by one that waits for the author.
-      const runnable = this.countRunnable(r.id, ['waiting_for_user', 'failed', 'cancelled']);
+      const runnable = this.runnable(r.id, ['waiting_for_user', 'failed', 'cancelled']);
       if (busy || runnable) {
         if (r.status === 'waiting') this.setRunStatus(r.id, 'running');
         continue;
@@ -477,10 +521,10 @@ export class Queue {
   }
 
   /**
-   * Queued and retrying tasks that no blocking task stands in the way of, directly or through other tasks.
+   * How many queued and retrying tasks, of the run or among `only`, no blocking task stands in the way of, directly or through other tasks.
    * A task is blocked when any task it depends on, at any depth, is in one of the blocking states.
    */
-  private countRunnable(runId: string, blocking: TaskState[]): number {
+  private runnable(runId: string, blocking: TaskState[], only?: string[]): number {
     const marks = blocking.map(() => '?').join(',');
     return this.db.get<{ n: number }>(`
       WITH RECURSIVE blocked(id) AS (
@@ -488,7 +532,7 @@ export class Queue {
         UNION
         SELECT d.task_id FROM task_deps d JOIN blocked b ON d.dep_id = b.id
       )
-      SELECT COUNT(*) AS n FROM tasks t WHERE t.run_id = ? AND t.state IN ('queued', 'retry_wait') AND t.id NOT IN (SELECT id FROM blocked)`,
-    runId, ...blocking, runId)?.n ?? 0;
+      SELECT COUNT(*) AS n FROM tasks t WHERE t.run_id = ? AND t.state IN ('queued', 'retry_wait') AND t.id NOT IN (SELECT id FROM blocked)${only ? ` AND t.id IN (${only.map(() => '?').join(',')})` : ''}`,
+    runId, ...blocking, runId, ...(only ?? []))?.n ?? 0;
   }
 }

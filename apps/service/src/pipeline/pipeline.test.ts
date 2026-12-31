@@ -4451,18 +4451,28 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
     assert.deepEqual(fixing(), ['i1', 'i3']);
     assert.equal(startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i3'] }).id, first, 'a second click joins the run');
 
+    // A fix asked while the job runs joins it, with the findings nobody holds yet (Q5 of the redesign).
     const second = startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i2'] }).id;
-    assert.notEqual(second, first);
-    assert.deepEqual(ctx.db.all<{ input: string }>('SELECT input FROM tasks WHERE run_id = ?', second).map((t) => JSON.parse(t.input).issueIds), [['i2']]);
-    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i2'] }), /already being fixed/);
+    assert.equal(second, first);
+    const ofS1 = () => ctx.db.all<{ input: string }>(`SELECT input FROM tasks WHERE run_id = ? AND kind = 'section.revise' ORDER BY rowid`, first).map((t) => JSON.parse(t.input).issueIds);
+    assert.deepEqual(ofS1(), [['i1'], ['i2']]);
+    startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i2'] });
+    assert.deepEqual(ofS1(), [['i1'], ['i2']], 'a finding already held is not added twice');
 
     // A cancelled fix can still finish and change the text, so its issues stay held until its task stops. That run is not joined.
-    ctx.db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, second);
+    ctx.db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, first);
     assert.deepEqual(fixing(), ['i1', 'i2', 'i3']);
-    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2'] }), /already being fixed/);
+    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2'] }), /is stopping/);
     issue('i4');
-    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2', 'i4'] }), /already being fixed/, 'nothing is left out in silence');
+    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2', 'i4'] }), /is stopping/, 'nothing is left out in silence');
+    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i4'] }), /is stopping/);
     assert.equal(fixing().includes('i4'), false);
+    assert.equal(ctx.db.all('SELECT id FROM runs').length, 1, 'and no second job starts next to it');
+
+    // A paused job takes the finding and stays paused.
+    ctx.db.run(`UPDATE runs SET status = 'paused' WHERE id = ?`, first);
+    assert.equal(startRun(ctx, P, 'regenerate', { issueIds: ['i4'] }).status, 'paused');
+    assert.ok(fixing().includes('i4'));
 
     // A long pause does not take an unfinished run off the list, which "Open run" and the Run pill read.
     for (let i = 0; i < 51; i++) ctx.db.insert('runs', { id: `later${i}`, project_id: P, kind: 'review', status: 'completed', snapshot: {}, created_at: now() });
@@ -4471,8 +4481,38 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
 
     // A fix that ended without closing its issue leaves it free for another try.
     ctx.db.run(`UPDATE tasks SET state = 'succeeded' WHERE run_id = ?`, first);
-    assert.deepEqual(fixing(), ['i2']);
-    assert.notEqual(startRun(ctx, P, 'regenerate', { issueIds: ['i1'] }).id, first);
+    assert.deepEqual(fixing(), []);
+    // The job has nothing left but has not been settled yet: the fix joins it and keeps it going.
+    assert.equal(startRun(ctx, P, 'regenerate', { issueIds: ['i1'] }).id, first);
+    assert.deepEqual(fixing(), ['i1']);
+    // Once it has ended it is not opened again: the fix is a job of its own.
+    ctx.db.run(`UPDATE tasks SET state = 'succeeded' WHERE run_id = ?`, first);
+    ctx.db.run(`UPDATE runs SET status = 'completed', finished_at = ? WHERE id = ?`, now(), first);
+    const next = startRun(ctx, P, 'regenerate', { issueIds: ['i1'] }).id;
+    assert.notEqual(next, first);
+    assert.equal(ctx.queue.runSummary(first)!.status, 'completed');
+    assert.deepEqual(ctx.db.all('SELECT id FROM tasks WHERE run_id = ?', next).length, 1);
+  });
+
+  test('a fix does not join a job that is not a fix job, and a rewrite of a passage is a job of its own', () => {
+    seedOutline([['c1', ['s1', 's2']]]);
+    seedRevision('s1', 'Una frase.');
+    (ctx.queue as unknown as { wake(): void }).wake = () => undefined;
+    for (const id of ['i1', 'i2']) ctx.db.insert('review_issues', { id, project_id: P, node_id: 's1', source: 'review', severity: 'major', category: 'correctness', quote: 'Una frase.', message: 'm', status: 'open', resolution: '', created_at: now() });
+    const review = startRun(ctx, P, 'review').id;
+    const rewrite = startRun(ctx, P, 'regenerate', { nodeIds: ['s1'], instruction: 'più breve', selection: 'frase' }).id;
+    const fix = startRun(ctx, P, 'regenerate', { issueIds: ['i1'] }).id;
+    assert.equal(new Set([review, rewrite, fix]).size, 3);
+    assert.equal(startRun(ctx, P, 'regenerate', { issueIds: ['i2'] }).id, fix);
+    assert.notEqual(startRun(ctx, P, 'regenerate', { nodeIds: ['s1'], instruction: 'più lungo', selection: 'frase' }).id, fix);
+  });
+
+  test('a finding whose plot is being drawn again is held too', () => {
+    seedOutline([['c1', ['s1']]]);
+    (ctx.queue as unknown as { wake(): void }).wake = () => undefined;
+    ctx.db.insert('review_issues', { id: 'i1', project_id: P, node_id: 's1', source: 'review', severity: 'major', category: 'plot', quote: '', message: 'm', status: 'open', resolution: '', created_at: now() });
+    ctx.queue.createRun(P, 'regenerate', [{ kind: 'figure.plot', key: 'p', label: 'p', input: { nodeId: 's1', issueId: 'i1' } }]);
+    assert.deepEqual(listIssues(ctx, P).map((i) => i.fixing), [true]);
   });
 
   test('a fix of a wrong formula rewrites its body under the same key', () => {

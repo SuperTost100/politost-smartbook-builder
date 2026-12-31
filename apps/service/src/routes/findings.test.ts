@@ -1,0 +1,201 @@
+import { afterEach, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { LINT_RULES } from '@smartbuilder/content';
+import { findingKind, type FindingDetail, type FindingRow, type FindingsOverview, type IssueSource, type ReviewIssue } from '@smartbuilder/domain';
+import { now } from '../db/db.ts';
+import { cutText, findingGroups } from '../repo/index.ts';
+import { cleanBook, installFakes, projectWithOutline, startApp, type TestApp } from './testkit.ts';
+
+let t: TestApp;
+let P: string;
+beforeEach(async () => { t = await startApp(); P = (await projectWithOutline(t)).projectId; });
+afterEach(async () => { await t.close(); });
+
+const finding = (id: string, more: Partial<Record<string, unknown>> = {}) => t.ctx.db.insert('review_issues', {
+  id, project_id: P, node_id: 's1', source: 'review', severity: 'major', category: 'missing-hypothesis', quote: 'Il limite esiste.', message: 'Manca una condizione.', status: 'open', resolution: '', created_at: now(), ...more,
+});
+const question = (id: string, more: Partial<Record<string, unknown>> = {}) => t.ctx.db.insert('questions', {
+  id, project_id: P, kind: 'exercise', origin: 'generated', chapter_id: 'c1', statement: 'Calcola.', solution: '', topic_ids: [], status: 'issue', checks: [], rev: 1, created_at: now(), updated_at: now(), ...more,
+});
+const text = (nodeId: string, markdown: string) => t.ctx.db.insert('content_revisions', { id: `rev-${nodeId}`, project_id: P, node_id: nodeId, kind: 'section', status: 'current', markdown, origin: 'human', created_at: now() });
+/** A fix job that holds these findings, as the database has it. The queue does not run in these tests. */
+const job = (id: string, issueIds: string[], status = 'running') => {
+  t.ctx.db.insert('runs', { id, project_id: P, kind: 'regenerate', status, snapshot: {}, created_at: now() });
+  t.ctx.db.insert('tasks', { id: `t-${id}`, run_id: id, project_id: P, kind: 'section.revise', key: 'k', label: 'Fix', input: { nodeId: 's1', issueIds }, state: 'queued', pool: 'editor', max_attempts: 3, created_at: now() });
+};
+const overview = async (): Promise<FindingsOverview> => (await t.req('GET', `/api/projects/${P}/findings`)).body;
+const list = async (query: string): Promise<{ total: number; items: FindingRow[] }> => (await t.req('GET', `/api/projects/${P}/findings/list?${query}`)).body;
+
+// ---------- the kinds ----------
+
+const KNOWN: [IssueSource, string[]][] = [
+  ['review', ['correctness', 'missing-hypothesis', 'coverage', 'notation', 'figure', 'unsupported', 'clarity', 'language', 'repetition', 'external-review', 'plot']],
+  ['verification', ['solution', 'box-end', 'graph', 'data', 'unreadable', 'ide', 'plot']],
+  ['program', ['program-off', 'program-proof', 'program-thin']],
+  ['filed', ['correctness', 'clarity']],
+  ['lint', [...LINT_RULES, ...LINT_RULES.map((r) => `compile:${r}`), ...['book-structure', 'content-core', 'section-ref-omitted', 'extra-excluded', 'graph-lint', 'graph-stale'].map((r) => `compile:${r}`), 'compile']],
+];
+
+test('every category the builder writes has a kind of its own words, and a new one never shows its code', () => {
+  for (const [source, categories] of KNOWN) for (const category of categories) {
+    const k = findingKind({ source, category });
+    assert.notEqual(k.key, 'other', `${source}|${category} has no name`);
+    for (const s of [k.label, k.what, k.fix ?? '', k.hand ?? '']) assert.ok(!/compile:|[a-z]+-[a-z]+-[a-z]+|—/.test(s), s);
+    assert.ok(k.fix || k.hand, `${k.key} says neither what Fix does nor what the author can do`);
+  }
+  for (const source of ['review', 'verification', 'program', 'lint'] as const) {
+    const k = findingKind({ source, category: 'brand-new-rule' });
+    assert.ok(k.label && !k.label.includes('brand'));
+  }
+  // An inherited property of an object is not a category.
+  assert.equal(findingKind({ source: 'review', category: 'constructor' }).key, 'other');
+});
+
+test('the same rule found while writing and in the exported file is one kind, and what the author reported is a kind of its own', () => {
+  assert.equal(findingKind({ source: 'lint', category: 'formula-ref-unknown' }).key, findingKind({ source: 'lint', category: 'compile:formula-ref-unknown' }).key);
+  assert.equal(findingKind({ source: 'filed', category: 'correctness' }).label, 'Reported by you');
+  assert.notEqual(findingKind({ source: 'filed', category: 'correctness' }).key, findingKind({ source: 'review', category: 'correctness' }).key);
+  assert.equal(findingKind({ source: 'lint', category: 'compile:graph-stale' }).fix, null);
+});
+
+// ---------- the counts and the groups ----------
+
+test('groups hold the findings that wait for an answer: the most serious first, then the largest', async () => {
+  finding('a1'); finding('a2', { node_id: 's2' }); finding('a3', { node_id: 's2' });
+  finding('b1', { category: 'notation', severity: 'minor' });
+  finding('c1', { source: 'filed', category: 'correctness', severity: 'blocker' });
+  finding('d1', { status: 'fixed' }); finding('d2', { status: 'proposed' }); finding('d3', { status: 'dismissed' });
+  finding('e1'); job('r1', ['e1']);
+  const o = await overview();
+  assert.deepEqual(o.counts, { answer: 5, fixing: 1, answered: 3, all: 9 });
+  assert.deepEqual(o.answers, { fixed: 1, accepted: 0, dismissed: 1, proposed: 1 });
+  assert.deepEqual(o.severities, { blocker: 1, major: 3, minor: 1 });
+  assert.deepEqual(o.groups.map((g) => [g.key, g.count, g.severity]), [['reported', 1, 'blocker'], ['missing-hypothesis', 3, 'major'], ['notation', 1, 'minor']]);
+  assert.deepEqual(o.groups[1]!.sections, ['1.1', '1.2']);
+  assert.deepEqual([o.groups[1]!.sectionCount, o.groups[1]!.questionCount], [2, 0]);
+  assert.deepEqual(findingGroups(t.ctx, P), o.groups.map(({ key, label, count, severity }) => ({ key, label, count, severity })));
+  assert.deepEqual(o.fixJob, { runId: 'r1', status: 'running' });
+  assert.equal(o.checks.last, null);
+  assert.equal(o.checks.program, null);
+});
+
+test('a list has 25 at a time in the order of the book, and names the place', async () => {
+  text('s1', 'Testo.');
+  question('q1');
+  finding('q', { node_id: 'c1', question_id: 'q1' });
+  for (let i = 0; i < 30; i++) finding(`s2-${i}`, { node_id: 's2' });
+  finding('first', { node_id: 's1' });
+  const one = await list('tab=answer');
+  assert.equal(one.total, 32);
+  assert.equal(one.items.length, 25);
+  assert.deepEqual(one.items[0]!.place, { kind: 'section', number: '1.1', title: 'Definizione', nodeId: 's1', questionId: null });
+  const two = await list('tab=answer&offset=25');
+  assert.equal(two.items.length, 7);
+  assert.equal(new Set([...one.items, ...two.items].map((i) => i.id)).size, 32);
+  assert.deepEqual([two.items.at(-1)!.place.kind, two.items.at(-1)!.place.number], ['exercise', 'E1.1']);
+  assert.equal((await list('tab=answer&kind=notation')).total, 0);
+  assert.equal((await t.req('GET', `/api/projects/${P}/findings/list?limit=500`)).status, 400);
+});
+
+// ---------- one finding ----------
+
+test('the quote of a finding is whole, although it is stored cut in the middle of a formula', async () => {
+  const statement = `Data la funzione $f(A,B,C) = \\sum m(0,1,2,5,6,7)$, ${'scrivere la forma minima '.repeat(8)}e verificare che $f = \\overline{A}\\,\\overline{B} + BC$.`;
+  question('q1', { statement });
+  const at = statement.indexOf('\\overline{B}');
+  finding('v1', { node_id: 'c1', question_id: 'q1', source: 'verification', category: 'solution', quote: `${statement.slice(0, at)} […]` });
+  const d: FindingDetail = (await t.req('GET', '/api/findings/v1')).body;
+  assert.equal(d.quote, statement);
+  assert.equal(d.foundBy, 'the solution check');
+  assert.ok(!/\$[^$]*$/.test(d.text.replace(/\$[^$]*\$/g, '')), `the line ends inside a formula: ${d.text}`);
+
+  const paragraph = `Un paragrafo ${'molto lungo '.repeat(20)}con $x^2 + y^2 = r^2$ alla fine.`;
+  text('s1', `Prima.\n\n${paragraph}\n\nDopo.`);
+  finding('l1', { source: 'lint', category: 'decimal-comma', quote: `${paragraph.slice(0, paragraph.indexOf('y^2'))}…` });
+  assert.equal((await t.req('GET', '/api/findings/l1')).body.quote, paragraph);
+
+  // The text is gone: the quote stops before the formula that was cut.
+  finding('l2', { source: 'lint', category: 'decimal-comma', quote: 'Una frase che non esiste più con $a + b…' });
+  const gone: FindingDetail = (await t.req('GET', '/api/findings/l2')).body;
+  assert.equal(gone.quote, 'Una frase che non esiste più con …');
+  assert.equal(gone.quoteState, 'gone');
+});
+
+test('a line is cut between words and never inside a formula', () => {
+  assert.equal(cutText('Sia $a + b + c$ un numero', 10), 'Sia …');
+  assert.equal(cutText('Sia $a + b$ un numero molto grande', 16), 'Sia $a + b$ un …');
+  assert.equal(cutText('Breve.', 10), 'Breve.');
+  assert.equal(cutText('$$x = \\frac{1}{2}$$ e poi altro testo', 6), '$$x = \\frac{1}{2}$$ …');
+  assert.equal(cutText('Costa 5\\$ e poi altro testo ancora', 14), 'Costa 5\\$ e …');
+  for (let max = 1; max < 60; max++) {
+    const s = cutText('Per $x>0$ vale $$\\int_0^1 f$$ e quindi $y$ è minore di $z^2$.', max);
+    assert.equal((s.match(/\$/g) ?? []).length % 2, 0, `${max}: ${s}`);
+  }
+});
+
+test('a message of a check says it in words: no field name, line number or command', async () => {
+  finding('m1', { source: 'lint', category: 'compile:colon-dangling', quote: '', message: '[solution] Paragraph ends with ":" but no formula follows. (line 3)' });
+  finding('m2', { source: 'lint', category: 'compile:graph-stale', quote: '', message: 'The graph "Rampa" was checked against an earlier text of its section. Check it again with check-graphs --stale, or redraw it.' });
+  assert.equal((await t.req('GET', '/api/findings/m1')).body.message, 'In the solution: Paragraph ends with ":" but no formula follows.');
+  const graph: FindingDetail = (await t.req('GET', '/api/findings/m2')).body;
+  assert.equal(graph.message, 'The graph "Rampa" was checked against an earlier text of its section.');
+  assert.equal(graph.fix, null);
+  assert.match(graph.hand!, /Extras/);
+});
+
+// ---------- the answers ----------
+
+test('one answer for a whole group leaves out what a job holds, and can be taken back', async () => {
+  finding('a1'); finding('a2'); finding('held'); finding('other', { category: 'notation' });
+  job('r1', ['held']);
+  const answer = (body: unknown) => t.req('POST', `/api/projects/${P}/findings/answer`, body);
+  const r = await answer({ answer: 'accepted', kind: 'missing-hypothesis' });
+  assert.deepEqual(r.body.ids.sort(), ['a1', 'a2']);
+  const status = (id: string) => (t.ctx.db.get('SELECT status FROM review_issues WHERE id = ?', id) as { status: string }).status;
+  assert.deepEqual(['a1', 'a2', 'held', 'other'].map(status), ['accepted', 'accepted', 'open', 'open']);
+  await answer({ answer: 'open', ids: r.body.ids });
+  assert.equal(status('a1'), 'open');
+  assert.equal((await answer({ answer: 'dismissed', ids: ['held'] })).body.error.code, 'being_fixed');
+  assert.equal((await answer({ answer: 'dismissed', kind: 'box-end' })).body.error.code, 'nothing_to_answer');
+  assert.equal((await answer({ answer: 'dismissed' })).status, 400);
+  assert.equal((await answer({ answer: 'dismissed', kind: 'notation', ids: ['a1'] })).status, 400);
+});
+
+test('Fix of a group sends its open findings, and says whether a job was already going', async () => {
+  finding('a1'); finding('a2'); finding('g1', { source: 'lint', category: 'compile:graph-stale', severity: 'minor' });
+  const { calls, restore } = installFakes();
+  try {
+    const r = await t.req('POST', `/api/projects/${P}/findings/answer`, { answer: 'fix', kind: 'missing-hypothesis' });
+    assert.deepEqual([r.body.ids, r.body.joined], [['a1', 'a2'], false]);
+    assert.deepEqual(calls.startRun.map((c) => c.scope), [{ issueIds: ['a1', 'a2'] }]);
+    const g = await t.req('POST', `/api/projects/${P}/findings/answer`, { answer: 'fix', kind: 'graph-note' });
+    assert.equal(g.body.error.code, 'nothing_to_fix');
+    assert.match(g.body.error.action, /Extras/);
+  } finally { restore(); }
+  // With the real planner, a second Fix joins the job of the first.
+  (t.ctx.queue as unknown as { wake(): void }).wake = () => undefined;
+  text('s1', 'Il limite esiste.');
+  const first = (await t.req('POST', `/api/projects/${P}/findings/answer`, { answer: 'fix', ids: ['a1'] })).body;
+  const second = (await t.req('POST', `/api/projects/${P}/findings/answer`, { answer: 'fix', ids: ['a2'] })).body;
+  assert.deepEqual([first.joined, second.joined, second.run.id], [false, true, first.run.id]);
+  assert.equal((await overview()).counts.fixing, 2);
+});
+
+// ---------- the check of the exported file (N15) ----------
+
+test('what the check of the exported file finds waits in Review, once, and an answer holds unless the export cannot go', async () => {
+  text('s1', 'Vedi la formula.');
+  const f = (rule: string, severity: 'blocker' | 'major' | 'minor', file = 's1', quote = 'Vedi la formula.') => ({ rule, severity, message: `${rule} message`, file, quote }) as never;
+  const { restore } = installFakes({ compileBook: () => cleanBook([f('colon-dangling', 'major'), f('formula-ref-unknown', 'blocker'), f('list-start', 'minor'), f('book-structure', 'major', 'manifest.json')]) });
+  try {
+    const validate = async () => (await t.req('POST', `/api/projects/${P}/validate`)).body.review;
+    assert.deepEqual(await validate(), { toAnswer: 2, mustFix: 1, noPlace: 1 });
+    assert.deepEqual(await validate(), { toAnswer: 2, mustFix: 1, noPlace: 1 });
+    const open = () => (t.ctx.db.all(`SELECT id, category, status FROM review_issues WHERE project_id = ? ORDER BY rowid`, P) as unknown as Pick<ReviewIssue, 'id' | 'category' | 'status'>[]);
+    assert.deepEqual(open().map((i) => i.category), ['compile:colon-dangling', 'compile:formula-ref-unknown']);
+    for (const i of open()) await t.req('PATCH', `/api/issues/${i.id}`, { status: 'accepted' });
+    // The major one keeps its answer. The blocker comes back, because the export is still closed for it.
+    assert.deepEqual(await validate(), { toAnswer: 1, mustFix: 1, noPlace: 1 });
+    assert.deepEqual(open().filter((i) => i.status === 'open').map((i) => i.category), ['compile:formula-ref-unknown']);
+  } finally { restore(); }
+});

@@ -8,7 +8,7 @@ import type {
   SourceIndex, TaskRow, Topic, UsageRow, UsageSummary, Role,
 } from './index.ts';
 import type { AiChange, DecideChangesResult } from './path.ts';
-import type { AnswerResult, FindingAnswer, FindingDetail, FindingRow, FindingsOverview, JobPiece, JobView } from './findings.ts';
+import type { AnswerResult, BookPlace, FindingAnswer, FindingDetail, FindingRow, FindingsOverview, JobPiece, JobView } from './findings.ts';
 
 export interface ProviderStatus {
   provider: string;
@@ -309,6 +309,8 @@ export interface Api {
   'GET /api/findings/:iid': { res: FindingDetail };
   /** One answer for the findings named, or for every finding of a kind that waits for an answer. A fix joins the fix job that is going. */
   'POST /api/projects/:id/findings/answer': { body: { answer: FindingAnswer; ids?: string[]; kind?: string }; res: AnswerResult };
+  /** Where questions are, by id, for a list that only knows their ids. Query: ids, separated by commas, at most 100. */
+  'GET /api/projects/:id/question-places': { res: Record<string, BookPlace> };
   /** The page of a job, counted in findings, sections or steps. */
   'GET /api/runs/:runId/job': { res: JobView };
   /** More pieces of a job. Query: part (now, failed, next or done), offset, limit (default 25, at most 100). */
