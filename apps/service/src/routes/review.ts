@@ -11,8 +11,8 @@ import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  changeText, countUnanswered, currentHead, exportOverview, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
-  type NewIssue,
+  changeText, countUnanswered, currentHead, exportContents, exportOverview, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
+  type ExportContents, type NewIssue,
 } from '../repo/index.ts';
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
@@ -165,6 +165,9 @@ const compileNote = (projectId: string, { f, nodeId, questionId }: ReturnType<ty
   projectId, nodeId, questionId, revId: null, source: 'lint', severity: f.severity, category: `compile:${f.rule}`, quote: f.quote ?? '', message: f.message, suggestion: FIX_HINTS[f.rule] ?? '',
 });
 
+/** A quote without the marks that only format it: citation markers, bold, math delimiters and line breaks. Everything else counts, because "3,5" and "3, 5" are different findings. */
+const passageKey = (quote: string) => quote.replace(/\[\[[^\]]*\]\]/g, ' ').replace(/\*\*|\$/g, '').replace(/\s+/g, ' ').trim();
+
 const STILL_FOUND = 'The package check still finds this error, and a final book cannot carry it.';
 
 /**
@@ -186,9 +189,11 @@ function planPackageNotes(ctx: AppContext, projectId: string, all: LintFinding[]
     const { f, nodeId, questionId } = place;
     const same = rows.filter((r) => (questionId ? r.question_id === questionId : r.question_id === null && r.node_id === nodeId) && (r.category === f.rule || r.category === `compile:${f.rule}`));
     const passage = (r: { quote: string; message: string }) => (f.quote && r.quote ? sameQuote(r.quote, f.quote) : r.message === f.message);
+    // The same passage, however it is formatted now. sameQuote is too loose for an answer: "13,5" contains "3,5".
+    const answeredHere = (r: { quote: string; message: string }) => (f.quote || r.quote ? !!f.quote && passageKey(r.quote) === passageKey(f.quote) : r.message === f.message);
     // One finding that waits stands for every finding of its rule that names no passage. An answer counts only for what it was given to.
     const waiting = same.find((r) => (r.status === 'open' || r.status === 'proposed') && (!f.quote || passage(r)));
-    const answered = same.find((r) => r.status !== 'open' && r.status !== 'proposed' && passage(r));
+    const answered = same.find((r) => r.status !== 'open' && r.status !== 'proposed' && answeredHere(r));
     if (waiting) { if (waiting.status === 'open') open.add(waiting.id); }
     else if (!answered) add.set([questionId ?? nodeId, f.rule, f.quote || f.message].join('\u0000'), compileNote(projectId, place));
     else if (f.severity === 'blocker') reopen.add(answered.id);
@@ -240,6 +245,8 @@ export interface PreparedExport {
   bytes: Uint8Array;
   report: ValidationReport;
   approved: boolean;
+  /** What a final export holds, to list later what changed since it. Null for a draft. */
+  contents: ExportContents | null;
   /** Why the export is refused: a finding without an answer or an error of the package check (final), or a file the reader cannot open. Null when it may be stored. */
   blocked: HttpError | null;
 }
@@ -254,6 +261,7 @@ export function prepareExport(ctx: AppContext, projectId: string, opts: { approv
   const { approved } = opts;
   const input = loadBookInput(ctx, projectId, { approvedOnly: approved, version: opts.version });
   const compiled = compileOnce(input);
+  const contents = approved ? exportContents(ctx, projectId, input) : null;
   const report = buildReport(compiled);
 
   let blocked: HttpError | null = null;
@@ -301,7 +309,7 @@ export function prepareExport(ctx: AppContext, projectId: string, opts: { approv
     const seen = readValidatorMessage(w);
     if (!report.warnings.some((r) => r.file === seen.file && r.message === seen.message)) report.warnings.push({ file: 'package', message: w });
   }
-  return { input, compiled, bytes, report, approved, blocked };
+  return { input, compiled, bytes, report, approved, contents, blocked };
 }
 
 /**
@@ -314,7 +322,7 @@ export function storeExport(ctx: AppContext, projectId: string, prepared: Prepar
     filePackageNotes(ctx, projectId, prepared.compiled.findings);
     throw prepared.blocked;
   }
-  const { approved, bytes, report } = prepared;
+  const { approved, bytes, report, contents } = prepared;
   const dir = paths.exports(ctx.config, projectId);
   mkdirSync(dir, { recursive: true });
   const suffix = approved ? '' : '-draft';
@@ -331,7 +339,7 @@ export function storeExport(ctx: AppContext, projectId: string, prepared: Prepar
     throw err;
   }
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  const row = insertExport(ctx, { projectId, filename, path, sha256, size: bytes.byteLength, approved, report });
+  const row = insertExport(ctx, { projectId, filename, path, sha256, size: bytes.byteLength, approved, report, contents: contents ?? undefined });
   if (approved) setStage(ctx, projectId, 'export');
   ctx.events.emit('export.ready', { exportId: row.id, filename, approved }, { projectId });
   return row;

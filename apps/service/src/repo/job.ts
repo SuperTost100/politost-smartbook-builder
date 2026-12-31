@@ -238,7 +238,7 @@ const count = (unit: JobProgress['unit'], states: (JobPiece['state'] | null)[]):
 /** The tasks that stand for one section, chapter, question or file each, by kind of job. The first pattern that some task matches counts. */
 const UNITS: Partial<Record<RunSummary['kind'], [JobProgress['unit'], RegExp][]>> = {
   generate: [['section', /^section\.draft$/]], figures: [['section', /^section\.figures$/]], research: [['section', /^section\.research$/]],
-  review: [['chapter', /^chapter\.review$/], ['question', /^question\.verify$/]], prepare: [['file', /^resource\./]],
+  review: [['chapter', /^chapter\.review$/], ['question', /^question\.(import|verify)$/]], prepare: [['file', /^resource\./]],
 };
 
 function plainJob(job: Job): { pieces: Pieces; progress: JobProgress } {

@@ -1,14 +1,41 @@
 // What changed in a book after its latest final export, and the counts the Export screen shows.
+import type { BookInput } from '@smartbuilder/content';
 import { splitBlocks } from '@smartbuilder/content/blocks';
 import type { ExportChange, ExportChangeText, ExportOverview, OutlineChapter } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
-import { json } from '../db/db.ts';
+import { json, now } from '../db/db.ts';
 import { notFound } from './errors.ts';
 import { effectiveOutline } from './outline.ts';
 import { bool, type Rec } from './util.ts';
 
-const lastFinal = (ctx: AppContext, projectId: string) =>
-  ctx.db.get<{ id: string; created_at: string }>('SELECT id, created_at FROM exports WHERE project_id = ? AND approved = 1 ORDER BY rowid DESC LIMIT 1', projectId);
+/**
+ * What a final export held: the revision of each introduction and section (null when it had no text) and the questions of
+ * each chapter. It is stored in the export's report, without texts, because the revisions keep those. A deleted question
+ * keeps none, so its first words are here.
+ */
+export interface ExportContents {
+  /** When the book was read. publish-book stores the export some time after that. */
+  at: string;
+  chapters: { id: string; title: string; rev: string | null; sections: { id: string; title: string; rev: string | null }[] }[];
+  questions: { id: string; kind: string; number: string; chapterId: string; excerpt: string }[];
+}
+
+/** The contents of the book `input` was just read from. */
+export function exportContents(ctx: AppContext, projectId: string, input: BookInput): ExportContents {
+  const revs = new Map(ctx.db.all<{ id: string; node_id: string }>(`SELECT id, node_id FROM content_revisions WHERE project_id = ? AND status = 'current' ORDER BY rowid`, projectId).map((r) => [r.node_id, r.id]));
+  return {
+    at: now(),
+    chapters: input.chapters.map((c) => ({ id: c.id, title: c.title, rev: revs.get(c.id) ?? null, sections: c.sections.map((s) => ({ id: s.id, title: s.title, rev: revs.get(s.id) ?? null })) })),
+    questions: input.questions.map((q) => ({ id: q.id, kind: q.kind, number: q.number ?? '', chapterId: q.chapterId!, excerpt: excerpt(q.statement) })),
+  };
+}
+
+interface LastFinal { id: string; createdAt: string; /** Null for an export made before contents were recorded. */ contents: ExportContents | null }
+
+function lastFinal(ctx: AppContext, projectId: string): LastFinal | null {
+  const r = ctx.db.get<Rec>(`SELECT id, created_at, json_extract(report, '$.contents') AS contents FROM exports WHERE project_id = ? AND approved = 1 ORDER BY rowid DESC LIMIT 1`, projectId);
+  return r ? { id: r.id, createdAt: r.created_at, contents: json<ExportContents | null>(r.contents, null) } : null;
+}
 
 const chaptersOf = (ctx: AppContext, projectId: string): OutlineChapter[] => effectiveOutline(ctx, projectId)?.revision.outline.chapters ?? [];
 
@@ -19,70 +46,142 @@ function writtenChapters(ctx: AppContext, projectId: string, chapters: OutlineCh
   return chapters.filter((c) => written.has(c.id) || c.sections.some((s) => written.has(s.id)));
 }
 
-/** When a revision came into the book. */
-const APPLIED = 'COALESCE(applied_at, created_at)';
-
+interface Write { at: string; model: string | null; origin: string }
 interface Writer { at: string; model: string | null; byAuthor: boolean }
-interface Changed<T> { before: T; after: T; writer: Writer; added: boolean }
+
+/** One line of the list, with its text before and after. `writer` is null when nobody wrote to it since the export: it only entered, left or moved. */
+interface Item extends Pick<ExportChange, 'id' | 'kind' | 'number' | 'title' | 'excerpt' | 'added' | 'removed' | 'moved'> { writer: Writer | null; parts: ExportChangeText['parts'] }
 
 /** The latest write that says who changed a text: a repair made by the builder's own code yields to the model or author under it. */
-function writerOf(writes: { at: string; model: string | null; origin: string }[], authorOrigin: string): Writer {
-  const w = writes.find((x) => x.model || x.origin === authorOrigin) ?? writes[0];
-  return { at: w.at, model: w.model, byAuthor: w.origin === authorOrigin };
+function writerOf(writes: Write[], authorOrigins: string[]): Writer | null {
+  const w = writes.find((x) => x.model || authorOrigins.includes(x.origin)) ?? writes[0];
+  return w ? { at: w.at, model: w.model, byAuthor: authorOrigins.includes(w.origin) } : null;
 }
+
+// ---------- sections and introductions ----------
+
+/** When a revision came into the book. */
+const APPLIED = 'COALESCE(applied_at, created_at)';
+const REVISION = `id, node_id, parent_rev_id, applied_at, origin, model, ${APPLIED} AS at`;
 
 /**
- * The sections and introductions whose current text is not the text that was current at `since`. It walks each newer head
- * back through its parents to the first revision that was in the book before `since`. A rewrite that waited counts from the
- * moment the author accepted it.
+ * The text that `rev` replaced when it came into the book. An accepted proposal keeps as its parent the text the model
+ * started from, which the author may have edited since, so what it replaced is the newest text from before the acceptance.
+ * A proposal that was never accepted has a reason why it waited, which tells it apart from a text that was in the book.
  */
-function changedTexts(ctx: AppContext, projectId: string, since: string): Map<string, Changed<string>> {
-  const out = new Map<string, Changed<string>>();
-  const heads = ctx.db.all<Rec>(
-    `SELECT node_id, parent_rev_id, markdown, origin, model, ${APPLIED} AS at FROM content_revisions WHERE project_id = ? AND status = 'current' AND ${APPLIED} > ?`, projectId, since);
-  for (const head of heads) {
-    const writes: { at: string; model: string | null; origin: string }[] = [];
-    let rev: Rec | undefined = head;
-    while (rev && rev.at > since) {
-      writes.push({ at: rev.at, model: rev.model ?? null, origin: rev.origin });
-      rev = rev.parent_rev_id ? ctx.db.get<Rec>(`SELECT parent_rev_id, markdown, origin, model, ${APPLIED} AS at FROM content_revisions WHERE id = ?`, rev.parent_rev_id) : undefined;
-    }
-    const before: string = rev?.markdown ?? '';
-    if (before === head.markdown) continue;
-    out.set(head.node_id, { before, after: head.markdown, writer: writerOf(writes, 'human'), added: !rev });
-  }
-  return out;
+function replacedBy(ctx: AppContext, projectId: string, rev: Rec): Rec | undefined {
+  if (!rev.applied_at) return rev.parent_rev_id ? ctx.db.get<Rec>(`SELECT ${REVISION} FROM content_revisions WHERE id = ?`, rev.parent_rev_id) : undefined;
+  return ctx.db.get<Rec>(
+    `SELECT ${REVISION} FROM content_revisions WHERE project_id = ? AND node_id = ? AND id != ? AND status = 'superseded' AND (applied_at IS NOT NULL OR wait_reason IS NULL) AND ${APPLIED} < ?
+     ORDER BY at DESC, rowid DESC LIMIT 1`, projectId, rev.node_id, rev.id, rev.applied_at);
 }
 
-/** How many sections, introductions and questions of the book changed after its latest final export, as changedSince lists them. 0 when there is none. */
+/** The writes that led from the exported text to `head`, newest first, and the revision they started from. `exported` is that revision when the export recorded it. */
+function writesSince(ctx: AppContext, projectId: string, head: Rec | undefined, since: string, exported: string | null): { writes: Write[]; from: Rec | undefined } {
+  const writes: Write[] = [];
+  let rev = head;
+  while (rev && rev.id !== exported && (rev.at > since || (exported && !writes.length))) {
+    writes.push({ at: rev.at, model: rev.model ?? null, origin: rev.origin });
+    rev = replacedBy(ctx, projectId, rev);
+  }
+  return { writes, from: rev };
+}
+
+function changedNodes(ctx: AppContext, projectId: string, chapters: OutlineChapter[], inBook: Set<string>, since: string, contents: ExportContents | null): { here: Item[]; gone: Item[] } {
+  const heads = new Map(ctx.db.all<Rec>(`SELECT ${REVISION} FROM content_revisions WHERE project_id = ? AND status = 'current' ORDER BY rowid`, projectId).map((r) => [r.node_id as string, r]));
+  const textOf = (rev: string | null | undefined): string => (rev ? ctx.db.get<{ markdown: string }>('SELECT markdown FROM content_revisions WHERE id = ?', rev)?.markdown ?? '' : '');
+  const nodesOf = (c: { id: string; title: string; sections: { id: string; title: string }[] }) => [
+    { id: c.id, kind: 'intro' as const, title: `Introduction · ${c.title}` }, ...c.sections.map((s) => ({ id: s.id, kind: 'section' as const, title: s.title })),
+  ];
+  const held = contents && new Map(contents.chapters.flatMap((c) => [[c.id, c.rev] as const, ...c.sections.map((s) => [s.id, s.rev] as const)]));
+  const here: Item[] = [];
+  chapters.forEach((c, i) => {
+    if (held && !inBook.has(c.id)) return;
+    nodesOf(c).forEach((n, j) => {
+      const head = heads.get(n.id);
+      const { writes, from } = writesSince(ctx, projectId, head, since, held?.get(n.id) ?? null);
+      const exported: string | null = held ? held.get(n.id) ?? null : from?.id ?? null;
+      // A section with no text is in the book file too, as a heading.
+      const entered = !!held && !held.has(n.id) && n.kind === 'section';
+      if ((head?.id ?? null) === exported && !entered) return;
+      const [before, after] = [textOf(exported), textOf(head?.id)];
+      if (before === after && !entered) return;
+      here.push({
+        ...n, number: j ? `${i + 1}.${j}` : `${i + 1}`, excerpt: '', added: !exported, removed: false, moved: false, writer: writerOf(writes, ['human']), parts: before === after ? [] : [{ field: null, before, after }],
+      });
+    });
+  });
+  const now = new Set(chapters.filter((c) => inBook.has(c.id)).flatMap((c) => [c.id, ...c.sections.map((s) => s.id)]));
+  const gone = (contents?.chapters ?? []).flatMap(nodesOf).filter((n) => !now.has(n.id)).flatMap((n): Item[] => {
+    const before = textOf(held!.get(n.id));
+    if (n.kind === 'intro' && !before.trim()) return [];
+    return [{ ...n, number: '', excerpt: '', added: false, removed: true, moved: false, writer: null, parts: before ? [{ field: null, before, after: '' }] : [] }];
+  });
+  return { here, gone };
+}
+
+// ---------- questions ----------
+
+const FIELDS = ['statement', 'hint', 'solution'] as const;
+
+/** A question's text now and at `since`, from its revisions, and the writes in between, newest first. */
+function questionHistory(ctx: AppContext, id: string, since: string): { before: Rec; after: Rec; writes: Write[] } {
+  const after = ctx.db.get<Rec>('SELECT statement, hint, solution, origin, created_at FROM questions WHERE id = ?', id)!;
+  const revisions = ctx.db.all<Rec>(
+    'SELECT old_statement, old_hint, old_solution, origin, model, created_at FROM question_revisions WHERE question_id = ? AND created_at > ? ORDER BY created_at, rowid', id, since);
+  const writes = revisions.map((r) => ({ at: r.created_at as string, model: (r.model ?? null) as string | null, origin: r.origin as string })).reverse();
+  if (after.created_at > since) return { before: {}, after, writes: writes.length ? writes : [{ at: after.created_at, model: null, origin: after.origin }] };
+  // The text of the first write after the export, as it was before that write, is the exported one.
+  const first = revisions[0];
+  return { before: first ? { statement: first.old_statement, hint: first.old_hint, solution: first.old_solution } : after, after, writes };
+}
+
+const partsOf = (before: Rec, after: Rec): ExportChangeText['parts'] =>
+  FIELDS.map((field) => ({ field, before: before[field] ?? '', after: after[field] ?? '' })).filter((p) => p.before !== p.after);
+
+function changedQuestions(ctx: AppContext, projectId: string, chapters: OutlineChapter[], inBook: Set<string>, since: string, contents: ExportContents | null): { here: Item[]; gone: Item[] } {
+  const rows = ctx.db.all<Rec>(
+    `SELECT id, kind, number, chapter_id, created_at, updated_at, trim(statement, char(9, 10, 13, 32)) != '' AS written FROM questions WHERE project_id = ? ORDER BY rowid`, projectId);
+  const order = new Map(chapters.map((c, i) => [c.id, i]));
+  const held = contents && new Map(contents.questions.map((q) => [q.id, q]));
+  const placed = rows.filter((q) => q.written && inBook.has(q.chapter_id)).sort((a, b) => order.get(a.chapter_id)! - order.get(b.chapter_id)!);
+  const title = (kind: string, chapter: string | undefined) => [kind === 'exam' ? 'Exam question' : 'Exercise', chapter].filter(Boolean).join(' · ');
+  const here = placed.flatMap((q): Item[] => {
+    const was = held?.get(q.id);
+    const added = held ? !was : q.created_at > since;
+    const moved = !!was && was.chapterId !== q.chapter_id;
+    if (!added && !moved && !(q.updated_at > since)) return [];
+    const { before, after, writes } = questionHistory(ctx, q.id, since);
+    const parts = partsOf(added ? {} : before, after);
+    if (!parts.length && !moved) return [];
+    // A move alone leaves the text to whoever wrote it before the export.
+    return [{ id: q.id, kind: 'question', number: q.number ?? '', title: title(q.kind, chapters[order.get(q.chapter_id)!].title), excerpt: excerpt(after.statement), added, removed: false, moved, writer: parts.length ? writerOf(writes, ['author', 'backport']) : null, parts }];
+  });
+  const now = new Set(placed.map((q) => q.id));
+  const stored = new Set(rows.map((q) => q.id));
+  const gone = (contents?.questions ?? []).filter((q) => !now.has(q.id)).map((q): Item => ({
+    id: q.id, kind: 'question', number: q.number, title: title(q.kind, contents!.chapters.find((c) => c.id === q.chapterId)?.title), excerpt: q.excerpt, added: false, removed: true, moved: false, writer: null,
+    parts: stored.has(q.id) ? partsOf(questionHistory(ctx, q.id, since).before, {}) : [],
+  }));
+  return { here, gone };
+}
+
+// ---------- the list ----------
+
+/** Everything that differs from the final export `last`: the book as it is now, in its order, then what left it. An export that recorded no contents is compared by the time it was made, and then nothing is said to have left or moved. */
+function itemsSince(ctx: AppContext, projectId: string, last: LastFinal): Item[] {
+  const since = last.contents?.at ?? last.createdAt;
+  const chapters = chaptersOf(ctx, projectId);
+  const inBook = new Set(writtenChapters(ctx, projectId, chapters).map((c) => c.id));
+  const nodes = changedNodes(ctx, projectId, chapters, inBook, since, last.contents);
+  const questions = changedQuestions(ctx, projectId, chapters, inBook, since, last.contents);
+  return [...nodes.here, ...questions.here, ...nodes.gone, ...questions.gone];
+}
+
+/** How many items the Export screen lists as changed since the latest final export. 0 when there is none. */
 export function changedSinceExport(ctx: AppContext, projectId: string): number {
   const last = lastFinal(ctx, projectId);
-  if (!last) return 0;
-  const since = last.created_at;
-  const chapters = chaptersOf(ctx, projectId);
-  const texts = changedTexts(ctx, projectId, since);
-  const inBook = new Set(writtenChapters(ctx, projectId, chapters).map((c) => c.id));
-  return chapters.flatMap((c) => [c.id, ...c.sections.map((s) => s.id)]).filter((id) => texts.has(id)).length
-    + writtenQuestions(ctx, projectId, since, inBook).filter((q) => questionChange(ctx, q, since)).length;
-}
-
-type QuestionParts = { statement: string; hint: string; solution: string };
-const PARTS = ['statement', 'hint', 'solution'] as const;
-
-/** A question's text before and after `since`, from its revisions. Null when it reads the same. */
-function questionChange(ctx: AppContext, q: Rec, since: string): (Changed<QuestionParts> & { parts: (typeof PARTS)[number][] }) | null {
-  const revisions = ctx.db.all<Rec>(
-    'SELECT old_statement, old_hint, old_solution, origin, model, created_at FROM question_revisions WHERE question_id = ? AND created_at > ? ORDER BY created_at, rowid', q.id, since);
-  const added = q.created_at > since;
-  if (!added && !revisions.length) return null;
-  // The text of the first write after the export, as it was before that write, is the exported one.
-  const first = added ? undefined : revisions[0];
-  const before = { statement: first?.old_statement ?? '', hint: first?.old_hint ?? '', solution: first?.old_solution ?? '' };
-  const after = { statement: q.statement, hint: q.hint, solution: q.solution };
-  const parts = PARTS.filter((k) => before[k] !== after[k]);
-  if (!parts.length) return null;
-  const writes = revisions.length ? revisions.map((r) => ({ at: r.created_at as string, model: (r.model ?? null) as string | null, origin: r.origin as string })).reverse() : [{ at: q.created_at, model: null, origin: q.origin }];
-  return { before, after, parts, added, writer: writerOf(writes, 'author') };
+  return last ? itemsSince(ctx, projectId, last).length : 0;
 }
 
 /** The first words of a statement, cut at a space and never inside a formula. */
@@ -108,13 +207,6 @@ function passagesChanged(before: string, after: string): number {
   return Math.max(missing(a, b), missing(b, a), 1);
 }
 
-/** The questions of the book (placed in a chapter it holds, with a statement) that were written to after `since`. */
-function writtenQuestions(ctx: AppContext, projectId: string, since: string, chapterIds: Set<string>): Rec[] {
-  return ctx.db.all<Rec>(
-    `SELECT id, kind, origin, number, chapter_id, statement, hint, solution, created_at FROM questions WHERE project_id = ? AND (updated_at > ? OR created_at > ?) ORDER BY rowid`, projectId, since, since)
-    .filter((q) => q.chapter_id && chapterIds.has(q.chapter_id) && String(q.statement).trim());
-}
-
 /** Why the AI changed each section or question after `since`, as far as it was recorded. */
 function aiReasons(ctx: AppContext, projectId: string, since: string): Map<string, ExportChange['reason']> {
   const rows = ctx.db.all<Rec>(
@@ -124,49 +216,23 @@ function aiReasons(ctx: AppContext, projectId: string, since: string): Map<strin
     (r.reason === 'fix' && json<string[]>(r.issue_ids, []).some((id) => filed.has(id)) ? 'report' : r.reason) as ExportChange['reason']]));
 }
 
-/** Every section, introduction and question of the book that changed after `since`, in book order. */
-export function changedSince(ctx: AppContext, projectId: string, since: string): ExportChange[] {
-  const chapters = chaptersOf(ctx, projectId);
-  const texts = changedTexts(ctx, projectId, since);
-  const reasons = aiReasons(ctx, projectId, since);
-  const by = (w: Writer): ExportChange['by'] => (w.model ? 'ai' : w.byAuthor ? 'author' : 'builder');
-  const item = (id: string, w: Writer, rest: Pick<ExportChange, 'kind' | 'number' | 'title' | 'passages' | 'added' | 'excerpt'>): ExportChange =>
-    ({ id, ...rest, by: by(w), at: w.at, model: w.model, reason: by(w) === 'ai' ? reasons.get(id) ?? null : null });
-  const out: ExportChange[] = [];
-  chapters.forEach((c, i) => {
-    for (const [id, kind, number, title] of [
-      [c.id, 'intro', `${i + 1}`, `Introduction · ${c.title}`] as const,
-      ...c.sections.map((s, j) => [s.id, 'section', `${i + 1}.${j + 1}`, s.title] as const),
-    ]) {
-      const t = texts.get(id);
-      if (t) out.push(item(id, t.writer, { kind, number, title, passages: passagesChanged(t.before, t.after), added: t.added, excerpt: '' }));
-    }
+function changedSince(ctx: AppContext, projectId: string, last: LastFinal): ExportChange[] {
+  const reasons = aiReasons(ctx, projectId, last.contents?.at ?? last.createdAt);
+  return itemsSince(ctx, projectId, last).map(({ writer: w, parts, ...item }) => {
+    const by = !w ? null : w.model ? 'ai' : w.byAuthor ? 'author' : 'builder';
+    return {
+      ...item, by, at: w?.at ?? null, model: w?.model ?? null, reason: by === 'ai' ? reasons.get(item.id) ?? null : null,
+      passages: item.kind === 'question' ? parts.length : parts.reduce((n, p) => n + passagesChanged(p.before, p.after), 0),
+    };
   });
-  const order = new Map(chapters.map((c, i) => [c.id, i]));
-  const questions = writtenQuestions(ctx, projectId, since, new Set(writtenChapters(ctx, projectId, chapters).map((c) => c.id)))
-    .sort((a, b) => order.get(a.chapter_id)! - order.get(b.chapter_id)!);
-  for (const q of questions) {
-    const change = questionChange(ctx, q, since);
-    if (!change) continue;
-    out.push(item(q.id, change.writer, {
-      kind: 'question', number: q.number ?? '', title: `${q.kind === 'exam' ? 'Exam question' : 'Exercise'} · ${chapters[order.get(q.chapter_id)!].title}`,
-      passages: change.parts.length, added: change.added, excerpt: excerpt(q.statement),
-    }));
-  }
-  return out;
 }
 
-/** Before and after of one changed section, introduction or question. */
+/** Before and after of one item of the list. No parts when only its place changed, or when its text was deleted. */
 export function changeText(ctx: AppContext, projectId: string, itemId: string): ExportChangeText {
   const last = lastFinal(ctx, projectId);
-  if (last) {
-    const text = changedTexts(ctx, projectId, last.created_at).get(itemId);
-    if (text) return { parts: [{ field: null, before: text.before, after: text.after }] };
-    const q = ctx.db.get<Rec>('SELECT id, origin, statement, hint, solution, created_at FROM questions WHERE id = ? AND project_id = ?', itemId, projectId);
-    const change = q && questionChange(ctx, q, last.created_at);
-    if (change) return { parts: change.parts.map((field) => ({ field, before: change.before[field], after: change.after[field] })) };
-  }
-  throw notFound('This change');
+  const item = last && itemsSince(ctx, projectId, last).find((i) => i.id === itemId);
+  if (!item) throw notFound('This change');
+  return { parts: item.parts };
 }
 
 /** The first answer of the Export screen: counts and titles, no text and no report. */
@@ -189,7 +255,7 @@ export function exportOverview(ctx: AppContext, projectId: string): ExportOvervi
     chapters: chapters.length, sections: chapters.reduce((a, c) => a + c.sections.length, 0), exercises: count('exercise'), examQuestions: count('exam'),
     findings, outlineApproved: !!found?.approved, exports: Number(ctx.db.get<Rec>('SELECT COUNT(*) AS n FROM exports WHERE project_id = ?', projectId)?.n ?? 0),
     latest: latest ? { id: latest.id, createdAt: latest.created_at, filename: latest.filename, size: Number(latest.size), approved: bool(latest.approved) } : null,
-    lastFinal: final ? { id: final.id, createdAt: final.created_at } : null,
-    changed: final ? changedSince(ctx, projectId, final.created_at) : [],
+    lastFinal: final && { id: final.id, createdAt: final.createdAt },
+    changed: final ? changedSince(ctx, projectId, final) : [],
   };
 }

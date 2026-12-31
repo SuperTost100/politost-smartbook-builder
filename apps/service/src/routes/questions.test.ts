@@ -127,3 +127,29 @@ test('read again: a long paper is read in several calls', async () => {
   const sizes = t.ctx.db.all<{ input: string }>(`SELECT input FROM tasks WHERE run_id = ? AND kind = 'question.session' ORDER BY rowid`, run.id).map((x) => JSON.parse(x.input).questionIds.length);
   assert.deepEqual(sizes, [12, 12, 6]);
 });
+
+test('one question asked for from a book is refused when it belongs to another book', async () => {
+  const id = q();
+  const other = (await t.req('POST', '/api/projects', projectBody('altro'))).body.id;
+  assert.equal((await t.req('GET', `/api/questions/${id}?project=${P}`)).status, 200);
+  const refused = await t.req('GET', `/api/questions/${id}?project=${other}`);
+  assert.deepEqual([refused.status, refused.body.error.code, refused.body.error.message], [404, 'not_found', 'This question is not in this book.']);
+});
+
+test('read again: progress counts every question once, and one in the book is done after its check', async () => {
+  parkQueue();
+  const plain = fromFile({ statement: 'Vale x2.' });
+  const inBook = fromFile({ statement: 'Vale x3.', chapter_id: 'c1' });
+  const alone = fromFile({ statement: 'Vale x4.', exam_group: 'Luglio' });
+  const run = (await readAgain({ filter: { need: 'garbled' } })).body;
+  const set = (key: string, state: string) => t.ctx.db.run('UPDATE tasks SET state = ? WHERE run_id = ? AND key = ?', state, run.id, key);
+  const progress = async () => [(await t.req('GET', `/api/runs/${run.id}`)).body.progress, (await t.req('GET', `/api/runs/${run.id}/job`)).body.progress];
+  const both = (done: number, now: number, queued: number, failed: number) => Array.from({ length: 2 }, () => ({ unit: 'question', total: 3, done, now, queued, failed }));
+  assert.deepEqual(await progress(), both(0, 0, 3, 0));
+  set(`import:${plain}`, 'succeeded'); set(`import:${inBook}`, 'succeeded'); set(`import:${alone}`, 'running');
+  assert.deepEqual(await progress(), both(1, 1, 1, 0), 'the one in the book still waits for its check');
+  set(`import:${alone}`, 'failed'); set(`verify:${inBook}`, 'running');
+  assert.deepEqual(await progress(), both(1, 1, 0, 1));
+  set(`verify:${inBook}`, 'succeeded');
+  assert.deepEqual(await progress(), both(2, 0, 0, 1));
+});

@@ -65,7 +65,8 @@ export default function ExportPage() {
 
   const { findings, latest, lastFinal, changed } = overview;
   const garbled = project?.points?.garbledQuestions ?? 0;
-  // Nothing to add to the last final export: every finding answered, no text changed since, no error of the check.
+  // Nothing to add to the last final export: every finding answered, nothing changed since, no error known. The file shows at
+  // once, and the page calls the book exported or ready only when the check has passed.
   const done = !!lastFinal && latest?.id === lastFinal.id && !changed.length && !findings.unanswered && check.report?.ok !== false;
   const file = latest && (done || made === latest.id) ? latest : null;
 
@@ -80,7 +81,7 @@ export default function ExportPage() {
   return (
     <div className="ui-page ui-page--narrow ex2-page">
       {head}
-      {file && <div ref={fileRef}><ExportedFile pid={pid} file={file} onExportAgain={done ? () => start(true) : undefined} /></div>}
+      {file && <div ref={fileRef}><ExportedFile pid={pid} file={file} onExportAgain={done && check.passed ? () => start(true) : undefined} /></div>}
       {findings.unanswered > 0 && <Waiting pid={pid} total={findings.unanswered} project={project} />}
       {lastFinal && changed.length > 0 && <ChangedSince pid={pid} changes={changed} since={lastFinal.createdAt} />}
       {!done && <Contents overview={overview} />}
@@ -105,6 +106,20 @@ export default function ExportPage() {
       ) : check.report?.ok === false ? (
         <NextBlock action={<><button type="button" className="ui-btn ui-btn--accent" onClick={() => { if (!check.check.isPending) check.check.mutate(false); }} aria-disabled={check.check.isPending || undefined}>Check the package again</button>{draftButton}</>}>
           <p><strong>The final export waits: the package check found {plural(check.report.errors.length, 'error')}.</strong> Open “Package check” above to see what failed.</p>
+          <p>A draft export is possible now.</p>
+        </NextBlock>
+      ) : !check.passed ? (
+        <NextBlock action={(
+          <>
+            <button type="button" className="ui-btn ui-btn--accent" onClick={() => { if (!check.check.isPending) check.check.mutate(false); }} aria-disabled={check.check.isPending || undefined}>
+              {check.check.isError ? 'Check the package again' : <><span className="ui-spinner" />Checking…</>}
+            </button>
+            {draftButton}
+          </>
+        )}>
+          {check.check.isError
+            ? <p><strong>The package check did not run.</strong> {errorText(check.check.error)}</p>
+            : <p><strong>The package check is running.</strong> The final export is possible when it finds no errors.</p>}
           <p>A draft export is possible now.</p>
         </NextBlock>
       ) : done ? (

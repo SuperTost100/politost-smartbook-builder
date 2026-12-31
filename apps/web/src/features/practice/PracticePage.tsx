@@ -33,8 +33,16 @@ export default function PracticePage() {
   const counts = useQuestionCounts(pid);
   const tabParam = params.get('tab');
   // A link that names only a question ("?q=") opens the tab the question is in. Its own place is the filter then.
-  const detail = useQuestionDetail(openId, { ...filter, ...(filter && tabParam ? { kind: tabParam === 'exam' ? 'exam' : 'exercise' } : {}) });
-  const kind: QuestionKind = tabParam === 'exam' ? 'exam' : tabParam === 'exercise' ? 'exercise' : detail.data?.question.kind ?? 'exercise';
+  const detail = useQuestionDetail(pid, openId, { ...filter, ...(filter && tabParam ? { kind: tabParam === 'exam' ? 'exam' : 'exercise' } : {}) });
+  // A link that names only a reason ("?need=") opens a tab that has such questions: the count it came from covers both.
+  const reasonOnly = !!filter?.need && !tabParam && !openId;
+  const found = reasonOnly && counts.data ? (!needCount(counts.data.exercise, filter.need!) && needCount(counts.data.exam, filter.need!) ? 'exam' : 'exercise') : null;
+  const kind: QuestionKind = tabParam === 'exam' ? 'exam' : tabParam === 'exercise' ? 'exercise' : found ?? detail.data?.question.kind ?? 'exercise';
+  // The reason when it is the whole filter, so that the counts say how many questions have it.
+  const need = filter && Object.entries(filter).every(([k, v]) => k === 'need' || !v) ? filter.need : undefined;
+  const other: QuestionKind = kind === 'exam' ? 'exercise' : 'exam';
+  const elsewhere = need && counts.data ? needCount(counts.data[other], need) : 0;
+  const missing = !!openId && !detail.data && !!detail.error;
   const tab = counts.data?.[kind];
   const live = !!tab && tab.busy.now + tab.busy.queued > 0;
 
@@ -44,6 +52,8 @@ export default function PracticePage() {
     for (const [k, v] of Object.entries(change)) if (v) p.set(k, v); else p.delete(k);
     setParams(p, { replace: !how.push });
   };
+  // The tab found for the link goes into the address, so a correction of its last question does not move the author to the other one.
+  useEffect(() => { if (found) go({ tab: found }); }, [found]); // eslint-disable-line react-hooks/exhaustive-deps
   const setFilter = (change: Partial<Record<(typeof FILTER_KEYS)[number], string | null>>) => go({ ...change, tab: kind, page: null, q: null });
   const clear = () => setFilter(Object.fromEntries(FILTER_KEYS.map((k) => [k, null])));
 
@@ -78,7 +88,7 @@ export default function PracticePage() {
   useEffect(() => { if (openId && pageOfOpen && pageOfOpen !== page) go({ page: pageOfOpen > 1 ? String(pageOfOpen) : null }); }, [openId, pageOfOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const beside: QuestionFilter | null = filter ? { kind, ...filter } : detail.data ? { kind, place: detail.data.place } : null;
-  const list = useQuestionList(pid, beside ?? {}, (page - 1) * PAGE_SIZE, { enabled: !!beside, live });
+  const list = useQuestionList(pid, beside ?? {}, (page - 1) * PAGE_SIZE, { enabled: !!beside && !(reasonOnly && !counts.data), live });
 
   // A question that changes outside a job (another window, a check that ends) shows in the open list too. While a job runs only the counts follow each question.
   const qc = useQueryClient();
@@ -88,6 +98,12 @@ export default function PracticePage() {
     seen.current = counts.data;
   }, [counts.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A list that got shorter (a correction, a deletion, a job) can leave the address on a page that is not there any more.
+  const pages = list.data && !list.isFetching && !list.isPlaceholderData ? Math.max(1, Math.ceil(list.data.total / PAGE_SIZE)) : null;
+  useEffect(() => { if (pages && page > pages && !pageOfOpen) go({ page: pages > 1 ? String(pages) : null }); }, [pages, page, pageOfOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Whether the open question has unsaved text. A new question would be saved before the author is asked about leaving it.
+  const [unsaved, setUnsaved] = useState(false);
   const create = useMutation({
     mutationFn: () => api('POST /api/projects/:id/questions', { params: { id: pid }, body: { kind, origin: 'adapted', statement: '', hint: '', solution: '', difficulty: 'medio', topicIds: filter?.topic ? [filter.topic] : [] } }),
     onSuccess: (q) => { refresh(); go({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, null])), page: null, q: q.id, tab: kind }, { push: true }); },
@@ -111,22 +127,22 @@ export default function PracticePage() {
           ))}
         </div>
         {tab && tab.total > 0 && <p className="ui-muted pr-top__line">{tabLine(tab)}</p>}
-        <button type="button" className="ui-btn ui-btn--sm" onClick={() => create.mutate()} disabled={create.isPending}><Icon name="plus" />{kind === 'exam' ? 'Add exam question' : 'Add exercise'}</button>
+        <button type="button" className="ui-btn ui-btn--sm" aria-disabled={unsaved || undefined} title={unsaved ? 'Save first' : undefined} onClick={() => { if (unsaved) toast('Save or discard your changes to this question first.'); else create.mutate(); }} disabled={create.isPending}><Icon name="plus" />{kind === 'exam' ? 'Add exam question' : 'Add exercise'}</button>
       </div>
 
       {counts.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(counts.error)}</div>}
       {counts.isLoading && <div className="ui-skeleton pr-rows__wait" aria-label="Loading questions" />}
 
       {tab && openId && (
-        <div className="pr-open">
-          {!phone && (
+        <div className={missing ? undefined : 'pr-open'}>
+          {!phone && !missing && (
             <section className="pr-box pr-open__list" aria-label={title || 'Questions of this topic'}>
               <Rows list={list.data} openId={openId} narrow hide={filter?.need} onOpen={open} />
               {list.data && <Pager total={list.data.total} page={page} onPage={(n) => go({ page: String(n) })} />}
             </section>
           )}
           <QuestionPanel pid={pid} id={openId} detail={detail.data} error={detail.error} chapters={tab.chapters} within={filter ? (filter.need && title === filterTitle({ need: filter.need }, kind, list.data?.total ?? 0) ? NEED_LABEL[filter.need] : 'the filtered list') : null}
-            phone={phone} onOpen={(id) => go({ q: id })} onBack={back} />
+            phone={phone} onOpen={(id) => go({ q: id })} onBack={back} onDirty={setUnsaved} />
         </div>
       )}
 
@@ -140,10 +156,14 @@ export default function PracticePage() {
                 <h2 className="ui-panel-title" role="status">{list.data ? title : 'Loading…'}</h2>
                 <button type="button" className="ui-btn ui-btn--link" onClick={clear}>Show all {tab.total}</button>
               </div>
+              {need && elsewhere > 0 && (
+                <p className="ui-muted">Also in {other === 'exam' ? 'Exam practice' : 'Exercises'}: {filterTitle({ need }, other, elsewhere)}. <button type="button" className="ui-btn ui-btn--link" onClick={() => go({ tab: other, page: null })}>{elsewhere === 1 ? 'See it' : 'See them'}</button></p>
+              )}
               {list.error ? <div className="ui-banner ui-banner--danger" role="alert">{errorText(list.error)}</div>
                 : list.data?.total === 0 ? <div className="ui-empty"><p className="ui-empty__text">No question matches. Change the filters, or show all {tab.total}.</p></div>
                   : <div className="pr-box" aria-busy={list.isPlaceholderData}><Rows list={list.data} onOpen={open} />{list.data && <Pager total={list.data.total} page={page} onPage={(n) => go({ page: String(n) })} />}</div>}
-              <FilteredNext pid={pid} kind={kind} filter={{ kind, ...filter }} own={title === filterTitle({ need: filter.need }, kind, list.data?.total ?? 0)} total={list.data?.total ?? 0} scope={list.data?.readAgain} live={live} onAll={clear} all={tab.total} onFirst={list.data?.items[0] ? () => open(list.data!.items[0]!.id) : undefined} />
+              {/* The list keeps the last filter's answer while the new one loads: its counts must not be offered for this filter. */}
+              {list.data && !list.isPlaceholderData && <FilteredNext pid={pid} kind={kind} filter={{ kind, ...filter }} own={title === filterTitle({ need: filter.need }, kind, list.data?.total ?? 0)} total={list.data?.total ?? 0} scope={list.data?.readAgain} live={live} onAll={clear} all={tab.total} onFirst={list.data?.items[0] ? () => open(list.data!.items[0]!.id) : undefined} />}
             </>
           ) : (
             <>
@@ -322,7 +342,7 @@ function FilteredNext({ pid, kind, filter, own, total, scope, live, all, onAll, 
       return (
         <NextBlock action={<button type="button" className="ui-btn ui-btn--accent" disabled={read.isPending} onClick={start}><Icon name="sparkle" />{scope.questions === 1 ? 'Read this one again with AI' : `Read these ${scope.questions} again with AI`}</button>}>
           <strong>{title}.</strong>
-          <span>Reading {scope.questions === 1 ? 'it' : rest > 0 ? `${scope.questions} of them` : 'them'} again sends {plural(scope.pages, 'page')}, from {plural(scope.files, 'file')}, to {readers ?? 'the models in Connections'}{filter.need === 'no-solution' ? ', and the AI writes a solution where the page has none' : ''}. Each question then shows before and after, with Undo.{scope.inBook > 0 && ` For the ${plural(scope.inBook, 'question')} in the book, the AI also checks the solution.`}</span>
+          <span>Reading {scope.questions === 1 ? 'it' : rest > 0 ? `${scope.questions} of them` : 'them'} again sends {plural(scope.pages, 'page')}, from {plural(scope.files, 'file')}, and the text read from {scope.pages === 1 ? 'it' : 'them'}, to {readers ?? 'the models in Connections'}.{filter.need === 'no-solution' ? ' The AI writes a solution where the page has none.' : ''} Each question then shows before and after, with Undo.{scope.inBook > 0 && ` For the ${plural(scope.inBook, 'question')} in the book, the AI also checks the solution.`}</span>
           {rest > 0 && <span className="ui-muted">{live ? 'The AI is already on the others, or they can only be corrected by hand.' : `The other ${rest === 1 ? 'one' : rest} can only be corrected by hand: ${filter.need === 'garbled' ? 'you edited the text, or only the hint is garbled' : 'you edited the text, or no page of your files holds it'}.`}</span>}
         </NextBlock>
       );
