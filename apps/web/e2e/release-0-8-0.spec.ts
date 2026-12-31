@@ -461,10 +461,11 @@ test('the highlight of a box starts at the box, a wide formula stays in its card
 
 test('the page below the steps stays where it is when the book arrives late', async ({ page, request }) => {
   const book = await makeBook(request, 'Una frase da segnalare.');
-  let answer = () => {};
-  const asked = new Promise<void>((r) => { answer = r; });
+  let asked = Promise.resolve();
   await page.route(new RegExp(`/api/projects(/${book})?$`), async (route) => { await asked; await route.continue(); });
   for (const width of [1440, 375]) {
+    let answer = () => {};
+    asked = new Promise<void>((r) => { answer = r; });
     await page.setViewportSize({ width, height: 812 });
     await page.goto(`/books/${book}/export`);
     await expect(page.locator('.sh-line[aria-busy]')).toBeVisible();
