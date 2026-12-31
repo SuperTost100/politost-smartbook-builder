@@ -14,6 +14,6 @@ export function registerChangeRoutes(app: FastifyInstance, ctx: AppContext) {
   }), req.query)));
 
   app.post('/api/projects/:id/changes/decide', async (req) => decideChanges(ctx, projectOf(ctx, req), parse(z.object({
-    action: z.enum(['undo', 'keep']), ids: z.array(id).max(1000).optional(), runId: id.optional(),
-  }).refine((b) => b.ids?.length || b.runId, { message: 'Name the changes, or the job whose changes to decide' }), req.body)));
+    action: z.enum(['undo', 'keep']), ids: z.array(id).max(1000).optional(), runId: id.optional(), until: z.iso.datetime().optional(),
+  }).refine((b) => b.ids?.length || b.runId || b.until, { message: 'Name the changes, the job whose changes to decide, or how far back they go' }), req.body)));
 }

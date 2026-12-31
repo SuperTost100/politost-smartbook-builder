@@ -126,6 +126,22 @@ describe('undo', () => {
     assert.deepEqual(marks().map((c) => [c.runId, c.block]), [['run2', 1]]);
   });
 
+  test('a bulk answer decides what the author saw: a change recorded after the newest of the list stays as it is', () => {
+    human(doc('A.', 'B.', 'C.', 'D.'));
+    ai(doc('A, nuovo.', 'B.', 'C, nuovo.', 'D.'));
+    // The two answers below go to the same job and to all jobs, so both dates are set by hand.
+    ctx.db.run(`UPDATE ai_changes SET created_at = '2026-12-31T10:00:00.000Z'`);
+    ai(doc('A, nuovo.', 'B, nuovo.', 'C, nuovo.', 'D.'));
+    ctx.db.run(`UPDATE ai_changes SET created_at = '2026-12-31T10:00:05.000Z' WHERE after = 'B, nuovo.'`);
+    const until = '2026-12-31T10:00:00.000Z';
+    assert.equal(decideChanges(ctx, P, { action: 'undo', runId: 'run1', until }).done.length, 2);
+    assert.equal(text(), doc('A.', 'B, nuovo.', 'C.', 'D.'));
+    assert.deepEqual(decideChanges(ctx, P, { action: 'keep', until }), { done: [], refused: [] });
+    assert.equal(marks().length, 1);
+    assert.equal(decideChanges(ctx, P, { action: 'keep', until: marks()[0]!.createdAt }).done.length, 1);
+    assert.equal(marks().length, 0);
+  });
+
   test('after the author edited elsewhere: the edit stays, with its blank lines and spaces', () => {
     human(doc('A.', 'B.', 'C.'));
     ai(doc('A.', 'B, nuovo.', 'C.'));

@@ -67,8 +67,10 @@ const rowById = (ctx: AppContext, id: string): ChangeRow => rowOf(ctx.db.get<Rec
 /**
  * Keep only takes the mark away. Undo puts the old text back at that passage, or refuses it with the reason and changes
  * nothing for it. The newest changes are undone first, so changes made on top of each other come off in one request.
+ * `runId` and `until` name many at once: those of a job, those recorded up to a date, or both. The date is the one of the
+ * newest change the author saw, so a change a job records while they answer is not decided with the others.
  */
-export function decideChanges(ctx: AppContext, projectId: string, what: { action: 'undo' | 'keep'; ids?: string[]; runId?: string }): DecideChangesResult {
+export function decideChanges(ctx: AppContext, projectId: string, what: { action: 'undo' | 'keep'; ids?: string[]; runId?: string; until?: string }): DecideChangesResult {
   return ctx.db.tx(() => {
     const result: DecideChangesResult = { done: [], refused: [] };
     const found = new Map<string, { row: ChangeRow; state: AiChange['state'] }>();
@@ -78,7 +80,13 @@ export function decideChanges(ctx: AppContext, projectId: string, what: { action
       if (r) add(r);
       else result.refused.push({ id, reason: GONE });
     }
-    if (what.runId) ctx.db.all<Rec>(`SELECT rowid AS seq, * FROM ai_changes WHERE project_id = ? AND run_id = ? AND state = 'new'`, projectId, what.runId).forEach(add);
+    if (what.runId || what.until) {
+      const where = ['project_id = ?', `state = 'new'`];
+      const params = [projectId];
+      if (what.runId) { where.push('run_id = ?'); params.push(what.runId); }
+      if (what.until) { where.push('created_at <= ?'); params.push(what.until); }
+      ctx.db.all<Rec>(`SELECT rowid AS seq, * FROM ai_changes WHERE ${where.join(' AND ')}`, ...params).forEach(add);
+    }
 
     const open: ChangeRow[] = [];
     for (const { row, state } of found.values()) {
