@@ -96,6 +96,78 @@ test.describe('course program in Setup', () => {
     await expect(card.getByText('Use a full address that starts with https://.')).toBeVisible();
   });
 
+  test('what is typed while the program is being saved stays, and is saved with the next save', async ({ page }) => {
+    let release = () => {};
+    let held = new Promise<void>((r) => { release = r; });
+    const sent: { path: string; body: { text?: string; items?: { key: string; title: string }[] } }[] = [];
+    await page.route(/\/program(\/items)?$/, async (route) => {
+      if (route.request().method() === 'PUT') { sent.push({ path: new URL(route.request().url()).pathname.split('/p1/')[1], body: route.request().postDataJSON() }); await held; }
+      await route.fallback();
+    });
+    await page.goto('/books/p1/settings');
+    const card = await openProgram(page);
+    const save = page.getByRole('button', { name: 'Save changes' });
+    const text = card.getByLabel('Program text');
+
+    // The list is on its way: the author goes on with the new item and the text.
+    await card.getByRole('button', { name: 'Add item' }).click();
+    await card.getByLabel('Title of item 9').fill('Teorema degli zeri');
+    await save.click();
+    await expect.poll(() => sent.length).toBe(1);
+    await card.getByLabel('Title of item 9').fill('Teorema degli zeri e di Weierstrass');
+    await text.fill('Programma nuovo');
+    release();
+    await expect(page.getByText('Setup saved')).toBeVisible();
+    await expect(text).toHaveValue('Programma nuovo');
+    await expect(card.getByLabel('Title of item 9')).toHaveValue('Teorema degli zeri e di Weierstrass');
+    await expect(card.getByText('Unsaved changes')).toBeVisible();
+
+    // Only the text and the changed list are sent, the text first, and the item keeps the key it was saved with.
+    held = new Promise<void>((r) => { release = r; });
+    await save.click();
+    await expect.poll(() => sent.length).toBe(2);
+    await text.fill('Programma nuovo, seconda parte');
+    release();
+    await expect.poll(() => sent.length).toBe(3);
+    expect(sent.map((s) => s.path)).toEqual(['program/items', 'program', 'program/items']);
+    expect(sent[1].body.text).toBe('Programma nuovo');
+    expect(sent[2].body.items![8]).toMatchObject({ key: 'teorema-degli-zeri', title: 'Teorema degli zeri e di Weierstrass' });
+    await expect(save).toBeEnabled();
+    await expect(text).toHaveValue('Programma nuovo, seconda parte');
+    await expect(card.getByText('Unsaved changes')).toBeVisible();
+
+    // A save of the text alone, with more typed meanwhile.
+    held = new Promise<void>((r) => { release = r; });
+    await save.click();
+    await expect.poll(() => sent.length).toBe(4);
+    await text.fill('Programma nuovo, terza parte');
+    release();
+    await expect(save).toBeEnabled();
+    await expect(text).toHaveValue('Programma nuovo, terza parte');
+    await save.click();
+    await expect.poll(() => sent.length).toBe(5);
+    expect(sent[4]).toMatchObject({ path: 'program', body: { text: 'Programma nuovo, terza parte' } });
+    await expect(card.getByText('Unsaved changes')).toHaveCount(0);
+  });
+
+  test('text typed while Read again is being sent stays as an unsaved change', async ({ page }) => {
+    let release = () => {};
+    const held = new Promise<void>((r) => { release = r; });
+    let asked = 0;
+    await page.route(/\/program$/, async (route) => { if (route.request().method() === 'PUT') { asked++; await held; } await route.fallback(); });
+    await page.goto('/books/p1/settings');
+    const card = await openProgram(page);
+    await card.getByRole('button', { name: 'Read again' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Read again' }).click();
+    await expect.poll(() => asked).toBe(1);
+    await card.getByLabel('Program text').fill('Scritto durante l’invio');
+    release();
+    await expect(card.getByText('Reading the program', { exact: true })).toBeVisible();
+    await expect(card.getByText('Reading the program', { exact: true })).toHaveCount(0, { timeout: 15_000 });
+    await expect(card.getByLabel('Program text')).toHaveValue('Scritto durante l’invio');
+    await expect(card.getByText('Unsaved changes')).toBeVisible();
+  });
+
   test('the book without a program shows the empty line, and Save changes keeps pasted text without reading it', async ({ page }) => {
     await page.unrouteAll();
     await mockApi(page, { program: false });

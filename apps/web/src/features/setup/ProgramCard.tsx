@@ -12,7 +12,7 @@ import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { useRouteLabel } from '../sources/data';
 import { modelsPhrase } from '../sources/model';
-import { EMPTY_PROGRAM, adoptProgram, programDraftOf, programEdits, validUrl, withKeys, type Problem, type ProgramDraft } from './form';
+import { EMPTY_PROGRAM, adoptProgram, keyedRows, programDraftOf, programEdits, validUrl, withKeys, type Problem, type ProgramDraft } from './form';
 
 const PROOFS: { value: ExamFormat['proofs']; label: string }[] = [
   { value: 'required', label: 'Proofs are asked' },
@@ -46,8 +46,11 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
   const edits = programEdits(saved, draft);
   const set = useCallback((patch: Partial<ProgramDraft>) => setState((s) => ({ ...s, draft: { ...s.draft, ...patch } })), []);
   const setRow = (rid: string, patch: Partial<ProgramItem>) => setState((s) => ({ ...s, draft: { ...s.draft, rows: s.draft.rows.map((r) => (r.rid === rid ? { ...r, ...patch } : r)) } }));
-  /** Takes `p` as both the saved program and the editor. */
-  const reset = (p: CourseProgram | null) => { const next = programDraftOf(p); setState({ saved: next, draft: next, adopted: true }); };
+  /** Takes `p` as the saved program. The editor keeps what differs from `sent`, which is what the author changed after the request left. */
+  const settle = (p: CourseProgram | null, sent: (s: State) => ProgramDraft) => {
+    const next = programDraftOf(p);
+    setState((s) => ({ saved: next, draft: adoptProgram(sent(s), s.draft, next), adopted: true }));
+  };
 
   const run = project.data?.activeRun;
   const programRun = run && run.kind === 'program' && !['completed', 'failed', 'cancelled'].includes(run.status) ? run : null;
@@ -55,23 +58,23 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
 
   const refresh = () => { void qc.invalidateQueries({ queryKey: qk.program(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); };
 
-  const input = () => ({ text: draft.text, url: draft.url.trim() || null });
+  const input = (d: ProgramDraft) => ({ text: d.text, url: d.url.trim() || null });
   const read = useMutation({
-    mutationFn: () => api('PUT /api/projects/:id/program', { params: { id: pid }, body: input() }),
-    onSuccess: (r) => {
+    mutationFn: (sent: ProgramDraft) => api('PUT /api/projects/:id/program', { params: { id: pid }, body: input(sent) }),
+    onSuccess: (r, sent) => {
       qc.setQueryData(qk.program(pid), r.program);
       // The author confirmed that the reading replaces the list, so their edits of it go now.
-      reset(r.program);
+      settle(r.program, (s) => ({ ...s.draft, text: sent.text, url: sent.url }));
       toast('Reading the course program', { action: { label: 'Open job', to: `/books/${pid}/run` } });
       refresh();
     },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
   const remove = useMutation({
-    mutationFn: () => api('DELETE /api/projects/:id/program', { params: { id: pid } }),
-    onSuccess: () => {
+    mutationFn: (_sent: ProgramDraft) => api('DELETE /api/projects/:id/program', { params: { id: pid } }),
+    onSuccess: (_, sent) => {
       qc.setQueryData(qk.program(pid), null);
-      reset(null);
+      settle(null, (s) => ({ ...s.draft, text: sent.text, url: sent.url }));
       toast('Course program removed');
       refresh();
     },
@@ -93,21 +96,24 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
 
   /**
    * Saves what was edited, without asking any model to read it. The text goes first, so the items saved after it keep the
-   * status of a read program.
+   * status of a read program. The fields stay open during the save, so each answer replaces only what was sent.
    */
   const save = async () => {
     if (!dirty) return;
-    const items = edits.items && program ? { items: withKeys(draft.rows, program.items), examFormat: draft.exam } : null;
-    if (edits.input && !nothing) {
-      const r = await api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(), read: false } });
+    const sent = draft;
+    const items = edits.items && program ? { items: withKeys(sent.rows, program.items), examFormat: sent.exam } : null;
+    if (edits.input && nothing) setState((s) => ({ ...s, saved: { ...s.saved, text: sent.text, url: sent.url } }));
+    else if (edits.input) {
+      const r = await api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(sent), read: false } });
       qc.setQueryData(qk.program(pid), r.program);
+      settle(r.program, (s) => ({ ...s.saved, text: sent.text, url: sent.url }));
     }
     if (items) {
       const p = await api('PUT /api/projects/:id/program/items', { params: { id: pid }, body: items });
       qc.setQueryData(qk.program(pid), p);
-      reset(p);
-    } else {
-      setState((s) => ({ ...s, saved: { ...s.saved, text: s.draft.text, url: s.draft.url } }));
+      const keyed = (rows: ProgramDraft['rows']) => keyedRows(rows, sent.rows, items.items);
+      setState((s) => ({ ...s, draft: { ...s.draft, rows: keyed(s.draft.rows) } }));
+      settle(p, () => ({ ...sent, rows: keyed(sent.rows) }));
     }
     refresh();
   };
@@ -132,7 +138,7 @@ export function ProgramFields({ f }: { f: ProgramForm }) {
   const showItems = !!program && !parsing && (program.status === 'ready' || program.items.length > 0);
   const locked = loading || parsing;
   const readDisabled = locked || f.nothing || urlBad || f.read.isPending;
-  const startRead = () => { if (rows.length > 0) setConfirmRead(true); else f.read.mutate(); };
+  const startRead = () => { if (rows.length > 0) setConfirmRead(true); else f.read.mutate(draft); };
   // Enter in a field must not save the whole page; in the address field it reads the program.
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
@@ -263,7 +269,7 @@ export function ProgramFields({ f }: { f: ProgramForm }) {
         message="The list and the exam format below are replaced by a fresh reading, including your edits. Items whose title stays the same keep their key, so sections that use them stay linked."
         confirmLabel="Read again"
         onClose={() => setConfirmRead(false)}
-        onConfirm={() => { setConfirmRead(false); f.read.mutate(); }}
+        onConfirm={() => { setConfirmRead(false); f.read.mutate(draft); }}
       />
       <ConfirmDialog
         open={confirmRemove}
@@ -273,7 +279,7 @@ export function ProgramFields({ f }: { f: ProgramForm }) {
         danger
         busy={f.remove.isPending}
         onClose={() => setConfirmRemove(false)}
-        onConfirm={() => f.remove.mutate(undefined, { onSettled: () => setConfirmRemove(false) })}
+        onConfirm={() => f.remove.mutate(draft, { onSettled: () => setConfirmRemove(false) })}
       />
     </div>
   );

@@ -292,6 +292,15 @@ export function adoptProgram(saved: ProgramDraft, d: ProgramDraft, next: Program
   };
 }
 
+/**
+ * The rows with the keys their save gave them. A row the author goes on editing during the save is then the same item in
+ * the next one, not a new item with the same title.
+ */
+export const keyedRows = (rows: ProgramRow[], sent: ProgramRow[], stored: ProgramItem[]): ProgramRow[] => {
+  const keys = new Map(sent.map((r, i) => [r.rid, stored[i]!.key]));
+  return rows.map((r) => (r.key ? r : { ...r, key: keys.get(r.rid) ?? '' }));
+};
+
 const shortDate = (iso: string, today = new Date()) => {
   const d = new Date(iso);
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) });
