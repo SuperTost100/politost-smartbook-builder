@@ -21,7 +21,11 @@ export function ProjectsPage() {
   const showArchived = params.get('archived') === '1';
   const [find, setFind] = useState('');
   const { you, work, nothing, archived, total } = useMemo(() => groupBooks(data ?? [], find), [data, find]);
-  const hasArchived = (data ?? []).some((p) => p.archivedAt);
+  const allArchived = (data ?? []).filter((p) => p.archivedAt).length;
+  const searching = !!find.trim();
+  const found = you.length + work.length + nothing.length;
+  // With every book archived, the count and the search speak of those.
+  const [matches, books] = total || !allArchived ? [found, plural(total, 'book')] : [archived.length, plural(allArchived, 'archived book')];
   const ready = !isLoading && !error;
 
   // "See archived books" on another page leads here: the list is at the bottom, so bring it into view once it is drawn.
@@ -40,7 +44,7 @@ export function ProjectsPage() {
           <h1 className="ui-screen-title">Books</h1>
           {total > 0 && <p className="ui-lede">The books that need you come first, each with what is open and the next thing to do.</p>}
         </div>
-        {(!ready || total > 0) && (
+        {(!ready || total > 0 || searching) && (
           <div className="ui-page__actions">
             <Link className="ui-btn ui-btn--accent" to="/new"><Icon name="plus" />New book</Link>
           </div>
@@ -58,20 +62,20 @@ export function ProjectsPage() {
         </div>
       )}
 
-      {ready && total === 0 && (
+      {ready && total === 0 && !searching && (
         <div className="ui-empty">
-          <p className="ui-empty__text">{hasArchived ? 'All your books are archived. Show them below to restore one, or start a new book.' : 'A book starts from your course notes and past exams. Add your first one to begin.'}</p>
+          <p className="ui-empty__text">{allArchived ? 'All your books are archived. Show them below to restore one, or start a new book.' : 'A book starts from your course notes and past exams. Add your first one to begin.'}</p>
           <Link className="ui-btn ui-btn--accent" to="/new"><Icon name="plus" />New book</Link>
         </div>
       )}
 
-      {ready && (total > 0 || hasArchived) && (
+      {ready && (total > 0 || allArchived > 0) && (
         <div className="pj-find">
           <input type="search" className="ui-input" placeholder="Find a book" aria-label="Find a book" value={find} onChange={(e) => setFind(e.target.value)} />
-          <span className="ui-muted" role="status">{find.trim() ? `${you.length + work.length + nothing.length} of ${plural(total, 'book')}` : plural(total, 'book')}</span>
+          <span className="ui-muted" role="status">{searching ? `${matches} of ${books}` : books}</span>
         </div>
       )}
-      {ready && total > 0 && find.trim() && you.length + work.length + nothing.length === 0 && (
+      {ready && searching && found === 0 && (
         <p className="ui-muted">No book has “{find.trim()}” in its title or subject.{archived.length > 0 && ` ${plural(archived.length, 'archived book')} ${archived.length === 1 ? 'does' : 'do'}.`}</p>
       )}
 
