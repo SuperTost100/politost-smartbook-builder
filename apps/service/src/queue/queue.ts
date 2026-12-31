@@ -294,6 +294,8 @@ export class Queue {
       this.db.run(`UPDATE tasks SET state = 'cancelled', finished_at = ?, error = ? WHERE state = 'queued' AND run_id IN (SELECT id FROM runs WHERE status = 'failed')`, now(), BLOCKED);
       this.db.run(`UPDATE runs SET status = 'paused' WHERE status = 'pausing'`);
       const stopped = this.db.all<{ id: string }>(`SELECT id FROM runs WHERE status = 'cancelling'`);
+      // Nothing of a job that was stopping starts again, so what it was still working on is over with it.
+      this.db.run(`UPDATE tasks SET state = 'cancelled', finished_at = ? WHERE state = 'interrupted' AND run_id IN (SELECT id FROM runs WHERE status = 'cancelling')`, now());
       this.db.run(`UPDATE runs SET status = 'cancelled', finished_at = ? WHERE status = 'cancelling'`, now());
       for (const r of stopped) this.recordOutcome(r.id);
     });

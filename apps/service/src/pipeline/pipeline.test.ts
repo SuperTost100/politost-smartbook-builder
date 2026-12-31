@@ -2872,6 +2872,16 @@ describe('12, 13. topic map: labels, fingerprint, mutex, classification; priorit
     assert.equal(outdated(), true, 'a source with another role');
   });
 
+  test('the book says its topics are mapped only once Map topics has succeeded, also while there is no outline', async () => {
+    seedResource(ctx, { projectId: P, id: 'theory1', role: 'theory' });
+    insertIndex('theory1');
+    ctx.db.run(`UPDATE projects SET stage = 'mapping' WHERE id = ?`, P);
+    assert.equal(getProjectSummary(ctx, P).topicsMapped, false, 'a map that was stopped or failed leaves the stage at mapping');
+    fake.next(answer(topics()));
+    await topicsMap(ctx, startTask('topics.map', {}));
+    assert.equal(getProjectSummary(ctx, P).topicsMapped, true);
+  });
+
   test('a file that became ready while Map topics ran, without its own tasks, still shows the topics as out of date', async () => {
     seedResource(ctx, { projectId: P, id: 'theory1', role: 'theory' });
     seedResource(ctx, { projectId: P, id: 'late', role: 'theory' });

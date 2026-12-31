@@ -175,6 +175,8 @@ export interface ProjectSummary extends Project {
    * topics may be out of date. Optional so that fixtures written before it still type. The service always sets it.
    */
   topicsOutdated?: boolean;
+  /** Map topics has succeeded at least once. Optional so older fixtures still type. The service always sets it. */
+  topicsMapped?: boolean;
   /** What is open in the book. Optional so older fixtures still type. The service always sets it. */
   points?: BookPoints;
 }
