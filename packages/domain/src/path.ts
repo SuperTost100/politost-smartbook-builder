@@ -1,5 +1,5 @@
 // The path of a book: six steps, the job that runs in it, what waits for the author, and what the AI changed.
-import type { IssueSeverity } from './index.ts';
+import type { IssueSeverity, RunSummary } from './index.ts';
 
 export const STEPS = ['setup', 'sources', 'outline', 'write', 'review', 'export'] as const;
 export type StepId = (typeof STEPS)[number];
@@ -29,15 +29,22 @@ export interface FindingGroup {
 /** What is open in a book, for the path, the books list and the block with the next action. Counts only: no list, no text. */
 export interface BookPoints {
   /** The book stopped until the author approves something. `since` is when it stopped. */
-  gate: { kind: 'chapter' | 'outline' | 'other'; runId: string; taskId: string; chapterId: string | null; chapterNumber: number | null; reason: string; since: string } | null;
+  gate: { kind: 'chapter' | 'outline' | 'other'; runId: string; taskId: string; chapterId: string | null; chapterNumber: number | null; reason: string; since: string;
+    /** The job that waits, which is not always the newest one of the book. */
+    job?: Pick<RunSummary, 'kind' | 'title' | 'fixesIssues' | 'reviewScope'>;
+  } | null;
   /** Open findings that no job holds, so they wait for the author's answer. */
   toAnswer: number;
   /** Open findings that an unfinished job still has to fix. */
   beingFixed: number;
+  /** Findings whose fix waits as an AI rewrite. They have no answer yet, so the final export waits for them too. */
+  proposed?: number;
   /** `toAnswer` by kind of problem, the most serious and then the largest group first. */
   groups: FindingGroup[];
   /** AI rewrites that wait for Apply or Discard. */
   rewrites: number;
+  /** The section or chapter with the first of them, one that answers a finding before the others. */
+  rewriteNodeId?: string | null;
   /** Sources that need the author: a file that failed, pages that need AI reading or could not be read, links that wait for a choice. */
   sources: number;
   /** Outline sections without source material that still need one of the three choices. Null before there is an outline. */
@@ -45,7 +52,7 @@ export interface BookPoints {
   /** Questions whose text looks garbled. */
   garbledQuestions: number;
   /** When the text of a section or a question last changed, and who changed it. Null while nothing is written. */
-  textChanged: { at: string; by: 'author' | 'ai' | 'builder' } | null;
+  textChanged: { at: string; by: 'author' | 'ai' | 'builder'; /** The job that made the change, when one did. */ runId?: string } | null;
   /** The latest export, and how many sections changed after the latest final one. */
   lastExport: { id: string; createdAt: string; approved: boolean } | null;
   /** When the latest final export was made, also when a draft came after it. Null before the first. Optional so older fixtures still type. */

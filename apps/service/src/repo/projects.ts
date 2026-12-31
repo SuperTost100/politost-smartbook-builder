@@ -96,10 +96,11 @@ function summarize(ctx: AppContext, p: Project): ProjectSummary {
     questions: n('SELECT COUNT(*) AS n FROM questions WHERE project_id = ?'),
     openIssues: n(`SELECT COUNT(*) AS n FROM review_issues WHERE project_id = ? AND status IN ('open', 'proposed')`),
   };
+  const activeRun = run ? ctx.queue.runSummary(run.id) : null;
   const hasOutline = () => n('SELECT COUNT(*) AS n FROM outline_revisions WHERE project_id = ?') > 0;
   return {
-    ...p, stage: currentStage(p, counts, hasOutline), counts, activeRun: run ? ctx.queue.runSummary(run.id) : null, review: reviewState(ctx, p.id),
-    topicsOutdated: topicsOutdated(ctx, p.id), points: bookPoints(ctx, p, chapters),
+    ...p, stage: currentStage(p, counts, hasOutline), counts, activeRun, review: reviewState(ctx, p.id),
+    topicsOutdated: topicsOutdated(ctx, p.id), points: bookPoints(ctx, p, chapters, activeRun),
   };
 }
 

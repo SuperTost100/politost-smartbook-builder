@@ -8,7 +8,7 @@ import { getProjectSummary } from './projects.ts';
 
 let t: TestApp;
 before(async () => { t = await startApp(); });
-after(async () => { await t.close(); });
+after(async () => { await t.ctx.queue.stop(); await t.close(); });
 
 const outline = { chapters: [
   { id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }, { id: 's2', title: 'Seconda' }] },
@@ -104,7 +104,7 @@ test('every other kind of job has a name and counts what the author cares about'
 test('the points of a book: the approval it waits for, the findings nobody holds, and the last change of the text', async () => {
   const pid = await book('points');
   assert.deepEqual(getProjectSummary(t.ctx, pid).points, {
-    gate: null, toAnswer: 0, beingFixed: 0, groups: [], rewrites: 0, sources: 0, sectionsWithoutSource: getProjectSummary(t.ctx, pid).points!.sectionsWithoutSource, garbledQuestions: 0,
+    gate: null, toAnswer: 0, beingFixed: 0, proposed: 0, groups: [], rewrites: 0, rewriteNodeId: null, sources: 0, sectionsWithoutSource: getProjectSummary(t.ctx, pid).points!.sectionsWithoutSource, garbledQuestions: 0,
     textChanged: null, lastExport: null, lastFinalExport: null, changedSinceExport: 0,
   });
 
@@ -136,6 +136,7 @@ test('the points of a book: the approval it waits for, the findings nobody holds
   const gateId = set(run, 'gate:first-chapter', 'waiting_for_user', { wait_reason: '"Due" is ready.', started_at: '2026-12-30T22:40:00.000Z' });
   assert.deepEqual(getProjectSummary(t.ctx, pid).points!.gate, {
     kind: 'chapter', runId: run, taskId: gateId, chapterId: 'c2', chapterNumber: 2, reason: '"Due" is ready.', since: '2026-12-30T22:40:00.000Z',
+    job: { kind: 'generate', title: 'Writing the book', fixesIssues: false, reviewScope: null },
   }, 'an approval comes before a sign-in');
   t.ctx.queue.cancel(run);
   assert.equal(getProjectSummary(t.ctx, pid).points!.gate, null);
@@ -159,4 +160,32 @@ test('a source counts once among the sources to settle, whatever is wrong with i
   source('p-pages'); page('p-pages', 0, 'empty'); page('p-pages', 1, 'garbled'); link('p-pages', 'offered');
   source('p-link'); link('p-link', 'dead', { details: { archive: { url: 'https://web.archive.org/x', capturedAt: '2023-01-01' } } });
   assert.equal(count(), 3);
+});
+
+test('a rewrite counts only while its section or chapter is in the outline, and the one that answers a finding comes first', async () => {
+  const pid = await book('points-rewrites');
+  const rewrite = (node: string) => {
+    const id = newId();
+    t.ctx.db.insert('content_revisions', { id, project_id: pid, node_id: node, kind: 'section', markdown: 'x', origin: 'ai', status: 'proposal', created_at: now() });
+    return id;
+  };
+  const points = () => { const { rewrites, rewriteNodeId, proposed, toAnswer } = getProjectSummary(t.ctx, pid).points!; return { rewrites, rewriteNodeId, proposed, toAnswer }; };
+  rewrite('removed');
+  assert.deepEqual(points(), { rewrites: 0, rewriteNodeId: null, proposed: 0, toAnswer: 0 });
+  rewrite('c2');
+  assert.deepEqual(points(), { rewrites: 1, rewriteNodeId: 'c2', proposed: 0, toAnswer: 0 });
+  finding(pid, 'proposed', { node_id: 's3', resolution: `Proposal ${rewrite('s3')}` });
+  assert.deepEqual(points(), { rewrites: 2, rewriteNodeId: 's3', proposed: 1, toAnswer: 0 });
+});
+
+test('the last change names the job that made it, and the wait names the job that waits, not the newest one', async () => {
+  const pid = await book('points-jobs');
+  const waiting = t.ctx.queue.createRun(pid, 'regenerate', [{ kind: 'section.revise', key: 'r', label: 'r', input: { nodeId: 's1', instruction: 'più breve' } }]);
+  const taskId = set(waiting, 'r', 'waiting_for_user', { wait_reason: 'Sign in to Claude.' });
+  const newest = t.ctx.queue.createRun(pid, 'review', [{ kind: 'chapter.review', key: 'c', label: 'c', input: { chapterId: 'c1' } }]);
+  t.ctx.db.insert('content_revisions', { id: newId(), project_id: pid, node_id: 's1', kind: 'section', markdown: 'x', origin: 'ai', task_id: taskId, status: 'current', created_at: '2026-12-01T10:00:00.000Z' });
+  const p = getProjectSummary(t.ctx, pid);
+  assert.equal(p.activeRun!.id, newest);
+  assert.deepEqual([p.points!.gate!.runId, p.points!.gate!.job], [waiting, { kind: 'regenerate', title: 'Rewriting 1.1', fixesIssues: false, reviewScope: null }]);
+  assert.deepEqual(p.points!.textChanged, { at: '2026-12-01T10:00:00.000Z', by: 'ai', runId: waiting });
 });
