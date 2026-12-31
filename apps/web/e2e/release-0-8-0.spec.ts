@@ -501,7 +501,7 @@ test('Questions names an exercise as the export and the reader do', async ({ pag
   await expect(page.getByText('Exercise E1.1 has no hint.')).toBeVisible();
   await expect(page.getByText('Exercise E1.2 has no hint.')).toBeVisible();
   await page.goto(`/books/${book}/practice`);
-  await page.getByRole('button', { name: /^No topic/ }).click();
+  await page.getByRole('button', { name: /^No topic \d+ question/ }).click();
   await expect(page.locator('.pr-row__id')).toHaveCount(3);
   expect((await page.locator('.pr-row__id').allTextContents()).sort()).toEqual(['E1.1', 'E1.2', 'No number yet']);
   await page.locator('.pr-row').filter({ hasText: 'E1.2' }).click();
@@ -510,7 +510,7 @@ test('Questions names an exercise as the export and the reader do', async ({ pag
   const exam = await request.post(`/api/projects/${book}/questions`, { headers: H, data: { kind: 'exam', origin: 'authentic', statement: 'Calcola il limite.', hint: '', solution: 'Zero.', difficulty: 'medio', topicIds: [], chapterId: 'c1', number: '2', examDate: '2025-06-12' } });
   expect(exam.ok(), await exam.text()).toBeTruthy();
   await page.goto(`/books/${book}/practice?tab=exam`);
-  await page.getByRole('button', { name: /^No topic/ }).click();
+  await page.getByRole('button', { name: /^No topic \d+ question/ }).click();
   await expect(page.locator('.pr-row__id')).toHaveText('X2025-1');
   await page.locator('.pr-row').click();
   await expect(heading).toHaveText('Question X2025-1');

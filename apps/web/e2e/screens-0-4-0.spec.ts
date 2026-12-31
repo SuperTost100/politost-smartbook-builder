@@ -1054,8 +1054,9 @@ test.describe('Review: minor notes', () => {
     await chapter.click();
     await page.getByRole('button', { name: /^Limiti di funzioni/ }).click();
     await expect(page.locator('.pr-row').first()).toBeVisible();
+    // The other tab keeps the lines that are open.
     await page.getByRole('tab', { name: /Exercises/ }).click();
-    await page.getByRole('button', { name: /^1 Limiti e continuità/ }).click();
+    await expect(chapter).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByRole('button', { name: /^Limiti di funzioni/ })).toContainText('target 2, 2 missing');
   });
 

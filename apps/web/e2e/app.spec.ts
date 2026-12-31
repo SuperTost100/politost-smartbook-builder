@@ -351,7 +351,7 @@ test('Questions shows a status change without reloading', async ({ page, request
   expect(created.ok(), await created.text()).toBeTruthy();
   const q = await created.json();
   await page.goto(`/books/${bookId}/practice`);
-  await page.getByRole('button', { name: /^No topic/ }).click();
+  await page.getByRole('button', { name: /^No topic \d+ question/ }).click();
   const item = page.locator('.pr-row').filter({ hasText: 'Calcola il limite di sin(x)/x' });
   await expect(item.locator('.ui-badge').first()).toHaveText('draft');
   // Verification finishing elsewhere (here: through the API) must show up on the open screen.
@@ -365,7 +365,7 @@ test('The lines of Questions render every kind of formula instead of showing LaT
   const created = await request.post(`/api/projects/${bookId}/questions`, { headers: H, data: { kind: 'exercise', origin: 'adapted', statement, hint: '', solution: 'Vale 1.', difficulty: 'medio', topicIds: [] } });
   expect(created.ok(), await created.text()).toBeTruthy();
   await page.goto(`/books/${bookId}/practice`);
-  await page.getByRole('button', { name: /^No topic/ }).click();
+  await page.getByRole('button', { name: /^No topic \d+ question/ }).click();
   const item = page.locator('.pr-row').filter({ hasText: 'Calcola' }).filter({ hasText: 'fine' });
   // Each of the five formulas is rendered inline, the literal dollar included, and no delimiter or TeX source is left as text.
   const text = item.locator('.pr-row__text');

@@ -85,6 +85,7 @@ test('list: 25 at a time, by place, by need and by search without accents', asyn
 
 test('one question: its neighbours in the filter, also after it left the filter', async () => {
   const ids = [1, 2, 3].map(() => fromFile({ statement: 'Vale x2.' }));
+  fromFile({ kind: 'exam', statement: 'Vale x2.' }); // the other tab, so not a neighbour, also when the link names no tab
   const mid = await detail(ids[1]!, 'need=garbled');
   assert.deepEqual(mid.at, { index: 1, total: 3, previous: ids[0], next: ids[2] });
   assert.deepEqual([mid.garbled, mid.source?.filename, mid.source?.pages, mid.readAgain], [['statement'], 'temi.pdf', [{ idx: 0, label: '1' }], { possible: true, why: null, pages: 1 }]);

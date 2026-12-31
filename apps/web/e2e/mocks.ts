@@ -212,7 +212,7 @@ export function questionViews(all: MockQuestion[], path: string, query: URLSearc
   const q = all.find((x) => path.endsWith(`/questions/${x.id}`));
   if (!q) return null;
   const filtered = [...query.keys()].some((k) => k !== 'kind');
-  const list = all.filter((x) => (filtered ? match(x) : x.kind === q.kind && homeOf(x) === homeOf(q)));
+  const list = all.filter((x) => x.kind === q.kind && (filtered ? match(x) : homeOf(x) === homeOf(q)));
   const index = list.indexOf(q);
   return {
     question: q, bookId: bookId(q), inBook: !!q.chapterId, needs: needsOf(q), garbled: garbled.includes(q.id) ? ['statement'] : [], place: homeOf(q),

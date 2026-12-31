@@ -121,7 +121,7 @@ export default function PracticePage() {
         <div className="pr-open">
           {!phone && (
             <section className="pr-box pr-open__list" aria-label={title || 'Questions of this topic'}>
-              <Rows list={list.data} openId={openId} narrow onOpen={open} />
+              <Rows list={list.data} openId={openId} narrow hide={filter?.need} onOpen={open} />
               {list.data && <Pager total={list.data.total} page={page} onPage={(n) => go({ page: String(n) })} />}
             </section>
           )}
@@ -132,7 +132,7 @@ export default function PracticePage() {
 
       {tab && !openId && (
         <>
-          <Needs tab={tab} filter={filter} onPick={(need) => setFilter({ need })} onAll={clear} />
+          <Needs tab={tab} filter={filter} onPick={(need) => setFilter({ need })} />
           <FilterBar key={`${kind}`} tab={tab} filter={filter} pid={pid} onChange={setFilter} />
           {filter ? (
             <>
@@ -158,7 +158,7 @@ export default function PracticePage() {
 }
 
 /** The row that filters by what is wrong. A reason nobody has is not shown, and neither is the row when nothing needs a look. */
-function Needs({ tab, filter, onPick, onAll }: { tab: QuestionTab; filter: Filter | null; onPick: (need: string | null) => void; onAll: () => void }) {
+function Needs({ tab, filter, onPick }: { tab: QuestionTab; filter: Filter | null; onPick: (need: string | null) => void }) {
   const shown = QUESTION_NEEDS.filter((n) => needCount(tab, n) > 0 || filter?.need === n);
   if (!shown.length) return null;
   return (
@@ -168,7 +168,6 @@ function Needs({ tab, filter, onPick, onAll }: { tab: QuestionTab; filter: Filte
         {shown.map((n) => (
           <button key={n} type="button" className="ui-btn ui-btn--sm pr-chip" aria-pressed={filter?.need === n} onClick={() => onPick(filter?.need === n ? null : n)}>{NEED_LABEL[n]} <strong>{needCount(tab, n)}</strong></button>
         ))}
-        {filter?.need && <button type="button" className="ui-btn ui-btn--link" onClick={onAll}>Show all {tab.total}</button>}
       </div>
     </section>
   );
@@ -323,7 +322,7 @@ function FilteredNext({ pid, kind, filter, own, total, scope, live, all, onAll, 
       return (
         <NextBlock action={<button type="button" className="ui-btn ui-btn--accent" disabled={read.isPending} onClick={start}><Icon name="sparkle" />{scope.questions === 1 ? 'Read this one again with AI' : `Read these ${scope.questions} again with AI`}</button>}>
           <strong>{title}.</strong>
-          <span>Reading {scope.questions === 1 ? 'it' : `${scope.questions} of them`} again sends {plural(scope.pages, 'page')}, from {plural(scope.files, 'file')}, to {readers ?? 'the models in Connections'}{filter.need === 'no-solution' ? ', and the AI writes a solution where the page has none' : ''}. Each question then shows before and after, with Undo.</span>
+          <span>Reading {scope.questions === 1 ? 'it' : rest > 0 ? `${scope.questions} of them` : 'them'} again sends {plural(scope.pages, 'page')}, from {plural(scope.files, 'file')}, to {readers ?? 'the models in Connections'}{filter.need === 'no-solution' ? ', and the AI writes a solution where the page has none' : ''}. Each question then shows before and after, with Undo.</span>
           {rest > 0 && <span className="ui-muted">{live ? 'The AI is already on the others, or they can only be corrected by hand.' : `The other ${rest === 1 ? 'one' : rest} can only be corrected by hand: ${filter.need === 'garbled' ? 'you edited the text, or only the hint is garbled' : 'you edited the text, or no page of your files holds it'}.`}</span>}
         </NextBlock>
       );

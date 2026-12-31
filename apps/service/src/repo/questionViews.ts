@@ -178,7 +178,7 @@ export function questionDetail(ctx: AppContext, id: string, filter: QuestionFilt
   const home = book.home.get(id)!;
   const place = placeOf(home);
   const filtered = Object.entries(filter).some(([k, v]) => k !== 'kind' && v);
-  const list = matching(ctx, question.projectId, book, filtered ? filter : { kind: question.kind, place });
+  const list = matching(ctx, question.projectId, book, filtered ? { ...filter, kind: filter.kind ?? question.kind } : { kind: question.kind, place });
   const index = list.findIndex((x) => x.id === id);
   // A question that left the filter (its text was corrected) keeps its neighbours, so the author can go on from it.
   const order = new Map(book.lights.map((x, i) => [x.id, i]));
