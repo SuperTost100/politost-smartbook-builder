@@ -360,7 +360,7 @@ export function regenerateSpecs(ctx: AppContext, projectId: string, scope: RunSc
       specs.push({ kind: 'question.verify', key: `qverify:${questionId}:${stamp}`, label: `Check ${name} after the fix`, input: { questionId }, deps: [`qfix:${questionId}:${stamp}`], pool: 'checker' });
     }
   }
-  if (!specs.length && graphNotes) throw new HttpError(409, 'graph_notes', 'A graph finding is not fixed by the AI fix of the text.', 'Redraw the graph or fix it in Extras, then press Validate again.');
+  if (!specs.length && graphNotes) throw new HttpError(409, 'graph_notes', 'A graph finding is not fixed by the AI fix of the text.', 'Redraw the graph or fix it in Extras, then check the package again.');
   if (!specs.length) throw new HttpError(400, 'empty', 'Select a passage or at least one issue.');
   return specs;
 }

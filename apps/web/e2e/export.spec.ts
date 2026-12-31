@@ -1,0 +1,72 @@
+// Step 6, Export, on the in-browser API mock: what waits, what changed since the last export, and the exported file.
+import { expect, test, type Page, type Route } from '@playwright/test';
+import type { ExportOverview } from '@smartbuilder/domain';
+import { mockApi, mockData } from './mocks';
+
+const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+const at = new Date(Date.now() - 3 * 86_400_000).toISOString();
+
+const overview: ExportOverview = {
+  chapters: 2, sections: 9, exercises: 20, examQuestions: 2, findings: { fixed: 4, dismissed: 1, accepted: 1, unanswered: 0 }, outlineApproved: true,
+  exports: 2, latest: { id: 'e2', createdAt: at, filename: 'analisi-1-20261204-1200.ptsb', size: 770_000, approved: true }, lastFinal: { id: 'e2', createdAt: at },
+  changed: [{ id: 's1', kind: 'section', number: '1.1', title: 'Definizione di limite', by: 'ai', at: new Date().toISOString(), model: 'claude-sonnet-5', reason: 'report', passages: 1, added: false, excerpt: '' }],
+};
+
+/** The later route wins, so a test adds its own with `more`, after the general mock. */
+const open = async (page: Page, o: () => ExportOverview, project: object = {}, more: () => Promise<unknown> = async () => {}) => {
+  await mockApi(page);
+  await more();
+  await page.route(/\/api\/projects\/p1\/export-overview$/, (route) => answer(route, o()));
+  await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: null, ...project }));
+  await page.route(/\/api\/projects\/p1\/validate$/, (route) => answer(route, { ok: true, errors: [], warnings: [], lint: [] }));
+  await page.goto('/books/p1/export');
+};
+
+test('while findings wait, it counts them by kind and leads to Review', async ({ page }) => {
+  const points = {
+    gate: null, toAnswer: 3, beingFixed: 0, rewrites: 0, sources: 0, sectionsWithoutSource: 0, garbledQuestions: 0, textChanged: null, lastExport: null, changedSinceExport: 0,
+    groups: [{ key: 'decimal-comma', label: 'A list written like a decimal number', count: 2, severity: 'major' }, { key: 'figure', label: 'Text and figure disagree', count: 1, severity: 'minor' }],
+  };
+  await open(page, () => ({ ...overview, findings: { ...overview.findings, unanswered: 3 }, changed: [] }), { points });
+  await expect(page.getByRole('heading', { name: 'The final export waits for 3 findings' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /2 A list written like a decimal number \(major\)/ })).toHaveAttribute('href', '/books/p1/review?kind=decimal-comma');
+  await expect(page.getByText('4 fixed, 1 dismissed, 1 accepted as they are, 3 without an answer')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Next action' }).getByRole('button', { name: 'Export a draft' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Export the book' })).toHaveCount(0);
+});
+
+test('before the export it lists what changed, opens one change, and ends with the file and Back to the books', async ({ page }) => {
+  let now = overview;
+  await open(page, () => now, {}, async () => {
+    await page.route(/\/api\/projects\/p1\/export-overview\/s1$/, (route) => answer(route, { parts: [{ field: null, before: 'Il limite si scrive cosi.', after: 'Il limite si scrive come segue.' }] }));
+    await page.route(/\/api\/projects\/p1\/exports$/, (route) => {
+      if (route.request().method() !== 'POST') return answer(route, []);
+      expect(route.request().postDataJSON()).toEqual({ approved: true });
+      const row = { id: 'e3', createdAt: new Date().toISOString(), approved: true, sha256: 'a'.repeat(64), size: 771_000, filename: 'analisi-1-20261207-1410.ptsb', report: { ok: true, errors: [], warnings: [], lint: [] } };
+      now = { ...overview, exports: 3, latest: row, lastFinal: row, changed: [] };
+      return answer(route, row);
+    });
+  });
+
+  const line = page.getByRole('button', { name: /Definizione di limite/ });
+  await expect(line).toContainText('1 passage, fixed by AI today for your report');
+  await line.click();
+  await expect(page.getByText(/claude-sonnet-5, fix for your report/)).toBeVisible();
+  await expect(page.locator('.pp-add')).toHaveText('come segue.');
+  await page.getByRole('button', { name: 'Before and after' }).click();
+  await expect(page.getByText('At the last export')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Export the book' }).click();
+  await expect(page.getByRole('heading', { name: /^Exported today at/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Download the book file' })).toHaveAttribute('href', /\/api\/exports\/e3\/download$/);
+  await expect(page.getByRole('button', { name: /^Earlier exports/ })).toContainText('2');
+  await expect(page.getByRole('link', { name: 'Back to the books' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Changed since the last export' })).toHaveCount(0);
+});
+
+test('fits a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, () => overview);
+  await expect(page.getByRole('button', { name: 'Export the book' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});

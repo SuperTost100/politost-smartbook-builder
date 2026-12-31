@@ -1,6 +1,35 @@
-.ex2-actions { display: flex; flex-direction: column; gap: 10px; }
-.ex2-why { font-size: 14px; }
-.ex2-report { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
+/* The space under the last block lets a new export scroll above the toasts. */
+.ex2-page { padding-bottom: 96px; }
+.ex2-card { overflow: hidden; }
+.ex2-card__head { display: flex; align-items: center; gap: var(--space-1) var(--space-3); flex-wrap: wrap; padding: var(--space-4); }
+.ex2-card__head--col { flex-direction: column; align-items: flex-start; }
+.ex2-card__note { padding: 0 var(--space-4) var(--space-4); }
+.ex2-card__head + .ex2-card__note { margin-top: calc(-1 * var(--space-2)); }
+.ex2-contents, .ex2-file-card { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
+.ex2-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-4); margin: 0; font-size: 15px; line-height: 22px; }
+.ex2-facts dt { color: var(--ink-muted); }
+.ex2-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+.ex2-kinds { list-style: none; margin: 0; padding: 0; }
+.ex2-kinds li { border-top: 1px solid var(--border); }
+.ex2-kinds a { display: block; padding: 10px var(--space-4); color: var(--ink); text-decoration: none; }
+.ex2-kinds a:hover { background: var(--surface-raised); }
+.ex2-kinds a:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: -2px; }
+
+/* The changed items are lines of one card, not cards inside it. */
+.ex2-changes .pt-fold { border-width: 1px 0 0; border-radius: 0; }
+.ex2-num { display: inline-block; min-width: 2.5em; font: 500 13px/20px var(--font-mono); color: var(--ink-muted); }
+.ex2-excerpt { display: block; font-weight: 400; font-size: 14px; color: var(--ink-muted); }
+.ex2-change { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
+.ex2-change .ui-muted { font-size: 14px; }
+.ex2-mode .ui-tab[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-text); }
+.ex2-part { display: flex; flex-direction: column; gap: var(--space-1); }
+.ex2-part h4 { margin: 0; }
+
+.ex2-accepted { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); font-size: 15px; }
+.ex2-accepted p { margin: 2px 0 0; }
+
+.ex2-report { display: flex; flex-direction: column; gap: 14px; }
 .ex2-verdict { display: flex; align-items: center; gap: 8px; font-weight: 600; flex-wrap: wrap; }
 .ex2-verdict.is-ok svg { color: var(--success); }
 .ex2-verdict.is-bad svg { color: var(--danger); }
@@ -9,18 +38,18 @@
 .ex2-h--warning { color: var(--warning); }
 .ex2-file { border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 8px; overflow: hidden; background: var(--surface); }
 .ex2-file__name { font-size: 12.5px; padding: 6px 12px; background: var(--surface-raised); border-bottom: 1px solid var(--border); }
-.ex2-report-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
-.ex2-report-head .ui-panel-title { margin: 0; }
 .ex2-rows { list-style: none; margin: 0; padding: 0; }
 .ex2-row { display: flex; gap: 8px; align-items: flex-start; padding: 7px 12px; border-bottom: 1px solid var(--border); font-size: 14px; }
 .ex2-row:last-child { border-bottom: 0; }
 .ex2-row--danger { background: var(--danger-soft); }
 .ex2-row--warning { background: var(--warning-soft); }
-/* An export just made scrolls into view above the toasts (revealClear); the padding lets the last card of the list get there. */
-.ex2-list { list-style: none; margin: 0; padding: 0 0 56px; display: flex; flex-direction: column; gap: 10px; }
-.ex2-item { display: flex; gap: 16px; padding: 14px 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
-.ex2-item__main { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 260px; }
+
+.ex2-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ex2-item { display: flex; gap: var(--space-3); padding: var(--space-3) 0; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--border); }
+.ex2-item:first-child { border-top: 0; padding-top: 0; }
+.ex2-item__main { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 240px; }
 .ex2-item__meta { display: flex; gap: 4px 16px; flex-wrap: wrap; font-size: 13px; }
 .ex2-hash { font-size: 12.5px; text-decoration: none; color: var(--ink-muted); }
 .ex2-hash:hover { color: var(--accent-text); text-decoration: underline; }
 .ex2-details > summary { cursor: pointer; font-size: 13.5px; color: var(--ink-muted); }
+.ex2-details > .ex2-report { margin-top: 10px; }

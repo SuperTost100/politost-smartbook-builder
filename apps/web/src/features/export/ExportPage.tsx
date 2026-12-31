@@ -1,214 +1,200 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ExportRow, ReportFile, ValidationReport } from '@smartbuilder/domain';
-import { api, apiUrl, errorText } from '../../lib/api';
-import { qk, useExports, useIssues, useOutline, useProject } from '../../lib/queries';
-import { bytes, dateTime, plural, shortHash } from '../../lib/format';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ExportOverview, IssueSeverity, ProjectSummary } from '@smartbuilder/domain';
+import { api, errorText } from '../../lib/api';
+import { qk, useOutline, useProject } from '../../lib/queries';
+import { plural } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
-import { Icon } from '../../components/Icon';
-import { useToast } from '../../components/Toast';
 import { revealClear } from '../../lib/reveal';
-import { reportRows } from '../../lib/report';
+import { Fold, NextBlock, StepHead } from '../../components/Path';
+import { MathText } from '../../components/MathText';
+import { useToast } from '../../components/Toast';
+import { ChangedSince, PAGE, showMore } from './ChangedSince';
+import { EarlierExports, ExportedFile, downloadUrl } from './ExportFiles';
+import { PackageCheck, usePackageCheck } from './PackageCheck';
+import { day } from './dates';
 import './export.css';
 
-function groupBy<T>(items: T[], key: (t: T) => string): [string, T[]][] {
-  const m = new Map<string, T[]>();
-  for (const i of items) m.set(key(i), [...(m.get(key(i)) ?? []), i]);
-  return [...m.entries()];
-}
-
-export function ReportView({ report }: { report: ValidationReport }) {
-  const rows = reportRows(report);
-  const errors = groupBy(rows.errors, (e) => e.file);
-  const warnings = groupBy(rows.warnings, (e) => e.file);
-  const lint = groupBy(rows.lint, (e) => e.file);
-  return (
-    <div className="ex2-report">
-      <p className={`ex2-verdict ${report.ok ? 'is-ok' : 'is-bad'}`}>
-        <Icon name={report.ok ? 'check' : 'alert'} />
-        {report.ok ? 'No errors. The package is valid.' : `${plural(report.errors.length, 'error')} to fix before the book is valid.`}
-        <span className="ui-muted"> {plural(rows.warnings.length, 'warning')}{rows.lint.length > 0 && `, ${plural(rows.lint.length, 'lint finding')}`}.</span>
-      </p>
-      {errors.length > 0 && (
-        <section aria-label="Errors"><h3 className="ui-meta ex2-h ex2-h--danger">Errors</h3>
-          {errors.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list} tone="danger" />)}</section>
-      )}
-      {warnings.length > 0 && (
-        <section aria-label="Warnings"><h3 className="ui-meta ex2-h ex2-h--warning">Warnings</h3>
-          {warnings.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list} tone="warning" />)}</section>
-      )}
-      {lint.length > 0 && (
-        <section aria-label="Lint"><h3 className="ui-meta ex2-h">Lint</h3>
-          {lint.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list} tone="" />)}</section>
-      )}
-    </div>
-  );
-}
-
-function FileGroup({ file, info, rows, tone }: { file: string; info?: ReportFile; rows: { text: string; rule?: string; line?: number }[]; tone: string }) {
-  const pid = useBookId();
-  const t = info?.target;
-  const to = !t ? null : 'nodeId' in t ? `/books/${pid}/manuscript/${t.nodeId}` : `/books/${pid}/practice?tab=${t.kind}&q=${t.questionId}`;
-  return (
-    <div className="ex2-file">
-      {info
-        ? <div className="ex2-file__name ui-wrap" title={file}>{to ? <Link to={to}>{info.label}</Link> : info.label}</div>
-        : <div className="ui-mono ex2-file__name ui-wrap">{file}</div>}
-      <ul className="ex2-rows">
-        {rows.map((r, i) => (
-          <li key={i} className={`ex2-row ${tone ? `ex2-row--${tone}` : ''}`}>
-            {r.rule && <span className="ui-badge ui-badge--mono">{r.rule}</span>}
-            <span className="ui-wrap">{r.text}{r.line ? <span className="ui-muted ui-mono"> · line {r.line}</span> : null}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+const SEVERITY: Record<IssueSeverity, string> = { blocker: 'must fix', major: 'major', minor: 'minor' };
 
 export default function ExportPage() {
   useDocumentTitle('Export');
   const pid = useBookId();
   const qc = useQueryClient();
   const toast = useToast();
-  const project = useProject(pid);
-  const exportsQ = useExports(pid);
-  const issuesQ = useIssues(pid);
-  const outline = useOutline(pid).data;
-  const [report, setReport] = useState<ValidationReport | null>(null);
-  // The export just made, brought into view between the header and the toasts that announce it.
+  const project = useProject(pid).data;
+  // Under the book's key, so every event that changes its counts reads this again.
+  const overviewQ = useQuery({ queryKey: [...qk.project(pid), 'export-overview'], queryFn: () => api('GET /api/projects/:id/export-overview', { params: { id: pid } }) });
+  const overview = overviewQ.data;
+  // The export just made here, shown with its file and brought into view.
   const [made, setMade] = useState<string | null>(null);
+  const fixing = project?.activeRun?.kind === 'regenerate' && !['completed', 'failed', 'cancelled'].includes(project.activeRun.status);
+  const check = usePackageCheck(pid, !!overview?.sections, fixing);
+  const fileRef = useRef<HTMLDivElement>(null);
 
-  // `quiet`: the check that runs when the page opens shows its report without a toast.
-  const validate = useMutation({
-    mutationFn: (_quiet?: boolean) => api('POST /api/projects/:id/validate', { params: { id: pid } }),
-    onSuccess: (r, quiet) => { setReport(r); if (!quiet) toast(r.ok ? 'Validation passed' : 'Validation found errors', { tone: r.ok ? 'default' : 'danger' }); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
-  const fix = useMutation({
-    mutationFn: () => api('POST /api/projects/:id/validate/fix', { params: { id: pid } }),
-    onSuccess: (run) => {
-      toast('Fixing the validation problems. The report is checked again when the run is done.', { action: { label: 'Open run', to: `/books/${pid}/run?run=${run.id}` } });
-      void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.issues(pid) });
-    },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
   const exportBook = useMutation({
     mutationFn: (approved: boolean) => api('POST /api/projects/:id/exports', { params: { id: pid }, body: { approved } }),
-    onSuccess: (row, approved) => {
-      void qc.invalidateQueries({ queryKey: qk.exports(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) });
-      setReport(row.report);
+    onSuccess: async (row, approved) => {
+      check.setReport(row.report);
+      await Promise.all([qc.invalidateQueries({ queryKey: qk.exports(pid) }), qc.invalidateQueries({ queryKey: qk.project(pid) })]);
       setMade(row.id);
-      toast(`${approved ? 'Book approved and exported' : 'Draft exported'}${row.report.format ? ` in book format ${row.report.format}` : ''}`, { action: { label: 'Download .ptsb', onClick: () => { window.location.href = apiUrl('GET /api/exports/:exportId/download', { params: { exportId: row.id } }); } } });
+      toast(`${approved ? 'Book exported' : 'Draft exported'}${row.report.format ? ` in book format ${row.report.format}` : ''}`, { action: { label: 'Download', onClick: () => { window.location.href = downloadUrl(row.id); } } });
     },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+    onError: (e) => {
+      toast(errorText(e), { tone: 'danger' });
+      // A refused export files what the package check found, so the counts changed.
+      void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.issues(pid) });
+    },
   });
+  const start = (approved: boolean) => { if (!exportBook.isPending) exportBook.mutate(approved); };
 
-  // Validation is local and takes about a second, so it runs once when the page opens instead of waiting for a click.
-  const validatedFor = useRef<string | null>(null);
-  const hasDraft = (project.data?.counts.drafted ?? 0) > 0;
   useEffect(() => {
-    if (!hasDraft || validatedFor.current === pid) return;
-    validatedFor.current = pid;
-    validate.mutate(true);
-  }, [hasDraft, pid, validate]);
+    if (made && fileRef.current) revealClear(fileRef.current);
+  }, [made]);
 
-  const blockerIssues = (issuesQ.data ?? []).filter((i) => (i.status === 'open' || i.status === 'proposed') && i.severity === 'blocker').length;
-  const drafted = project.data?.counts.drafted ?? 0;
-  const draftReason = drafted === 0 ? 'Nothing is drafted yet.' : null;
-  // The service refuses an approved export of a book whose outline was never approved. Saving the outline again later keeps the approved one in use.
-  const outlineOpen = !!outline?.current && !outline.current.approvedAt && !outline.history.some((h) => h.approvedAt);
-  const approveReason = useMemo(() => {
-    if (draftReason) return draftReason;
-    if (outlineOpen) return 'the outline is not approved yet.';
-    if (!report) return validate.isPending ? 'Validating…' : 'Run Validate first.';
-    if (!report.ok) return `${plural(report.errors.length, 'validation error')} to fix.`;
-    if (blockerIssues > 0) return `${plural(blockerIssues, 'blocker issue')} still unresolved in Review (open, or fixed only by a proposal you have not accepted).`;
-    return null;
-  }, [report, blockerIssues, draftReason, outlineOpen, validate.isPending]);
+  const head = <StepHead step="export" lede="Make the book file that the reader app opens." />;
+  if (!overview) {
+    return (
+      <div className="ui-page ui-page--narrow">
+        {head}
+        {overviewQ.error ? <div className="ui-banner ui-banner--danger" role="alert">{errorText(overviewQ.error)}</div> : <div className="ui-skeleton" style={{ height: 180 }} />}
+      </div>
+    );
+  }
 
-  // Findings in files someone wrote (a section, an introduction, a question) can go to the AI fix; generated files cannot.
-  const fixable = report ? [...report.errors, ...report.warnings].filter((f) => report.files?.[f.file]?.target).length : 0;
-  const fixing = !!project.data?.activeRun && project.data.activeRun.kind === 'regenerate' && !['completed', 'failed', 'cancelled'].includes(project.data.activeRun.status);
+  const { findings, latest, lastFinal, changed } = overview;
+  const garbled = project?.points?.garbledQuestions ?? 0;
+  // Nothing to add to the last final export: every finding answered, no text changed since, no error of the check.
+  const done = !!lastFinal && latest?.id === lastFinal.id && !changed.length && !findings.unanswered && check.report?.ok !== false;
+  const file = latest && (done || made === latest.id) ? latest : null;
 
-  // The report on screen describes the text as it was before the fix. When the fix run ends it is checked again, so an error that is gone no longer offers a second fix.
-  const wasFixing = useRef(false);
-  useEffect(() => {
-    if (wasFixing.current && !fixing) validate.mutate(true);
-    wasFixing.current = fixing;
-  }, [fixing, validate]);
-
-  const rows = [...(exportsQ.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const button = (approved: boolean, label: string, filled = false) => (
+    // While an export runs the buttons are aria-disabled, not disabled, so the one pressed keeps keyboard focus.
+    <button type="button" className={`ui-btn${filled ? ' ui-btn--accent' : ''}`} onClick={() => start(approved)} aria-disabled={exportBook.isPending || undefined}>
+      {exportBook.isPending && exportBook.variables === approved ? <><span className="ui-spinner" />Exporting…</> : label}
+    </button>
+  );
+  const draftButton = button(false, 'Export a draft');
 
   return (
-    <div className="ui-page">
-      <div className="ui-page__head">
-        <div>
-          <h1 className="ui-screen-title">Export</h1>
-          <p className="ui-lede">Check the package, then export a draft to try in the reader or approve the finished book.</p>
-        </div>
-      </div>
+    <div className="ui-page ui-page--narrow ex2-page">
+      {head}
+      {file && <div ref={fileRef}><ExportedFile pid={pid} file={file} onExportAgain={done ? () => start(true) : undefined} /></div>}
+      {findings.unanswered > 0 && <Waiting pid={pid} total={findings.unanswered} project={project} />}
+      {lastFinal && changed.length > 0 && <ChangedSince pid={pid} changes={changed} since={lastFinal.createdAt} />}
+      {!done && <Contents overview={overview} />}
+      {!done && findings.accepted > 0 && <Accepted pid={pid} count={findings.accepted} />}
+      {overview.sections > 0 && <PackageCheck check={check} fixing={fixing} />}
+      {overview.exports - (file ? 1 : 0) > 0 && <EarlierExports pid={pid} count={overview.exports - (file ? 1 : 0)} skip={file?.id ?? null} />}
 
-      <section className="ui-card ui-card--pad ex2-actions" aria-label="Export actions">
-        <div className="ui-row">
-          {/* While a request runs the buttons are aria-disabled, not disabled, so the one pressed keeps keyboard focus. */}
-          <button type="button" className="ui-btn" onClick={() => { if (!validate.isPending) validate.mutate(false); }} aria-disabled={validate.isPending || undefined}>{validate.isPending ? <><span className="ui-spinner" />Validating…</> : report ? 'Validate again' : 'Validate'}</button>
-          <button type="button" className="ui-btn" onClick={() => { if (!exportBook.isPending) exportBook.mutate(false); }} disabled={!!draftReason} aria-disabled={exportBook.isPending || undefined}>Export draft</button>
-          <button type="button" className="ui-btn ui-btn--accent" onClick={() => { if (!exportBook.isPending) exportBook.mutate(true); }} disabled={!!approveReason} aria-disabled={exportBook.isPending || undefined} aria-describedby={approveReason ? 'ex2-why' : undefined}>Approve and export</button>
-        </div>
-        {approveReason && <p id="ex2-why" className="ex2-why ui-muted">Approve and export is off: {approveReason}{outlineOpen && !draftReason ? <> <Link to={`/books/${pid}/outline`}>Open outline</Link></> : blockerIssues > 0 && <> <Link to={`/books/${pid}/review`}>Open review</Link></>}</p>}
-        {draftReason && <p className="ex2-why ui-muted">Export draft is off: {draftReason}</p>}
-      </section>
-
-      {report && (
-        <section className="ui-card ui-card--pad" aria-label="Validation report">
-          <div className="ex2-report-head">
-            <h2 className="ui-panel-title">Validation report</h2>
-            {fixable > 0 && (
-              <button type="button" className="ui-btn ui-btn--accent" onClick={() => fix.mutate()} disabled={fix.isPending || fixing}>
-                {fixing ? <><span className="ui-spinner" />Fixing…</> : <><Icon name="sparkle" />Fix with AI ({fixable})</>}
-              </button>
-            )}
-          </div>
-          <ReportView report={report} />
-        </section>
+      {!overview.sections ? (
+        <NextBlock action={<Link className="ui-btn ui-btn--accent" to={`/books/${pid}/manuscript`}>Go to Write</Link>}>
+          <p><strong>Nothing is written yet.</strong> There is no book file to make.</p>
+        </NextBlock>
+      ) : !overview.outlineApproved ? (
+        <NextBlock action={<><Link className="ui-btn ui-btn--accent" to={`/books/${pid}/outline`}>Open the outline</Link>{draftButton}</>}>
+          <p><strong>The final export needs an approved outline.</strong> Approve it in step 3.</p>
+          <p>A draft export is possible now.</p>
+        </NextBlock>
+      ) : findings.unanswered > 0 ? (
+        <NextBlock action={<><Link className="ui-btn ui-btn--accent" to={`/books/${pid}/review`}>Go to Review</Link>{draftButton}</>}>
+          <p><strong>The final export waits until every finding has an answer.</strong> {plural(findings.unanswered, 'finding')} {findings.unanswered === 1 ? 'has' : 'have'} none yet.</p>
+          <p>A draft export is possible now. It has the findings as they are, and its file name ends in “-draft”.</p>
+        </NextBlock>
+      ) : check.report?.ok === false ? (
+        <NextBlock action={<><button type="button" className="ui-btn ui-btn--accent" onClick={() => { if (!check.check.isPending) check.check.mutate(false); }} aria-disabled={check.check.isPending || undefined}>Check the package again</button>{draftButton}</>}>
+          <p><strong>The final export waits: the package check found {plural(check.report.errors.length, 'error')}.</strong> Open “Package check” above to see what failed.</p>
+          <p>A draft export is possible now.</p>
+        </NextBlock>
+      ) : done ? (
+        <NextBlock action={<><Link className="ui-btn" to="/">Back to the books</Link>{draftButton}</>}>
+          <p><strong>The book is exported.</strong> The file has the text as it is now.</p>
+          {garbled > 0 && <p>One point is still open in Write: <Link to={`/books/${pid}/practice?need=garbled`}>{plural(garbled, 'question')} {garbled === 1 ? 'looks' : 'look'} garbled</Link>.</p>}
+        </NextBlock>
+      ) : (
+        <NextBlock action={<>{button(true, 'Export the book', true)}{draftButton}</>}>
+          <p><strong>The book is ready for the final export.</strong> Every finding has an answer.</p>
+          <p>The export makes the book file for the reader from the text as it is now.</p>
+        </NextBlock>
       )}
-
-      <section aria-label="Exports" className="ui-stack">
-        <h2 className="ui-panel-title">Exports</h2>
-        {exportsQ.isLoading && <div className="ui-skeleton" style={{ height: 80 }} />}
-        {exportsQ.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(exportsQ.error)}</div>}
-        {!exportsQ.isLoading && rows.length === 0 && <div className="ui-empty"><p className="ui-empty__text">No exports yet. Export a draft to open it in the reader.</p></div>}
-        <ul className="ex2-list">{rows.map((r, i) => <ExportItem key={r.id} row={r} latest={i === 0} reveal={r.id === made} />)}</ul>
-      </section>
     </div>
   );
 }
 
-/** Only the newest export gets the accent button; older ones stay downloadable without competing with it. */
-function ExportItem({ row, latest, reveal }: { row: ExportRow; latest: boolean; reveal: boolean }) {
-  const [copied, setCopied] = useState(false);
-  const ref = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    if (reveal && ref.current) revealClear(ref.current);
-  }, [reveal]);
+/** Why the final export waits: the findings without an answer, by kind. They are answered in Review. */
+function Waiting({ pid, total, project }: { pid: string; total: number; project: ProjectSummary | undefined }) {
+  const groups = project?.points?.groups ?? [];
+  const fixing = project?.points?.beingFixed ?? 0;
+  const rest = total - fixing - groups.reduce((a, g) => a + g.count, 0);
+  const rows: { key: string; to: string; text: ReactNode }[] = [
+    ...groups.map((g) => ({ key: g.key, to: `review?kind=${encodeURIComponent(g.key)}`, text: <><strong>{g.count}</strong> {g.label} <span className="ui-muted">({SEVERITY[g.severity]})</span></> })),
+    ...(fixing ? [{ key: 'fixing', to: 'run', text: <><strong>{fixing}</strong> being fixed by the job that runs now</> }] : []),
+    ...(groups.length && rest > 0 ? [{ key: 'rest', to: 'review', text: <><strong>{rest}</strong> more in Review</> }] : []),
+  ];
   return (
-    <li ref={ref} className="ex2-item ui-card">
-      <div className="ex2-item__main">
-        <div className="ui-row">
-          <span className={`ui-badge ${row.approved ? 'ui-badge--success' : 'ui-badge--warning'}`}>{row.approved ? 'Approved' : 'Draft'}</span>
-          <span className="ui-mono ui-wrap">{row.filename}</span>
-        </div>
-        <div className="ui-muted ex2-item__meta">
-          <span>{dateTime(row.createdAt)}</span><span>{bytes(row.size)}</span>
-          {row.report.format && <span>book format {row.report.format}</span>}
-          <button type="button" className="ui-btn ui-btn--link ui-mono ex2-hash" title={row.sha256} onClick={() => { void navigator.clipboard?.writeText(row.sha256); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>sha256 {shortHash(row.sha256)}{copied ? ' copied' : ''}</button>
-          <span>{plural(row.report.errors.length, 'error')}, {plural(reportRows(row.report).warnings.length, 'warning')}</span>
-        </div>
-        <details className="ex2-details"><summary>Report</summary><ReportView report={row.report} /></details>
+    <section className="ui-card ex2-card" aria-labelledby="ex2-waits">
+      <div className="ex2-card__head ex2-card__head--col">
+        <h2 className="ui-panel-title" id="ex2-waits">The final export waits for {plural(total, 'finding')}</h2>
+        <p className="ui-muted">Findings are answered in Review. This page only counts them.</p>
       </div>
-      <a className={`ui-btn${latest ? ' ui-btn--accent' : ''}`} href={apiUrl('GET /api/exports/:exportId/download', { params: { exportId: row.id } })} download><Icon name="download" />Download .ptsb</a>
-    </li>
+      {rows.length > 0 && <ul className="ex2-kinds">{rows.map((r) => <li key={r.key}><Link to={`/books/${pid}/${r.to}`}>{r.text}</Link></li>)}</ul>}
+    </section>
+  );
+}
+
+function Contents({ overview: o }: { overview: ExportOverview }) {
+  const questions = [o.exercises ? plural(o.exercises, 'exercise') : '', o.examQuestions ? plural(o.examQuestions, 'exam question') : ''].filter(Boolean).join(' and ');
+  const f = o.findings;
+  return (
+    <section className="ui-card ex2-card ex2-contents" aria-labelledby="ex2-contents">
+      <h2 className="ui-panel-title" id="ex2-contents">What goes into the book file</h2>
+      <dl className="ex2-facts">
+        <dt>Chapters</dt><dd>{plural(o.chapters, 'chapter')}, {plural(o.sections, 'section')}</dd>
+        <dt>Questions</dt><dd>{questions || 'None'}</dd>
+        <dt>Findings</dt><dd>{f.fixed} fixed, {f.dismissed} dismissed, {f.accepted} accepted as they are{f.unanswered ? `, ${f.unanswered} without an answer` : ''}</dd>
+        <dt>Last export</dt><dd>{o.latest ? `${day(o.latest.createdAt).replace(/^./, (x) => x.toUpperCase())}, ${o.latest.approved ? 'final export' : 'draft'}` : 'None yet'}</dd>
+      </dl>
+    </section>
+  );
+}
+
+/** The findings the author accepted: they go into the book unchanged, so they can be read once more before the export. */
+function Accepted({ pid, count }: { pid: string; count: number }) {
+  return (
+    <Fold title="Findings accepted as they are" meta={`${count}, ${count === 1 ? 'it goes' : 'they go'} into the book unchanged`} level={2}>
+      <AcceptedList pid={pid} />
+    </Fold>
+  );
+}
+
+function AcceptedList({ pid }: { pid: string }) {
+  const [shown, setShown] = useState(PAGE);
+  const q = useQuery({ queryKey: [...qk.issues(pid), 'accepted'], queryFn: () => api('GET /api/projects/:id/issues', { params: { id: pid }, query: { status: 'accepted' } }) });
+  const chapters = useOutline(pid).data?.current?.outline.chapters ?? [];
+  const where = (nodeId: string | null, questionId: string | null): string => {
+    for (const [i, c] of chapters.entries()) {
+      if (c.id === nodeId) return questionId ? `A question of chapter ${i + 1}` : `Introduction of chapter ${i + 1}`;
+      const j = c.sections.findIndex((s) => s.id === nodeId);
+      if (j >= 0) return `${i + 1}.${j + 1} ${c.sections[j].title}`;
+    }
+    return questionId ? 'A question' : 'The book';
+  };
+  if (q.isLoading) return <div className="ui-skeleton" style={{ height: 80 }} />;
+  if (q.error) return <div className="ui-banner ui-banner--danger" role="alert">{errorText(q.error)}</div>;
+  const rows = q.data ?? [];
+  return (
+    <>
+      <ul className="ex2-accepted">
+        {rows.slice(0, shown).map((i) => (
+          <li key={i.id}>
+            <Link to={`/books/${pid}/review?finding=${i.id}`}>{where(i.nodeId, i.questionId)}</Link>
+            <span className="ui-muted"> ({SEVERITY[i.severity]})</span>
+            <p className="ui-wrap"><MathText text={i.message} /></p>
+          </li>
+        ))}
+      </ul>
+      {rows.length > shown && <div><button type="button" className="ui-btn" onClick={() => setShown((n) => n + PAGE)}>{showMore(rows.length - shown)}</button></div>}
+    </>
   );
 }

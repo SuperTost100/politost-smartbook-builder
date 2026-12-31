@@ -34,7 +34,7 @@ test.describe('Export', () => {
   test('a refused draft names the section and the line of its own text, in English', async ({ page, request }) => {
     const book = await makeBook(request, 'Testo.\n\n:::example\nUn esempio.\n\n:::solution\n:::\n:::');
     await page.goto(`/books/${book}/export`);
-    await page.getByRole('button', { name: 'Export draft' }).click();
+    await page.getByRole('button', { name: 'Export a draft' }).click();
     const toast = page.locator('.ui-toast--danger');
     await expect(toast).toContainText('The draft was not exported, because the reader could not open it. Definizione di limite, line 6: The :::solution block of this example is empty.');
     await expect(toast).not.toContainText('Riga');
@@ -43,17 +43,20 @@ test.describe('Export', () => {
   test('an export says which book format it wrote, on the message and in the list', async ({ page, request }) => {
     const book = await makeBook(request, 'Il limite di una funzione.');
     await page.goto(`/books/${book}/export`);
-    await page.getByRole('button', { name: 'Export draft' }).click();
+    await page.getByRole('button', { name: 'Export a draft' }).click();
     await expect(page.locator('.ui-toast')).toContainText(/Draft exported in book format \d+\.\d+/);
+    await page.getByRole('button', { name: 'Format, checksum and report' }).click();
     await expect(page.locator('.ex2-item__meta').first()).toContainText(/book format \d+\.\d+/);
   });
 
-  test('a book whose outline was never approved says so before Approve and export is pressed', async ({ page, request }) => {
+  test('a book whose outline was never approved says so instead of offering the final export', async ({ page, request }) => {
     const book = await makeBook(request, 'Il limite di una funzione.', false);
     await page.goto(`/books/${book}/export`);
-    await expect(page.locator('#ex2-why')).toHaveText('Approve and export is off: the outline is not approved yet. Open outline');
-    await expect(page.getByRole('button', { name: 'Approve and export' })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Export draft' })).toBeEnabled();
+    const next = page.getByRole('region', { name: 'Next action' });
+    await expect(next).toContainText('The final export needs an approved outline.');
+    await expect(next.getByRole('link', { name: 'Open the outline' })).toHaveAttribute('href', `/books/${book}/outline`);
+    await expect(page.getByRole('button', { name: 'Export the book' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Export a draft' })).toBeEnabled();
   });
 });
 
@@ -484,6 +487,7 @@ test('Practice names an exercise as the export and the reader do', async ({ page
     expect(q.ok(), await q.text()).toBeTruthy();
   }
   await page.goto(`/books/${book}/export`);
+  await page.getByRole('button', { name: /^Package check/ }).click();
   await expect(page.getByText('Exercise E1.1 has no hint.')).toBeVisible();
   await expect(page.getByText('Exercise E1.2 has no hint.')).toBeVisible();
   await page.goto(`/books/${book}/practice`);

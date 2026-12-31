@@ -6,13 +6,13 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { placeQuote, readValidatorMessage, sameQuote, splitBlocks, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
 import { GRAPH_NOTE_CATEGORIES, isGraphNote, type ExportRow, type ReportFile, type ValidationReport } from '@smartbuilder/domain';
-import { newId, now } from '../db/db.ts';
 import { effectiveOutline } from '../repo/outline.ts';
 import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  countUnresolvedBlockers, currentHead, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
+  changeText, countUnanswered, currentHead, exportOverview, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
+  type NewIssue,
 } from '../repo/index.ts';
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
@@ -60,7 +60,7 @@ function withFiles(ctx: AppContext, projectId: string, report: ValidationReport)
   return { ...report, files: locateFiles(ctx, projectId, [...report.errors, ...report.warnings, ...report.lint].map((f) => f.file)) };
 }
 
-const GONE = 'Validate no longer finds this, so it was closed.';
+const GONE = 'The package check no longer finds this, so it was closed.';
 
 /** How to fix validator findings whose message only names the rule. */
 const FIX_HINTS: Record<string, string> = {
@@ -70,7 +70,7 @@ const FIX_HINTS: Record<string, string> = {
 
 /**
  * Validate is the one place that compiles the whole book, so it also closes the `compile:<rule>` notes whose finding is gone,
- * for instance after a hand edit: such a note would otherwise hold back "Approve and export" although Validate reports no
+ * for instance after a hand edit: such a note would otherwise hold back the final export although Validate reports no
  * error. A note is closed when the compile has no finding of its rule on its section or question (and, where both have a
  * quote, on the same passage). Findings of every severity count, because a minor one never has a note and a finding that only
  * got milder is still there. A note on text the compile did not read (a chapter with no text, an unplaced question) stays,
@@ -87,52 +87,12 @@ export function closeGoneCompileNotes(ctx: AppContext, projectId: string, input:
   issuesChanged(ctx, projectId, gone);
 }
 
-
 /** Compiles the whole book and brings the findings of Review in line with it. */
 function checkPackage(ctx: AppContext, projectId: string): { compiled: CompiledBook; stored: { ids: string[]; noPlace: number } } {
   const input = loadBookInput(ctx, projectId);
   const compiled = deps.compileBook(input);
   closeGoneCompileNotes(ctx, projectId, input, compiled.findings);
-  return { compiled, stored: storePackageFindings(ctx, projectId, compiled.findings) };
-}
-
-/**
- * Stores the findings of the whole-book compile that matter for the export (minor ones do not) as open lint issues on their
- * section or question, and returns the open issues that stand for them. One already open for the same rule and passage is
- * reused. A major one that the author accepted or dismissed is not asked again. A blocker is: the export stays closed for it
- * whatever the answer was, so hiding it would leave the author without a reason. `noPlace` counts the findings in files that
- * no section or question writes.
- */
-export function storePackageFindings(ctx: AppContext, projectId: string, all: LintFinding[]): { ids: string[]; noPlace: number } {
-  // The notes about graphs are kept by syncGraphNotes.
-  const findings = all.filter((f) => f.severity !== 'minor' && !GRAPH_RULES.includes(f.rule));
-  const files = locateFiles(ctx, projectId, findings.map((f) => f.file));
-  const ids: string[] = [];
-  const created: string[] = [];
-  let noPlace = 0;
-  ctx.db.tx(() => {
-    for (const f of findings) {
-      const target = files[f.file]?.target;
-      if (!target) { noPlace++; continue; }
-      const questionId = 'questionId' in target ? target.questionId : null;
-      const nodeId = questionId ? ctx.db.get<{ chapter_id: string | null }>('SELECT chapter_id FROM questions WHERE id = ?', questionId)?.chapter_id ?? null : (target as { nodeId: string }).nodeId;
-      const known = ctx.db.all<{ id: string; category: string; quote: string; status: string; message: string }>(
-        `SELECT id, category, quote, status, message FROM review_issues WHERE project_id = ? AND source = 'lint' AND status IN ('open', 'accepted', 'dismissed') AND ${questionId ? 'question_id = ?' : 'node_id = ? AND question_id IS NULL'}`, projectId, questionId ?? nodeId)
-        .filter((i) => i.category === f.rule || i.category === `compile:${f.rule}`);
-      const open = known.find((i) => i.status === 'open' && (!f.quote || sameQuote(i.quote, f.quote)));
-      if (open) { if (!ids.includes(open.id)) ids.push(open.id); continue; }
-      if (f.severity !== 'blocker' && known.some((i) => i.status !== 'open' && (f.quote ? sameQuote(i.quote, f.quote) : i.message === f.message))) continue;
-      const id = newId();
-      ctx.db.insert('review_issues', {
-        id, project_id: projectId, node_id: nodeId, question_id: questionId, rev_id: null, source: 'lint', severity: f.severity,
-        category: `compile:${f.rule}`, quote: f.quote ?? '', message: f.message, suggestion: FIX_HINTS[f.rule] ?? '', status: 'open', resolution: '', created_at: now(),
-      });
-      ids.push(id);
-      created.push(id);
-    }
-  });
-  issuesChanged(ctx, projectId, created);
-  return { ids, noPlace };
+  return { compiled, stored: filePackageNotes(ctx, projectId, compiled.findings) };
 }
 
 /** The compile rules about a graph. Their findings are in grafici.json, which no section writes, so the chapter review never sees them. */
@@ -145,6 +105,17 @@ const GRAPH_RULES = GRAPH_NOTE_CATEGORIES.map((c) => c.slice('compile:'.length))
  * open one whose finding is gone is closed. The chapter review leaves these notes alone.
  */
 function syncGraphNotes(ctx: AppContext, projectId: string, input: BookInput, findings: LintFinding[]): void {
+  const plan = planGraphNotes(ctx, projectId, input, findings);
+  const changed = ctx.db.tx(() => {
+    const added = plan.add.map((n) => insertIssue(ctx, n).id);
+    if (plan.gone.length) ctx.db.run(`UPDATE review_issues SET status = 'fixed', resolution = ? WHERE id IN (${plan.gone.map(() => '?').join(',')})`, GONE, ...plan.gone);
+    return [...added, ...plan.gone];
+  });
+  issuesChanged(ctx, projectId, changed);
+}
+
+/** What syncGraphNotes adds and closes, read without writing. */
+function planGraphNotes(ctx: AppContext, projectId: string, input: BookInput, findings: LintFinding[]): { add: NewIssue[]; gone: string[] } {
   const sections = new Set(input.chapters.flatMap((c) => c.sections.map((s) => s.id)));
   // The compile names the graph of each finding by its enrichment id, so two graphs with one title are told apart.
   const sectionOf = new Map(input.enrichments.filter((e) => e.kind === 'graph' && sections.has(e.nodeId)).map((e) => [e.id, e.nodeId]));
@@ -160,13 +131,68 @@ function syncGraphNotes(ctx: AppContext, projectId: string, input: BookInput, fi
     `SELECT id, node_id, category, message, status FROM review_issues WHERE project_id = ? AND source = 'lint' AND category IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')})`,
     projectId, ...GRAPH_NOTE_CATEGORIES);
   const held = new Set(rows.filter((r) => r.status !== 'fixed').map((r) => key({ nodeId: r.node_id, category: r.category, message: r.message })));
-  const gone = rows.filter((r) => r.status === 'open' && !wanted.has(key({ nodeId: r.node_id, category: r.category, message: r.message }))).map((r) => r.id);
+  return {
+    add: [...wanted].filter(([k]) => !held.has(k)).map(([, n]) => ({ projectId, nodeId: n.nodeId, revId: null, source: 'lint', severity: n.severity, category: n.category, message: n.message, quote: '' })),
+    gone: rows.filter((r) => r.status === 'open' && !wanted.has(key({ nodeId: r.node_id, category: r.category, message: r.message }))).map((r) => r.id),
+  };
+}
+
+/** The compile findings that sit in a section, an introduction or a question, with where. One in a generated file has no place in Review. */
+function placedFindings(ctx: AppContext, projectId: string, findings: LintFinding[]): { f: LintFinding; nodeId: string | null; questionId: string | null }[] {
+  const files = locateFiles(ctx, projectId, findings.map((f) => f.file));
+  return findings.flatMap((f) => {
+    const target = files[f.file]?.target;
+    if (!target) return [];
+    const questionId = 'questionId' in target ? target.questionId : null;
+    const nodeId = questionId ? ctx.db.get<{ chapter_id: string | null }>('SELECT chapter_id FROM questions WHERE id = ?', questionId)?.chapter_id ?? null : (target as { nodeId: string }).nodeId;
+    return [{ f, nodeId, questionId }];
+  });
+}
+
+const compileNote = (projectId: string, { f, nodeId, questionId }: ReturnType<typeof placedFindings>[number]): NewIssue => ({
+  projectId, nodeId, questionId, revId: null, source: 'lint', severity: f.severity, category: `compile:${f.rule}`, quote: f.quote ?? '', message: f.message, suggestion: FIX_HINTS[f.rule] ?? '',
+});
+
+const STILL_FOUND = 'The package check still finds this error, and a final book cannot carry it.';
+
+/**
+ * How the findings of the package check stand in Review. `add` has an error or a serious warning with no finding yet, and
+ * `reopen` an error that was accepted or dismissed: the final export stays closed for it whatever the answer was, so hiding
+ * it would leave the author without a reason. A warning the author answered stays answered. `open` are the findings that
+ * already wait there, and `noPlace` counts what is in files that no section or question writes. Reads only.
+ */
+function planPackageNotes(ctx: AppContext, projectId: string, all: LintFinding[]): { add: NewIssue[]; reopen: string[]; open: string[]; noPlace: number } {
+  // The notes about graphs are kept by syncGraphNotes.
+  const findings = all.filter((f) => f.severity !== 'minor' && !GRAPH_RULES.includes(f.rule));
+  const rows = ctx.db.all<{ id: string; node_id: string | null; question_id: string | null; category: string; quote: string; message: string; status: string }>(
+    `SELECT id, node_id, question_id, category, quote, message, status FROM review_issues WHERE project_id = ? AND source = 'lint' AND status != 'fixed'`, projectId);
+  const add = new Map<string, NewIssue>();
+  const reopen = new Set<string>();
+  const open = new Set<string>();
+  const placed = placedFindings(ctx, projectId, findings);
+  for (const place of placed) {
+    const { f, nodeId, questionId } = place;
+    const same = rows.filter((r) => (questionId ? r.question_id === questionId : r.question_id === null && r.node_id === nodeId) && (r.category === f.rule || r.category === `compile:${f.rule}`));
+    const passage = (r: { quote: string; message: string }) => (f.quote && r.quote ? sameQuote(r.quote, f.quote) : r.message === f.message);
+    // One finding that waits stands for every finding of its rule that names no passage. An answer counts only for what it was given to.
+    const waiting = same.find((r) => (r.status === 'open' || r.status === 'proposed') && (!f.quote || passage(r)));
+    const answered = same.find((r) => r.status !== 'open' && r.status !== 'proposed' && passage(r));
+    if (waiting) { if (waiting.status === 'open') open.add(waiting.id); }
+    else if (!answered) add.set([questionId ?? nodeId, f.rule, f.quote || f.message].join('\u0000'), compileNote(projectId, place));
+    else if (f.severity === 'blocker') reopen.add(answered.id);
+  }
+  return { add: [...add.values()], reopen: [...reopen], open: [...open], noPlace: findings.length - placed.length };
+}
+
+/** Files what planPackageNotes found, so an export the check refuses leaves its findings in Review. `ids` are the open findings that stand for the check. */
+function filePackageNotes(ctx: AppContext, projectId: string, findings: LintFinding[]): { ids: string[]; noPlace: number } {
+  const plan = planPackageNotes(ctx, projectId, findings);
   const changed = ctx.db.tx(() => {
-    const added = [...wanted].filter(([k]) => !held.has(k)).map(([, n]) => insertIssue(ctx, { projectId, nodeId: n.nodeId, revId: null, source: 'lint', severity: n.severity, category: n.category, message: n.message, quote: '' }).id);
-    if (gone.length) ctx.db.run(`UPDATE review_issues SET status = 'fixed', resolution = ? WHERE id IN (${gone.map(() => '?').join(',')})`, GONE, ...gone);
-    return [...added, ...gone];
+    for (const id of plan.reopen) ctx.db.run(`UPDATE review_issues SET status = 'open', resolution = ? WHERE id = ?`, STILL_FOUND, id);
+    return [...plan.reopen, ...plan.add.map((n) => insertIssue(ctx, n).id)];
   });
   issuesChanged(ctx, projectId, changed);
+  return { ids: [...plan.open, ...changed], noPlace: plan.noPlace };
 }
 
 /** The open `compile:<rule>` notes that closeGoneCompileNotes closes, read without writing. */
@@ -202,14 +228,15 @@ export interface PreparedExport {
   bytes: Uint8Array;
   report: ValidationReport;
   approved: boolean;
-  /** Why an approved export is refused: Validate errors or an open review blocker. Null when it may be stored. */
+  /** Why the export is refused: a finding without an answer or an error of the package check (final), or a file the reader cannot open. Null when it may be stored. */
   blocked: HttpError | null;
 }
 
 /**
- * Everything "Approve and export" (or "Export draft") does before it stores anything: compile, the approval gate, pack and
- * read back. It writes nothing. The gate counts the open review blockers less the `compile:` notes this compile no longer
- * finds, which storeExport closes. `npm run publish-book` runs it too, so a published book passes the same checks.
+ * Everything "Export the book" (or "Export a draft") does before it stores anything: compile, the approval gate, pack and
+ * read back. It writes nothing. A final export waits until every finding has an answer: the gate counts the open and
+ * proposed ones, less the notes this compile no longer finds (which storeExport closes), plus the ones it would file.
+ * `npm run publish-book` runs it too, so a published book passes the same checks.
  */
 export function prepareExport(ctx: AppContext, projectId: string, opts: { approved: boolean; version?: string }): PreparedExport {
   const { approved } = opts;
@@ -219,16 +246,19 @@ export function prepareExport(ctx: AppContext, projectId: string, opts: { approv
 
   let blocked: HttpError | null = null;
   if (approved) {
-    const gone = goneCompileNotes(ctx, projectId, input, compiled.findings).filter((i) => i.severity === 'blocker').length;
-    const openBlockers = countUnresolvedBlockers(ctx, projectId) - gone;
-    if (report.errors.length || openBlockers) {
-      const parts = [
-        report.errors.length ? plural(report.errors.length, 'check failed', 'checks failed') : '',
-        openBlockers ? plural(openBlockers, 'review problem is still open', 'review problems are still open') : '',
-      ].filter(Boolean);
+    const gone = goneCompileNotes(ctx, projectId, input, compiled.findings).length;
+    const graphs = planGraphNotes(ctx, projectId, input, compiled.findings);
+    const fresh = planPackageNotes(ctx, projectId, compiled.findings);
+    const unanswered = countUnanswered(ctx, projectId) - gone - graphs.gone.length + graphs.add.length + fresh.add.length + fresh.reopen.length;
+    const errors = report.errors.length;
+    if (errors || unanswered) {
+      // An error in a section or a question is one of the findings. One in a file the builder generates is counted beside them.
+      const outside = errors - placedFindings(ctx, projectId, compiled.findings.filter((f) => f.severity === 'blocker')).length;
+      const found = (n: number) => `the package check found ${plural(n, 'error', 'errors')}`;
       blocked = new HttpError(
-        409, 'export_blocked', `The book cannot be approved yet: ${parts.join(' and ')}.`,
-        'Fix or dismiss them on the Review screen, or export a draft to look at the book as it is.',
+        409, 'export_blocked',
+        unanswered ? `The final export waits for ${plural(unanswered, 'finding', 'findings')} without an answer${outside > 0 ? `, and ${found(outside)} outside the text` : ''}.` : `The final export waits: ${found(errors)}.`,
+        unanswered ? 'Answer them in Review, or export a draft to look at the book as it is.' : 'Open "Package check" on the Export screen to see them, or export a draft to look at the book as it is.',
       );
     }
   }
@@ -246,12 +276,13 @@ export function prepareExport(ctx: AppContext, projectId: string, opts: { approv
     if (first) {
       const where = `${locateFiles(ctx, projectId, [first.file])[first.file]?.label ?? first.file}${first.line === undefined ? '' : `, line ${first.line}`}`;
       const others = report.errors.length - 1;
-      throw new HttpError(
+      blocked = new HttpError(
         409, 'export_invalid', `The draft was not exported, because the reader could not open it. ${where}: ${first.message}`,
-        others ? `Validate lists ${plural(others, 'more error', 'more errors')}. Fix them all, then export again.` : 'Fix it, then export again.',
+        others ? `Review has it, with ${plural(others, 'more error', 'more errors')}. Fix them all, then export again.` : 'Review has it. Fix it, then export again.',
       );
+    } else {
+      throw new HttpError(500, 'export_unreadable', `The exported file did not pass the read-back check: ${back.errors.slice(0, 3).join('; ')}.`, 'Check the book file on the Export screen and fix the problems it lists, then export again.');
     }
-    throw new HttpError(500, 'export_unreadable', `The exported file did not pass the read-back check: ${back.errors.slice(0, 3).join('; ')}.`, 'Run validation and fix the problems it lists, then export again.');
   }
   // The reader's check is the one the compile ran, so its warnings are in the report already; only a new one is added.
   for (const w of back.warnings) {
@@ -262,12 +293,15 @@ export function prepareExport(ctx: AppContext, projectId: string, opts: { approv
 }
 
 /**
- * Stores a prepared export: closes the notes its compile no longer finds (also when the approval is refused, as Validate
- * does), then writes the .ptsb and its row, or throws the refusal.
+ * Stores a prepared export: closes the notes its compile no longer finds (also when the export is refused, as Validate
+ * does), then writes the .ptsb and its row, or files what the check found in Review and throws the refusal.
  */
 export function storeExport(ctx: AppContext, projectId: string, prepared: PreparedExport): ExportRow {
   closeGoneCompileNotes(ctx, projectId, prepared.input, prepared.compiled.findings);
-  if (prepared.blocked) throw prepared.blocked;
+  if (prepared.blocked) {
+    filePackageNotes(ctx, projectId, prepared.compiled.findings);
+    throw prepared.blocked;
+  }
   const { approved, bytes, report } = prepared;
   const dir = paths.exports(ctx.config, projectId);
   mkdirSync(dir, { recursive: true });
@@ -377,6 +411,10 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
   // ---------- exports ----------
 
   app.get('/api/projects/:id/exports', async (req) => listExports(ctx, projectOf(ctx, req)));
+
+  app.get('/api/projects/:id/export-overview', async (req) => exportOverview(ctx, projectOf(ctx, req)));
+
+  app.get('/api/projects/:id/export-overview/:itemId', async (req) => changeText(ctx, projectOf(ctx, req), idParam(req, 'itemId')));
 
   app.post('/api/projects/:id/exports', async (req): Promise<ExportRow> => {
     const projectId = projectOf(ctx, req);

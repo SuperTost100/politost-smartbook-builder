@@ -1,4 +1,4 @@
-// Publish: compiles a book through the same gate as "Approve and export", stores the export, and writes it into the book's
+// Publish: compiles a book through the same gate as "Export the book", stores the export, and writes it into the book's
 // folder of a politost-books checkout (`books/<slug>/`) with a manifest, `.builder.json`, that names the export and holds the
 // sha256 of every file. The next publish compares the folder with that stored export and with the new one, and stops on a
 // file that matches neither: a hand edit, which writing over would undo, so it has to be back-ported first. The books repo's
@@ -275,7 +275,7 @@ export function planPublish(ctx: AppContext, opts: PublishOptions): PublishPlan 
 }
 
 /**
- * Stores the plan's export (as "Approve and export" does), writes its files and a manifest that names it into the folder, and
+ * Stores the plan's export (as "Export the book" does), writes its files and a manifest that names it into the folder, and
  * removes the book files the export no longer has. Returns the manifest.
  */
 export function writePublish(ctx: AppContext, plan: PublishPlan): BuilderManifest {
