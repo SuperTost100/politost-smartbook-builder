@@ -1,11 +1,13 @@
 .df-toggle .ui-tab[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-text); }
 .df-body { min-width: 0; overflow-wrap: anywhere; }
 .df-body .content-flow p.content-paragraph:last-child { margin-bottom: 0; }
-.df-body .sb-box { margin-top: 0; }
+.df-body .sb-box { --box-bleed: 0px; --box-pad: 14px; margin-top: 0; }
+/* The cards can stand in a list of the page, which is not a list of the book. */
+.df-body ul { list-style-type: disc; }
 .df-label { margin: 0 0 var(--space-2); font-size: 14px; color: var(--ink-muted); }
 .df-del { background: var(--danger-soft); color: var(--danger); text-decoration: line-through; text-decoration-thickness: 1px; border-radius: 3px; }
 .df-add { background: var(--success-soft); color: var(--success); text-decoration: none; border-radius: 3px; }
-.df-del, .df-add { -webkit-box-decoration-break: clone; box-decoration-break: clone; padding: 1px 2px; }
+.df-del, .df-add { -webkit-box-decoration-break: clone; box-decoration-break: clone; padding: 1px 0; }
 .df-del img, .df-add img { outline: 2px solid currentColor; outline-offset: 2px; }
 .df-del img { opacity: 0.6; }
 .df-old { opacity: 0.75; text-decoration: line-through; }
@@ -30,5 +32,6 @@
 @media (max-width: 720px) {
   .df-sides { grid-template-columns: 1fr; }
   .df-head .df-toggle { margin-left: 0; }
-  .df-toggle .ui-tab { height: 40px; padding: 0 var(--space-3); letter-spacing: 0.04em; }
+  .df-toggle { width: 100%; }
+  .df-toggle .ui-tab { flex: 1; justify-content: center; height: 40px; padding: 0 4px; letter-spacing: 0; }
 }

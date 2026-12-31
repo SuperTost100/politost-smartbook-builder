@@ -94,7 +94,7 @@ function List({ pid, chapters, currentId }: Props) {
               {open && (
                 <ul>
                   {(c.hasIntro || c.intro) && (
-                    <li><Link className="cl-section" {...link(c.chapterId)}><span className="cl-name">Introduction</span><Badges m={c.intro ?? {}} written={c.hasIntro} /></Link></li>
+                    <li><Link className="cl-section" {...link(c.chapterId)}><span className="cl-num" aria-hidden="true" /><span className="cl-name">Introduction</span><Badges m={c.intro ?? {}} written={c.hasIntro} /></Link></li>
                   )}
                   {c.sections.map((s, i) => (
                     <li key={s.sectionId}>

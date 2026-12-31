@@ -476,7 +476,7 @@ export default function ManuscriptPage() {
                   <div
                     className="ms-blocks" role="list" aria-label="Passages" ref={blocksRef}
                     onKeyDown={(e) => {
-                      if (e.key !== 'Escape' || sel === null || editingIdx !== null || (e.target as HTMLElement).closest('textarea, select')) return;
+                      if (e.key !== 'Escape' || sel === null || editingIdx !== null || (e.target as HTMLElement).closest('select')) return;
                       e.stopPropagation();
                       if (panel) closePanel(); else { const at = sel; deselect(); passageAt(at)?.focus(); }
                     }}

@@ -13,16 +13,17 @@
 .ms-aside { font-size: 14px; }
 .ms-unwritten { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); max-width: 62ch; }
 
-/* The passages. Their text stands on the column of the title: --ms-pad is the room of the highlight on both sides. */
+/* The passages. Their text stands on the column of the title: --ms-pad is the room of the highlight on both sides,
+   as wide as a box of the book (--box-bleed) so that the highlight reaches its edges. */
 .ms-blocks { position: relative; display: flex; flex-direction: column; gap: 4px; }
-.ms-block { --ms-pad: 14px; position: relative; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; margin: 0 calc(-1 * var(--ms-pad)); padding: 6px var(--ms-pad); border-radius: var(--radius-sm); transition: background 0.12s var(--ease); }
+.ms-block { --ms-pad: 20px; position: relative; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; margin: 0 calc(-1 * var(--ms-pad)); padding: 6px var(--ms-pad); border-radius: var(--radius-sm); transition: background 0.12s var(--ease); }
 .ms-block:not(.is-editing) .ms-content { cursor: pointer; }
-.ms-block:hover:not(.is-editing, .is-locked, :has(.df-card)) { background: var(--surface-raised); }
+.ms-block:hover:not(.is-selected, .is-editing, .is-locked, :has(.df-card)) { background: var(--surface-raised); }
 .ms-block.is-selected { background: var(--accent-soft); }
 .ms-block.is-selected { padding-bottom: var(--space-3); }
 .ms-block:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
 /* The space above a box stays outside the highlight, which used to show as an empty strip over the box. */
-.ms-block:not(.is-editing):has(> .ms-content .sb-box) { margin-top: 26px; }
+.ms-block:not(.is-editing):has(> .ms-content .sb-box) { margin-top: 26px; padding-top: 0; border-radius: var(--radius-md); }
 .ms-block:not(.is-editing) .sb-box { margin-top: 0; }
 .ms-content { min-width: 0; }
 .ms-block.is-locked .ms-content { opacity: 0.6; cursor: default; }
@@ -57,6 +58,7 @@ button.ms-source-n:focus-visible { outline: 2px solid var(--accent-ring); outlin
 .ms-findings ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
 .ms-findings li { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
 .ms-findings li + li { padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.ms-findings .ui-badge--danger { background: var(--surface); }
 .ms-finding__msg { font-size: 15px; line-height: 22px; }
 .ms-finding__gone { color: var(--warning); }
 .ms-finding__link { margin-left: var(--space-1); }
@@ -97,10 +99,11 @@ button.ms-source-n:focus-visible { outline: 2px solid var(--accent-ring); outlin
   .ms-sheet { padding: var(--space-4); }
   .ms-title { font-size: 24px; line-height: 30px; }
   .ms-title__id { display: block; line-height: 22px; }
-  .ms-block { --ms-pad: 10px; }
   .ms-tools { display: grid; grid-template-columns: 1fr 1fr; }
-  .ms-tools .ui-btn { width: 100%; height: auto; min-height: 44px; padding-block: 6px; white-space: normal; justify-content: center; text-align: center; }
+  .ms-tools .ui-btn { width: 100%; height: auto; min-height: 44px; padding-block: 6px; line-height: 18px; white-space: normal; justify-content: center; text-align: center; }
   .ms-tools .ui-menu { display: block; }
+  .ms-tools > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .ms-tools .ui-menu__panel { left: 0; right: 0; max-width: none; }
   .ms-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .ms-actions .ui-btn, .ms-panel .ui-btn, .ms-findings .ui-btn, .df-card .ui-btn, .hi-item .ui-btn { min-height: 44px; }
   .ms-actions .ui-btn { height: auto; white-space: normal; }
@@ -108,4 +111,7 @@ button.ms-source-n:focus-visible { outline: 2px solid var(--accent-ring); outlin
   .ms-panel, .ms-findings { padding: var(--space-3); }
   .ms-near { grid-template-columns: 1fr; }
   .ms-near .ms-near__next { grid-column: 1; }
+}
+@media (max-width: 768px) {
+  .ms-block { --ms-pad: 12px; }
 }

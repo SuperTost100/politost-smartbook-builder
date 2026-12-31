@@ -12,3 +12,8 @@
 .ev-page__fail { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px dashed var(--danger); border-radius: var(--radius-sm); font-size: 13px; color: var(--danger); }
 .ev-quote { margin: 0; padding: 8px 12px; background: var(--marker); border-radius: var(--radius-sm); font-family: var(--font-serif); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
 .ev-quote--small { font-size: 14px; }
+/* On a phone the file name has the line to itself, and the badge goes under it. */
+@media (max-width: 720px) {
+  .ms-panel .pt-fold__title { flex: 1 0 calc(100% - 40px); }
+  .ms-panel .pt-fold__btn > .ui-badge { margin-left: 28px; }
+}

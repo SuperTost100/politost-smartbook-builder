@@ -61,7 +61,7 @@ export function AddFigure({ pid, nodeId, drawing, startOpen = false, prepare, on
 
   const finished = (sv: Parameters<typeof applySectionView>[2], what: string, afterBlock: number) => {
     applySectionView(qc, pid, sv);
-    toast(`${what} added after block ${afterBlock + 1}`);
+    toast(`${what} added after passage ${afterBlock + 1}`);
     close();
     setFile(null); setCaption(''); setDescription(''); setPhotoCaption(''); setPicked(null);
   };
