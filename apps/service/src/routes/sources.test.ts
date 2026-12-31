@@ -136,6 +136,60 @@ describe('reading pages with AI', () => {
     assert.equal((await t.req('GET', `/api/resources/${rid}/pages`)).body[0].reading, null);
   });
 
+  it('does not try a page again once the author leaves it out, now or after a restart, and reads it when they ask', async () => {
+    const { projectId, rid } = await addDeck('read-left-retry');
+    const row = () => ({ ...t.ctx.db.get<{ vision_state: string | null; vision_retry_at: string | null }>('SELECT vision_state, vision_retry_at FROM pages WHERE resource_id = ? AND idx = 1', rid)! });
+    const leave = async (pages: number[]) => assert.equal((await t.req('POST', `/api/resources/${rid}/pages/leave-out`, { pages, out: true })).status, 200);
+    const read = async (pages: number[]) => { await t.req('POST', `/api/resources/${rid}/pages/read`, { pages }); await readingIdle(projectId); };
+    const past = async () => { await new Promise((r) => setTimeout(r, 80)); await readingIdle(projectId); };
+    const limit = () => new TaskError('Rate limit reached.', 'quota', undefined, 40);
+
+    failNext = limit();
+    await read([1]);
+    transcribed.length = 0;
+    await leave([1]);
+    await past();
+    assert.deepEqual([transcribed, row()], [[], { vision_state: 'failed', vision_retry_at: null }]);
+    const restarted = createContext(t.ctx.config);
+    try {
+      resumeReading(restarted);
+      await past();
+    } finally {
+      restarted.db.close();
+    }
+    assert.deepEqual(transcribed, []);
+
+    // Asked by name it is in the book again: a usage limit makes it wait and be tried again, as any page.
+    failNext = limit();
+    await read([1]);
+    await past();
+    assert.deepEqual([transcribed, row()], [[1], { vision_state: null, vision_retry_at: null }]);
+    assert.deepEqual(t.ctx.db.get<{ n: number }>(`SELECT json_array_length(meta, '$.leftOut') AS n FROM resources WHERE id = ?`, rid)!.n, 0);
+
+    // Left out while the model reads it: the limit sets no next try.
+    const original = readingDeps.transcribe;
+    try {
+      readingDeps.transcribe = async () => { await leave([1]); throw limit(); };
+      await read([1]);
+    } finally {
+      readingDeps.transcribe = original;
+    }
+    assert.deepEqual(row(), { vision_state: 'failed', vision_retry_at: null });
+
+    // Left out while it waits its turn, as a retry that has just fired does: it is not read.
+    let open!: () => void;
+    gate = new Promise((r) => { open = r; });
+    transcribed.length = 0;
+    const calls = modelCalls.length;
+    await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [2, 1] });
+    while (modelCalls.length === calls) await new Promise((r) => setTimeout(r, 5));
+    await leave([1]);
+    open();
+    gate = null;
+    await readingIdle(projectId);
+    assert.deepEqual([transcribed, row().vision_state], [[2], null]);
+  });
+
   it('refuses a file left out of the book and a page that does not exist', async () => {
     const { rid } = await addDeck('read-refused');
     assert.equal((await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [9] })).status, 404);

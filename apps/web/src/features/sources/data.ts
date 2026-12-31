@@ -1,10 +1,9 @@
 // Data the Sources screen and the slide screen share: the model a role runs on, and the mutations on links and pages.
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { Resource, ResourceLink, ResourceRole, Role } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk, useConnections, useSettings } from '../../lib/queries';
 import { useToast } from '../../components/Toast';
-import { waitsToOpen } from './model';
 
 /** Files whose pages the screen shows: read, and of a kind that has page images. */
 export const hasPages = (r: Resource) => r.status === 'ready' && (r.kind === 'pdf' || r.kind === 'docx' || r.kind === 'pptx');
@@ -93,19 +92,42 @@ export const ROLES: { value: ResourceRole; label: string }[] = [
   { value: 'mixed', label: 'Mixed' },
 ];
 
-/** What a card of the files that need the author sends: the unread pages of these files, and the ticked links of `linksOf`. */
+/**
+ * Call when a button that opens links is pressed. The call it returns resolves once every link tick made until then is saved,
+ * and throws when one could not be: that box is ticked again, so opening could open a link the author unticked.
+ */
+function watchTicks(qc: QueryClient, pid: string): () => Promise<void> {
+  const cache = qc.getMutationCache();
+  const all = () => cache.findAll({ mutationKey: ['tick', pid] });
+  const before = new Set(all().filter((m) => m.state.status !== 'pending'));
+  return () => new Promise((resolve, reject) => {
+    const settled = () => {
+      const since = all().filter((m) => !before.has(m));
+      if (since.some((m) => m.state.status === 'pending')) return false;
+      if (since.some((m) => m.state.status === 'error')) reject(new Error('A link tick could not be saved, so no link was opened. Check the ticks and try again.'));
+      else resolve();
+      return true;
+    };
+    if (settled()) return;
+    const stop = cache.subscribe(() => { if (settled()) stop(); });
+  });
+}
+
+/**
+ * What a card of the files that need the author sends: the unread pages of these files, and the ticked links of `linksOf`. The
+ * service picks those links by the ticks it has stored and never ticks one, so the ticks on their way are saved first.
+ */
 export function useReading(pid: string) {
   const qc = useQueryClient();
   const toast = useToast();
   const refresh = useRefresh(pid);
   return useMutation({
     mutationFn: async ({ pages, linksOf }: { pages: { rid: string; idx: number[] }[]; linksOf: string[] }) => {
+      const ticksSaved = watchTicks(qc, pid);
       for (const f of pages) if (f.idx.length) await api('POST /api/resources/:rid/pages/read', { params: { rid: f.rid }, body: { pages: f.idx } });
       if (!linksOf.length) return;
-      // The counts say how many links wait, and only the list says which, so it is asked for when the button is pressed.
-      const links = await qc.fetchQuery({ queryKey: qk.links(pid), queryFn: () => api('GET /api/projects/:id/links', { params: { id: pid } }), staleTime: 0 });
-      const ids = links.filter((l) => linksOf.includes(l.resourceId) && waitsToOpen(l)).map((l) => l.id);
-      if (ids.length) await api('POST /api/projects/:id/links/read', { params: { id: pid }, body: { linkIds: ids } });
+      await ticksSaved();
+      await api('POST /api/projects/:id/links/read', { params: { id: pid }, body: { resourceIds: linksOf } });
     },
     onSettled: refresh,
     onError: (e) => toast(errorText(e), { tone: 'danger' }),

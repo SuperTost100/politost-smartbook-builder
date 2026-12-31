@@ -282,7 +282,7 @@ export interface Api {
    * ticked link that is found, unreadable or failed. With linkIds: those links, ticked on the way, in any state but reading
    * and read. An unreadable address is first read from the page image with the vision model.
    */
-  'POST /api/projects/:id/links/read': { body: { linkIds?: string[] }; res: ResourceLink[] };
+  'POST /api/projects/:id/links/read': { body: { linkIds?: string[]; resourceIds?: string[] }; res: ResourceLink[] };
   /** Reads the archived copy of a dead link, in the background. */
   'POST /api/links/:lid/archive': { res: ResourceLink };
   /** The author's choice for the document a cover page offers, done in the background. Choosing again replaces the source. */

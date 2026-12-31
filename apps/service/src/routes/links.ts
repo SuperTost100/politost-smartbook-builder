@@ -50,8 +50,9 @@ export function registerLinkRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.post('/api/projects/:id/links/read', async (req) => {
     const projectId = projectOf(ctx, req);
-    const body = parse(z.object({ linkIds: z.array(z.string().min(1)).max(500).optional() }), req.body);
-    return readLinks(ctx, projectId, body.linkIds);
+    const ids = z.array(z.string().min(1)).max(500).optional();
+    const body = parse(z.object({ linkIds: ids, resourceIds: ids }), req.body);
+    return readLinks(ctx, projectId, body.linkIds, body.resourceIds);
   });
 
   app.post('/api/links/:lid/archive', async (req) => acceptArchive(ctx, idParam(req, 'lid')));

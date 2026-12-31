@@ -719,7 +719,8 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     await expect(end.getByRole('button', { name: 'Map topics anyway' })).not.toHaveClass(/ui-btn--accent/);
     await expect(end).toContainText('Map topics anyway leaves them out.');
     await page.getByRole('button', { name: 'Read 2 slides and 1 link' }).click();
-    await expect.poll(() => posts).toEqual([{ pages: [1, 3] }, { linkIds: ['l1'] }]);
+    // The links are named by their file: the service opens the ticked ones and never ticks one.
+    await expect.poll(() => posts).toEqual([{ pages: [1, 3] }, { resourceIds: ['rsDeck'] }]);
   });
 
   test('pages can be left out, which only stops the builder asking, and taken back from the toast', async ({ page }) => {
@@ -755,6 +756,82 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     await expect(page.getByText('Sends the images of 4 slides from 2 files to')).toBeVisible();
     await page.getByRole('button', { name: 'Read all 4 slides with AI' }).click();
     await expect.poll(() => posts).toEqual([['rsDeck', { pages: [1, 3] }], ['rsDeck2', { pages: [1, 3] }]]);
+  });
+
+  test('a link is opened only once the ticks made before the button are saved, and not at all when one could not be', async ({ page }) => {
+    const links = [link({}), link({ id: 'l2', anchor: 'a citation' })];
+    await deckBook(page, allRead, links);
+    const sent: unknown[] = [];
+    let answerTick!: (ok: boolean) => void;
+    await page.route(/\/api\/links\/l2$/, async (route) => {
+      const ok = await new Promise<boolean>((r) => { answerTick = r; });
+      if (!ok) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'boom', message: 'No.' } }) });
+      links[1] = { ...links[1], ticked: (route.request().postDataJSON() as { ticked: boolean }).ticked };
+      sent.push('tick saved');
+      return answer(route, links[1]);
+    });
+    await page.route(/\/api\/projects\/p1\/links\/read$/, (route) => { sent.push(route.request().postDataJSON()); return answer(route, []); });
+    await page.goto('/books/p1/sources');
+    await openNeeded(page);
+    const box = page.getByRole('checkbox', { name: 'Behind the words "a citation"' });
+    const open = needs(page).getByRole('button', { name: /^Open \d links?$/ });
+
+    await box.click();
+    await open.click();
+    await expect(open).toBeDisabled();
+    // Long enough for a request that did not wait to have left.
+    await page.waitForTimeout(300);
+    expect(sent).toEqual([]);
+    answerTick(true);
+    await expect.poll(() => sent).toEqual(['tick saved', { resourceIds: ['rsDeck'] }]);
+
+    sent.length = 0;
+    await expect(open).toBeEnabled();
+    await box.click();
+    await open.click();
+    answerTick(false);
+    await expect(page.getByText('A link tick could not be saved, so no link was opened.')).toBeVisible();
+    expect(sent).toEqual([]);
+  });
+
+  test('a link ticked in a file that needed nothing can be opened there, and from its card once the file is closed', async ({ page }) => {
+    const links = [link({ ticked: false }), link({ id: 'l2', ticked: false, anchor: 'a citation' })];
+    const book = await deckBook(page, allRead, links);
+    book.topics = mapped();
+    await page.route(/\/api\/links\/l1$/, (route) => { links[0] = { ...links[0], ticked: true }; return answer(route, links[0]); });
+    const asked: unknown[] = [];
+    await page.route(/\/api\/projects\/p1\/links\/read$/, (route) => { asked.push(route.request().postDataJSON()); return answer(route, []); });
+    await page.goto('/books/p1/sources');
+    await openFile(page);
+    const inFile = page.locator('.so-role').getByRole('button', { name: 'Open 1 link' });
+    const box = page.getByRole('checkbox', { name: 'Behind the words "the notes"' });
+    await expect(box).toBeVisible();
+    await expect(inFile).toHaveCount(0);
+    await box.click();
+    await inFile.click();
+    await expect.poll(() => asked).toEqual([{ resourceIds: ['rsDeck'] }]);
+    await openFile(page);
+    await expect(needs(page).getByRole('button', { name: 'Open 1 link' })).toBeVisible();
+  });
+
+  test('a file left out after it was listed as needing the author is not sent by Read all', async ({ page }) => {
+    const book = await deckBook(page, slides(), []);
+    book.files = [deck, { ...deck, id: 'rsDeck2', filename: 'lezione-4.pdf' }, { ...deck, id: 'rsDeck3', filename: 'lezione-5.pdf' }];
+    book.topics = mapped();
+    await page.route(/\/api\/resources\/rsDeck2$/, (route) => {
+      book.files = book.files.map((f) => (f.id === 'rsDeck2' ? { ...f, included: false, inBook: false } : f));
+      return answer(route, book.files[1]);
+    });
+    const posts: unknown[] = [];
+    await page.route(/\/api\/resources\/rsDeck\d?\/pages\/read$/, (route) => { posts.push(new URL(route.request().url()).pathname.split('/')[3]); return answer(route, slides()); });
+    await page.goto('/books/p1/sources');
+    await expect(page.getByRole('button', { name: 'Read all 6 slides with AI' })).toBeVisible();
+    const card = needs(page).filter({ hasText: 'lezione-4.pdf' });
+    await card.getByRole('button', { name: /^See the/ }).click();
+    await card.getByRole('checkbox', { name: 'Include' }).click();
+    await expect(card).toContainText('Left out of the book.');
+    await page.getByRole('button', { name: 'Read all 4 slides with AI' }).click();
+    await expect.poll(() => posts).toEqual(['rsDeck', 'rsDeck3']);
   });
 
   test('Map topics says where the text goes, following the evidence setting', async ({ page }) => {

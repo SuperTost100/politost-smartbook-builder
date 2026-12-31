@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Resource, ResourceRole, SourcesState } from '@smartbuilder/domain';
@@ -16,7 +16,7 @@ import { NeedCard } from './NeedCard';
 import { NextStep } from './NextStep';
 import { ROLES, useReading, useRouteLabel, useSourceActions } from './data';
 import {
-  count, fileLine, goesWithFile, groupFiles, groupLine, isBusy, isExtracting, linkCounts, listAnd, modelsPhrase, ownedByLink, pagesCount, rowsOf, totals, unitOf, unreadOf, type Row,
+  count, fileLine, goesWithFile, groupFiles, groupLine, inBook, isBusy, isExtracting, linkCounts, listAnd, modelsPhrase, ownedByLink, pagesCount, rowsOf, totals, unitOf, unreadOf, type Row,
 } from './model';
 import './sources.css';
 
@@ -72,9 +72,14 @@ export default function SourcesPage() {
   // A file that needed the author stays in the list for the visit, so settling it does not move the screen. A file the
   // author has open in its group stays there too: ticking a link in it must not lift it away from under the pointer.
   const seen = useRef(new Set<string>());
-  const opened = useRef(new Set<string>());
-  for (const x of rows) if (x.s.needsYou && !opened.current.has(x.r.id)) seen.current.add(x.r.id);
-  const onOpen = (id: string, open: boolean) => { if (open) opened.current.add(id); else opened.current.delete(id); };
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  for (const x of rows) if (x.s.needsYou && !opened.has(x.r.id)) seen.current.add(x.r.id);
+  const onOpen = useCallback((id: string, open: boolean) => setOpened((was) => {
+    if (was.has(id) === open) return was;
+    const next = new Set(was);
+    if (open) next.add(id); else next.delete(id);
+    return next;
+  }), []);
   const need = [...files, ...rows.filter((x) => ownedByLink(x.r))].filter((x) => seen.current.has(x.r.id));
   const needCount = rows.filter((x) => x.s.needsYou).length;
   // A button that would open one more card is not worth its place.
@@ -248,7 +253,8 @@ function NeedCardOf({ detail, from, rid, choose }: { detail: DetailProps; from: 
 function ReadAll({ pid, rows, mapped }: { pid: string; rows: Row[]; mapped: boolean }) {
   const vision = useRouteLabel('vision');
   const reading = useReading(pid);
-  const unread = rows.filter((x) => unreadOf(x.s).length > 0);
+  // A file the author left out after it was listed here stays in the list, and is not sent.
+  const unread = rows.filter((x) => inBook(x.r) && unreadOf(x.s).length > 0);
   if (!mapped || unread.length < 2) return null;
   const pages = unread.reduce((n, x) => n + unreadOf(x.s).length, 0);
   return (
@@ -264,20 +270,23 @@ function FileList({ label, rows, detail, rid, listed, onOpen }: {
 }) {
   return (
     <ul className="so-files" aria-label={label}>
-      {rows.map((x) => {
-        const { r, s } = x;
-        // A file in the list above already has this id, which the address of a file scrolls to.
-        const here = listed?.has(r.id) ? undefined : `file-${r.id}`;
-        return (
-          <li key={r.id} className={`so-file${r.id === rid ? ' is-highlighted' : ''}`} id={here}>
-            <Fold title={r.filename} level={3} defaultOpen={r.id === rid && !!here} onToggle={(open) => onOpen(r.id, open)} badge={s.needsYou ? <WaitsForYou>Needs you</WaitsForYou> : isBusy(x) ? <AiWorking>reading</AiWorking> : undefined}
-              meta={<>{fileLine(x)}{r.role === 'exams' && r.included && r.splitSessions !== null && !r.splitWarning && <> · <SplitFound r={r} /></>}</>}>
-              <FileDetail {...detail(x)} />
-            </Fold>
-          </li>
-        );
-      })}
+      {/* A file in the list above already has this id, which the address of a file scrolls to. */}
+      {rows.map((x) => <FileLine key={x.r.id} row={x} detail={detail(x)} highlighted={x.r.id === rid} here={!listed?.has(x.r.id)} onOpen={onOpen} />)}
     </ul>
+  );
+}
+
+function FileLine({ row, detail, highlighted, here, onOpen }: { row: Row; detail: DetailProps; highlighted: boolean; here: boolean; onOpen: (id: string, open: boolean) => void }) {
+  const { r, s } = row;
+  // A line that leaves the screen, with its group or behind a search, is no longer open.
+  useEffect(() => () => onOpen(r.id, false), [r.id, onOpen]);
+  return (
+    <li className={`so-file${highlighted ? ' is-highlighted' : ''}`} id={here ? `file-${r.id}` : undefined}>
+      <Fold title={r.filename} level={3} defaultOpen={highlighted && here} onToggle={(open) => onOpen(r.id, open)} badge={s.needsYou ? <WaitsForYou>Needs you</WaitsForYou> : isBusy(row) ? <AiWorking>reading</AiWorking> : undefined}
+        meta={<>{fileLine(row)}{r.role === 'exams' && r.included && r.splitSessions !== null && !r.splitWarning && <> · <SplitFound r={r} /></>}</>}>
+        <FileDetail {...detail} />
+      </Fold>
+    </li>
   );
 }
 

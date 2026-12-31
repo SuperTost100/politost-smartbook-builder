@@ -173,8 +173,9 @@ function prepareRun(ctx: AppContext, projectId: string, splitResourceId?: string
     deps: specs.filter((s) => s.kind === 'resource.index' || s.kind === 'resource.questions' || s.kind === 'resource.split').map((s) => s.key), pool: 'editor',
   });
   ctx.db.run(`UPDATE projects SET stage = 'mapping', updated_at = ? WHERE id = ? AND stage = 'sources'`, now(), projectId);
-  // A program saved with the new book is read here, with the sources, because saving it alone sends nothing.
-  const program = getProgram(ctx, projectId);
+  // A program saved with the new book is read here, with the sources, because saving it alone sends nothing. Only Map
+  // topics says it sends it, so splitting one exam file does not.
+  const program = splitResourceId ? null : getProgram(ctx, projectId);
   if (program?.status === 'idle' && !program.parsedAt && !program.items.length && (program.text.trim() || program.url)) {
     specs.push({ kind: 'program.parse', key: 'program', label: 'Read the course program', pool: 'planner', maxAttempts: 2 });
   }
