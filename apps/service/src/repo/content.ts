@@ -188,7 +188,7 @@ export function acceptProposal(ctx: AppContext, projectId: string, nodeId: strin
     if (expectedHeadRevId !== undefined && (head?.id ?? null) !== expectedHeadRevId) throw conflict(PROPOSAL_STALE, 'Reload to compare the proposal with the latest text.', nodeId);
     if (head) ctx.db.update('content_revisions', head.id, { status: 'superseded' });
     // The parent stays the revision the model started from.
-    ctx.db.update('content_revisions', rev.id, { status: 'current' });
+    ctx.db.update('content_revisions', rev.id, { status: 'current', applied_at: now() });
     // Issues this proposal answered are now fixed.
     const answered = resolveProposalIssues(ctx, projectId, rev.id, { status: 'fixed', resolution: `Fixed by accepting proposal ${rev.id}` });
     // The author compared both texts before accepting, so no passage is marked for a second look. The changes are still

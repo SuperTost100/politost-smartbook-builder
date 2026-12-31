@@ -483,4 +483,8 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX ai_changes_question ON ai_changes(question_id, state);
   ALTER TABLE content_revisions ADD COLUMN wait_reason TEXT;
   `,
+  // 20: when an accepted proposal became the current text. Null for text that was current from the moment it was written.
+  `
+  ALTER TABLE content_revisions ADD COLUMN applied_at TEXT;
+  `,
 ];
