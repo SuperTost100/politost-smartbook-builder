@@ -96,8 +96,8 @@ export const reviewKeys = {
   pieces: (runId: string, part: JobPart) => ['job-pieces', runId, part] as const,
 };
 /** `poll` is a safety net while a job runs, in case the event stream is down. */
-export const useFindings = (pid: string, poll = false) =>
-  useQuery({ queryKey: reviewKeys.overview(pid), queryFn: () => api('GET /api/projects/:id/findings', { params: { id: pid } }), refetchInterval: poll ? 6000 : false });
+export const useFindings = (pid: string, poll = false, enabled = true) =>
+  useQuery({ queryKey: reviewKeys.overview(pid), queryFn: () => api('GET /api/projects/:id/findings', { params: { id: pid } }), enabled, refetchInterval: (q) => (poll && q.state.data?.job ? 6000 : false) });
 export const FINDINGS_PAGE = 25;
 /** `filter`: tab, kind, severity, source and status, as in the query of the route. */
 export const useFindingList = (pid: string, filter: Record<string, string | undefined>) =>
@@ -107,7 +107,8 @@ export const useFindingList = (pid: string, filter: Record<string, string | unde
     initialPageParam: 0,
     getNextPageParam: (last, pages) => { const got = pages.reduce((n, p) => n + p.items.length, 0); return last.items.length && got < last.total ? got : undefined; },
   });
-export const useFinding = (iid: string) => useQuery({ queryKey: reviewKeys.detail(iid), queryFn: () => api('GET /api/findings/:iid', { params: { iid } }) });
+export const useFinding = (iid: string | null | undefined) =>
+  useQuery({ queryKey: reviewKeys.detail(iid ?? ''), queryFn: () => api('GET /api/findings/:iid', { params: { iid: iid! } }), enabled: !!iid });
 export const useJob = (runId: string | undefined) =>
   useQuery({
     queryKey: reviewKeys.job(runId ?? ''), queryFn: () => api('GET /api/runs/:runId/job', { params: { runId: runId! } }), enabled: !!runId,
