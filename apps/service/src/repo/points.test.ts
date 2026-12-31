@@ -113,7 +113,7 @@ test('the points of a book: the approval it waits for, the findings nobody holds
     t.ctx.db.insert('content_revisions', { id: newId(), project_id: pid, node_id: node, kind: 'section', markdown: 'x', origin, status: 'current', created_at: at, ...more });
   rev('s1', 'ai', '2026-12-01T10:00:00.000Z');
   rev('s2', 'human', '2026-12-02T10:00:00.000Z');
-  rev('s2', 'ai', '2026-12-05T10:00:00.000Z', { status: 'proposal' });
+  rev('s2', 'ai', '2026-12-02T11:00:00.000Z', { status: 'proposal' });
   let points = getProjectSummary(t.ctx, pid).points!;
   assert.deepEqual([points.textChanged, points.rewrites], [{ at: '2026-12-02T10:00:00.000Z', by: 'author' }, 1], 'a rewrite that waits is not in the text yet');
   t.ctx.db.run(`UPDATE content_revisions SET status = 'current', applied_at = '2026-12-02T12:00:00.000Z' WHERE project_id = ? AND status = 'proposal'`, pid);
