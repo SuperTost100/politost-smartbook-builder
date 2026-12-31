@@ -13,23 +13,42 @@ import { DiffToggle, RenderedDiff, type DiffMode } from './Passage';
 import { useRefresh } from './useRefresh';
 import { when } from './words';
 
-/** A passage the AI changed. The new text is in the book already: Undo puts the old one back, Keep takes the mark away. */
-export function ChangeCard({ pid, change }: { pid: string; change: AiChange }) {
+/** Undo or Keep for changes of the AI. Each one the service refuses comes back with its reason, which is shown as it is. */
+function useDecide(pid: string, changes: AiChange[]) {
   const toast = useToast();
   const refresh = useRefresh(pid);
-  const [mode, setMode] = useState<DiffMode>('marked');
-  const model = useModelLabel(change.model);
-  const why = change.reason === 'fix' ? (change.issueIds.length > 1 ? `fix for ${change.issueIds.length} findings` : 'fix for a finding') : 'rewrite you asked for';
-  const decide = useMutation({
-    mutationFn: (action: 'undo' | 'keep') => api('POST /api/projects/:id/changes/decide', { params: { id: pid }, body: { action, ids: [change.id] } }),
-    onSuccess: (r, action) => {
-      const no = r.refused.find((x) => x.id === change.id);
-      if (no) toast(no.reason, { tone: 'danger' });
-      else toast(action === 'undo' ? `The earlier text is back.${change.issueIds.length ? ` ${change.issueIds.length > 1 ? 'The findings are' : 'The finding is'} open again.` : ''}` : 'Change kept');
+  return useMutation({
+    mutationFn: (action: 'undo' | 'keep') => api('POST /api/projects/:id/changes/decide', { params: { id: pid }, body: { action, ids: changes.map((c) => c.id) } }),
+    onSuccess: ({ done, refused }, action) => {
+      const findings = new Set(changes.filter((c) => done.includes(c.id)).flatMap((c) => c.issueIds)).size;
+      const said = !done.length ? '' : action === 'keep' ? `${done.length > 1 ? `${done.length} changes` : 'Change'} kept.`
+        : `The earlier text is back${done.length > 1 ? ` in ${done.length} passages` : ''}.${findings ? ` ${findings > 1 ? 'The findings are' : 'The finding is'} open again.` : ''}`;
+      toast([said, ...new Set(refused.map((r) => r.reason))].filter(Boolean).join(' '), refused.length ? { tone: 'danger' } : undefined);
       refresh();
     },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
+}
+
+/** Several changes in one section, after a rewrite of all of it for example, answered together. */
+export function AllChanges({ pid, changes }: { pid: string; changes: AiChange[] }) {
+  const decide = useDecide(pid, changes);
+  return (
+    <div className="ui-row ms-all" role="group" aria-label="All changes of this section">
+      <ChangedByAi />
+      <span>{changes.length} changes are marked in this section.</span>
+      <button type="button" className="ui-btn ui-btn--sm" onClick={() => decide.mutate('undo')} disabled={decide.isPending}>Undo all</button>
+      <button type="button" className="ui-btn ui-btn--sm" onClick={() => decide.mutate('keep')} disabled={decide.isPending}>Keep all</button>
+    </div>
+  );
+}
+
+/** A passage the AI changed. The new text is in the book already: Undo puts the old one back, Keep takes the mark away. */
+export function ChangeCard({ pid, change }: { pid: string; change: AiChange }) {
+  const [mode, setMode] = useState<DiffMode>('marked');
+  const model = useModelLabel(change.model);
+  const why = change.reason === 'fix' ? (change.issueIds.length > 1 ? `fix for ${change.issueIds.length} findings` : 'fix for a finding') : 'rewrite you asked for';
+  const decide = useDecide(pid, [change]);
   return (
     <section className="df-card" aria-label="Changed by AI" onClick={(e) => e.stopPropagation()}>
       <div className="df-head">
@@ -73,7 +92,7 @@ export function useRewrite(pid: string, section: SectionView | undefined, onDone
 }
 
 /** A rewrite the service did not apply by itself: why it waits, what it would change, Apply and Discard. */
-export function RewriteCard({ pid, section, name, rewrite }: { pid: string; section: SectionView; name: string; rewrite: ReturnType<typeof useRewrite> }) {
+export function RewriteCard({ pid, section, rewrite }: { pid: string; section: SectionView; rewrite: ReturnType<typeof useRewrite> }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [mode, setMode] = useState<DiffMode>('marked');
@@ -94,13 +113,8 @@ export function RewriteCard({ pid, section, name, rewrite }: { pid: string; sect
     onSuccess: () => { rewrite.clearStale(); void qc.invalidateQueries({ queryKey: qk.contents(pid) }); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
-  const moved = !!section.current && proposal.parentRevId !== section.current.id;
-  const why = moved
-    ? section.current!.origin === 'human'
-      ? `This rewrite was not applied by itself because you edited ${name} while the AI was writing. Your edit is in the text marked as before.`
-      : `This rewrite was not applied by itself because ${name} changed while the AI was writing.`
-    : sources.length ? 'This rewrite adds material from outside your sources, so it waits for you. Read the pages it uses first.'
-      : 'This rewrite was not applied by itself. Read what it changes before you apply it.';
+  const why = proposal.waitReason ?? (sources.length ? 'This rewrite adds material from outside your sources, so it waits for you. Read the pages it uses first.'
+    : 'This rewrite was not applied by itself. Read what it changes before you apply it.');
   return (
     <section className="df-card df-card--waits" aria-label="Rewrite by AI" onClick={(e) => e.stopPropagation()}>
       <div className="df-head">

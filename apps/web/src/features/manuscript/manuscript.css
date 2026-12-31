@@ -62,6 +62,8 @@ button.ms-source-n:focus-visible { outline: 2px solid var(--accent-ring); outlin
 .ms-finding__link { margin-left: var(--space-1); }
 .ms-lock { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); font-size: 14px; line-height: 20px; }
 
+.ms-all { font-size: 14px; line-height: 20px; }
+
 .ms-near { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); padding-top: var(--space-5); border-top: 1px solid var(--border); }
 .ms-near .ui-btn { height: auto; min-height: 40px; padding-block: 8px; white-space: normal; justify-content: flex-start; text-align: left; overflow-wrap: anywhere; }
 .ms-near .ms-near__next { grid-column: 2; justify-content: flex-end; text-align: right; }

@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormulaRef } from '@politost/content-core';
 import { splitBlocks } from '@smartbuilder/content/blocks';
 import { bothSides, markedChanges } from '../../lib/renderedDiff';
@@ -21,7 +21,7 @@ export const ReadingContext = createContext<Reading>({ pid: '', nodeId: '', chap
 export const useReading = () => useContext(ReadingContext);
 
 /** One passage as the reader shows it: from the compiled text when there is one, else from its source. */
-export function Passage({ source, compiled = null, first = false }: { source: string; compiled?: string | null; first?: boolean }) {
+export const Passage = memo(function Passage({ source, compiled = null, first = false }: { source: string; compiled?: string | null; first?: boolean }) {
   const { chapterNumber, formulaIndex, numbers, resolveAsset } = useReading();
   const other = useMemo(() => splitBlocks(source)[0]?.kind === 'other', [source]);
   const exercises = useMemo(() => (other ? exercisesIn(compiled ?? source) : []), [other, compiled, source]);
@@ -30,7 +30,7 @@ export function Passage({ source, compiled = null, first = false }: { source: st
   if (exercises.length) return exercises.map((ex, i) => <ExerciseCard key={i} ex={ex} resolveAsset={resolveAsset} />);
   if (other && !prepared.content.trim()) return <pre className="ui-pre">{source}</pre>;
   return <ContentFlow content={prepared.content} formulaIndex={formulas} resolveAsset={resolveAsset} />;
-}
+});
 
 export type DiffMode = 'marked' | 'sides';
 

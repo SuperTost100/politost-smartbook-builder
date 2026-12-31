@@ -30,7 +30,7 @@ const INVALIDATE: Record<string, string[]> = {
   'issue.created': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects'],
   'issue.updated': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects', 'changes'],
   'question.updated': ['questions', 'topics', 'changes'],
-  'change.decided': ['changes'],
+  'change.decided': ['changes', 'contents'],
   'asset.updated': ['assets', 'preview'],
   'enrichment.updated': ['enrichments'],
   'resource.state': ['resources', 'pages', 'page', 'source-index', 'links', 'project', 'projects'],

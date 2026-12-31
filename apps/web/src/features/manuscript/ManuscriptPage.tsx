@@ -18,7 +18,7 @@ import { useToast } from '../../components/Toast';
 import { useModelLabel, useRouteLabel } from '../sources/data';
 import { modelsPhrase } from '../sources/model';
 import { BlockView, type BlockEdit, type FigureInfo, type PanelName } from './BlockView';
-import { ChangeCard, RewriteCard, rewriteRows, useRewrite } from './ChangeCard';
+import { AllChanges, ChangeCard, RewriteCard, rewriteRows, useRewrite } from './ChangeCard';
 import { ChapterList } from './ChapterList';
 import { DiffList } from './DiffList';
 import { DrawGhost } from './DrawGhost';
@@ -231,15 +231,15 @@ export default function ManuscriptPage() {
   // What the AI changed here and the author has not kept or undone. The section is readable without it, so an error stays quiet.
   const changesQ = useQuery({
     queryKey: [...qk.changes(pid), nodeId],
-    queryFn: () => api('GET /api/projects/:id/changes', { params: { id: pid }, query: { nodeId } }),
+    queryFn: () => api('GET /api/projects/:id/changes', { params: { id: pid }, query: { nodeId, limit: 100 } }),
     enabled: !!section?.current,
   });
-  const { changesAt, changesElsewhere, changeCount } = useMemo(() => {
+  const { changesAt, changesElsewhere, changes } = useMemo(() => {
     const mine = (changesQ.data?.items ?? []).filter((c) => c.nodeId === nodeId && !c.questionId && c.state === 'new');
     const changesAt = new Map<number, AiChange[]>();
     const changesElsewhere: AiChange[] = [];
     for (const c of mine) if (c.block !== null && c.after.trim() && blocks[c.block]) changesAt.set(c.block, [...(changesAt.get(c.block) ?? []), c]); else changesElsewhere.push(c);
-    return { changesAt, changesElsewhere, changeCount: mine.length };
+    return { changesAt, changesElsewhere, changes: mine };
   }, [changesQ.data, nodeId, blocks]);
 
   // A rewrite the service did not apply shows in the place of its passage when it changes only that one, else above the text.
@@ -249,7 +249,7 @@ export default function ManuscriptPage() {
     const { changed } = rewriteRows(section);
     return changed.length === 1 ? changed[0].at : null;
   }, [section]);
-  const rewriteCard = section?.proposal ? <RewriteCard key={section.proposal.id} pid={pid} section={section} name={shortName} rewrite={rewrite} /> : null;
+  const rewriteCard = section?.proposal ? <RewriteCard key={section.proposal.id} pid={pid} section={section} rewrite={rewrite} /> : null;
 
   // A passage the open editor holds already is not shown a second time under it.
   const { editing: editingIdx, covered, draft, startEdit: beginEdit, cancelEdit, changeText, removeDraftBlock, saving, prepareInsert } = editor;
@@ -362,7 +362,7 @@ export default function ManuscriptPage() {
   const next = project && nextStep({
     chapters, counts: project.counts, points: project.points,
     job: run ? { title: run.title ?? runTitle(run), runId: run.id, moving: ['running', 'pausing', 'cancelling'].includes(run.status) } : null,
-    section: section ? { nodeId: section.sectionId, name: shortName, written: !!rev, findings, locked: locks.size, changes: changeCount, rewrite: !!section.proposal, job: jobs[0]?.state } : null,
+    section: section ? { nodeId: section.sectionId, name: shortName, written: !!rev, findings, locked: locks.size, changes: changes.length, rewrite: !!section.proposal, job: jobs[0]?.state } : null,
   });
   const gateChapter = gate && chapters.find((c) => c.chapterId === gate.chapterId || c.number === gate.chapterNumber);
   const act = next?.action;
@@ -431,6 +431,7 @@ export default function ManuscriptPage() {
                   </div>
                 )}
                 {rewriteCard && rewriteAt === null && rewriteCard}
+                {changes.length > 1 && <AllChanges pid={pid} changes={changes} />}
                 {draft && blockedEdit && (
                   <div className="ui-banner ui-banner--warning" role="alert">
                     <div className="ui-banner__body">
