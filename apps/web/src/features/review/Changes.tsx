@@ -21,10 +21,10 @@ const PAGE = 25;
 /** How many a job's list shows before "Show the other fixes". */
 const FIRST = 3;
 const HOUR = 3_600_000;
-/** The most changes one request can name. */
-const AT_ONCE = 1000;
 
 type Action = 'undo' | 'keep';
+/** What a button for all of them was pressed on: that many changes, of this job or of every one, up to the newest on the screen. */
+interface Scope { total: number; runId?: string; until: string }
 type Numbers = Record<string, string> | undefined;
 
 function placeOf(c: AiChange, contents: BookContents | undefined, questions: Record<string, BookPlace> | undefined): BookPlace {
@@ -43,7 +43,7 @@ export function Changes({ pid, runId, contents }: { pid: string; runId: string |
   const toast = useToast();
   const [openId, setOpenId] = useState<string | null | undefined>(undefined);
   const [all, setAll] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<Scope | null>(null);
   const [refused, setRefused] = useState<DecideChangesResult['refused']>([]);
   const q = useInfiniteQuery({
     queryKey: [...qk.changes(pid), 'review', runId],
@@ -52,32 +52,16 @@ export function Changes({ pid, runId, contents }: { pid: string; runId: string |
     getNextPageParam: (last, pages) => { const got = pages.reduce((n, p) => n + p.items.length, 0); return last.items.length && got < last.total ? got : undefined; },
   });
   const loaded = useMemo(() => q.data?.pages.flatMap((p) => p.items) ?? [], [q.data]);
-  const total = q.data?.pages.at(-1)?.total ?? 0;
+  // The count and the newest change come from one answer, so "all" names exactly what the buttons count.
+  const total = q.data?.pages[0]?.total ?? 0;
+  const left = (q.data?.pages.at(-1)?.total ?? 0) - loaded.length;
   const items = all || total <= FIRST + 1 ? loaded : loaded.slice(0, FIRST);
   const questionIds = [...new Set(items.flatMap((c) => (c.questionId ? [c.questionId] : [])))].slice(0, 100).sort().join();
   const questions = useQuery({ queryKey: ['question-places', pid, questionIds], queryFn: () => api('GET /api/projects/:id/question-places', { params: { id: pid }, query: { ids: questionIds } }), enabled: !!questionIds, placeholderData: (last) => last }).data;
 
   const decide = useMutation({
-    mutationFn: async (v: { action: Action; id?: string }) => {
-      const send = (body: { ids?: string[]; runId?: string }) => api('POST /api/projects/:id/changes/decide', { params: { id: pid }, body: { action: v.action, ...body } });
-      if (v.id) return send({ ids: [v.id] });
-      if (runId) return send({ runId });
-      // The ones on the screen are only a page: read which others there are.
-      const ids: string[] = [];
-      for (;;) {
-        const page = await api('GET /api/projects/:id/changes', { params: { id: pid }, query: { state: 'new', offset: ids.length, limit: 100 } });
-        ids.push(...page.items.map((c) => c.id));
-        if (!page.items.length || ids.length >= page.total) break;
-      }
-      // Newest first, as the list gives them, because a change under a later one comes off after it.
-      const res: DecideChangesResult = { done: [], refused: [] };
-      for (let i = 0; i < ids.length; i += AT_ONCE) {
-        const part = await send({ ids: ids.slice(i, i + AT_ONCE) });
-        res.done.push(...part.done);
-        res.refused.push(...part.refused);
-      }
-      return res;
-    },
+    mutationFn: (v: { action: Action; id?: string; all?: Scope }) =>
+      api('POST /api/projects/:id/changes/decide', { params: { id: pid }, body: { action: v.action, ...(v.id ? { ids: [v.id] } : { runId: v.all!.runId, until: v.all!.until }) } }),
     onSuccess: (res, v) => {
       setRefused(res.refused);
       const n = res.done.length;
@@ -85,7 +69,7 @@ export function Changes({ pid, runId, contents }: { pid: string; runId: string |
       else if (res.refused.length) toast(res.refused[0]!.reason, { tone: 'danger' });
     },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
-    onSettled: () => { setAsking(false); refreshReview(qc, pid); },
+    onSettled: () => { setAsking(null); refreshReview(qc, pid); },
   });
 
   if (q.error && !q.data) {
@@ -103,6 +87,7 @@ export function Changes({ pid, runId, contents }: { pid: string; runId: string |
   const doing = decide.isPending ? decide.variables : null;
   const label = (action: Action, id: string | undefined, text: string) => (doing?.action === action && doing.id === id ? (action === 'undo' ? 'Undoing…' : 'Keeping…') : text);
   const [known, others] = refusedLines(refused, loaded);
+  const scope: Scope = { total, runId: runId ?? undefined, until: loaded[0]?.createdAt ?? '' };
   return (
     <section className="rv-card" aria-labelledby="rv-changes">
       <div className="rv-card__head">
@@ -111,8 +96,8 @@ export function Changes({ pid, runId, contents }: { pid: string; runId: string |
           <span className="ui-muted">{one ? 'The change is already in the book.' : 'The changes are already in the book.'}</span>
         </div>
         <div className="ui-row">
-          <button type="button" className="ui-btn" disabled={decide.isPending} onClick={() => (one ? decide.mutate({ action: 'undo', id: loaded[0]!.id }) : setAsking(true))}>{one ? label('undo', loaded[0]!.id, 'Undo it') : label('undo', undefined, `Undo all ${total}`)}</button>
-          <button type="button" className="ui-btn" disabled={decide.isPending} onClick={() => decide.mutate(one ? { action: 'keep', id: loaded[0]!.id } : { action: 'keep' })}>{one ? label('keep', loaded[0]!.id, 'Keep it') : label('keep', undefined, `Keep all ${total}`)}</button>
+          <button type="button" className="ui-btn" disabled={decide.isPending} onClick={() => (one ? decide.mutate({ action: 'undo', id: loaded[0]!.id }) : setAsking(scope))}>{one ? label('undo', loaded[0]!.id, 'Undo it') : label('undo', undefined, `Undo all ${total}`)}</button>
+          <button type="button" className="ui-btn" disabled={decide.isPending} onClick={() => decide.mutate(one ? { action: 'keep', id: loaded[0]!.id } : { action: 'keep', all: scope })}>{one ? label('keep', loaded[0]!.id, 'Keep it') : label('keep', undefined, `Keep all ${total}`)}</button>
         </div>
       </div>
       {refused.length > 0 && (
@@ -141,11 +126,11 @@ export function Changes({ pid, runId, contents }: { pid: string; runId: string |
         })}
       </ul>
       {!all && items.length < total && <More left={total - items.length} loading={false} onClick={() => setAll(true)}>{`Show the other ${total - items.length} ${fixes ? 'fixes' : 'changes'}`}</More>}
-      {all && q.hasNextPage && <More left={total - loaded.length} loading={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()} />}
+      {all && q.hasNextPage && <More left={left} loading={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()} />}
       <ConfirmDialog
-        open={asking} title={`Undo all ${total}`} confirmLabel={label('undo', undefined, `Undo all ${total}`)} busy={decide.isPending}
-        message={`The ${total} passages go back to how they were, and their findings wait for your answer again. A passage you edited after the change stays as it is.`}
-        onClose={() => setAsking(false)} onConfirm={() => decide.mutate({ action: 'undo' })}
+        open={!!asking} title={`Undo all ${asking?.total}`} confirmLabel={label('undo', undefined, `Undo all ${asking?.total}`)} busy={decide.isPending}
+        message={`The ${asking?.total} passages go back to how they were, and their findings wait for your answer again. A passage you edited after the change stays as it is.`}
+        onClose={() => setAsking(null)} onConfirm={() => asking && decide.mutate({ action: 'undo', all: asking })}
       />
     </section>
   );

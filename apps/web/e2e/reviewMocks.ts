@@ -80,7 +80,7 @@ export interface ReviewState {
  * Call after `mockApi`. Answers and decisions change `state`, as the service would. Returns what was sent.
  */
 export async function reviewRoutes(page: Page, state: ReviewState) {
-  const sent: { answers: { answer: FindingAnswer; ids?: string[]; kind?: string }[]; decisions: { action: 'undo' | 'keep'; ids?: string[]; runId?: string }[]; gets: string[] } = { answers: [], decisions: [], gets: [] };
+  const sent: { answers: { answer: FindingAnswer; ids?: string[]; kind?: string }[]; decisions: { action: 'undo' | 'keep'; ids?: string[]; runId?: string; until?: string }[]; gets: string[] } = { answers: [], decisions: [], gets: [] };
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body });
   await page.route(/\/api\/(projects\/\w+\/(findings|changes|question-places)|findings\/)/, (route) => {
     const req = route.request();
@@ -100,7 +100,7 @@ export async function reviewRoutes(page: Page, state: ReviewState) {
     }
     const body = req.postDataJSON() as (typeof sent.decisions)[number];
     sent.decisions.push(body);
-    const hit = (state.changes ?? []).filter((c) => c.state === 'new' && (body.ids ? body.ids.includes(c.id) : c.runId === body.runId));
+    const hit = (state.changes ?? []).filter((c) => c.state === 'new' && (body.ids ? body.ids.includes(c.id) : (!body.runId || c.runId === body.runId) && c.createdAt <= body.until!));
     const refused = hit.filter((c) => body.action === 'undo' && state.refuse?.[c.id]);
     const done = hit.filter((c) => !refused.includes(c));
     for (const c of done) {

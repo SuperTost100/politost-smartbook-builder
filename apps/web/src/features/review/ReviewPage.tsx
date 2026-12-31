@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { FindingsOverview, FindingTab, JobView } from '@smartbuilder/domain';
+import type { FindingRow, FindingsOverview, FindingTab, JobView } from '@smartbuilder/domain';
 import { api, errorText, isNotFound } from '../../lib/api';
 import { useContents, useFinding, useFindings, useJob, useProject } from '../../lib/queries';
 import { useBookId, useDocumentTitle, useFocusWhenLost } from '../../lib/hooks';
@@ -94,12 +94,21 @@ function Review({ pid, o }: { pid: string; o: FindingsOverview }) {
   /** The finding after the one that is open, in its group, or the first of the next group. */
   const next = useMutation({
     mutationFn: async () => {
-      const list = (key: string, limit: number) => api('GET /api/projects/:id/findings/list', { params: { id: pid }, query: { tab: 'answer', kind: key, limit } });
+      const list = (key: string, limit: number, offset = 0) => api('GET /api/projects/:id/findings/list', { params: { id: pid }, query: { tab: 'answer', kind: key, offset, limit } });
       const at = opened && tab === 'answer' ? o.groups.findIndex((g) => g.key === opened.kind) : -1;
       if (at >= 0) {
-        const { items } = await list(opened!.kind, 100);
-        const after = items[items.findIndex((f) => f.id === opened!.id) + 1];
-        if (after) return after;
+        // A group can be longer than one request holds: read on until the open finding and the one after it are here.
+        const items: FindingRow[] = [];
+        for (;;) {
+          const page = await list(opened!.kind, 100, items.length);
+          items.push(...page.items);
+          const i = items.findIndex((f) => f.id === opened!.id);
+          if (i >= 0 && items[i + 1]) return items[i + 1];
+          if (page.items.length && items.length < page.total) continue;
+          // The open finding is not in the list any more: the group starts over. When it was the last one, the next group follows.
+          if (i < 0 && items[0]) return items[0];
+          break;
+        }
       }
       const group = o.groups[at + 1] ?? o.groups[0];
       return group ? (await list(group.key, 1)).items[0] ?? null : null;
