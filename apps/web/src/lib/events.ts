@@ -23,19 +23,20 @@ const INVALIDATE: Record<string, string[]> = {
   'task.state': ['runs', 'run', 'project', 'projects', 'program', 'alignment', 'resources'],
   'task.progress': ['run'],
   // A run that starts or ends changes which issues are being fixed.
-  'run.state': ['issues', 'section', 'runs', 'run', 'project', 'projects', 'program', 'alignment'],
+  'run.state': ['issues', 'section', 'runs', 'run', 'project', 'projects', 'program', 'alignment', 'question-counts', 'question-list', 'question'],
   'content.saved': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects', 'changes'],
   'proposal.created': ['contents', 'section', 'history', 'issues'],
   'proposal.decided': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
   'issue.created': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects'],
   'issue.updated': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects', 'changes'],
-  'question.updated': ['questions', 'topics', 'changes', 'project', 'projects'],
-  'change.decided': ['changes', 'contents'],
+  // `question-list` is not here: a job that reads hundreds of questions would download the open list again for each one.
+  'question.updated': ['questions', 'topics', 'changes', 'question-counts', 'question', 'project', 'projects'],
+  'change.decided': ['changes', 'contents', 'question-list'],
   'asset.updated': ['assets', 'preview'],
   'enrichment.updated': ['enrichments'],
   'resource.state': ['resources', 'pages', 'page', 'source-index', 'links', 'project', 'projects'],
   'link.state': ['links', 'resources', 'pages', 'page', 'project', 'projects'],
-  'outline.created': ['outline', 'contents', 'topics', 'project', 'projects'],
+  'outline.created': ['outline', 'contents', 'topics', 'project', 'projects', 'question-counts', 'question-list'],
   'export.ready': ['exports', 'project', 'projects'],
 };
 

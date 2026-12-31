@@ -2,7 +2,7 @@
 import type { JobProgress, ReviewScope, RunSummary, TaskState } from '@smartbuilder/domain';
 import { type Db, json } from '../db/db.ts';
 
-interface JobRun { id: string; projectId: string; kind: RunSummary['kind']; ended: boolean; snapshot: { nodeIds?: string[]; reviewScope?: ReviewScope; outcome?: JobProgress }; fixesIssues: boolean }
+interface JobRun { id: string; projectId: string; kind: RunSummary['kind']; ended: boolean; snapshot: { nodeIds?: string[]; reviewScope?: ReviewScope; readAgain?: number; outcome?: JobProgress }; fixesIssues: boolean }
 
 /** How many tasks of a kind are in a state. */
 export interface KindCount { kind: string; state: TaskState; n: number }
@@ -156,6 +156,7 @@ function titleOf(db: Db, run: JobRun, kinds: KindCount[]): string {
     }
     case 'review': {
       const scope = run.snapshot.reviewScope;
+      if (run.snapshot.readAgain) return `Reading ${plural(run.snapshot.readAgain, 'question')} again`;
       if (total('question.import') || total('question.verify')) {
         const n = scope && 'exercises' in scope ? scope.exercises : total('question.verify');
         // An exam question is read from its page first, and then checked.

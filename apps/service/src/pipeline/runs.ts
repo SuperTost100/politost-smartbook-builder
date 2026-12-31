@@ -274,7 +274,7 @@ export function generateSpecs(ctx: AppContext, projectId: string, chapterIds?: s
       specs.push({ kind: 'practice.done', key: `practice-done:${c.id}`, label: `Wait for the practice of "${c.title}"`, input: { chapterId: c.id }, deps: [`practice:${c.id}`] });
       specs.push({
         kind: 'gate', key: 'gate:first-chapter', label: 'Your review of the first chapter', deps: [`review:${c.id}`, `practice-done:${c.id}`],
-        input: { reason: `"${c.title}" is ready for your review.`, action: 'Read it in the Manuscript tab and fix what you need, then press Continue to write the remaining chapters.' },
+        input: { reason: `"${c.title}" is ready for your review.`, action: 'Read it in Write and fix what you need, then press Continue to write the remaining chapters.' },
       });
     }
   });

@@ -40,13 +40,13 @@ export function ReportPanel({ block, pick, onPick, onClose, kept }: { block: Map
   const file = useMutation({
     mutationFn: async (fix: boolean) => {
       const issue = await api('POST /api/projects/:id/issues', { params: { id: pid }, body: { nodeId, quote: pick.quote, message: message.trim(), suggestion: suggestion.trim() || undefined, severity } });
-      if (!fix) return { issue, run: null, why: '' };
+      if (!fix) return { issue, run: null, joined: false, why: '' };
       // The finding is filed whatever happens to the fix, so a fix that cannot start is said and nothing is lost.
-      try { return { issue, run: await api('POST /api/projects/:id/issues/fix', { params: { id: pid }, body: { issueIds: [issue.id] } }), why: '' }; }
-      catch (e) { return { issue, run: null, why: errorText(e) }; }
+      try { return { issue, ...await api('POST /api/projects/:id/findings/answer', { params: { id: pid }, body: { answer: 'fix', ids: [issue.id] } }), why: '' }; }
+      catch (e) { return { issue, run: null, joined: false, why: errorText(e) }; }
     },
-    onSuccess: ({ issue, run, why }) => {
-      if (run) toast('Added to Review. The AI is fixing it.', { action: { label: 'See the job', to: `/books/${pid}/run/${run.id}` } });
+    onSuccess: ({ issue, run, joined, why }) => {
+      if (run) toast(joined ? 'Added to Review and to the fix job.' : 'Added to Review. The AI is fixing it.', { action: { label: 'See the job', to: `/books/${pid}/run/${run.id}` } });
       else toast(why ? `Added to Review. The fix did not start: ${why}` : 'Added to Review', { tone: why ? 'danger' : undefined, action: { label: 'See it in Review', to: `/books/${pid}/review?finding=${issue.id}` } });
       refresh();
       kept.current = NO_REPORT;

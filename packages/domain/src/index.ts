@@ -8,6 +8,7 @@ import { SUBJECT_AREAS, type SubjectArea } from './subjects.ts';
 export * from './subjects.ts';
 export * from './path.ts';
 export * from './findings.ts';
+export * from './questionViews.ts';
 
 // ---------- Model routing ----------
 

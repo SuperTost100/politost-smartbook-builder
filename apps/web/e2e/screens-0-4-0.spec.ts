@@ -315,32 +315,82 @@ const examOk = resource({ id: 'rsOk', role: 'exams', filename: 'Temi_desame_2019
 const examBad = (over: Record<string, unknown> = {}) => resource({ id: 'rsBad', role: 'exams', filename: 'esami-2024.pdf', pageCount: 28, size: 3_100_000, splitSessions: 1, splitQuestions: 0, splitWarning: 'no_questions', ...over });
 const aiRun = (status: string, warnings: unknown[] = []) => ({ id: 'r7', projectId: 'p1', kind: 'prepare', status, createdAt: ago(1), finishedAt: status === 'running' ? null : ago(0), counts: status === 'running' ? { running: 1 } : { succeeded: 3 }, waiting: null, warnings });
 
-test.describe('Practice on a phone', () => {
-  test('opening a question brings the editor into view with focus on it, and Close editor goes back to the question', async ({ page }) => {
+test.describe('Questions: one question open', () => {
+  test('on a phone it is a screen of its own with focus on its heading, and Back to the list goes back to its line', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 740 });
     await mockApi(page);
-    await page.goto('/books/p1/practice?tab=exam');
-    const item = page.locator('.pr-item').nth(1);
-    await item.click();
-    const heading = page.locator('.pr-editor h2');
+    await page.goto('/books/p1/practice?tab=exam&origin=authentic');
+    await page.locator('.pr-row').nth(1).click();
+    const heading = page.locator('.pr-panel h2');
     await expect(heading).toBeFocused();
     await expect.poll(() => heading.evaluate((h) => { const r = h.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })).toBe(true);
-    await page.getByRole('button', { name: 'Close editor' }).click();
-    await expect(item).toBeFocused();
-    // Opening the question that is already open brings its editor back into view.
-    await item.click();
-    await expect(heading).toBeFocused();
-    await item.click();
-    await expect(heading).toBeFocused();
+    await expect(page.locator('.pr-row')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Back to the list' }).first().click();
+    await expect(page.locator('.pr-row').nth(1)).toBeFocused();
   });
 
-  test('at 1440 px the editor opens beside the list and focus stays on the question', async ({ page }) => {
+  test('at 1440 px it opens beside the list, and Previous and Next stay inside the filter', async ({ page }) => {
     await mockApi(page);
+    await page.goto('/books/p1/practice?tab=exam&origin=authentic');
+    await page.locator('.pr-row').nth(0).click();
+    await expect(page.locator('.pr-panel h2')).toBeFocused();
+    await expect(page.locator('.pr-row[aria-current="true"]')).toContainText('X2023-1');
+    await expect(page.locator('.pr-panel')).toContainText('1 of 2 in');
+    const next = page.locator('.pr-panel').getByRole('button', { name: 'Next question' });
+    await next.click();
+    await expect(page).toHaveURL(/q=q2/);
+    await expect(page.locator('.pr-panel')).toContainText('2 of 2 in');
+    await expect(next).toBeFocused();
+    await expect(next).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('unsaved text holds back a move to another question until the author answers', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/books/p1/practice?tab=exam&origin=authentic&q=q1');
+    await page.locator('.pr-panel .cm-content').click();
+    await page.keyboard.type('Nuovo ');
+    await page.locator('.pr-row').nth(1).click();
+    const ask = page.getByRole('dialog', { name: 'Leave without saving?' });
+    await ask.getByRole('button', { name: 'Go on editing' }).click();
+    await expect(page).toHaveURL(/q=q1/);
+    await expect(page.locator('.pr-panel .cm-content')).toContainText('Nuovo');
+    await page.locator('.pr-row').nth(1).click();
+    await ask.getByRole('button', { name: 'Leave without saving' }).click();
+    await expect(page).toHaveURL(/q=q2/);
+  });
+});
+
+test.describe('Questions: read again with AI', () => {
+  test('the filter says what it sends and sends the whole filter; one question sends only itself', async ({ page }) => {
+    await mockApi(page, { garbled: ['q1', 'q2'] });
+    const sent: unknown[] = [];
+    await page.route(/\/questions\/read-again$/, (route) => { sent.push(route.request().postDataJSON()); return route.fallback(); });
     await page.goto('/books/p1/practice?tab=exam');
-    const item = page.locator('.pr-item').nth(1);
-    await item.click();
-    await expect(page.locator('.pr-editor')).toBeVisible();
-    await expect(item).toBeFocused();
+    await page.getByRole('button', { name: /Text looks garbled/ }).click();
+    await expect(page).toHaveURL(/need=garbled/);
+    const next = page.getByRole('region', { name: 'Next action' });
+    await expect(next).toContainText('sends 2 pages, from 1 file, to');
+    await next.getByRole('button', { name: 'Read these 2 again with AI' }).click();
+    await expect.poll(() => sent).toEqual([{ filter: { kind: 'exam', need: 'garbled' } }]);
+    await page.locator('.pr-row').first().click();
+    await page.locator('.pr-panel').getByRole('button', { name: 'Read again with AI' }).click();
+    await expect.poll(() => sent[1]).toEqual({ questionIds: ['q1'] });
+  });
+
+  test('what the AI changed shows before and after, and Undo and Keep answer for the question', async ({ page }) => {
+    await mockApi(page);
+    const change = { id: 'ch1', projectId: 'p1', nodeId: 'c1', questionId: 'q1', reason: 'read-again', runId: 'r1', issueIds: [], model: null, before: 'Vale x2.', after: 'Vale $x^2$.', field: 'statement', block: null, state: 'new', createdAt: ago(3) };
+    let items = [change];
+    let sent: unknown = null;
+    await page.route(/\/changes(\?.*)?$/, (route) => answer(route, { total: items.length, items }));
+    await page.route(/\/changes\/decide$/, (route) => { sent = route.request().postDataJSON(); items = []; return answer(route, { done: ['ch1'], refused: [] }); });
+    await page.goto('/books/p1/practice?tab=exam&q=q1');
+    const card = page.getByRole('region', { name: 'Changed by AI' });
+    await expect(card).toContainText('Vale x2.');
+    await expect(card.locator('.katex')).toHaveCount(1);
+    await card.getByRole('button', { name: 'Undo' }).click();
+    await expect(card).toHaveCount(0);
+    expect(sent).toEqual({ action: 'undo', ids: ['ch1'] });
   });
 });
 
@@ -879,16 +929,22 @@ async function reviewData(page: Page, issues: unknown[], opts: { review?: 'compl
 }
 
 // The Review screen itself is in review.spec.ts.
-test.describe('Practice and the count on the Review tab', () => {
-  test('Practice starts with the questions, and the counts per topic open on request', async ({ page }) => {
+test.describe('Questions and the count on the Review step', () => {
+  test('Questions starts folded by chapter and topic, with the count against the target, and loads a topic when it opens', async ({ page }) => {
     await mockApi(page);
+    const lists: string[] = [];
+    page.on('request', (r) => { if (r.url().includes('/questions/list')) lists.push(r.url()); });
     await page.goto('/books/p1/practice?tab=exam');
-    const counts = page.locator('details.pr-cov');
-    await expect(counts).not.toHaveAttribute('open', '');
-    await expect(page.locator('.pr-cov__item').first()).toBeHidden();
-    await counts.locator('summary').click();
-    await page.locator('.pr-cov__item').first().click();
-    await expect(page.locator('.pr-cov__item').first()).toHaveAttribute('aria-pressed', 'true');
+    const chapter = page.getByRole('button', { name: /^1 Limiti e continuità/ });
+    await expect(chapter).toHaveAttribute('aria-expanded', 'false');
+    expect(lists).toEqual([]);
+    await chapter.click();
+    await page.getByRole('button', { name: /^Limiti di funzioni/ }).click();
+    await expect(page.locator('.pr-row').first()).toBeVisible();
+    // The other tab keeps the lines that are open.
+    await page.getByRole('tab', { name: /Exercises/ }).click();
+    await expect(chapter).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('button', { name: /^Limiti di funzioni/ })).toContainText('target 2, 2 missing');
   });
 
   test('the Review step counts every open finding, minor ones too', async ({ page }) => {

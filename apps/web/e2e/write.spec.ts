@@ -107,14 +107,14 @@ test('a passage a job is fixing is locked with the name of the job, and the rest
 test('a finding shows at its passage with its answers, and Fix sends that one', async ({ page }) => {
   await alter(page, '/sections/s1', (s) => ({ ...s, issues: [finding('i1', 'Può essere vuota.', 'Manca il simbolo.')] }));
   let sent: unknown;
-  await page.route(`**/api/projects/${book}/issues/fix`, (route) => { sent = route.request().postDataJSON(); return route.fulfill({ json: job() }); });
+  await page.route(`**/api/projects/${book}/findings/answer`, (route) => { sent = route.request().postDataJSON(); return route.fulfill({ json: { ids: ['i1'], run: job(), joined: false } }); });
   await open(page);
   const list = passage(page, 3).getByRole('region', { name: 'Findings of this passage' });
   await expect(list).toContainText('Manca il simbolo.');
   await expect(list.getByRole('button')).toHaveText(['Fix', 'Accept as it is', 'Dismiss']);
   await expect(list.getByRole('link', { name: 'See it in Review' })).toHaveAttribute('href', `/books/${book}/review?finding=i1`);
   await list.getByRole('button', { name: 'Fix' }).click();
-  await expect.poll(() => sent).toEqual({ issueIds: ['i1'] });
+  await expect.poll(() => sent).toEqual({ answer: 'fix', ids: ['i1'] });
 });
 
 test('a change of the AI is marked by whole words at its passage, with Undo and Keep, and a refusal says why', async ({ page }) => {

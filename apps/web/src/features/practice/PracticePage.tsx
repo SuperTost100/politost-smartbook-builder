@@ -1,324 +1,335 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { renderInlineFragment } from '@politost/content-core';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { bookQuestionIds } from '@smartbuilder/content/questionIds';
-import type { Difficulty, Question, QuestionKind, QuestionOrigin, QuestionStatus, Topic } from '@smartbuilder/domain';
-import { api, errorText, isConflict } from '../../lib/api';
-import { qk, useContents, useProject, useQuestions, useTopics } from '../../lib/queries';
+import type { QuestionChapter, QuestionFilter, QuestionKind, QuestionOverview, QuestionPlace, QuestionTab, ReadAgainScope } from '@smartbuilder/domain';
+import { QUESTION_NEEDS } from '@smartbuilder/domain';
+import { api, errorText } from '../../lib/api';
+import { qk, useTopics } from '../../lib/queries';
 import { plural } from '../../lib/format';
-import { useBookId, useDocumentTitle, useFocusWhenLost } from '../../lib/hooks';
+import { useBookId, useDebounced, useDocumentTitle, useMediaQuery } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
-import { DifficultyTag } from '../../reader/DifficultyTag';
-import { ConfirmDialog } from '../../components/Dialog';
-import { LivePreview, SourceEditor } from '../../components/SourceEditor';
+import { Fold, NextBlock, StepHead } from '../../components/Path';
 import { useToast } from '../../components/Toast';
-import { statementPreview } from './preview';
+import { WriteSwitch } from '../manuscript/WriteSwitch';
+import { useQuestionCounts, useQuestionDetail, useQuestionList, useReadAgain, useReaders, useRefreshQuestions } from './data';
+import { countLine, FILTER_KEYS, filterOf, filterTitle, needCount, NEED_LABEL, noun, ORIGINS, PAGE_SIZE, STATUS_LABEL, STATUSES, tabLine, targetLine } from './model';
+import { Pager, Rows } from './QuestionRows';
+import { QuestionPanel } from './QuestionPanel';
 import './practice.css';
 
-const ORIGINS: QuestionOrigin[] = ['authentic', 'adapted', 'generated'];
-const STATUSES: QuestionStatus[] = ['draft', 'verified', 'issue'];
-const DIFFS: Difficulty[] = ['facile', 'medio', 'difficile'];
-const STATUS_TONE: Record<QuestionStatus, string> = { draft: '', verified: 'success', issue: 'danger' };
-
-// The list renders each statement's formulas once: a question that comes back into the list, or a list that renders again on
-// a selection, reuses the HTML. shortcut: the cache only grows, which is a few hundred KB for a book of 1,000 questions.
-// A preview without a formula is shown as text, which skips the renderer for most statements of a book copied from exams.
-const previewHtml = new Map<string, string>();
-const StatementPreview = memo(function StatementPreview({ statement }: { statement: string }) {
-  const text = statementPreview(statement);
-  if (!text) return <span className="pr-item__text"><em className="ui-muted">Empty statement</em></span>;
-  if (!text.includes('$') && !text.includes('\\(')) return <span className="pr-item__text ui-serif">{text}</span>;
-  let html = previewHtml.get(text);
-  if (html === undefined) { html = renderInlineFragment(text); previewHtml.set(text, html); }
-  return <span className="pr-item__text ui-serif" dangerouslySetInnerHTML={{ __html: html }} />;
-});
+type Filter = NonNullable<ReturnType<typeof filterOf>>;
 
 export default function PracticePage() {
-  useDocumentTitle('Practice');
+  useDocumentTitle('Questions');
   const pid = useBookId();
   const [params, setParams] = useSearchParams();
-  const tab: QuestionKind = params.get('tab') === 'exam' ? 'exam' : 'exercise';
-  const selectedId = params.get('q');
-  const questions = useQuestions(pid);
-  const topics = useTopics(pid);
-  const project = useProject(pid);
-  const contents = useContents(pid).data;
-  const qc = useQueryClient();
   const toast = useToast();
+  const refresh = useRefreshQuestions(pid);
+  const phone = useMediaQuery('(max-width: 900px)');
 
-  const [chapter, setChapter] = useState('');
-  const [topic, setTopic] = useState('');
-  const [origin, setOrigin] = useState('');
-  const [status, setStatus] = useState('');
+  const openId = params.get('q');
+  const filter = filterOf(params);
+  const page = Math.max(1, Number(params.get('page')) || 1);
+  const counts = useQuestionCounts(pid);
+  const tabParam = params.get('tab');
+  // A link that names only a question ("?q=") opens the tab the question is in. Its own place is the filter then.
+  const detail = useQuestionDetail(openId, { ...filter, ...(filter && tabParam ? { kind: tabParam === 'exam' ? 'exam' : 'exercise' } : {}) });
+  const kind: QuestionKind = tabParam === 'exam' ? 'exam' : tabParam === 'exercise' ? 'exercise' : detail.data?.question.kind ?? 'exercise';
+  const tab = counts.data?.[kind];
+  const live = !!tab && tab.busy.now + tab.busy.queued > 0;
 
-  const all = questions.data ?? [];
-  const ofTab = all.filter((q) => q.kind === tab);
-  const shown = ofTab.filter((q) => (!chapter || q.chapterId === chapter) && (!topic || q.topicIds.includes(topic)) && (!origin || q.origin === origin) && (!status || q.status === status));
-  const selected = all.find((q) => q.id === selectedId);
-  // The number each question has in the exported book, which is what Export and the reader call it.
-  const bookIds = useMemo(() => bookQuestionIds(contents?.chapters ?? [], questions.data ?? []), [contents, questions.data]);
-  const topicList = topics.data ?? [];
-  const opts = project.data?.options;
+  /** Writes the address. A question the author opens is a step back away, everything else replaces the address. */
+  const go = (change: Record<string, string | null>, how: { push?: boolean } = {}) => {
+    const p = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(change)) if (v) p.set(k, v); else p.delete(k);
+    setParams(p, { replace: !how.push });
+  };
+  const setFilter = (change: Partial<Record<(typeof FILTER_KEYS)[number], string | null>>) => go({ ...change, tab: kind, page: null, q: null });
+  const clear = () => setFilter(Object.fromEntries(FILTER_KEYS.map((k) => [k, null])));
 
-  const setTab = (t: QuestionKind) => { const p = new URLSearchParams(params); p.set('tab', t); p.delete('q'); setParams(p, { replace: true }); };
-  // The question the author opened, as opposed to one named by the address when the page loaded: only that one is brought
-  // into view below the list on a narrow screen.
-  // `openings` counts the times a question was opened, so opening the one already open brings it into view again.
-  const opened = useRef<string | null>(null);
-  const [openings, setOpenings] = useState(0);
-  const select = (id: string | null) => { opened.current = id; if (id) setOpenings((n) => n + 1); const p = new URLSearchParams(params); if (id) p.set('q', id); else p.delete('q'); setParams(p, { replace: true }); };
-  // Closing the editor puts focus back on its question in the list. A deleted question leaves the list too, so focus then
-  // goes to the tab, which reads the new count.
+  // Which lines of the folded list are open, by chapter id and place. Kept here, so the list is as it was after a question is closed.
+  const [folds, setFolds] = useState<Set<string>>(new Set());
+  const toggle = (key: string, open: boolean) => setFolds((s) => { const n = new Set(s); if (open) n.add(key); else n.delete(key); return n; });
+
   const tabRef = useRef<HTMLButtonElement>(null);
-  useFocusWhenLost(tabRef, all.length);
-  const lastSelected = useRef(selectedId);
+  const open = (id: string) => go({ q: id, tab: kind }, { push: !openId });
+  const back = () => {
+    const place = detail.data?.place;
+    if (!filter && place) {
+      const chapter = tab?.chapters.find((c) => c.topics.some((t) => t.place === place));
+      setFolds((s) => new Set([...s, place, ...(chapter ? [chapter.chapterId] : place.startsWith('removed:') ? ['removed'] : [])]));
+    }
+    go({ q: null, tab: kind, ...(filter ? {} : { page: null }) });
+  };
+  // Closing a question puts focus back on it in the list, or on the tab when it is not on the page.
+  const lastOpen = useRef(openId);
   useEffect(() => {
-    const was = lastSelected.current;
-    lastSelected.current = selectedId;
-    const at = document.activeElement;
-    if (!was || selectedId || (at && at !== document.body)) return;
-    (document.querySelector<HTMLElement>(`.pr-item[data-qid="${CSS.escape(was)}"]`) ?? tabRef.current)?.focus();
-  }, [selectedId]);
+    const was = lastOpen.current;
+    lastOpen.current = openId;
+    if (!was || openId) return;
+    const row = document.querySelector<HTMLElement>(`.pr-row[data-qid="${CSS.escape(was)}"]`);
+    if (document.activeElement === document.body) (row ?? tabRef.current)?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: 'center' });
+  }, [openId]);
+
+  // The list beside an open question turns to the page the question is on, also after "Next" at the end of a page.
+  const index = detail.data?.question.id === openId ? detail.data?.at.index ?? null : null;
+  const pageOfOpen = index === null ? null : Math.floor(index / PAGE_SIZE) + 1;
+  useEffect(() => { if (openId && pageOfOpen && pageOfOpen !== page) go({ page: pageOfOpen > 1 ? String(pageOfOpen) : null }); }, [openId, pageOfOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const beside: QuestionFilter | null = filter ? { kind, ...filter } : detail.data ? { kind, place: detail.data.place } : null;
+  const list = useQuestionList(pid, beside ?? {}, (page - 1) * PAGE_SIZE, { enabled: !!beside, live });
+
+  // A question that changes outside a job (another window, a check that ends) shows in the open list too. While a job runs only the counts follow each question.
+  const qc = useQueryClient();
+  const seen = useRef(counts.data);
+  useEffect(() => {
+    if (seen.current && counts.data !== seen.current && !live) void qc.invalidateQueries({ queryKey: qk.questionList(pid) });
+    seen.current = counts.data;
+  }, [counts.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const create = useMutation({
-    mutationFn: () => api('POST /api/projects/:id/questions', { params: { id: pid }, body: { kind: tab, origin: 'adapted', statement: '', hint: '', solution: '', difficulty: 'medio', topicIds: topic ? [topic] : [] } }),
-    onSuccess: (q) => { void qc.invalidateQueries({ queryKey: qk.questions(pid) }); select(q.id); },
+    mutationFn: () => api('POST /api/projects/:id/questions', { params: { id: pid }, body: { kind, origin: 'adapted', statement: '', hint: '', solution: '', difficulty: 'medio', topicIds: filter?.topic ? [filter.topic] : [] } }),
+    onSuccess: (q) => { refresh(); go({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, null])), page: null, q: q.id, tab: kind }, { push: true }); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
 
+  const both = counts.data && counts.data.exercise.total + counts.data.exam.total;
+  const title = filter && filterTitle(filter, kind, list.data?.total ?? 0);
   return (
     <div className="ui-page ui-page--wide pr-page">
-      <div className="ui-page__head">
-        <div>
-          <h1 className="ui-screen-title">Practice</h1>
-          <p className="ui-lede">Exercises that belong to the chapters, and exam practice kept apart so past exams stay recognisable.</p>
+      <StepHead step="write" lede="The questions of the book: exercises for each topic, and exam practice kept apart.">
+        <WriteSwitch pid={pid} view="questions" questions={both} />
+      </StepHead>
+
+      <div className="pr-top">
+        <div className="ui-tabs" role="tablist" aria-label="Kind of question">
+          {(['exercise', 'exam'] as const).map((k) => (
+            <button key={k} ref={kind === k ? tabRef : undefined} type="button" role="tab" className="ui-tab" aria-selected={kind === k} onClick={() => go({ tab: k, q: null, page: null })}>
+              {k === 'exam' ? 'Exam practice' : 'Exercises'}{counts.data ? ` (${counts.data[k].total})` : ''}
+            </button>
+          ))}
         </div>
-        <div className="ui-page__actions">
-          <button type="button" className="ui-btn ui-btn--accent" onClick={() => create.mutate()} disabled={create.isPending}><Icon name="plus" />{tab === 'exam' ? 'Add exam question' : 'Add exercise'}</button>
-        </div>
+        {tab && tab.total > 0 && <p className="ui-muted pr-top__line">{tabLine(tab)}</p>}
+        <button type="button" className="ui-btn ui-btn--sm" onClick={() => create.mutate()} disabled={create.isPending}><Icon name="plus" />{kind === 'exam' ? 'Add exam question' : 'Add exercise'}</button>
       </div>
 
-      <div className="ui-tabs" role="tablist" aria-label="Practice type">
-        <button ref={tab === 'exercise' ? tabRef : undefined} type="button" role="tab" className="ui-tab" aria-selected={tab === 'exercise'} onClick={() => setTab('exercise')}>Exercises ({all.filter((q) => q.kind === 'exercise').length})</button>
-        <button ref={tab === 'exam' ? tabRef : undefined} type="button" role="tab" className="ui-tab" aria-selected={tab === 'exam'} onClick={() => setTab('exam')}>Exam practice ({all.filter((q) => q.kind === 'exam').length})</button>
-      </div>
+      {counts.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(counts.error)}</div>}
+      {counts.isLoading && <div className="ui-skeleton pr-rows__wait" aria-label="Loading questions" />}
 
-      <Coverage questions={ofTab} topics={topicList} tab={tab} target={opts} onPick={(id) => setTopic(topic === id ? '' : id)} active={topic} />
-
-      <div className="pr-filters ui-row" role="group" aria-label="Filters">
-        <label className="pr-filter"><span className="ui-sr">Chapter</span>
-          <select className="ui-select ui-select--sm" value={chapter} onChange={(e) => setChapter(e.target.value)}>
-            <option value="">All chapters</option>
-            {(contents?.chapters ?? []).map((c) => <option key={c.chapterId} value={c.chapterId}>{c.number}. {c.title}</option>)}
-          </select></label>
-        <label className="pr-filter"><span className="ui-sr">Topic</span>
-          <select className="ui-select ui-select--sm" value={topic} onChange={(e) => setTopic(e.target.value)}>
-            <option value="">All topics</option>
-            {topicList.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select></label>
-        <label className="pr-filter"><span className="ui-sr">Origin</span>
-          <select className="ui-select ui-select--sm" value={origin} onChange={(e) => setOrigin(e.target.value)}>
-            <option value="">Any origin</option>
-            {ORIGINS.map((o) => <option key={o} value={o}>{o}</option>)}
-          </select></label>
-        <label className="pr-filter"><span className="ui-sr">Status</span>
-          <select className="ui-select ui-select--sm" value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">Any status</option>
-            {STATUSES.map((o) => <option key={o} value={o}>{o}</option>)}
-          </select></label>
-        <span className="ui-muted pr-count">{shown.length} of {plural(ofTab.length, 'question')}</span>
-      </div>
-
-      <div className={`pr-grid${selected ? ' has-editor' : ''}`}>
-        <div className="pr-list-wrap">
-          {questions.isLoading && <div className="ui-skeleton" style={{ height: 160 }} />}
-          {questions.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(questions.error)}</div>}
-          {!questions.isLoading && ofTab.length === 0 && (
-            <div className="ui-empty"><p className="ui-empty__text">{tab === 'exam' ? 'No exam questions yet. Add a past exam in Sources, or write a practice question by hand.' : 'No exercises yet. Drafting writes them per topic, or add one yourself.'}</p></div>
+      {tab && openId && (
+        <div className="pr-open">
+          {!phone && (
+            <section className="pr-box pr-open__list" aria-label={title || 'Questions of this topic'}>
+              <Rows list={list.data} openId={openId} narrow hide={filter?.need} onOpen={open} />
+              {list.data && <Pager total={list.data.total} page={page} onPage={(n) => go({ page: String(n) })} />}
+            </section>
           )}
-          <ul className="pr-list">
-            {shown.map((q) => {
-              const groups = tab === 'exam' && q.examGroup;
-              return (
-                <li key={q.id}>
-                  <button type="button" className="pr-item" data-qid={q.id} aria-current={q.id === selectedId} onClick={() => select(q.id)}>
-                    <span className="pr-item__top">
-                      <span className="ui-mono pr-item__id">{[bookIds.get(q.id) ?? (isCollectionItem(q) ? 'Not in the book' : 'No number yet'), sourceNumber(q)].filter(Boolean).join(', ')}</span>
-                      <span className={`ui-badge ui-badge--${STATUS_TONE[q.status] || 'neutral'}`}>{q.status}</span>
-                      <span className="ui-badge">{q.origin}</span>
-                      <DifficultyTag level={q.difficulty} />
-                    </span>
-                    {groups && <span className="ui-muted pr-item__group">{q.examGroup}</span>}
-                    <StatementPreview statement={q.statement} />
-                    <span className="ui-muted pr-item__topics">{q.topicIds.map((id) => topicList.find((t) => t.id === id)?.name).filter(Boolean).join(' · ')}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          <QuestionPanel pid={pid} id={openId} detail={detail.data} error={detail.error} chapters={tab.chapters} within={filter ? (filter.need && title === filterTitle({ need: filter.need }, kind, list.data?.total ?? 0) ? NEED_LABEL[filter.need] : 'the filtered list') : null}
+            phone={phone} onOpen={(id) => go({ q: id })} onBack={back} />
         </div>
-        {selected && <QuestionEditor key={selected.id} q={selected} bookId={bookIds.get(selected.id)} reveal={opened.current === selected.id ? openings : 0} pid={pid} topics={topicList} chapters={contents?.chapters ?? []} onClose={() => select(null)} />}
-      </div>
+      )}
+
+      {tab && !openId && (
+        <>
+          <Needs tab={tab} filter={filter} onPick={(need) => setFilter({ need })} />
+          <FilterBar key={`${kind}`} tab={tab} filter={filter} pid={pid} onChange={setFilter} />
+          {filter ? (
+            <>
+              <div className="pr-listhead">
+                <h2 className="ui-panel-title" role="status">{list.data ? title : 'Loading…'}</h2>
+                <button type="button" className="ui-btn ui-btn--link" onClick={clear}>Show all {tab.total}</button>
+              </div>
+              {list.error ? <div className="ui-banner ui-banner--danger" role="alert">{errorText(list.error)}</div>
+                : list.data?.total === 0 ? <div className="ui-empty"><p className="ui-empty__text">No question matches. Change the filters, or show all {tab.total}.</p></div>
+                  : <div className="pr-box" aria-busy={list.isPlaceholderData}><Rows list={list.data} onOpen={open} />{list.data && <Pager total={list.data.total} page={page} onPage={(n) => go({ page: String(n) })} />}</div>}
+              <FilteredNext pid={pid} kind={kind} filter={{ kind, ...filter }} own={title === filterTitle({ need: filter.need }, kind, list.data?.total ?? 0)} total={list.data?.total ?? 0} scope={list.data?.readAgain} live={live} onAll={clear} all={tab.total} onFirst={list.data?.items[0] ? () => open(list.data!.items[0]!.id) : undefined} />
+            </>
+          ) : (
+            <>
+              <Folded pid={pid} kind={kind} tab={tab} folds={folds} onToggle={toggle} onOpen={open} live={live} />
+              <OverviewNext pid={pid} counts={counts.data!} kind={kind} onNeed={(k, need) => go({ tab: k, need, page: null })} />
+            </>
+          )}
+        </>
+      )}
     </div>
   );
 }
 
-function Coverage({ questions, topics, tab, target, onPick, active }: { questions: Question[]; topics: Topic[]; tab: QuestionKind; target?: { exercisesPerTopic: number; exercisesPerHotTopic: number }; onPick: (id: string) => void; active: string }) {
-  if (topics.length === 0) return null;
-  const rows = topics.map((t) => ({
-    t, actual: questions.filter((q) => q.topicIds.includes(t.id)).length,
-    goal: tab === 'exercise' && target ? (t.priority === 'high' ? target.exercisesPerHotTopic : target.exercisesPerTopic) : 0,
-  }));
-  const goals = rows.some((r) => r.goal > 0);
-  const short = rows.filter((r) => r.actual < r.goal).length;
+/** The row that filters by what is wrong. A reason nobody has is not shown, and neither is the row when nothing needs a look. */
+function Needs({ tab, filter, onPick }: { tab: QuestionTab; filter: Filter | null; onPick: (need: string | null) => void }) {
+  const shown = QUESTION_NEEDS.filter((n) => needCount(tab, n) > 0 || filter?.need === n);
+  if (!shown.length) return null;
   return (
-    <details className="pr-cov">
-      <summary>
-        <Icon name="chevron-right" size={16} className="pr-cov__chev" />
-        <span>{tab === 'exercise' ? 'Exercises per topic' : 'Exam questions per topic'}</span>
-        <span className="pr-cov__hint">{short > 0 ? `${short} of ${plural(rows.length, 'topic')} below target` : goals ? `${plural(rows.length, 'topic')}, all at target` : plural(rows.length, 'topic')}</span>
-      </summary>
-      <ul className="pr-cov__list">
-        {rows.map(({ t, actual, goal }) => {
-          const pct = goal ? Math.min(100, Math.round((actual / goal) * 100)) : actual ? 100 : 0;
-          return (
-            <li key={t.id}>
-              <button type="button" className={`pr-cov__item${actual < goal ? ' is-short' : ''}`} aria-pressed={active === t.id} onClick={() => onPick(t.id)} title={`Filter by ${t.name}`}>
-                <span className="pr-cov__name ui-wrap">{t.name}{t.priority === 'high' && <span className="ui-badge ui-badge--accent">high</span>}</span>
-                <span className="pr-cov__bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></span>
-                <span className="pr-cov__n ui-mono">{goal ? `${actual}/${goal}` : actual}<span className="ui-sr"> of {goal || 'no target'}</span></span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </details>
+    <section className="ui-card pr-needs" aria-labelledby="pr-needs">
+      <h2 className="ui-panel-title" id="pr-needs">Needs a look</h2>
+      <div className="pr-needs__row">
+        {shown.map((n) => (
+          <button key={n} type="button" className="ui-btn ui-btn--sm pr-chip" aria-pressed={filter?.need === n} onClick={() => onPick(filter?.need === n ? null : n)}>{NEED_LABEL[n]} <strong>{needCount(tab, n)}</strong></button>
+        ))}
+      </div>
+    </section>
   );
 }
 
-/** An exercise split from one of the author's exercise files. It has no chapter unless the author gives it one. */
-const isCollectionItem = (q: Question) => q.kind === 'exercise' && q.origin === 'authentic' && !!q.resourceId && !q.chapterId;
-
-/** The number a question has in its source: "no. 2 in the exam", "no. 3 in oa1". A number that carries its word needs no "no.": "Quesito 1 in the exam". */
-const sourceNumber = (q: Question) => q.number && `${/^\d/.test(q.number) ? 'no. ' : ''}${q.number} in ${q.kind === 'exercise' && q.examGroup ? q.examGroup : 'the exam'}`;
-
-type Field = 'statement' | 'hint' | 'solution';
-
-function QuestionEditor({ q, bookId, reveal, pid, topics, chapters, onClose }: { q: Question; /** Its number in the exported book, or undefined while it has none. */ bookId: string | undefined; /** Changes each time the author opens this question; 0 when the address opened it. */ reveal: number; pid: string; topics: Topic[]; chapters: { chapterId: string; number: number; title: string }[]; onClose: () => void }) {
-  // Below 1100 px the editor sits under the whole list (practice.css), so opening a question scrolls to it and puts focus on
-  // its heading. Beside the list there is nothing to move. The scroll jumps: under a list of hundreds of questions a smooth
-  // scroll runs for a second or more, and a touch on a phone stops it halfway down the list.
-  const root = useRef<HTMLElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (!reveal || !matchMedia('(max-width: 1100px)').matches) return;
-    root.current?.scrollIntoView({ block: 'start' });
-    heading.current?.focus({ preventScroll: true });
-  }, [reveal]);
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [draft, setDraft] = useState({ statement: q.statement, hint: q.hint, solution: q.solution, difficulty: q.difficulty, origin: q.origin, topicIds: q.topicIds, chapterId: q.chapterId });
-  const [rev, setRev] = useState(q.rev);
-  const [field, setField] = useState<Field>('statement');
-  const [conflict, setConflict] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-
-  const dirty = draft.statement !== q.statement || draft.hint !== q.hint || draft.solution !== q.solution || draft.difficulty !== q.difficulty || draft.origin !== q.origin || draft.chapterId !== q.chapterId || draft.topicIds.join() !== q.topicIds.join();
-
-  const save = useMutation({
-    mutationFn: () => api('PATCH /api/questions/:qid', { params: { qid: q.id }, body: { ...draft, rev } }),
-    onSuccess: (next) => { setRev(next.rev); setConflict(null); qc.setQueryData(qk.questions(pid), (old: Question[] | undefined) => old?.map((x) => (x.id === next.id ? next : x))); toast('Question saved'); },
-    onError: (e) => { if (isConflict(e)) setConflict(errorText(e)); else toast(errorText(e), { tone: 'danger' }); },
-  });
-  const verify = useMutation({
-    mutationFn: () => api('POST /api/questions/:qid/verify', { params: { qid: q.id } }),
-    onSuccess: () => { toast('Verification started', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
-  const remove = useMutation({
-    mutationFn: () => api('DELETE /api/questions/:qid', { params: { qid: q.id } }),
-    onSuccess: () => { toast('Question deleted'); void qc.invalidateQueries({ queryKey: qk.questions(pid) }); setConfirmDelete(false); onClose(); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
-
-  const loadLatest = async () => {
-    const list = await qc.fetchQuery({ queryKey: qk.questions(pid), queryFn: () => api('GET /api/projects/:id/questions', { params: { id: pid } }), staleTime: 0 });
-    const fresh = list.find((x) => x.id === q.id);
-    // The fields take the latest text too: saving the old draft with the new rev would overwrite the other change.
-    if (fresh) {
-      setDraft({ statement: fresh.statement, hint: fresh.hint, solution: fresh.solution, difficulty: fresh.difficulty, origin: fresh.origin, topicIds: fresh.topicIds, chapterId: fresh.chapterId });
-      setRev(fresh.rev);
-      setConflict(null);
-    }
-  };
-
+/** Search, and the four filters behind one button, open when one of them is set. */
+function FilterBar({ tab, filter, pid, onChange }: { tab: QuestionTab; filter: Filter | null; pid: string; onChange: (f: Partial<Record<(typeof FILTER_KEYS)[number], string | null>>) => void }) {
+  const set = [filter?.chapter, filter?.topic, filter?.origin, filter?.status].filter(Boolean).length;
+  const [open, setOpen] = useState(set > 0);
+  const [text, setText] = useState(filter?.search ?? '');
+  const typed = useDebounced(text, 300).trim();
+  const inAddress = filter?.search ?? '';
+  // The box follows the address when something else clears it ("Show all"), and the address follows the box after a pause.
+  const sent = useRef(inAddress);
+  useEffect(() => { if (inAddress !== sent.current) { sent.current = inAddress; setText(inAddress); } }, [inAddress]);
+  useEffect(() => { if (typed !== sent.current && typed === text.trim()) { sent.current = typed; onChange({ search: typed || null }); } }, [typed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const topics = useTopics(open ? pid : undefined).data ?? [];
+  if (!tab.total) return null;
+  const select = (key: 'chapter' | 'topic' | 'origin' | 'status', label: string, any: string, options: [string, string][]) => (
+    <label className="ui-field"><span className="ui-field__label">{label}</span>
+      <select className="ui-select ui-select--sm" value={filter?.[key] ?? ''} onChange={(e) => onChange({ [key]: e.target.value || null })}>
+        <option value="">{any}</option>
+        {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select></label>
+  );
   return (
-    <section ref={root} className="pr-editor ui-card" aria-label="Question editor">
-      <header className="pr-editor__head">
-        <div className="ui-grow">
-          <div className="ui-meta">{q.kind === 'exam' ? 'Exam question' : 'Exercise'}{q.examGroup ? ` · ${q.examGroup}` : ''}</div>
-          <h2 ref={heading} tabIndex={-1} className="ui-panel-title">{['Question', [bookId, sourceNumber(q)].filter(Boolean).join(', ')].filter(Boolean).join(' ')}</h2>
-        </div>
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label="Close editor" onClick={onClose}><Icon name="x" /></button>
-      </header>
-
-      {conflict && (
-        <div className="ui-banner ui-banner--warning" role="alert">
-          <div className="ui-banner__body"><span className="ui-banner__title">This question changed since you opened it</span><span>{conflict}</span>
-            <div className="ui-banner__actions"><button type="button" className="ui-btn ui-btn--sm" onClick={() => void loadLatest()}>Load latest</button></div></div>
+    <div className="pr-filters" role="search" aria-label="Find questions">
+      <div className="pr-filters__row">
+        <input type="search" className="ui-input pr-search" aria-label="Search the questions" placeholder="Search in the text, or a number such as E3.2" value={text} onChange={(e) => setText(e.target.value)} />
+        <button type="button" className="ui-btn" aria-expanded={open} aria-controls="pr-more-filters" onClick={() => setOpen(!open)}>Filters{set ? ` (${set})` : ''}<Icon name={open ? 'chevron-up' : 'chevron-down'} size={16} /></button>
+      </div>
+      {open && (
+        <div className="pr-filters__more" id="pr-more-filters">
+          {select('chapter', 'Chapter', 'All chapters', tab.chapters.map((c) => [c.chapterId, `${c.number}. ${c.title}`]))}
+          {select('topic', 'Topic', 'All topics', topics.map((t) => [t.id, t.name]))}
+          {select('origin', 'Origin', 'Any origin', ORIGINS.map((o) => [o, o]))}
+          {select('status', 'Status', 'Any status', STATUSES.map((s) => [s, STATUS_LABEL[s]]))}
         </div>
       )}
-
-      {isCollectionItem(q) && <p className="ui-muted">This exercise comes from one of your files. The model that writes exercises may see it as an example. To put it in the book, choose a chapter that already has text below.</p>}
-
-      <div className="ui-tabs" role="tablist" aria-label="Question part">
-        {(q.kind === 'exam' ? ['statement', 'solution'] as Field[] : ['statement', 'hint', 'solution'] as Field[]).map((f) => <button key={f} type="button" role="tab" className="ui-tab" aria-selected={field === f} onClick={() => setField(f)}>{f[0].toUpperCase() + f.slice(1)}{draft[f] ? '' : ' (empty)'}</button>)}
-      </div>
-      <SourceEditor key={field} value={draft[field]} onChange={(v) => setDraft((d) => ({ ...d, [field]: v }))} label={`${field} source`} minRows={5} />
-      <LivePreview source={draft[field]} label={`Preview of the ${field}`} />
-
-      <div className="pr-meta">
-        <label className="ui-field"><span className="ui-field__label">Difficulty</span>
-          <select className="ui-select ui-select--sm" value={draft.difficulty} onChange={(e) => setDraft((d) => ({ ...d, difficulty: e.target.value as Difficulty }))}>{DIFFS.map((d) => <option key={d} value={d}>{d}</option>)}</select></label>
-        <label className="ui-field"><span className="ui-field__label">Origin</span>
-          <select className="ui-select ui-select--sm" value={draft.origin} onChange={(e) => setDraft((d) => ({ ...d, origin: e.target.value as QuestionOrigin }))}>{ORIGINS.map((d) => <option key={d} value={d}>{d}</option>)}</select></label>
-        <label className="ui-field"><span className="ui-field__label">Chapter</span>
-          <select className="ui-select ui-select--sm" value={draft.chapterId ?? ''} onChange={(e) => setDraft((d) => ({ ...d, chapterId: e.target.value || null }))}>
-            <option value="">None</option>{chapters.map((c) => <option key={c.chapterId} value={c.chapterId}>{c.number}. {c.title}</option>)}</select></label>
-      </div>
-      <details className="pr-topics">
-        <summary>Topics ({draft.topicIds.length})</summary>
-        <div className="pr-topics__list" role="group" aria-label="Topics">
-          {topics.map((t) => (
-            <label key={t.id} className="ui-check"><input type="checkbox" checked={draft.topicIds.includes(t.id)} onChange={(e) => setDraft((d) => ({ ...d, topicIds: e.target.checked ? [...d.topicIds, t.id] : d.topicIds.filter((x) => x !== t.id) }))} /><span className="ui-wrap">{t.name}</span></label>
-          ))}
-          {topics.length === 0 && <span className="ui-muted">No topics yet.</span>}
-        </div>
-      </details>
-
-      <section aria-label="Checks" className="pr-checks">
-        <div className="ui-row"><h3 className="ui-meta">Checks</h3><span className={`ui-badge ui-badge--${STATUS_TONE[q.status] || 'neutral'}`}>{q.status}</span></div>
-        {q.checks.length === 0 ? <p className="ui-muted">No checks have run on this question.</p> : (
-          <ul className="pr-checks__list">
-            {q.checks.map((c, i) => (
-              <li key={i} className={`pr-check${c.ok ? ' is-ok' : ' is-bad'}`}>
-                <Icon name={c.ok ? 'check' : 'x'} size={14} />
-                <span><strong>{c.method}</strong>{c.model ? <span className="ui-muted ui-mono"> · {c.model}</span> : null} — {c.ok ? 'passed' : 'failed'}<br /><span className="ui-muted ui-wrap">{c.detail}</span></span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <div className="ui-row pr-actions">
-        {/* aria-disabled, not disabled: a save leaves nothing to save, and the button pressed keeps keyboard focus. */}
-        <button type="button" className="ui-btn ui-btn--accent" aria-disabled={!dirty || save.isPending || undefined} onClick={() => { if (dirty && !save.isPending) save.mutate(); }}>Save question</button>
-        <button type="button" className="ui-btn" aria-disabled={verify.isPending || dirty || undefined} title={dirty ? 'Save first' : undefined} onClick={() => { if (!verify.isPending && !dirty) verify.mutate(); }}><Icon name="refresh" />Verify again</button>
-        <span className="ui-grow" />
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--danger" onClick={() => setConfirmDelete(true)}><Icon name="trash" />Delete</button>
-      </div>
-      <ConfirmDialog open={confirmDelete} title="Delete question" message="This question is removed from the book and cannot be restored." confirmLabel="Delete question" danger busy={remove.isPending} onClose={() => setConfirmDelete(false)} onConfirm={() => remove.mutate()} />
-    </section>
+    </div>
   );
+}
+
+interface ListProps { pid: string; kind: QuestionKind; onOpen: (id: string) => void; live: boolean }
+
+function Folded({ tab, folds, onToggle, ...rest }: ListProps & { tab: QuestionTab; folds: Set<string>; onToggle: (key: string, open: boolean) => void }) {
+  if (!tab.total && !tab.chapters.length) {
+    return <div className="ui-empty"><p className="ui-empty__text">{rest.kind === 'exam' ? 'No exam questions yet. Add a past exam in Sources, or write a question by hand.' : 'No exercises yet. The job that writes the chapters writes them per topic, or add one yourself.'}</p></div>;
+  }
+  const placed = tab.chapters.reduce((n, c) => n + c.questions, 0);
+  const place = (p: QuestionPlace, level: 3 | 4) => <PlaceFold key={p.place} p={p} level={level} open={folds.has(p.place)} onToggle={(o) => onToggle(p.place, o)} {...rest} />;
+  const removed = tab.removed.reduce((n, p) => n + p.questions, 0);
+  return (
+    <>
+      <div className="pr-listhead">
+        <h2 className="ui-panel-title">{noun(rest.kind, tab.total)} by chapter and topic</h2>
+        {placed < tab.total && tab.chapters.length > 0 && <span className="ui-muted">{placed} on a topic of the book</span>}
+      </div>
+      <div className="pr-folds">
+        {tab.chapters.map((c) => (
+          <Fold key={c.chapterId} title={`${c.number} ${c.title}`} meta={chapterMeta(c)} open={folds.has(c.chapterId)}
+            // The only topic of a chapter opens with it.
+            onToggle={(o) => { onToggle(c.chapterId, o); if (o && c.topics.length === 1) onToggle(c.topics[0]!.place, true); }}>
+            {c.topics.length ? <div className="pr-topics">{c.topics.map((t) => place(t, 4))}</div> : <p className="ui-muted">The outline gives this chapter no topic.</p>}
+          </Fold>
+        ))}
+        {tab.noTopic.questions > 0 && place(tab.noTopic, 3)}
+        {tab.removed.length > 0 && (
+          <Fold title={tab.chapters.length ? 'Topics removed from the book' : 'Topics, with no outline yet'} meta={countLine(removed, tab.removed.reduce((n, p) => n + p.drafts, 0), tab.removed.length)} open={folds.has('removed')} onToggle={(o) => onToggle('removed', o)}>
+            <div className="pr-topics">{tab.removed.map((t) => place(t, 4))}</div>
+          </Fold>
+        )}
+      </div>
+    </>
+  );
+}
+
+function chapterMeta(c: QuestionChapter): string {
+  const short = c.topics.filter((t) => t.target && t.target.inBook < t.target.wanted).length;
+  return `${countLine(c.questions, c.drafts, c.topics.length)}${short ? `, ${plural(short, 'topic')} below target` : ''}`;
+}
+
+function PlaceFold({ p, level, open, onToggle, ...rest }: ListProps & { p: QuestionPlace; level: 3 | 4; open: boolean; onToggle: (open: boolean) => void }) {
+  const target = targetLine(p);
+  const short = !!p.target && p.target.inBook < p.target.wanted;
+  return (
+    <Fold title={p.name} level={level} open={open} onToggle={onToggle} meta={<>{countLine(p.questions, p.drafts)}{target && <span className={short ? 'pr-short' : ''}>, {target}</span>}</>}>
+      {p.questions ? <PlaceRows p={p} {...rest} /> : <p className="ui-muted">No question on this topic yet.</p>}
+    </Fold>
+  );
+}
+
+/** The questions of one topic, 25 at a time. */
+function PlaceRows({ p, pid, kind, onOpen, live }: ListProps & { p: QuestionPlace }) {
+  const [parts, setParts] = useState(1);
+  const left = p.questions - parts * PAGE_SIZE;
+  return (
+    <div className="pr-place">
+      {Array.from({ length: parts }, (_, i) => <PlacePart key={i} pid={pid} filter={{ kind, place: p.place }} offset={i * PAGE_SIZE} onOpen={onOpen} live={live} />)}
+      {left > 0 && <button type="button" className="ui-btn ui-btn--link" onClick={() => setParts(parts + 1)}>{left > PAGE_SIZE ? `Show ${PAGE_SIZE} more of the other ${left}` : left === 1 ? 'Show the last question of this topic' : `Show the other ${left} questions of this topic`}</button>}
+    </div>
+  );
+}
+
+function PlacePart({ pid, filter, offset, onOpen, live }: { pid: string; filter: QuestionFilter; offset: number; onOpen: (id: string) => void; live: boolean }) {
+  const list = useQuestionList(pid, filter, offset, { live });
+  if (list.error) return <div className="ui-banner ui-banner--danger" role="alert">{errorText(list.error)}</div>;
+  return <Rows list={list.data} onOpen={onOpen} />;
+}
+
+/** The next action while no filter is set: the job that runs, then the first reason some question needs a look, then Review. */
+function OverviewNext({ pid, counts, kind, onNeed }: { pid: string; counts: QuestionOverview; kind: QuestionKind; onNeed: (kind: QuestionKind, need: string) => void }) {
+  const navigate = useNavigate();
+  const total = <strong>{noun('exercise', counts.exercise.total)} and {noun('exam', counts.exam.total)}.</strong>;
+  const busy = counts.exercise.busy.now + counts.exercise.busy.queued + counts.exam.busy.now + counts.exam.busy.queued;
+  if (busy) return <NextBlock action={<Link className="ui-btn ui-btn--accent" to={`/books/${pid}/run`}>See the job</Link>}><strong>The AI is working on {plural(busy, 'question')}.</strong><span>You can go on reading and editing the others. A question changes here when the AI is done with it.</span></NextBlock>;
+  // The open tab first: the button then stays on what the author looks at.
+  const kinds: QuestionKind[] = kind === 'exam' ? ['exam', 'exercise'] : ['exercise', 'exam'];
+  const at = QUESTION_NEEDS.flatMap((need) => kinds.map((k) => ({ need, k, n: needCount(counts[k], need) }))).find((x) => x.n > 0);
+  if (at) {
+    const { need, k, n } = at;
+    const inBook = counts[k].garbledInBook;
+    const text = need === 'garbled'
+      ? `${filterTitle({ need }, k, n)}: their formulas were lost when the PDF was read. ${inBook ? `${inBook === 1 ? 'One of them is' : `${inBook} of them are`} in the book, and the export takes the text as it is.` : 'None of them is in the book, so the export leaves them out.'}`
+      : need === 'no-solution' ? `${filterTitle({ need }, k, n)}. A question goes into the book with the solution it has.`
+        : need === 'no-topic' ? `${filterTitle({ need }, k, n)}, so no chapter counts them for its topics.`
+          : `${filterTitle({ need }, k, n)}. Give them another topic, or leave them as they are.`;
+    const button = need === 'garbled' ? `See the ${n} garbled` : need === 'no-solution' ? `See the ${n} without a solution` : need === 'no-topic' ? `See the ${n} without a topic` : `See these ${n}`;
+    return <NextBlock action={<button type="button" className="ui-btn ui-btn--accent" onClick={() => onNeed(k, need)}>{n === 1 ? 'See this question' : button}</button>}>{total}<span>{text}</span></NextBlock>;
+  }
+  if (!counts.exercise.total && !counts.exam.total) return <NextBlock action={<button type="button" className="ui-btn ui-btn--accent" onClick={() => navigate(`/books/${pid}/manuscript`)}>Go to Chapters</button>}><strong>No questions yet.</strong><span>The job that writes a chapter also writes its exercises.</span></NextBlock>;
+  return <NextBlock action={<button type="button" className="ui-btn ui-btn--accent" onClick={() => navigate(`/books/${pid}/review`)}>Go to Review</button>}>{total}<span>No question needs a look here. The next step is Review.</span></NextBlock>;
+}
+
+/** The next action under a filtered list. `own` is true when the list shows one reason and no other filter narrows it. */
+function FilteredNext({ pid, kind, filter, own, total, scope, live, all, onAll, onFirst }: {
+  pid: string; kind: QuestionKind; filter: QuestionFilter; own: boolean; total: number; scope: ReadAgainScope | undefined; live: boolean; all: number; onAll: () => void; onFirst?: () => void;
+}) {
+  const toast = useToast();
+  const read = useReadAgain(pid);
+  const readers = useReaders(!!scope?.inBook);
+  const title = filterTitle(own ? { need: filter.need } : { search: 'x' }, kind, total);
+  const showAll = <button type="button" className="ui-btn ui-btn--accent" onClick={onAll}>Show all {all}</button>;
+  if (!total) return <NextBlock action={showAll}><strong>{filter.need && own ? `${title}.` : 'No question matches.'}</strong></NextBlock>;
+  if ((filter.need === 'garbled' || filter.need === 'no-solution') && scope) {
+    const rest = total - scope.questions;
+    if (scope.questions) {
+      const start = () => read.mutate({ filter }, {
+        onSuccess: () => toast(`Reading ${plural(scope.questions, 'question')} again`, { action: { label: 'See the job', to: `/books/${pid}/run` } }),
+        onError: (e) => toast(errorText(e), { tone: 'danger' }),
+      });
+      return (
+        <NextBlock action={<button type="button" className="ui-btn ui-btn--accent" disabled={read.isPending} onClick={start}><Icon name="sparkle" />{scope.questions === 1 ? 'Read this one again with AI' : `Read these ${scope.questions} again with AI`}</button>}>
+          <strong>{title}.</strong>
+          <span>Reading {scope.questions === 1 ? 'it' : rest > 0 ? `${scope.questions} of them` : 'them'} again sends {plural(scope.pages, 'page')}, from {plural(scope.files, 'file')}, to {readers ?? 'the models in Connections'}{filter.need === 'no-solution' ? ', and the AI writes a solution where the page has none' : ''}. Each question then shows before and after, with Undo.{scope.inBook > 0 && ` For the ${plural(scope.inBook, 'question')} in the book, the AI also checks the solution.`}</span>
+          {rest > 0 && <span className="ui-muted">{live ? 'The AI is already on the others, or they can only be corrected by hand.' : `The other ${rest === 1 ? 'one' : rest} can only be corrected by hand: ${filter.need === 'garbled' ? 'you edited the text, or only the hint is garbled' : 'you edited the text, or no page of your files holds it'}.`}</span>}
+        </NextBlock>
+      );
+    }
+    if (live) return <NextBlock action={<Link className="ui-btn ui-btn--accent" to={`/books/${pid}/run`}>See the job</Link>}><strong>{title}.</strong><span>The AI is working on them. Each one leaves this list when its text is right.</span></NextBlock>;
+  }
+  const how = !own ? null : filter.need === 'garbled' ? 'These can only be corrected by hand: you edited the text, or only the hint is garbled.' : filter.need === 'no-solution' ? 'Open one and write its solution.' : filter.need === 'no-topic' ? 'Open one and press Change topic to give it a place in the book.' : filter.need === 'removed-topic' ? 'No section treats their topic any more. Open one and press Change topic, or leave them out of the book.' : null;
+  if (how && onFirst) return <NextBlock action={<button type="button" className="ui-btn ui-btn--accent" onClick={onFirst}>Open the first one</button>}><strong>{title}.</strong><span>{how}</span></NextBlock>;
+  return <NextBlock action={showAll}><strong>{title}.</strong><span>The other questions of the book are hidden by the filters.</span></NextBlock>;
 }
