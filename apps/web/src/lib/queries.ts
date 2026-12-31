@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { Api } from '@smartbuilder/domain';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import type { Api, JobPart } from '@smartbuilder/domain';
 import { api } from './api';
 
 type Res<K extends keyof Api> = Api[K]['res'];
@@ -85,6 +85,41 @@ export function useInvalidate() {
   const qc = useQueryClient();
   return (...keys: (readonly unknown[])[]) => keys.forEach((k) => void qc.invalidateQueries({ queryKey: k as unknown[] }));
 }
+
+// ---------- the Review screen and the page of a job ----------
+
+export const reviewKeys = {
+  overview: (pid: string) => ['findings', pid] as const,
+  lists: (pid: string) => ['finding-list', pid] as const,
+  detail: (iid: string) => ['finding', iid] as const,
+  job: (runId: string) => ['job', runId] as const,
+  pieces: (runId: string, part: JobPart) => ['job-pieces', runId, part] as const,
+};
+/** `poll` is a safety net while a job runs, in case the event stream is down. */
+export const useFindings = (pid: string, poll = false) =>
+  useQuery({ queryKey: reviewKeys.overview(pid), queryFn: () => api('GET /api/projects/:id/findings', { params: { id: pid } }), refetchInterval: poll ? 6000 : false });
+export const FINDINGS_PAGE = 25;
+/** `filter`: tab, kind, severity, source and status, as in the query of the route. */
+export const useFindingList = (pid: string, filter: Record<string, string | undefined>) =>
+  useInfiniteQuery({
+    queryKey: [...reviewKeys.lists(pid), filter],
+    queryFn: ({ pageParam, signal }) => api('GET /api/projects/:id/findings/list', { params: { id: pid }, query: { ...filter, offset: pageParam, limit: FINDINGS_PAGE }, signal }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => { const got = pages.reduce((n, p) => n + p.items.length, 0); return last.items.length && got < last.total ? got : undefined; },
+  });
+export const useFinding = (iid: string) => useQuery({ queryKey: reviewKeys.detail(iid), queryFn: () => api('GET /api/findings/:iid', { params: { iid } }) });
+export const useJob = (runId: string | undefined) =>
+  useQuery({
+    queryKey: reviewKeys.job(runId ?? ''), queryFn: () => api('GET /api/runs/:runId/job', { params: { runId: runId! } }), enabled: !!runId,
+    refetchInterval: (q) => (q.state.data && !['completed', 'failed', 'cancelled'].includes(q.state.data.run.status) ? 6000 : false),
+  });
+export const useJobPieces = (runId: string, part: JobPart) =>
+  useInfiniteQuery({
+    queryKey: reviewKeys.pieces(runId, part),
+    queryFn: ({ pageParam, signal }) => api('GET /api/runs/:runId/pieces', { params: { runId }, query: { part, offset: pageParam, limit: 25 }, signal }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => { const got = pages.reduce((n, p) => n + p.items.length, 0); return last.items.length && got < last.total ? got : undefined; },
+  });
 
 export type { Res };
 export { useMutation };
