@@ -40,13 +40,17 @@ const INVALIDATE: Record<string, string[]> = {
   'export.ready': ['exports', 'project', 'projects'],
 };
 
-/** The Review screen and the page of a job. While a job works, its tasks refresh the counts and the job; the lists only change with a finding. */
+/**
+ * The Review screen and the page of a job. While a job works, its tasks refresh the counts and the job; the lists only change with a finding,
+ * or when a task that was fixing one ends (`letsGoOfFindings`).
+ */
 const REVIEW_KEYS: Record<string, string[]> = {
   'task.state': ['findings', 'job', 'job-pieces'],
   'run.state': ['findings', 'finding-list', 'finding', 'job', 'job-pieces'],
   'issue.created': ['findings', 'finding-list'],
   'issue.updated': ['findings', 'finding-list', 'finding', 'job', 'job-pieces'],
-  'content.saved': ['findings', 'finding'],
+  // A save reads the text rules again, which can delete, add or change findings without an event of their own.
+  'content.saved': ['findings', 'finding-list', 'finding'],
   'proposal.decided': ['findings', 'finding-list', 'finding'],
 };
 
@@ -61,6 +65,19 @@ export function refreshKeys(qc: QueryClient, keys: Iterable<QueryKey>): QueryKey
   const busy = new Set([...hit].filter((q) => q.state.fetchStatus === 'fetching'));
   void qc.invalidateQueries({ predicate: (q) => hit.has(q) && !busy.has(q) });
   return [...busy].map((q) => q.queryKey);
+}
+
+/**
+ * A task of a kind that fixes findings has ended. A finding it held takes answers again, also when the task failed and neither
+ * the finding nor the run changed. Checks and the writing of a book end tasks by the hundred, and those hold no finding.
+ */
+function letsGoOfFindings(raw: string): boolean {
+  try {
+    const { state, kind } = (JSON.parse(raw) as Partial<ServiceEvent>).data ?? {};
+    return /^(succeeded|failed|cancelled|skipped)$/.test(String(state)) && /^(section\.(revise|figures)|question\.revise|figure\.plot|enrich\.graph)$/.test(String(kind));
+  } catch {
+    return false;
+  }
 }
 
 function taskState(raw: string): unknown {
@@ -93,6 +110,7 @@ export function eventKeys(name: string, raw: string): string[] {
   // Safety net: whatever a finished task wrote, the screens showing it refresh even if its own event is missing.
   const state = type === 'task.state' ? taskState(raw) : undefined;
   if (state === 'succeeded') keys.push(...TASK_SUCCEEDED_KEYS);
+  if (type === 'task.state' && letsGoOfFindings(raw)) keys.push('finding-list', 'finding');
   // A task that ends lets go of the issues it was fixing, also while its run goes on.
   if (['succeeded', 'failed', 'cancelled', 'skipped'].includes(String(state))) keys.push('issues', 'section');
   // The chapter list marks the sections a job works on, and a section locks the passages it holds, from the moment a task starts.

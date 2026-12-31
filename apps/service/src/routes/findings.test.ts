@@ -192,7 +192,34 @@ test('Fix of a group sends its open findings, and says whether a job was already
   assert.equal((await overview()).counts.fixing, 2);
 });
 
+test('taking back an answer gives a finding its proposal again, as long as that waits in the section', async () => {
+  const answer = (body: unknown) => t.req('POST', `/api/projects/${P}/findings/answer`, body);
+  const rev = (id: string, status: string, applied: string | null = null) => t.ctx.db.insert('content_revisions', { id, project_id: P, node_id: 's1', kind: 'section', status, markdown: 'x', origin: 'repair', applied_at: applied, created_at: now() });
+  const state = (id: string) => ({ ...t.ctx.db.get<{ status: string; resolution: string }>('SELECT status, resolution FROM review_issues WHERE id = ?', id)! });
+  rev('wait', 'proposal'); rev('gone', 'rejected'); rev('used', 'superseded', now());
+  for (const [id, proposal] of [['p1', 'wait'], ['p2', 'gone'], ['p3', 'used']] as const) finding(id, { status: 'proposed', resolution: `Proposal ${proposal}` });
+  finding('p4');
+  const ids = ['p1', 'p2', 'p3', 'p4'];
+  for (const given of ['accepted', 'dismissed', 'fixed']) {
+    await answer({ answer: given, ids });
+    await answer({ answer: 'open', ids });
+    assert.deepEqual(state('p1'), { status: 'proposed', resolution: 'Proposal wait' }, given);
+    // The rejected proposal was never applied, so the finding does not read as fixed once.
+    assert.deepEqual(state('p2'), { status: 'open', resolution: '' }, given);
+    assert.deepEqual(state('p3'), { status: 'open', resolution: 'Proposal used' }, given);
+    assert.equal(state('p4').status, 'open', given);
+  }
+});
+
 // ---------- the check of the exported file (N15) ----------
+
+test('a long formula with an escaped dollar sign is kept whole', () => {
+  const formula = '$' + String.raw`\text{cost \$5} ` + '+x'.repeat(100) + '$';
+  assert.equal(cutText(formula, 180), formula);
+  assert.equal(cutText(`${formula} and more`, 180), `${formula} …`);
+  const display = '$$' + String.raw`\$$ ` + '+x'.repeat(100) + '$$';
+  assert.equal(cutText(display, 180), display);
+});
 
 test('what the check of the exported file finds waits in Review, once, and an answer holds unless the export cannot go', async () => {
   text('s1', 'Vedi la formula.');
@@ -208,5 +235,18 @@ test('what the check of the exported file finds waits in Review, once, and an an
     // The major one keeps its answer. The blocker comes back, because the export is still closed for it.
     assert.deepEqual(await validate(), { toAnswer: 1, mustFix: 1, noPlace: 1 });
     assert.deepEqual(open().filter((i) => i.status === 'open').map((i) => i.category), ['compile:formula-ref-unknown']);
+  } finally { restore(); }
+});
+
+test('a finding whose fix waits as a proposal is not filed a second time by the check of the exported file', async () => {
+  text('s1', 'Vedi la formula.');
+  const f = (rule: string, severity: 'blocker' | 'major', quote = 'Vedi la formula.') => ({ rule, severity, message: `${rule} message`, file: 's1', quote }) as never;
+  const { restore } = installFakes({ compileBook: () => cleanBook([f('colon-dangling', 'major'), f('formula-ref-unknown', 'blocker', '')]) });
+  try {
+    const validate = async () => (await t.req('POST', `/api/projects/${P}/validate`)).body.review;
+    await validate();
+    t.ctx.db.run(`UPDATE review_issues SET status = 'proposed', resolution = 'Proposal r1' WHERE project_id = ?`, P);
+    assert.deepEqual(await validate(), { toAnswer: 0, mustFix: 0, noPlace: 0 });
+    assert.equal(t.ctx.db.all('SELECT id FROM review_issues WHERE project_id = ?', P).length, 2);
   } finally { restore(); }
 });

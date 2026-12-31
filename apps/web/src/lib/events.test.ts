@@ -58,3 +58,19 @@ test('events that arrive during a download wait for it, then the list is read on
   assert.deepEqual([calls, most], [2, 1]);
   stop(); qc.clear();
 });
+
+test('a task that fixes findings and ends refreshes their lists and the open one, and no other task does', () => {
+  const keys = (kind: string, state: string) => eventKeys('task.state', JSON.stringify({ type: 'task.state', data: { state, kind } }));
+  const shown = (k: string[]) => k.includes('finding-list') && k.includes('finding');
+  // When its run goes on, a task that failed changes neither a finding nor the run, so this event is the only news.
+  for (const kind of ['section.revise', 'section.figures', 'question.revise', 'figure.plot', 'enrich.graph']) {
+    for (const state of ['succeeded', 'failed', 'cancelled', 'skipped']) assert.ok(shown(keys(kind, state)), `${kind} ${state}`);
+    assert.ok(!keys(kind, 'running').includes('finding-list') && !keys(kind, 'retry_wait').includes('finding-list'), kind);
+  }
+  // A check or the writing of a book ends tasks by the hundred, and they hold no finding.
+  for (const kind of ['question.verify', 'section.draft', 'chapter.review']) assert.ok(!keys(kind, 'succeeded').includes('finding-list'), kind);
+});
+
+test('a saved section refreshes the finding lists, because the text rules are read again on it', () => {
+  assert.ok(eventKeys('content.saved', JSON.stringify({ type: 'content.saved', data: { nodeId: 's1' } })).includes('finding-list'));
+});

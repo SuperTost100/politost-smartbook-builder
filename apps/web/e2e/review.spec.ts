@@ -8,9 +8,11 @@ import { overviewOf, reviewRoutes, type ReviewState } from './reviewMocks';
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const issue = (id: string, severity: ReviewIssue['severity'], over: Partial<ReviewIssue> = {}): ReviewIssue => ({ id, projectId: 'p1', nodeId: 's1', questionId: null, revId: null, source: 'review', severity, category: 'clarity', quote: '', message: `Message ${id}`, suggestion: '', status: 'open', resolution: '', createdAt: ago(3), ...over }) as ReviewIssue;
 const label = (n: number) => issue(`d${n}`, 'major', { source: 'lint', category: 'difficulty-decoration', quote: `(facile) Esercizio numero ${n} con $x^2$.`, message: 'The text starts with a difficulty label.' });
+/** Changes recorded together have one date, as those of one job step do. */
+const CHANGED = ago(2);
 const change = (id: string, over: Partial<AiChange> = {}): AiChange => ({
   id, projectId: 'p1', nodeId: 's1', questionId: null, reason: 'fix', runId: 'r9', issueIds: ['i1'], model: 'claude-sonnet-5-6',
-  before: 'La matrice $A^T A$ è definita positiva, quindi si applica Cholesky.', after: 'Se $A$ ha rango massimo, la matrice $A^T A$ è definita positiva e si applica Cholesky.', field: null, block: 1, state: 'new', createdAt: ago(2), ...over,
+  before: 'La matrice $A^T A$ è definita positiva, quindi si applica Cholesky.', after: 'Se $A$ ha rango massimo, la matrice $A^T A$ è definita positiva e si applica Cholesky.', field: null, block: 1, state: 'new', createdAt: CHANGED, ...over,
 });
 const fixRun = (over: Partial<RunSummary> = {}) => runOf({ fixesIssues: true, title: 'Fixing 3 findings', ...over });
 
@@ -96,6 +98,35 @@ test.describe('groups', () => {
     fail = false;
     await page.getByRole('button', { name: 'Try again' }).click();
     await expect(page.getByRole('heading', { name: '2 findings wait for your answer' })).toBeVisible();
+  });
+});
+
+test.describe('a long group', () => {
+  const many = () => Array.from({ length: 102 }, (_, i) => label(i + 1));
+
+  test('a list that fails behind a finding opened from a link can still be asked again', async ({ page }) => {
+    await mockApi(page);
+    await reviewRoutes(page, { issues: many() });
+    let fail = true;
+    await page.route(/\/findings\/list\?/, (route) => (fail ? route.fulfill({ status: 500, json: { error: { code: 'boom', message: 'The list could not be read.' } } }) : route.fallback()));
+    await page.goto('/books/p1/review?finding=d38');
+    const g = group(page, 'Difficulty label');
+    await expect(g.locator('[data-finding="d38"]').getByText('What is wrong.')).toBeVisible();
+    await expect(g.getByRole('alert')).toContainText('The list could not be read.', { timeout: 15_000 });
+    fail = false;
+    await g.getByRole('button', { name: 'Try again' }).click();
+    await expect(g.locator('.rv-row')).toHaveCount(26);
+    await expect(g.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('"Open the next finding" goes on past the hundredth of a group', async ({ page }) => {
+    await open(page, { issues: many() }, '/books/p1/review?finding=d100');
+    await expect(page.locator('[data-finding="d100"]').getByText('What is wrong.')).toBeVisible();
+    const button = next(page).getByRole('button', { name: 'Open the next finding' });
+    for (const id of ['d101', 'd102', 'd1']) {
+      await button.click();
+      await expect(page).toHaveURL(new RegExp(`finding=${id}$`));
+    }
   });
 });
 
@@ -231,7 +262,7 @@ test.describe('while a fix job runs', () => {
   });
 
   test('a finding in the job has no answers, and what the job fixed is undone or kept together', async ({ page }) => {
-    const { sent } = await setup(page);
+    const { sent, state } = await setup(page);
     const fixed = page.getByRole('region', { name: 'Fixed by the job so far (6)' });
     await expect(fixed.locator('.rv-row')).toHaveCount(3);
     await fixed.getByRole('button', { name: 'Show the other 3 fixes' }).click();
@@ -242,7 +273,7 @@ test.describe('while a fix job runs', () => {
     await ask.getByRole('button', { name: 'Cancel' }).click();
     await fixed.getByRole('button', { name: 'Keep all 6' }).click();
     await expect(fixed).toHaveCount(0);
-    expect(sent.decisions).toEqual([{ action: 'keep', runId: 'r9' }]);
+    expect(sent.decisions).toEqual([{ action: 'keep', runId: 'r9', until: state.changes![0]!.createdAt }]);
 
     await page.getByRole('tab', { name: 'Being fixed (1)' }).click();
     const held = page.locator('[data-finding="x1"]');
@@ -278,7 +309,8 @@ test.describe('what the AI changed', () => {
   });
 
   test('without a job Keep all covers the changes beyond the first page, and Undo says which it refused', async ({ page }) => {
-    const changes = Array.from({ length: 130 }, (_, i) => change(`ch${i + 1}`, { runId: `r${i % 3}`, createdAt: ago(300) }));
+    const old = ago(300);
+    const changes = Array.from({ length: 130 }, (_, i) => change(`ch${i + 1}`, { runId: `r${i % 3}`, createdAt: old }));
     const sent = await open(page, { issues: [], changes, refuse: { ch1: 'You edited this passage after the change.' } });
     const block = page.getByRole('region', { name: 'Fixes you have not looked at yet (130)' });
     // Undoing a whole job takes the service some seconds.
@@ -290,11 +322,35 @@ test.describe('what the AI changed', () => {
     await expect(page.getByRole('dialog').getByRole('button', { name: 'Undoing…' })).toBeDisabled();
     go();
     await expect(toast(page, '129 changes undone.')).toBeVisible();
-    expect(sent.decisions[0]!.ids).toHaveLength(130);
+    expect(sent.decisions).toEqual([{ action: 'undo', until: old }]);
     const left = page.getByRole('region', { name: 'Fixes you have not looked at yet (1)' });
     await expect(left).toContainText('1.1: You edited this passage after the change.');
     await left.getByRole('button', { name: 'Keep it' }).click();
     await expect(left).toHaveCount(0);
+  });
+
+  test('"Undo all" and "Keep all" leave a change that arrived after the button was pressed or counted', async ({ page }) => {
+    const changes = [change('ch1'), change('ch2')];
+    const sent = await open(page, { issues: [], changes });
+    const block = page.getByRole('region', { name: 'Fixed just now (2)' });
+    await block.getByRole('button', { name: 'Undo all 2' }).click();
+    const ask = page.getByRole('dialog', { name: 'Undo all 2' });
+    // A job fixes one more while the question is open.
+    changes.unshift(change('late', { createdAt: ago(0) }));
+    await ask.getByRole('button', { name: 'Undo all 2' }).click();
+    await expect(toast(page, '2 changes undone.')).toBeVisible();
+    expect(sent.decisions).toEqual([{ action: 'undo', until: CHANGED }]);
+    expect(changes.map((c) => c.state)).toEqual(['new', 'undone', 'undone']);
+
+    // The screen read the list again, so the new change is counted now. The next one arrives before the click reaches the service.
+    changes.push(change('ch3', { createdAt: ago(1) }));
+    await page.reload();
+    const kept = page.getByRole('region', { name: 'Fixed just now (2)' });
+    await expect(kept.locator('.rv-row')).toHaveCount(2);
+    changes.unshift(change('later', { createdAt: new Date(Date.now() + 1000).toISOString() }));
+    await kept.getByRole('button', { name: 'Keep all 2' }).click();
+    await expect(toast(page, '2 changes kept.')).toBeVisible();
+    expect(changes.filter((c) => c.state === 'new').map((c) => c.id)).toEqual(['later']);
   });
 
   test('a change of a question names the question and the part that changed', async ({ page }) => {
