@@ -634,16 +634,17 @@ test.describe('Sources', () => {
   test('a link ticked and unticked many times quickly ends as the last click left it, on the screen and in the book', async ({ page }) => {
     let stored = false;
     const sent: boolean[] = [];
-    await open(page, [deck()], []);
-    await page.route(/\/api\/projects\/p1\/links$/, (route) => answer(route, [link('uno', { ticked: stored })]));
+    // The links and the counts of the file are answered from this one list, as the service answers both from one table.
+    const links = [link('uno', { ticked: false })];
+    await open(page, [deck()], links);
     await page.route(/\/api\/links\/uno$/, async (route) => {
       const { ticked } = route.request().postDataJSON() as { ticked: boolean };
       sent.push(ticked);
       await new Promise((r) => setTimeout(r, 80));
       stored = ticked;
-      await answer(route, link('uno', { ticked }));
+      links[0] = link('uno', { ticked });
+      await answer(route, links[0]);
     });
-    await page.reload();
     await openFile(page);
     const box = page.locator('.so-link').getByRole('checkbox');
     await expect(box).not.toBeChecked();

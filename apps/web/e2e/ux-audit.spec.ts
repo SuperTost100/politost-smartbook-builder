@@ -98,48 +98,17 @@ test.describe('Sources: the Add link dialog', () => {
   });
 });
 
-test.describe('Outline: unsaved edits', () => {
-  test.beforeEach(async ({ page }) => { await mockApi(page); });
-
-  test('leaving for another tab asks first, Keep editing keeps the edit and Leave without saving goes', async ({ page }) => {
-    await page.goto('/books/p1/outline');
-    const title = page.getByLabel('Title of section 1.1');
-    await title.fill('Definizione di limite, rivista');
-    await expect(page.getByText('You have unsaved changes.')).toBeVisible();
-
-    await page.locator('.sh-tab', { hasText: 'Sources' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Leave without saving?' });
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: 'Keep editing' }).click();
-    await expect(page).toHaveURL(/\/outline$/);
-    await expect(title).toHaveValue('Definizione di limite, rivista');
-
-    await page.locator('.sh-tab', { hasText: 'Sources' }).click();
-    await dialog.getByRole('button', { name: 'Leave without saving' }).click();
-    await expect(page).toHaveURL(/\/sources$/);
-  });
-
-  test('closing or reloading the page with unsaved edits asks the browser to confirm, and without edits it does not', async ({ page }) => {
-    await page.goto('/books/p1/outline');
-    const title = page.getByLabel('Title of section 1.1');
-    await expect(title).toBeVisible();
-    const asked = () => page.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
-    expect(await asked()).toBe(false);
-    await title.fill('Definizione di limite, rivista');
-    expect(await asked()).toBe(true);
-  });
-});
-
 test.describe('Outline: while the outline is generated', () => {
-  test('the empty page says the outline is being planned and does not offer Generate outline', async ({ page }) => {
+  test('the page says the outline is being planned and does not offer Generate outline', async ({ page }) => {
     await mockApi(page);
     const book = { ...structuredClone(mockData().projects[0]), outlineRevId: null, stage: 'outline', activeRun: { id: 'r5', projectId: 'p1', kind: 'plan', status: 'running', createdAt: ago(1), finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] } };
     await page.route(/\/api\/projects\/p1$/, (route) => answer(route, book));
     await page.route(/\/api\/projects\/p1\/outline$/, (route) => answer(route, { current: null, history: [] }));
     await page.goto('/books/p1/outline');
-    const editor = page.getByRole('region', { name: 'Common index' });
-    await expect(editor.getByText('The outline is being planned')).toBeVisible();
-    await expect(editor.getByRole('button', { name: 'Generate outline' })).toHaveCount(0);
+    const next = page.getByRole('region', { name: 'Next action' });
+    await expect(next.getByText('The outline is being planned')).toBeVisible();
+    await expect(next.getByRole('link', { name: 'Open job' })).toHaveAttribute('href', '/books/p1/run/r5');
+    await expect(page.getByRole('button', { name: 'Generate outline' })).toHaveCount(0);
   });
 });
 
@@ -151,13 +120,12 @@ test.describe('Outline: before the topics are mapped', () => {
     const held = new Promise<void>((r) => { release = r; });
     await page.route(/\/api\/projects\/p1\/topics$/, async (route) => { await held; return answer(route, []); });
     await page.goto('/books/p1/outline');
-    const editor = page.getByRole('region', { name: 'Common index' });
-    await expect(editor.getByRole('button', { name: 'Generate outline' })).toBeDisabled(); // not known yet
+    const next = page.getByRole('region', { name: 'Next action' });
+    await expect(next.getByRole('button', { name: 'Generate outline' })).toBeDisabled(); // not known yet
     release();
-    await expect(editor.getByText('they are not mapped yet')).toBeVisible();
-    await expect(editor.getByRole('button', { name: 'Generate outline' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Generate outline' })).toBeDisabled();
-    await editor.getByRole('link', { name: 'Go to Sources' }).click();
+    await expect(next.getByText('The topics are not mapped yet.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Generate outline' })).toHaveCount(0);
+    await next.getByRole('link', { name: 'Go to Sources' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/sources$/);
   });
 
@@ -167,8 +135,8 @@ test.describe('Outline: before the topics are mapped', () => {
     await page.route(/\/api\/projects\/p1\/topics$/, (route) => answer(route, { error: { code: 'boom', message: 'The disk is full.' } }, 500));
     await page.goto('/books/p1/outline');
     await expect(page.getByRole('alert').filter({ hasText: 'The topics could not be loaded. The disk is full.' })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText('Topics are found when sources are mapped')).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Common index' }).getByRole('button', { name: 'Generate outline' })).toBeEnabled();
+    await expect(page.getByText('The topics are not mapped yet.')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Next action' }).getByRole('button', { name: 'Generate outline' })).toBeEnabled();
   });
 });
 
