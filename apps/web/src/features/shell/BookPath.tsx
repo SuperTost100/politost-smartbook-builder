@@ -12,10 +12,13 @@ export function useBookSummary(bookId: string | undefined): ProjectSummary | und
   return project.data ?? projects.data?.find((p) => p.id === bookId);
 }
 
-/** The height of a book's line when it was last on screen, kept in this browser. A book that stopped has a taller one. */
+/** The height of a book's line when it was last on screen, kept in this browser with the width of the window it was measured at. A book that stopped has a taller one. */
 const lineKey = (bookId: string) => `smartbuilder.path-line.${bookId}`;
 function lastLineHeight(bookId: string): number | undefined {
-  try { return Number(localStorage.getItem(lineKey(bookId))) || undefined; } catch { return undefined; /* storage unavailable */ }
+  try {
+    const [width, height] = (localStorage.getItem(lineKey(bookId)) ?? '').split(' ').map(Number);
+    return width === window.innerWidth && height ? height : undefined;
+  } catch { return undefined; /* storage unavailable */ }
 }
 
 /**
@@ -29,7 +32,7 @@ export function BookPathNav({ bookId, summary }: { bookId: string; summary: Proj
   const line = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!path || !line.current) return;
-    try { localStorage.setItem(lineKey(bookId), String(line.current.offsetHeight)); } catch { /* storage unavailable */ }
+    try { localStorage.setItem(lineKey(bookId), `${window.innerWidth} ${line.current.offsetHeight}`); } catch { /* storage unavailable */ }
   }, [bookId, path?.line.text]);
 
   return (

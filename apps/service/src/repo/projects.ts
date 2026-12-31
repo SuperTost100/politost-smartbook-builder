@@ -100,7 +100,8 @@ function summarize(ctx: AppContext, p: Project): ProjectSummary {
   const hasOutline = () => n('SELECT COUNT(*) AS n FROM outline_revisions WHERE project_id = ?') > 0;
   return {
     ...p, stage: currentStage(p, counts, hasOutline), counts, activeRun, review: reviewState(ctx, p.id),
-    topicsOutdated: topicsOutdated(ctx, p.id), points: bookPoints(ctx, p, chapters, activeRun),
+    // Only a map that succeeded writes these two. The stage of the summary does not say it: without an outline it goes back to the sources.
+    topicsOutdated: topicsOutdated(ctx, p.id), topicsMapped: p.stage === 'outline' || n('SELECT COUNT(topic_sources) AS n FROM projects WHERE id = ?') > 0, points: bookPoints(ctx, p, chapters, activeRun),
   };
 }
 
