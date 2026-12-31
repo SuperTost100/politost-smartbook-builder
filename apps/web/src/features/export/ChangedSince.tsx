@@ -19,9 +19,11 @@ const FIELD = { statement: 'Text of the question', hint: 'Hint', solution: 'Solu
 
 /** One line on what happened to an item: how much of it, who did it, when and why. */
 export function summary(c: ExportChange): string {
-  const when = day(c.at);
-  const what = c.kind === 'question' ? (c.added ? 'new question' : '') : c.added ? 'new section' : plural(c.passages, 'passage');
-  const who = c.by === 'author' ? `edited by you ${when}`
+  if (c.removed) return 'No longer in the book';
+  const when = c.at ? day(c.at) : '';
+  const what = c.moved ? 'moved from another chapter' : c.kind === 'question' ? (c.added ? 'new question' : '') : c.added ? 'new section' : plural(c.passages, 'passage');
+  const who = !c.by ? ''
+    : c.by === 'author' ? `edited by you ${when}`
     : c.by === 'builder' ? `tidied by the builder ${when}`
       : c.reason === 'report' ? `fixed by AI ${when} for your report`
         : c.reason === 'fix' ? `fixed by AI ${when} for a finding`
@@ -31,11 +33,15 @@ export function summary(c: ExportChange): string {
   return [what, who].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase());
 }
 
+/** What an opened line says when there is no text to compare. */
+const noText = (c: ExportChange) => (c.moved ? 'The text is the same. Only the chapter changed.'
+  : c.removed && c.kind === 'question' ? 'The question was deleted, so its text is not kept.' : 'This section has no text.');
+
 /** Before and after of one item, asked for when its line is opened. */
-function Change({ pid, change }: { pid: string; change: ExportChange }) {
+function Change({ pid, change, since }: { pid: string; change: ExportChange; since: string }) {
   const [mode, setMode] = useState<'inline' | 'side'>('inline');
   const text = useQuery({
-    queryKey: ['export-change', pid, change.id, change.at],
+    queryKey: ['export-change', pid, change.id, since, change.at],
     queryFn: () => api('GET /api/projects/:id/export-overview/:itemId', { params: { id: pid, itemId: change.id } }),
   });
   const blocks = (md: string) => splitBlocks(md).map((b) => b.text);
@@ -44,18 +50,19 @@ function Change({ pid, change }: { pid: string; change: ExportChange }) {
       <div className="ex2-change">
         <div className="ui-row">
           {change.by === 'ai' && <ChangedByAi />}
-          <span className="ui-muted">
+          {change.by && change.at && <span className="ui-muted">
             {change.by === 'ai' ? [dayAt(change.at), change.model, change.reason && REASON[change.reason]].filter(Boolean).join(', ')
               : `${change.by === 'author' ? 'Edited by you' : 'Tidied by the builder'} ${dayAt(change.at)}`}
-          </span>
+          </span>}
         </div>
-        <div className="ui-tabs ex2-mode" role="group" aria-label="How to show the change">
+        {!!text.data?.parts.length && <div className="ui-tabs ex2-mode" role="group" aria-label="How to show the change">
           <button type="button" className="ui-tab" aria-pressed={mode === 'inline'} onClick={() => setMode('inline')}>Marked changes</button>
           <button type="button" className="ui-tab" aria-pressed={mode === 'side'} onClick={() => setMode('side')}>Before and after</button>
-        </div>
+        </div>}
       </div>
       {text.isLoading && <div className="ui-skeleton" style={{ height: 96 }} />}
       {text.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(text.error)}</div>}
+      {text.data && !text.data.parts.length && <p className="ui-muted">{noText(change)}</p>}
       {text.data?.parts.map((p) => (
         <div key={p.field ?? 'text'} className="ex2-part">
           {p.field && <h4 className="ui-meta">{FIELD[p.field]}</h4>}
@@ -89,7 +96,7 @@ export function ChangedSince({ pid, changes, since }: { pid: string; changes: Ex
               )}
               meta={summary(c)}
             >
-              <Change pid={pid} change={c} />
+              <Change pid={pid} change={c} since={since} />
             </Fold>
           ))}
         </div>

@@ -54,11 +54,18 @@ export function usePackageCheck(pid: string, written: boolean, fixing: boolean) 
     wasFixing.current = fixing;
   }, [fixing, mutate]);
 
-  return { report, setReport, check, fix };
+  return {
+    report, check, fix,
+    /** The last check ended and found no error. Not so while one runs or after one that failed, also when an earlier report is still on screen. */
+    passed: !check.isPending && !check.isError && !!report?.ok,
+    /** An export makes the same check, so its report also takes the place of a check that failed. */
+    setReport: (r: ValidationReport) => { if (check.isError) check.reset(); setReport(r); },
+  };
 }
 
-function stateOf(report: ValidationReport | null, checking: boolean): string {
+function stateOf(report: ValidationReport | null, checking: boolean, failed: boolean): string {
   if (checking) return 'Checking…';
+  if (failed) return 'The check did not run';
   if (!report) return 'Not checked yet';
   const warnings = reportRows(report).warnings.length;
   return [report.ok ? 'No errors' : plural(report.errors.length, 'error'), warnings ? plural(warnings, 'warning') : ''].filter(Boolean).join(', ');
@@ -72,7 +79,7 @@ export function PackageCheck({ check: c, fixing }: { check: ReturnType<typeof us
   // Findings in files someone wrote (a section, an introduction, a question) can go to the AI fix; generated files cannot.
   const fixable = report ? [...report.errors, ...report.warnings].filter((f) => report.files?.[f.file]?.target).length : 0;
   return (
-    <Fold title="Package check" meta={stateOf(report, check.isPending)} open={open} onToggle={setOpen} level={2}>
+    <Fold title="Package check" meta={stateOf(report, check.isPending, check.isError)} open={open} onToggle={setOpen} level={2}>
       <p className="ui-muted">The check builds the whole book as an export does. What it finds in a section or a question is also in Review.</p>
       <div className="ui-row">
         {/* While a request runs the button is aria-disabled, not disabled, so it keeps keyboard focus. */}

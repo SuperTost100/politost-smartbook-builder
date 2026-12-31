@@ -6,8 +6,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { LintFinding } from '@smartbuilder/content';
 import type { ExportOverview, ReviewIssue } from '@smartbuilder/domain';
 import { newId, now } from '../db/db.ts';
-import { acceptProposal, changedSinceExport, currentHead, excerpt, getQuestion, insertProposal, saveHuman, updateQuestion } from '../repo/index.ts';
-import { cleanBook, installFakes, projectWithOutline, startApp, type TestApp } from './testkit.ts';
+import { acceptProposal, changedSinceExport, currentHead, deleteQuestion, excerpt, getQuestion, insertProposal, saveHuman, updateQuestion } from '../repo/index.ts';
+import { cleanBook, installFakes, projectWithOutline, sampleOutline, startApp, type TestApp } from './testkit.ts';
 
 let t: TestApp;
 let fakes: ReturnType<typeof installFakes>;
@@ -64,6 +64,32 @@ describe('the final export gate', () => {
     assert.equal(again.body.error.message, 'The final export waits for 1 finding without an answer.');
     list = await issues(projectId);
     assert.deepEqual(list.map((i) => [i.category, i.status]).sort(), [['compile:decimal-comma', 'accepted'], ['compile:katex', 'open']]);
+  });
+
+  it('asks again when a warning is on another passage than the one answered, and not when only the formatting changed', async () => {
+    const { projectId } = await projectWithOutline(t, 'gate-passage');
+    const comma = (quote: string): LintFinding => ({ rule: 'decimal-comma', severity: 'major', message: 'Virgola decimale', file: 's1', quote });
+    compiles([comma('$3,5$')]);
+    assert.equal((await exportBook(projectId, true)).status, 409);
+    await t.req('PATCH', `/api/issues/${(await issues(projectId))[0].id}`, { status: 'accepted' });
+    assert.equal((await exportBook(projectId, true)).status, 200);
+    compiles([comma('**$$ 3,5\n$$**')]);
+    assert.equal((await exportBook(projectId, true)).status, 200, 'the same passage, formatted differently');
+
+    for (const other of ['$13,5$', '$3, 5$', '$3,5$ e altro']) {
+      compiles([comma('$3,5$'), comma(other)]);
+      assert.equal((await exportBook(projectId, true)).body.error?.message, 'The final export waits for 1 finding without an answer.', other);
+      const waiting = (await issues(projectId)).filter((i) => i.status === 'open');
+      assert.deepEqual(waiting.map((i) => i.quote), [other]);
+      await t.req('PATCH', `/api/issues/${waiting[0].id}`, { status: 'dismissed' });
+    }
+    // Two long passages with the same start are two passages.
+    const long = 'La stessa frase iniziale, lunga più di sessanta caratteri, che continua con ';
+    compiles([comma(`${long}3,5`)]);
+    await exportBook(projectId, true);
+    await t.req('PATCH', `/api/issues/${(await issues(projectId)).find((i) => i.status === 'open')!.id}`, { status: 'accepted' });
+    compiles([comma(`${long}3,5`), comma(`${long}7,5`)]);
+    assert.equal((await exportBook(projectId, true)).status, 409);
   });
 
   it('says so when the check fails only in a file nobody wrote', async () => {
@@ -135,6 +161,124 @@ describe('changed since the last export', () => {
     const change = (await overview(projectId)).changed[0];
     assert.deepEqual([change.id, change.by, change.added], ['s1', 'ai', false]);
     assert.deepEqual((await t.req('GET', `/api/projects/${projectId}/export-overview/s1`)).body.parts, [{ field: null, before: 'Un testo.', after: 'Un testo riscritto.' }]);
+  });
+
+  /** Makes the latest export one from before exports recorded their contents. */
+  const forgetContents = (projectId: string) => t.ctx.db.run(`UPDATE exports SET report = json_remove(report, '$.contents') WHERE project_id = ?`, projectId);
+
+  for (const old of [false, true]) {
+    it(`compares an accepted rewrite with the text that was exported, not with the one it started from${old ? ' (an older export)' : ''}`, async () => {
+      compiles([]);
+      const { projectId } = await projectWithOutline(t, `accepted-over-edit${old ? '-old' : ''}`);
+      const a = saveHuman(t.ctx, projectId, 's1', 'Testo A.', null);
+      const { revision } = insertProposal(t.ctx, projectId, 's1', 'Testo A.', a.id, 'ai', 'claude-sonnet-5', {}, { forceProposal: true, waitReason: 'Da leggere.' });
+      await sleep(5);
+      const b = saveHuman(t.ctx, projectId, 's1', 'Testo B, scritto a mano.', a.id);
+      await sleep(5);
+      assert.equal((await exportBook(projectId, true)).status, 200);
+      if (old) forgetContents(projectId);
+      await sleep(5);
+      assert.equal(changedSinceExport(t.ctx, projectId), 0);
+
+      acceptProposal(t.ctx, projectId, 's1', revision.id, b.id);
+      assert.equal(changedSinceExport(t.ctx, projectId), 1);
+      const [change] = (await overview(projectId)).changed;
+      assert.deepEqual([change.id, change.by, change.model, change.added], ['s1', 'ai', 'claude-sonnet-5', false]);
+      assert.deepEqual((await t.req('GET', `/api/projects/${projectId}/export-overview/s1`)).body.parts, [{ field: null, before: 'Testo B, scritto a mano.', after: 'Testo A.' }]);
+
+      // Back to the exported text by hand: the file is current again.
+      saveHuman(t.ctx, projectId, 's1', 'Testo B, scritto a mano.', revision.id);
+      assert.deepEqual((await overview(projectId)).changed, []);
+    });
+  }
+
+  const addQuestion = async (projectId: string, statement: string, chapterId: string | null) =>
+    (await t.req('POST', `/api/projects/${projectId}/questions`, { kind: 'exercise', origin: 'generated', chapterId, statement, solution: 'Sì.', difficulty: 'facile' })).body.id as string;
+
+  it('lists the questions that entered, left or changed chapter', async () => {
+    compiles([]);
+    const { projectId, outlineRevId } = await projectWithOutline(t, 'questions-move');
+    const outline = { chapters: [...sampleOutline.chapters, { id: 'c2', slug: 'derivate', title: 'Derivate', sections: [{ id: 's3', title: 'Regole' }] }] };
+    const rev = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline, baseRevId: outlineRevId })).body;
+    await t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: rev.id });
+    saveHuman(t.ctx, projectId, 's1', 'Un testo.', null);
+    saveHuman(t.ctx, projectId, 's3', 'Un altro testo.', null);
+    const [kept, deleted, unplaced, moved] = [await addQuestion(projectId, 'Resta.', 'c1'), await addQuestion(projectId, 'Sparisce.', 'c1'), await addQuestion(projectId, 'Esce.', 'c1'), await addQuestion(projectId, 'Si sposta.', 'c1')];
+    const entering = await addQuestion(projectId, 'Entra.', null);
+    await sleep(5);
+    const exported = (await exportBook(projectId, true)).body;
+    assert.equal(exported.report.contents, undefined, 'no screen gets the record');
+    await sleep(5);
+    assert.deepEqual((await overview(projectId)).changed, []);
+
+    const place = (id: string, chapterId: string | null) => updateQuestion(t.ctx, id, getQuestion(t.ctx, id).rev, { chapterId });
+    deleteQuestion(t.ctx, deleted);
+    place(unplaced, null);
+    place(moved, 'c2');
+    place(entering, 'c1');
+    const { changed } = await overview(projectId);
+    assert.deepEqual(changed.map((c) => [c.id, c.title, c.excerpt, c.added, c.removed, c.moved, c.by]), [
+      [entering, 'Exercise · Limiti', 'Entra.', true, false, false, null],
+      [moved, 'Exercise · Derivate', 'Si sposta.', false, false, true, null],
+      [deleted, 'Exercise · Limiti', 'Sparisce.', false, true, false, null],
+      [unplaced, 'Exercise · Limiti', 'Esce.', false, true, false, null],
+    ]);
+    assert.ok(!changed.some((c) => c.id === kept));
+    assert.equal(changedSinceExport(t.ctx, projectId), 4);
+    const parts = async (id: string) => (await t.req('GET', `/api/projects/${projectId}/export-overview/${id}`)).body.parts;
+    assert.deepEqual(await parts(deleted), []);
+    assert.deepEqual(await parts(moved), []);
+    assert.deepEqual((await parts(unplaced))[0], { field: 'statement', before: 'Esce.', after: '' });
+    assert.deepEqual((await parts(entering))[0], { field: 'statement', before: '', after: 'Entra.' });
+
+    // An export from before the record says only what its time can tell.
+    forgetContents(projectId);
+    assert.deepEqual((await overview(projectId)).changed, []);
+  });
+
+  it('lists the chapters and sections that entered or left the book', async () => {
+    compiles([]);
+    const { projectId, outlineRevId } = await projectWithOutline(t, 'sections-move');
+    saveHuman(t.ctx, projectId, 's1', 'Un testo.', null);
+    saveHuman(t.ctx, projectId, 's2', 'Un teorema.', null);
+    // Text of a section that is not in the outline yet.
+    saveHuman(t.ctx, projectId, 's3', 'Scritto prima.', null);
+    const q = await addQuestion(projectId, 'Domanda.', 'c1');
+    await sleep(5);
+    assert.equal((await exportBook(projectId, true)).status, 200);
+    await sleep(5);
+    let base = outlineRevId;
+    const approve = async (chapters: unknown[]) => {
+      base = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline: { chapters }, baseRevId: base })).body.id;
+      assert.equal((await t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: base })).status, 200);
+    };
+    const list = async () => (await overview(projectId)).changed.map((c) => [c.id, c.kind, c.number, c.title, c.added, c.removed]);
+
+    await approve([{ ...sampleOutline.chapters[0], sections: [{ id: 's1', title: 'Definizione' }, { id: 's3', title: 'Esempi' }] }]);
+    assert.deepEqual(await list(), [['s3', 'section', '1.2', 'Esempi', true, false], ['s2', 'section', '', 'Teoremi', false, true]]);
+    assert.deepEqual((await t.req('GET', `/api/projects/${projectId}/export-overview/s2`)).body.parts, [{ field: null, before: 'Un teorema.', after: '' }]);
+
+    await approve([{ id: 'c2', slug: 'esempi', title: 'Esempi', sections: [{ id: 's3', title: 'Esempi' }] }]);
+    assert.deepEqual(await list(), [
+      ['s3', 'section', '1.1', 'Esempi', true, false], ['s1', 'section', '', 'Definizione', false, true], ['s2', 'section', '', 'Teoremi', false, true], [q, 'question', '', 'Exercise · Limiti', false, true],
+    ]);
+    assert.equal(changedSinceExport(t.ctx, projectId), 4);
+
+    await approve(sampleOutline.chapters);
+    assert.deepEqual(await list(), []);
+  });
+
+  it('names the author for a question edited in the books checkout, also after an AI fix', async () => {
+    compiles([]);
+    const { projectId } = await projectWithOutline(t, 'backported');
+    saveHuman(t.ctx, projectId, 's1', 'Un testo.', null);
+    const [only, afterAi] = [await addQuestion(projectId, 'Prima.', 'c1'), await addQuestion(projectId, 'Seconda.', 'c1')];
+    await sleep(5);
+    assert.equal((await exportBook(projectId, true)).status, 200);
+    await sleep(5);
+    updateQuestion(t.ctx, afterAi, getQuestion(t.ctx, afterAi).rev, { solution: 'Sì, sempre.' }, { origin: 'revised', model: 'claude-sonnet-5' });
+    for (const id of [only, afterAi]) updateQuestion(t.ctx, id, getQuestion(t.ctx, id).rev, { solution: 'Sì, a mano.' }, { origin: 'backport' });
+    assert.deepEqual((await overview(projectId)).changed.map((c) => [c.id, c.by, c.model]), [[only, 'author', null], [afterAi, 'author', null]]);
   });
 
   it('cuts the start of a question outside its formulas', () => {

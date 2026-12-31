@@ -118,7 +118,7 @@ export interface ExportRow { id: string; createdAt: string; approved: boolean; s
 
 // ---------- Export ----------
 
-/** A section, chapter introduction or question whose text changed after the latest final export. */
+/** A section, chapter introduction or question that is not in the book as the latest final export had it. */
 export interface ExportChange {
   /** The node id of the section or introduction, or the question id. */
   id: string;
@@ -126,21 +126,25 @@ export interface ExportChange {
   /** "1.2" for a section, "1" for an introduction, the question's own number or ''. */
   number: string;
   title: string;
-  /** Who made the latest change: a model, the author, or the builder's own code. */
-  by: 'ai' | 'author' | 'builder';
-  at: string;
+  /** Who made the latest change of the text: a model, the author, or the builder's own code. Null, like `at`, when the text was not written to since the export. */
+  by: 'ai' | 'author' | 'builder' | null;
+  at: string | null;
   model: string | null;
   /** Why the AI changed it, when the change was recorded. `report`: a finding filed from the published book. */
   reason: 'report' | 'fix' | 'rewrite' | 'read-again' | null;
   /** Passages that differ. For a question, the parts (statement, hint, solution) that differ. */
   passages: number;
-  /** It did not exist at the export. */
+  /** The export did not have it, or had no text for it. */
   added: boolean;
+  /** The export has it and the book no longer does. */
+  removed: boolean;
+  /** A question that was in another chapter at the export. */
+  moved: boolean;
   /** The first words of a question's statement; '' for a section. */
   excerpt: string;
 }
 
-/** Before and after of one ExportChange. Markdown source. */
+/** Before and after of one ExportChange. Markdown source. No parts when only its place changed, or when its text was deleted. */
 export interface ExportChangeText { parts: { field: 'statement' | 'hint' | 'solution' | null; before: string; after: string }[] }
 
 /** What the Export screen shows first: counts, and the titles of what changed. No text, no report. */

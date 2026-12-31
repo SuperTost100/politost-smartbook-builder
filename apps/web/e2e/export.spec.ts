@@ -9,7 +9,7 @@ const at = new Date(Date.now() - 3 * 86_400_000).toISOString();
 const overview: ExportOverview = {
   chapters: 2, sections: 9, exercises: 20, examQuestions: 2, findings: { fixed: 4, dismissed: 1, accepted: 1, unanswered: 0 }, outlineApproved: true,
   exports: 2, latest: { id: 'e2', createdAt: at, filename: 'analisi-1-20261204-1200.ptsb', size: 770_000, approved: true }, lastFinal: { id: 'e2', createdAt: at },
-  changed: [{ id: 's1', kind: 'section', number: '1.1', title: 'Definizione di limite', by: 'ai', at: new Date().toISOString(), model: 'claude-sonnet-5', reason: 'report', passages: 1, added: false, excerpt: '' }],
+  changed: [{ id: 's1', kind: 'section', number: '1.1', title: 'Definizione di limite', by: 'ai', at: new Date().toISOString(), model: 'claude-sonnet-5', reason: 'report', passages: 1, added: false, removed: false, moved: false, excerpt: '' }],
 };
 
 /** The later route wins, so a test adds its own with `more`, after the general mock. */
@@ -62,6 +62,52 @@ test('before the export it lists what changed, opens one change, and ends with t
   await expect(page.getByRole('button', { name: /^Earlier exports/ })).toContainText('2');
   await expect(page.getByRole('link', { name: 'Back to the books' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Changed since the last export' })).toHaveCount(0);
+});
+
+test('until the package check has passed it does not call the book ready or exported, and a draft stays possible', async ({ page }) => {
+  let done = () => {};
+  const held = new Promise<void>((r) => { done = r; });
+  let calls = 0;
+  await mockApi(page);
+  await page.route(/\/api\/projects\/p1\/export-overview$/, (route) => answer(route, { ...overview, changed: [] }));
+  await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: null }));
+  await page.route(/\/api\/projects\/p1\/validate$/, async (route) => {
+    calls++;
+    if (calls === 1) { await held; return answer(route, { error: { code: 'internal', message: 'The check stopped.' } }, 500); }
+    return answer(route, { ok: true, errors: [], warnings: [], lint: [] });
+  });
+  await page.goto('/books/p1/export');
+  const next = page.getByRole('region', { name: 'Next action' });
+  const notReady = async () => {
+    await expect(next.getByRole('button', { name: 'Export a draft' })).toBeVisible();
+    await expect(page.getByText(/The book is (ready|exported)/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Export the book/ })).toHaveCount(0);
+  };
+  await expect(next).toContainText('The package check is running.');
+  await expect(page.getByRole('link', { name: 'Download the book file' })).toBeVisible();
+  await notReady();
+
+  done();
+  await expect(next).toContainText('The package check did not run. The check stopped.');
+  await expect(page.getByRole('button', { name: /^Package check/ })).toContainText('The check did not run');
+  await notReady();
+
+  await next.getByRole('button', { name: 'Check the package again' }).click();
+  await expect(next).toContainText('The book is exported.');
+  await expect(page.getByRole('button', { name: 'Export the book again' })).toBeVisible();
+});
+
+test('it lists what left the book and what moved, and opens a line with no text to compare', async ({ page }) => {
+  const item = { kind: 'question' as const, number: '', by: null, at: null, model: null, reason: null, passages: 0, added: false, removed: false, moved: false };
+  await open(page, () => ({ ...overview, changed: [
+    { ...item, id: 'q1', title: 'Exercise · Limiti', excerpt: 'Calcola.', moved: true }, { ...item, id: 'q2', title: 'Exercise · Limiti', excerpt: 'Dimostra.', removed: true },
+  ] }), {}, () => page.route(/\/api\/projects\/p1\/export-overview\/q[12]$/, (route) => answer(route, { parts: [] })));
+  await expect(page.getByRole('button', { name: /Calcola/ })).toContainText('Moved from another chapter');
+  const gone = page.getByRole('button', { name: /Dimostra/ });
+  await expect(gone).toContainText('No longer in the book');
+  await gone.click();
+  await expect(page.getByText('The question was deleted, so its text is not kept.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Before and after' })).toHaveCount(0);
 });
 
 test('fits a phone', async ({ page }) => {
