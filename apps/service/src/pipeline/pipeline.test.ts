@@ -3472,6 +3472,15 @@ describe('fixes are applied directly, behind guards and a cheap check', () => {
       assert.equal(listChanges(ctx, P).total, 0);
     });
 
+    test('one that changes nothing says so on its job, and leaves the text and the proposals alone', async () => {
+      seedRevision('s1', TWO);
+      fake.next(patchAnswer({ figures: [], changes: [] }));
+      const r = await rewrite();
+      assert.equal(r.revId, undefined);
+      assert.match(r.warning!, /^The AI changed nothing for this rewrite\./);
+      assert.equal(head().markdown, TWO);
+    });
+
     test('one the guards refuse waits as it was written and is not checked; so does one that drops a fifth of the text', async () => {
       seedRevision('s1', `Intro.\n\n${FORMULA}\n\nFine.`);
       fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Introduzione.' }, { block: 1, text: '' }] }));
