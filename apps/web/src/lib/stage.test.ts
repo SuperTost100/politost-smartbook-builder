@@ -80,7 +80,11 @@ test('the steps before the text: sources, topics, outline, writing', () => {
   const map = run({ kind: 'prepare', title: 'Map topics', fixesIssues: false });
   const mapping = early('mapping', { activeRun: map });
   assert.deepEqual([mapping.steps[1], mapping.next, mapping.need], ['> Map topics', 'See the job /books/b/run/r1', 'work']);
-  const mapped = early('mapping');
+  const stopped = early('mapping');
+  assert.deepEqual([stopped.line, stopped.next], ['This book is at step 2 of 6, Sources: 3 sources added, and the topics are not mapped yet.', 'Go to Sources /books/b/sources']);
+  const again = early('sources', { topicsMapped: true, activeRun: map });
+  assert.equal(again.steps[1], '> Map topics');
+  const mapped = early('sources', { topicsMapped: true });
   assert.deepEqual([mapped.steps[2], mapped.next], ['> Not planned yet', 'Go to Outline /books/b/outline']);
 
   const planned = early('outline', {}, { sectionsWithoutSource: 12, sources: 1 }, { sections: 40 });

@@ -83,8 +83,8 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   let at: StepId | null;
   if (gate?.kind === 'outline') at = 'outline';
   else if (gate?.kind === 'chapter') at = 'write';
-  // Map topics leaves the stage at mapping. Once it is over, the outline comes next.
-  else if (!approved) at = planned || run?.kind === 'plan' || (p.stage === 'mapping' && run?.kind !== 'prepare') ? 'outline' : 'sources';
+  // A map that was stopped or failed gives no topics to plan from, so the book stays at its sources.
+  else if (!approved) at = planned || run?.kind === 'plan' || (p.topicsMapped && run?.kind !== 'prepare') ? 'outline' : 'sources';
   else if (!written || run?.kind === 'generate') at = 'write';
   else if (unanswered || beingFixed || job?.step === 'review' || (p.review === null && !exported)) at = 'review';
   else at = exported && !points.changedSinceExport ? null : 'export';
