@@ -5,6 +5,7 @@ import type { AiChange } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { newId, now } from '../db/db.ts';
 import { makeCtx, seedProject } from '../llm/testkit.ts';
+import { relint } from '../routes/views.ts';
 import type { NewChanges } from './changeTracking.ts';
 import { acceptProposal, createQuestion, currentHead, decideChanges, getQuestion, insertProposal, listChanges, repairHead, repairQuestionText, restoreRevision, saveHuman, updateQuestion } from './index.ts';
 import { blockKeys, diffRuns, replaceBlocks, revertAll } from './passages.ts';
@@ -85,6 +86,19 @@ describe('undo', () => {
     ai(doc('Uno, corretto.', 'Due.'), { issues: [{ id: 'i1' }, { id: 'i2' }] });
     undo(marks()[0]!.id);
     assert.deepEqual([issueStatus('i1'), issueStatus('i2')], ['accepted', 'open']);
+  });
+
+  test('a compile finding stays open through the lint of the save that brought the old text back', () => {
+    const takeBack: ((oldRevId: string, old: string) => void)[] = [(revId) => restoreRevision(ctx, P, S, revId), (_, old) => human(old)];
+    takeBack.forEach((back, n) => {
+      const old = doc(`Uno ${n}.`, 'Due.');
+      const rev = human(old);
+      issue(`c${n}`, 'fixed', { source: 'lint', category: 'compile:formula-ref-unknown' });
+      ai(doc(`Uno ${n}, corretto.`, 'Due.'), { issues: [{ id: `c${n}` }] });
+      back(rev.id, old);
+      relint(ctx, P, S);
+      assert.equal(issueStatus(`c${n}`), 'open');
+    });
   });
 
   test('one of two changes, whichever it is; the other keeps its place and its Undo', () => {

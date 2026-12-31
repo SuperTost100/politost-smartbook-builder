@@ -142,13 +142,9 @@ function undoInSection(ctx: AppContext, projectId: string, nodeId: string, rows:
   if (!undone.length) return;
   result.done.push(...undone.map((r) => r.id));
   const rev = rewriteHead(ctx, projectId, nodeId, () => markdown, { origin: 'human', expectedHeadId: head.id, citations: () => citations, changes: false });
-  const issueIds = [...new Set(undone.flatMap((r) => r.issueIds))];
-  // The lint makes its open notes again from the text, except those it is told to keep. A note of the compile is not one of
-  // its own, and it would delete it, so those open after it.
-  const compiled = new Set(issueIds.length ? ctx.db.all<{ id: string }>(`SELECT id FROM review_issues WHERE source = 'lint' AND category LIKE 'compile:%' AND id IN (${issueIds.map(() => '?').join(',')})`, ...issueIds).map((r) => r.id) : []);
-  const opened = reopenFindings(ctx, projectId, issueIds.filter((i) => !compiled.has(i)), UNDONE_BY_AUTHOR);
+  // The lint makes its open notes again from the text, except those it is told to keep.
+  const opened = reopenFindings(ctx, projectId, [...new Set(undone.flatMap((r) => r.issueIds))], UNDONE_BY_AUTHOR);
   if (rev) relint(ctx, projectId, nodeId, opened);
-  reopenFindings(ctx, projectId, [...compiled], UNDONE_BY_AUTHOR);
   if (rev) ctx.events.emit('content.saved', { nodeId, revId: rev.id, origin: rev.origin, status: rev.status }, { projectId });
 }
 

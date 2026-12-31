@@ -128,6 +128,15 @@ export const wasCut = (quote: string): boolean => CUT.test(quote);
 /** A stored quote without the mark of the cut. */
 const unmarked = (quote: string): string => (wasCut(quote) ? `${quote.replace(CUT, '')} …` : quote);
 
+/** Where the formula that opens `text` closes, or -1. An escaped dollar sign is part of the formula. */
+function closing(text: string, mark: string): number {
+  for (let i = mark.length; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text.startsWith(mark, i)) return i;
+  }
+  return -1;
+}
+
 /** One line of at most `max` characters, cut between two words and never inside a formula. */
 export function cutText(source: string, max: number): string {
   const s = source.replace(/\s+/g, ' ').trim();
@@ -146,7 +155,7 @@ export function cutText(source: string, max: number): string {
   }
   if (body.length <= max && !open) return s;
   // A single formula longer than the line stays whole: half of it would show as source.
-  if (!safe) { const end = open ? body.indexOf(open, open.length) : -1; return end > 0 ? `${body.slice(0, end + open.length)}${end + open.length < body.length ? ' …' : ''}` : `${body.slice(0, max).replace(/\$/g, '')} …`; }
+  if (!safe) { const end = open ? closing(body, open) : -1; return end > 0 ? `${body.slice(0, end + open.length)}${end + open.length < body.length ? ' …' : ''}` : `${body.slice(0, max).replace(/\$/g, '')} …`; }
   return `${body.slice(0, safe).trimEnd()} …`;
 }
 

@@ -99,9 +99,9 @@ function checkPackage(ctx: AppContext, projectId: string): { compiled: CompiledB
 /**
  * Stores the findings of the whole-book compile that matter for the export (minor ones do not) as open lint issues on their
  * section or question, and returns the open issues that stand for them. One already open for the same rule and passage is
- * reused. A major one that the author accepted or dismissed is not asked again. A blocker is: the export stays closed for it
- * whatever the answer was, so hiding it would leave the author without a reason. `noPlace` counts the findings in files that
- * no section or question writes.
+ * reused, and one proposed there is left to its proposal. A major one that the author accepted or dismissed is not asked
+ * again. A blocker is: the export stays closed for it whatever the answer was, so hiding it would leave the author without a
+ * reason. `noPlace` counts the findings in files that no section or question writes.
  */
 export function storePackageFindings(ctx: AppContext, projectId: string, all: LintFinding[]): { ids: string[]; noPlace: number } {
   // The notes about graphs are kept by syncGraphNotes.
@@ -117,10 +117,13 @@ export function storePackageFindings(ctx: AppContext, projectId: string, all: Li
       const questionId = 'questionId' in target ? target.questionId : null;
       const nodeId = questionId ? ctx.db.get<{ chapter_id: string | null }>('SELECT chapter_id FROM questions WHERE id = ?', questionId)?.chapter_id ?? null : (target as { nodeId: string }).nodeId;
       const known = ctx.db.all<{ id: string; category: string; quote: string; status: string; message: string }>(
-        `SELECT id, category, quote, status, message FROM review_issues WHERE project_id = ? AND source = 'lint' AND status IN ('open', 'accepted', 'dismissed') AND ${questionId ? 'question_id = ?' : 'node_id = ? AND question_id IS NULL'}`, projectId, questionId ?? nodeId)
+        `SELECT id, category, quote, status, message FROM review_issues WHERE project_id = ? AND source = 'lint' AND status != 'fixed' AND ${questionId ? 'question_id = ?' : 'node_id = ? AND question_id IS NULL'}`, projectId, questionId ?? nodeId)
         .filter((i) => i.category === f.rule || i.category === `compile:${f.rule}`);
-      const open = known.find((i) => i.status === 'open' && (!f.quote || sameQuote(i.quote, f.quote)));
+      const waits = (status: string) => known.find((i) => i.status === status && (!f.quote || sameQuote(i.quote, f.quote)));
+      const open = waits('open');
       if (open) { if (!ids.includes(open.id)) ids.push(open.id); continue; }
+      // A fix that waits as a proposal stands for the problem: no second finding, and nothing to fix again.
+      if (waits('proposed')) continue;
       if (f.severity !== 'blocker' && known.some((i) => i.status !== 'open' && (f.quote ? sameQuote(i.quote, f.quote) : i.message === f.message))) continue;
       const id = newId();
       ctx.db.insert('review_issues', {
