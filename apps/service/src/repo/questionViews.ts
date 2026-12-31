@@ -53,18 +53,11 @@ function readBook(ctx: AppContext, projectId: string): Book {
   const topics = bookTopics(ctx, projectId);
   const homeOf = homeFinder(topics);
   const written = new Set(ctx.db.all<{ node_id: string }>(`SELECT node_id FROM content_revisions WHERE project_id = ? AND status = 'current' AND trim(markdown) <> ''`, projectId).map((r) => r.node_id));
-  const sections = new Map(outlineSections(ctx, projectId));
-  const chapters = (topics.chapters ?? []).map((c, i) => ({ chapterId: c.id, number: i + 1, hasText: written.has(c.id) || (sections.get(c.id) ?? []).some((s) => written.has(s)) }));
+  const chapters = (topics.chapters ?? []).map((c, i) => ({ chapterId: c.id, number: i + 1, hasText: written.has(c.id) || c.sectionIds.some((s) => written.has(s)) }));
   return {
     lights, topics, home: new Map(lights.map((q) => [q.id, homeOf(q)])),
     ids: bookQuestionIds(chapters, lights.map((q) => ({ id: q.id, kind: q.kind, chapterId: q.chapterId, examDate: q.examDate, number: q.number, statement: q.text.hasStatement ? 'x' : '' }))),
   };
-}
-
-function outlineSections(ctx: AppContext, projectId: string): [string, string[]][] {
-  const row = ctx.db.get<{ outline: string }>(
-    `SELECT outline FROM outline_revisions WHERE project_id = ?1 ORDER BY id = (SELECT outline_rev_id FROM projects WHERE id = ?1) DESC, rowid DESC LIMIT 1`, projectId);
-  return json<{ chapters: { id: string; sections: { id: string }[] }[] }>(row?.outline, { chapters: [] }).chapters.map((c) => [c.id, c.sections.map((s) => s.id)]);
 }
 
 const placeOf = (h: Home) => (h.group === 'topic' ? `topic:${h.chapterId}:${h.topicId}` : h.group === 'removed' ? `removed:${h.topicId}` : 'none');

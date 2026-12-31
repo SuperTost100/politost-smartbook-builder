@@ -171,7 +171,63 @@ export function contentsOf(list: { chapterId: string; number: number; title: str
   };
 }
 
-export async function mockApi(page: Page, opts: { empty?: boolean; program?: boolean; alignment?: boolean; staleReport?: boolean; evidenceMode?: 'notebooklm' | 'local' } = {}) {
+type MockQuestion = { id: string; kind: string; topicIds: string[]; chapterId: string | null; examDate: string | null; examGroup: string | null; number: string | null; statement: string; hint: string; solution: string; status: string; origin: string; resourceId: string | null; pageFrom: number | null } & Record<string, unknown>;
+
+/**
+ * What the Questions view asks the service, answered from a plain list of questions: the counts, a list of 25 and one question.
+ * `garbled` holds the ids whose text looks garbled. The rules are simpler than the service's: a topic is in one chapter.
+ */
+export function questionViews(all: MockQuestion[], path: string, query: URLSearchParams, garbled: string[] = []): unknown {
+  const shape = [{ ...chapters[0], topics: topics.slice(0, 3) }, { ...chapters[1], topics: topics.slice(3) }];
+  const homeOf = (q: MockQuestion) => shape.flatMap((c) => c.topics.filter((t) => q.topicIds.includes(t.id)).map((t) => `topic:${c.chapterId}:${t.id}`))[0] ?? 'none';
+  const bookId = (q: MockQuestion) => (!q.chapterId ? null : q.kind === 'exam' ? `X${q.examDate?.slice(0, 4) ?? ''}-${q.number}` : `E1.${all.filter((x) => x.kind === q.kind && x.chapterId).indexOf(q) + 1}`);
+  const needsOf = (q: MockQuestion) => [...(garbled.includes(q.id) ? ['garbled'] : []), ...(q.solution ? [] : ['no-solution']), ...(homeOf(q) === 'none' ? ['no-topic'] : [])];
+  const match = (q: MockQuestion) => (!query.get('kind') || q.kind === query.get('kind')) && (!query.get('place') || homeOf(q) === query.get('place')) && (!query.get('need') || needsOf(q).includes(query.get('need')!))
+    && (!query.get('topic') || q.topicIds.includes(query.get('topic')!)) && (!query.get('chapter') || homeOf(q).startsWith(`topic:${query.get('chapter')}:`)) && (!query.get('origin') || q.origin === query.get('origin')) && (!query.get('status') || q.status === query.get('status'))
+    && (!query.get('search') || `${bookId(q)} ${q.statement}`.toLowerCase().includes(query.get('search')!.toLowerCase()));
+  const drafts = (l: MockQuestion[]) => l.filter((q) => q.status === 'draft').length;
+  if (path.endsWith('/questions/overview')) {
+    const tab = (kind: string) => {
+      const mine = all.filter((q) => q.kind === kind);
+      const need = (n: string) => mine.filter((q) => needsOf(q).includes(n)).length;
+      const row = (place: string, topicId: string | null, name: string) => { const l = mine.filter((q) => homeOf(q) === place); return { place, topicId, name, questions: l.length, drafts: drafts(l), target: topicId && kind === 'exercise' ? { wanted: 2, inBook: l.filter((q) => q.chapterId).length } : null }; };
+      return {
+        total: mine.length, verified: mine.filter((q) => q.status === 'verified').length, drafts: drafts(mine), withIssue: mine.filter((q) => q.status === 'issue').length, draftsAsFound: 0, inBook: mine.filter((q) => q.chapterId).length,
+        needs: { garbled: need('garbled'), noSolution: need('no-solution'), noTopic: need('no-topic'), removedTopic: 0 }, garbledInBook: 0, garbledFromFiles: need('garbled'),
+        chapters: shape.map((c) => { const rows = c.topics.map((t) => row(`topic:${c.chapterId}:${t.id}`, t.id, t.name)); return { chapterId: c.chapterId, number: c.number, title: c.title, questions: rows.reduce((n, t) => n + t.questions, 0), drafts: rows.reduce((n, t) => n + t.drafts, 0), topics: rows }; }),
+        noTopic: row('none', null, 'No topic'), removed: [], busy: { now: 0, queued: 0 },
+      };
+    };
+    return { exercise: tab('exercise'), exam: tab('exam') };
+  }
+  if (path.endsWith('/questions/list')) {
+    const list = all.filter(match);
+    const offset = Number(query.get('offset') ?? 0);
+    const read = list.filter((q) => q.resourceId);
+    return {
+      total: list.length, offset, readAgain: { questions: read.length, pages: read.length, files: read.length ? 1 : 0 },
+      items: list.slice(offset, offset + 25).map((q) => ({ id: q.id, kind: q.kind, bookId: bookId(q), number: q.number, examGroup: q.examGroup, statement: q.statement, status: q.status, origin: q.origin, difficulty: q.difficulty, hasChapter: !!q.chapterId, needs: needsOf(q), busy: null, changedByAi: false })),
+    };
+  }
+  const q = all.find((x) => path.endsWith(`/questions/${x.id}`));
+  if (!q) return null;
+  const filtered = [...query.keys()].some((k) => k !== 'kind');
+  const list = all.filter((x) => (filtered ? match(x) : x.kind === q.kind && homeOf(x) === homeOf(q)));
+  const index = list.indexOf(q);
+  return {
+    question: q, bookId: bookId(q), inBook: !!q.chapterId, needs: needsOf(q), garbled: garbled.includes(q.id) ? ['statement'] : [], place: homeOf(q),
+    source: q.resourceId ? { resourceId: q.resourceId, filename: 'Temi_esame.pdf', pages: [{ idx: q.pageFrom, label: String((q.pageFrom ?? 0) + 1) }] } : null,
+    readAgain: { possible: !!q.resourceId, why: q.resourceId ? null : 'no-page', pages: 1 }, busy: null, lastReading: null,
+    at: { index: index < 0 ? null : index, total: list.length, previous: list[index - 1]?.id ?? null, next: list[index + 1]?.id ?? null },
+  };
+}
+
+const defaultQuestions: MockQuestion[] = [
+  { id: 'q1', projectId: 'p1', kind: 'exam', origin: 'authentic', resourceId: 'rs2', pageFrom: 1, pageTo: 1, examGroup: 'Esame del 25 gennaio 2023 - turno 1', examDate: '2023-01-25', number: '1', statement: 'Si consideri $f(x)=\\sqrt{x^2+3x}-|x|$. Determinare il dominio.', hint: '', solution: '', difficulty: 'medio', topicIds: ['t2'], chapterId: 'c1', status: 'issue', checks: [{ method: 'independent-solve', ok: false, detail: 'Different domain', model: 'gpt-6-sol' }], rev: 1, createdAt: ago(900), updatedAt: ago(900) },
+  { id: 'q2', projectId: 'p1', kind: 'exam', origin: 'authentic', resourceId: 'rs2', pageFrom: 2, pageTo: 2, examGroup: 'Esame del 9 giugno 2023', examDate: null, number: '2', statement: 'Calcolare $\\lim_{x\\to0}\\frac{\\sin x}{x}$.', hint: '', solution: '', difficulty: 'facile', topicIds: ['t2'], chapterId: null, status: 'verified', checks: [], rev: 1, createdAt: ago(900), updatedAt: ago(900) },
+];
+
+export async function mockApi(page: Page, opts: { questions?: MockQuestion[]; garbled?: string[]; empty?: boolean; program?: boolean; alignment?: boolean; staleReport?: boolean; evidenceMode?: 'notebooklm' | 'local' } = {}) {
   // Course program and alignment keep their state for the life of the page, like the service would.
   type Program = CourseProgram;
   const st: { program: Program | null; report: AlignmentReport | null; parsePolls: number } = {
@@ -228,10 +284,12 @@ export async function mockApi(page: Page, opts: { empty?: boolean; program?: boo
     if (/\/api\/resources\/[^/]+\/pages\/\d+$/.test(path)) return json({ id: 'pg', resourceId: 'rs1', idx: 11, label: '12', text: 'Definizione 2.3. Sia f : A → R e x0 punto di accumulazione di A. Si dice che f ha limite L per x che tende a x0 se per ogni ε > 0 esiste δ > 0 tale che |f(x) − L| < ε per ogni x ∈ A con 0 < |x − x0| < δ.\n\nEsempio. La funzione f(x) = 2x + 1 ha limite 5 per x → 2.', quality: 'good', transcript: 'Definizione. Sia $f: A \\to \\mathbb{R}$. Si scrive $\\lim_{x\\to x_0} f(x)=L$ se $\\forall \\varepsilon>0\\ \\exists\\delta>0$.', transcriptModel: 'gpt-6-luna' });
     if (/\/topics$/.test(path)) return json(topics);
     if (/\/outline$/.test(path)) return json({ current: { id: 'o1', projectId: 'p1', outline, origin: 'ai', createdAt: ago(300), approvedAt: null, note: '' }, history: [] });
-    if (/\/questions$/.test(path)) return json([
-      { id: 'q1', projectId: 'p1', kind: 'exam', origin: 'authentic', resourceId: 'rs2', pageFrom: 1, pageTo: 1, examGroup: 'Esame del 25 gennaio 2023 - turno 1', examDate: '2023-01-25', number: '1', statement: 'Si consideri $f(x)=\\sqrt{x^2+3x}-|x|$. Determinare il dominio.', hint: '', solution: '', difficulty: 'medio', topicIds: ['t2'], chapterId: 'c1', status: 'issue', checks: [{ method: 'independent-solve', ok: false, detail: 'Different domain', model: 'gpt-6-sol' }], rev: 1, createdAt: ago(900), updatedAt: ago(900) },
-      { id: 'q2', projectId: 'p1', kind: 'exam', origin: 'authentic', resourceId: 'rs2', pageFrom: 2, pageTo: 2, examGroup: 'Esame del 9 giugno 2023', examDate: null, number: '2', statement: 'Calcolare $\\lim_{x\\to0}\\frac{\\sin x}{x}$.', hint: '', solution: '', difficulty: 'facile', topicIds: ['t2'], chapterId: null, status: 'verified', checks: [], rev: 1, createdAt: ago(900), updatedAt: ago(900) },
-    ]);
+    const questions = opts.questions ?? defaultQuestions;
+    if (/\/questions$/.test(path)) return json(questions);
+    const view = method === 'GET' && /\/questions\/\w+$/.test(path) ? questionViews(questions, path, url.searchParams, opts.garbled) : null;
+    if (view) return json(view);
+    if (/\/questions\/read-again$/.test(path)) return json(runSummary('review'));
+    if (/\/changes$/.test(path)) return json({ total: 0, items: [] });
     if (/\/issues$/.test(path)) return json([issue, issue2]);
     if (/\/contents$/.test(path)) return json(contentsOf(chapters));
     if (/\/issues\/quotes$/.test(path)) return json({});

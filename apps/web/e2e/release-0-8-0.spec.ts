@@ -491,7 +491,7 @@ test('on a phone the tabs the author scrolled stay where they are when the issue
   expect(await at()).toBe(150);
 });
 
-test('Practice names an exercise as the export and the reader do', async ({ page, request }) => {
+test('Questions names an exercise as the export and the reader do', async ({ page, request }) => {
   const book = await makeBook(request, 'Il limite di una funzione.');
   for (const statement of ['Calcola il primo limite.', 'Calcola il secondo limite.', '']) {
     const q = await request.post(`/api/projects/${book}/questions`, { headers: H, data: { kind: 'exercise', origin: 'adapted', statement, hint: '', solution: statement && 'Zero.', difficulty: 'medio', topicIds: [], chapterId: statement ? 'c1' : null } });
@@ -501,17 +501,19 @@ test('Practice names an exercise as the export and the reader do', async ({ page
   await expect(page.getByText('Exercise E1.1 has no hint.')).toBeVisible();
   await expect(page.getByText('Exercise E1.2 has no hint.')).toBeVisible();
   await page.goto(`/books/${book}/practice`);
-  await expect(page.locator('.pr-item__id')).toHaveCount(3);
-  expect((await page.locator('.pr-item__id').allTextContents()).sort()).toEqual(['E1.1', 'E1.2', 'No number yet']);
-  await page.locator('.pr-item').filter({ hasText: 'E1.2' }).click();
-  const heading = page.getByRole('region', { name: 'Question editor' }).getByRole('heading', { level: 2 });
+  await page.getByRole('button', { name: /^No topic/ }).click();
+  await expect(page.locator('.pr-row__id')).toHaveCount(3);
+  expect((await page.locator('.pr-row__id').allTextContents()).sort()).toEqual(['E1.1', 'E1.2', 'No number yet']);
+  await page.locator('.pr-row').filter({ hasText: 'E1.2' }).click();
+  const heading = page.getByRole('region', { name: 'Question', exact: true }).getByRole('heading', { level: 2 });
   await expect(heading).toHaveText('Question E1.2');
   const exam = await request.post(`/api/projects/${book}/questions`, { headers: H, data: { kind: 'exam', origin: 'authentic', statement: 'Calcola il limite.', hint: '', solution: 'Zero.', difficulty: 'medio', topicIds: [], chapterId: 'c1', number: '2', examDate: '2025-06-12' } });
   expect(exam.ok(), await exam.text()).toBeTruthy();
   await page.goto(`/books/${book}/practice?tab=exam`);
-  await expect(page.locator('.pr-item__id')).toHaveText('X2025-1, no. 2 in the exam');
-  await page.locator('.pr-item').click();
-  await expect(heading).toHaveText('Question X2025-1, no. 2 in the exam');
+  await page.getByRole('button', { name: /^No topic/ }).click();
+  await expect(page.locator('.pr-row__id')).toHaveText('X2025-1');
+  await page.locator('.pr-row').click();
+  await expect(heading).toHaveText('Question X2025-1');
 });
 
 test('a book list with only archived books does not say there are none', async ({ page }) => {

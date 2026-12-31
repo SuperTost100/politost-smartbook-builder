@@ -26,6 +26,10 @@ export const qk = {
   history: (pid: string, nodeId: string) => ['history', pid, nodeId] as const,
   preview: (pid: string, chapterId: string) => ['preview', pid, chapterId] as const,
   questions: (pid: string) => ['questions', pid] as const,
+  /** The Questions view: its counts, its lists of 25 (filter and offset follow the book in the key), and one question in full. */
+  questionCounts: (pid: string) => ['question-counts', pid] as const,
+  questionList: (pid: string) => ['question-list', pid] as const,
+  question: (id: string) => ['question', id] as const,
   assets: (pid: string) => ['assets', pid] as const,
   enrichments: (pid: string) => ['enrichments', pid] as const,
   issues: (pid: string) => ['issues', pid] as const,

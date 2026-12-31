@@ -346,12 +346,13 @@ test('text typed while a save is on its way stays in the editor as a new draft',
   expect(saved.current.markdown).toContain('PRIMA DOPO');
 });
 
-test('Practice shows a question status change without reloading', async ({ page, request }) => {
+test('Questions shows a status change without reloading', async ({ page, request }) => {
   const created = await request.post(`/api/projects/${bookId}/questions`, { headers: H, data: { kind: 'exercise', origin: 'adapted', statement: 'Calcola il limite di sin(x)/x per x che tende a 0.', hint: '', solution: 'Vale 1.', difficulty: 'medio', topicIds: [] } });
   expect(created.ok(), await created.text()).toBeTruthy();
   const q = await created.json();
   await page.goto(`/books/${bookId}/practice`);
-  const item = page.locator('.pr-item').filter({ hasText: 'Calcola il limite di sin(x)/x' });
+  await page.getByRole('button', { name: /^No topic/ }).click();
+  const item = page.locator('.pr-row').filter({ hasText: 'Calcola il limite di sin(x)/x' });
   await expect(item.locator('.ui-badge').first()).toHaveText('draft');
   // Verification finishing elsewhere (here: through the API) must show up on the open screen.
   const patched = await request.patch(`/api/questions/${q.id}`, { headers: H, data: { rev: q.rev, status: 'verified' } });
@@ -359,14 +360,15 @@ test('Practice shows a question status change without reloading', async ({ page,
   await expect(item.locator('.ui-badge').first()).toHaveText('verified', { timeout: 10_000 });
 });
 
-test('Practice summaries render every kind of formula instead of showing LaTeX', async ({ page, request }) => {
+test('The lines of Questions render every kind of formula instead of showing LaTeX', async ({ page, request }) => {
   const statement = 'Calcola $$\\lim_{x \\to 0} \\frac{1-\\cos x}{x^2}$$ poi \\(\\sqrt{2}\\) poi \\[\\int_0^1 t\\,dt\\] poi $\\alpha$ e \\(\\$5\\) fine.';
   const created = await request.post(`/api/projects/${bookId}/questions`, { headers: H, data: { kind: 'exercise', origin: 'adapted', statement, hint: '', solution: 'Vale 1.', difficulty: 'medio', topicIds: [] } });
   expect(created.ok(), await created.text()).toBeTruthy();
   await page.goto(`/books/${bookId}/practice`);
-  const item = page.locator('.pr-item').filter({ hasText: 'Calcola' }).filter({ hasText: 'fine' });
+  await page.getByRole('button', { name: /^No topic/ }).click();
+  const item = page.locator('.pr-row').filter({ hasText: 'Calcola' }).filter({ hasText: 'fine' });
   // Each of the five formulas is rendered inline, the literal dollar included, and no delimiter or TeX source is left as text.
-  const text = item.locator('.pr-item__text');
+  const text = item.locator('.pr-row__text');
   await expect(text.locator('.katex')).toHaveCount(5);
   await expect(text.locator('.katex-error')).toHaveCount(0);
   await expect(text.locator('.katex-display')).toHaveCount(0);

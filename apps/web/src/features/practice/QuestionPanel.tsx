@@ -1,0 +1,314 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, useBlocker } from 'react-router-dom';
+import { useMutation } from '@tanstack/react-query';
+import type { AiChange, Difficulty, Question, QuestionChapter, QuestionDetail, QuestionOrigin, QuestionPart } from '@smartbuilder/domain';
+import { api, apiUrl, errorText, isConflict } from '../../lib/api';
+import { useTopics } from '../../lib/queries';
+import { plural, timeAgo } from '../../lib/format';
+import { useFocusWhenLost } from '../../lib/hooks';
+import { Icon } from '../../components/Icon';
+import { AiWorking, ChangedByAi, InQueue, NextBlock } from '../../components/Path';
+import { ConfirmDialog } from '../../components/Dialog';
+import { LivePreview, SourceEditor } from '../../components/SourceEditor';
+import { useToast } from '../../components/Toast';
+import { DifficultyTag } from '../../reader/DifficultyTag';
+import { useModelLabel, useRouteLabel } from '../sources/data';
+import { useQuestionChanges, useReadAgain, useReaders, useRefreshQuestions } from './data';
+import { ORIGINS, PART_LABEL, STATUS_LABEL, STATUS_TONE } from './model';
+
+const DIFFS: Difficulty[] = ['facile', 'medio', 'difficile'];
+const TEXTS: QuestionPart[] = ['statement', 'hint', 'solution'];
+const CHECK_LABEL: Record<Question['checks'][number]['method'], string> = { 'independent-solve': 'Solved again without looking at the solution', independent: 'Solved again', source: 'Compared with its file', numeric: 'Numbers computed again', consistency: 'Data of the problem', symbolic: 'Algebra', lint: 'Text' };
+const DOING = { read: 'reading this question again', check: 'checking this question', fix: 'fixing this question' };
+
+type Draft = Pick<Question, 'statement' | 'hint' | 'solution' | 'difficulty' | 'origin' | 'topicIds' | 'chapterId'>;
+const draftOf = (q: Question): Draft => ({ statement: q.statement, hint: q.hint, solution: q.solution, difficulty: q.difficulty, origin: q.origin, topicIds: q.topicIds, chapterId: q.chapterId });
+const same = (a: Draft, b: Draft) => (Object.keys(a) as (keyof Draft)[]).every((k) => String(a[k]) === String(b[k]));
+
+/** One question beside the list, or as a screen of its own on a phone, and the next action under it. */
+export function QuestionPanel({ pid, id, detail, error, chapters, within, phone, onOpen, onBack }: {
+  pid: string; id: string; detail: QuestionDetail | undefined; error: unknown; chapters: QuestionChapter[]; /** The name of the filter the list shows, or null for the questions of one topic. */ within: string | null; phone: boolean; onOpen: (id: string) => void; onBack: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Opening a question replaces the list it was opened from, so focus goes to its heading. "Next" keeps focus on its button, and the page shows the question from its top.
+  useEffect(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body) heading.current?.focus({ preventScroll: true });
+    if ((root.current?.getBoundingClientRect().top ?? 0) < 0 || phone) root.current?.scrollIntoView({ block: 'start' });
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // While the next question loads, the head keeps the buttons it had, so the one just pressed does not lose focus.
+  const last = useRef(detail);
+  if (detail) last.current = detail;
+  const at = detail?.at;
+  const nav = (to: string | null | undefined, label: ReactNode, name: string) => (
+    <button type="button" className="ui-btn ui-btn--sm" aria-label={name} aria-disabled={!to || undefined} onClick={() => { if (to) onOpen(to); }}>{label}</button>
+  );
+  const [ownsFilled, setOwnsFilled] = useState(false);
+  const place = within ? `in "${within}"` : 'on this topic';
+  return (
+    <div className="pr-open__main">
+      <section ref={root} className="ui-card pr-panel" aria-label="Question">
+        <header className="pr-panel__head">
+          {phone && <button type="button" className="ui-btn ui-btn--sm" onClick={onBack}><Icon name="chevron-right" size={16} className="pr-flip" />Back to the list</button>}
+          <h2 ref={heading} tabIndex={-1} className="ui-panel-title">{detail ? titleOf(detail) : 'Question'}</h2>
+          {at && at.index !== null && <span className="ui-muted pr-panel__at">{at.index + 1} of {at.total} {place}</span>}
+          <div className="pr-panel__nav">
+            {nav(at?.previous, 'Previous', 'Previous question')}
+            {nav(at?.next, 'Next', 'Next question')}
+            {!phone && <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label="Close the question" onClick={onBack}><Icon name="x" /></button>}
+          </div>
+        </header>
+        {error && !detail ? <div className="ui-banner ui-banner--danger" role="alert">{errorText(error)}</div>
+          : detail ? <Body key={id} pid={pid} d={detail} chapters={chapters} onFilled={setOwnsFilled} onDeleted={() => (detail.at.next ? onOpen(detail.at.next) : onBack())} />
+            : <div className="ui-skeleton pr-panel__wait" aria-label="Loading the question" />}
+      </section>
+      {detail && (
+        <NextBlock action={at?.next
+          ? <button type="button" className={`ui-btn${ownsFilled ? '' : ' ui-btn--accent'}`} onClick={() => onOpen(at.next!)}>Next question</button>
+          : <button type="button" className={`ui-btn${ownsFilled ? '' : ' ui-btn--accent'}`} onClick={onBack}>Back to the list</button>}>
+          <strong>{at?.index == null ? `This question is no longer ${place}.` : `Question ${at.index + 1} of ${at.total} ${place}.`}</strong>
+          <span>{detail.inBook ? `It is in the book as ${detail.bookId}.` : 'It is not in the book.'}{at?.next ? '' : ' It is the last one of the list.'}</span>
+        </NextBlock>
+      )}
+    </div>
+  );
+}
+
+const titleOf = (d: QuestionDetail) => (d.bookId ? `Question ${d.bookId}` : d.question.number ? `Question ${/^\d/.test(d.question.number) ? 'no. ' : ''}${d.question.number}` : d.question.kind === 'exam' ? 'Exam question' : 'Exercise');
+
+/** The question itself. Mounted once per question, so a draft never crosses over to another one. */
+function Body({ pid, d, chapters, onFilled, onDeleted }: { pid: string; d: QuestionDetail; chapters: QuestionChapter[]; /** Whether this part shows the one filled button of the screen. */ onFilled: (yes: boolean) => void; onDeleted: () => void }) {
+  const q = d.question;
+  const toast = useToast();
+  const refresh = useRefreshQuestions(pid);
+  const topics = useTopics(pid).data ?? [];
+  const readers = useReaders();
+  const checker = useRouteLabel('checker').primary;
+  const changes = useQuestionChanges(pid, q.id).data?.items ?? [];
+  const failed = (e: unknown) => toast(errorText(e), { tone: 'danger' });
+
+  // `base` is the question the draft started from. A newer one replaces it while nothing is typed, or when only its checks moved on.
+  const [base, setBase] = useState(q);
+  const [draft, setDraft] = useState(draftOf(q));
+  const [conflict, setConflict] = useState<string | null>(null);
+  const dirty = !same(draft, draftOf(base));
+  const take = (next: Question) => { setBase(next); setDraft(draftOf(next)); setConflict(null); };
+  useEffect(() => {
+    if (q.rev <= base.rev) return;
+    if (!dirty) take(q);
+    else if (same(draftOf(q), draftOf(base))) setBase(q);
+    else setConflict('Saving would put your text over the newer one.');
+  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [part, setPart] = useState<QuestionPart>(d.garbled[0] ?? 'statement');
+  const [placing, setPlacing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const patch = useMutation({
+    mutationFn: ({ fields }: { fields: Partial<Question>; done: string }) => api('PATCH /api/questions/:qid', { params: { qid: q.id }, body: { ...fields, rev: base.rev } }),
+    onSuccess: (next, { done }) => { take(next); refresh(); toast(done); },
+    onError: (e) => { if (isConflict(e)) setConflict(errorText(e)); else failed(e); },
+  });
+  const save = () => { if (dirty && !patch.isPending) patch.mutate({ fields: draft, done: 'Question saved' }); };
+  const check = useMutation({
+    mutationFn: () => api('POST /api/questions/:qid/verify', { params: { qid: q.id } }),
+    onSuccess: () => { refresh(); toast('Checking the question', { action: { label: 'See the job', to: `/books/${pid}/run` } }); }, onError: failed,
+  });
+  const read = useReadAgain(pid);
+  const readAgain = () => read.mutate({ questionIds: [q.id] }, { onError: failed });
+  const remove = useMutation({
+    mutationFn: () => api('DELETE /api/questions/:qid', { params: { qid: q.id } }),
+    onSuccess: () => { setDeleting(false); leaving.current = true; toast('Question deleted'); refresh(); onDeleted(); }, onError: failed,
+  });
+  const loadLatest = async () => { try { take((await api('GET /api/questions/:qid', { params: { qid: q.id } })).question); refresh(); } catch (e) { failed(e); } };
+
+  // Unsaved text holds back a move to another question, to the list or to another screen until the author answers.
+  const leaving = useRef(false);
+  const blocker = useBlocker(({ currentLocation: a, nextLocation: b }) => dirty && !leaving.current && (a.pathname !== b.pathname || new URLSearchParams(a.search).get('q') !== new URLSearchParams(b.search).get('q')));
+
+  // The AI is writing this text: what the author typed meanwhile would be lost or would stop the job, so it can only be read.
+  const locked = !!d.busy && d.busy.doing !== 'check';
+  const canRead = d.readAgain.possible && !d.busy;
+  const badText = d.garbled.some((p) => p !== 'hint');
+  const offerRead = canRead && !dirty && (badText || !q.solution.trim());
+  useEffect(() => { onFilled(offerRead); return () => onFilled(false); }, [offerRead]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const readButton = (filled: boolean) => <button type="button" className={`ui-btn${filled ? ' ui-btn--accent' : ''}`} aria-disabled={read.isPending || dirty || undefined} title={dirty ? 'Save first' : undefined} onClick={() => { if (!read.isPending && !dirty) readAgain(); }}><Icon name="sparkle" />Read again with AI</button>;
+  const readSends = `Sends ${plural(d.readAgain.pages, 'page')} of ${d.source?.filename ?? 'the file'} to ${readers ?? 'the models in Connections'}.`;
+  const parts = TEXTS.filter((p) => p !== 'hint' || q.kind === 'exercise' || draft.hint);
+  // Only while the text can be saved as it is: these write one field of the stored question, next to no unsaved one.
+  const act = (label: string, run: () => void, icon?: ReactNode) => <button type="button" className="ui-btn" aria-disabled={dirty || patch.isPending || locked || undefined} title={dirty ? 'Save first' : undefined} onClick={() => { if (!dirty && !patch.isPending && !locked) run(); }}>{icon}{label}</button>;
+  // Focus goes back to the text when the button that saved or placed the question goes away with the save.
+  const firstTab = useRef<HTMLButtonElement>(null);
+  useFocusWhenLost(firstTab, base.rev);
+
+  return (
+    <>
+      <div className="pr-tags">
+        <span className={`ui-badge${STATUS_TONE[q.status]}`}>{STATUS_LABEL[q.status]}</span>
+        <span className="ui-badge">{q.origin}</span>
+        <DifficultyTag level={q.difficulty} />
+        {d.source && <span className="ui-muted ui-wrap">{[q.examGroup, q.number && d.bookId && `question ${q.number}`].filter(Boolean).join(', ') || d.source.filename}</span>}
+      </div>
+
+      {conflict && (
+        <div className="ui-banner ui-banner--warning" role="alert"><div className="ui-banner__body"><span className="ui-banner__title">This question changed since you opened it</span><span>{conflict}</span>
+          <div className="ui-banner__actions"><button type="button" className="ui-btn ui-btn--sm" onClick={() => void loadLatest()}>Load the latest text</button></div></div></div>
+      )}
+      {d.busy && (
+        <div className="ui-banner ui-banner--info" role="status"><div className="ui-banner__body"><span className="pr-tags">{d.busy.state === 'now' ? <AiWorking /> : <InQueue />}<span>{d.busy.state === 'now' ? `The AI is ${DOING[d.busy.doing]}.` : `Waiting for its turn: ${{ read: 'to be read again', check: 'to be checked', fix: 'to be fixed' }[d.busy.doing]}.`}{locked ? ' The text can be edited again after that.' : ''}</span></span>
+          <div className="ui-banner__actions"><Link className="ui-btn ui-btn--sm" to={`/books/${pid}/run/${d.busy.runId}`}>See the job</Link></div></div></div>
+      )}
+      {changes.length > 0 && !d.busy && <Changes pid={pid} items={changes} locked={dirty} />}
+      {!d.busy && d.garbled.length > 0 && (
+        <div className="ui-banner ui-banner--warning"><div className="ui-banner__body">
+          <span className="ui-banner__title">{badText ? 'The text looks garbled' : 'The hint looks garbled'}</span>
+          <span>{badText ? `The formulas lost their layout when the PDF was read, so the reader would show the ${d.garbled.map((p) => PART_LABEL[p].toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1')} below as ${d.garbled.length > 1 ? 'they are' : 'it is'}.` : 'Reading the page again does not correct a hint, because the files print the hints on other pages. Correct it below, or empty it.'}
+            {badText && d.garbled.includes('hint') && ' The hint is not read again: correct it by hand, or empty it.'}</span>
+          {badText && (offerRead ? <div className="pr-send">{readButton(true)}<span>{readSends}</span></div> : !dirty && d.readAgain.why && <span>{WHY_NOT[d.readAgain.why]}</span>)}
+        </div></div>
+      )}
+      {!d.busy && !badText && !q.solution.trim() && (
+        <div className="ui-banner ui-banner--warning"><div className="ui-banner__body"><span className="ui-banner__title">This question has no solution</span>
+          {offerRead ? <><span>The AI can look for it on the page, and writes one if the page has none.</span><div className="pr-send">{readButton(true)}<span>{readSends}</span></div></> : <span>Write it below.</span>}</div></div>
+      )}
+      {!d.busy && d.lastReading && <p className="ui-muted" role="status">{LAST[d.lastReading.outcome]} ({timeAgo(d.lastReading.at)}). {d.lastReading.message}</p>}
+
+      <div className={`pr-work${d.source?.pages.length ? ' has-page' : ''}`}>
+        {!!d.source?.pages.length && (
+          <section className="pr-page-image" aria-label="In the file">
+            <h3 className="ui-meta">In the file</h3>
+            <div className="pr-page-image__scroll" tabIndex={0} role="group" aria-label={`Pages of ${d.source.filename}`}>
+              {d.source.pages.map((p) => <PageImage key={p.idx} rid={d.source!.resourceId} idx={p.idx} name={`${d.source!.filename}, page ${p.label || p.idx + 1}`} />)}
+            </div>
+          </section>
+        )}
+        <section className="pr-text" aria-label="Text">
+          <h3 className="ui-meta">Text</h3>
+          <div className="ui-tabs" role="tablist" aria-label="Part of the question">
+            {parts.map((p, i) => <button key={p} ref={i === 0 ? firstTab : undefined} type="button" role="tab" className="ui-tab" aria-selected={part === p} onClick={() => setPart(p)}>{PART_LABEL[p]}{draft[p].trim() ? '' : ' (empty)'}</button>)}
+          </div>
+          {!locked && <SourceEditor key={part} value={draft[part]} onChange={(v) => setDraft((x) => ({ ...x, [part]: v }))} onSave={save} label={`Source of the ${part}`} minRows={5} />}
+          <LivePreview source={draft[part]} label={`${PART_LABEL[part]} as the reader shows it`} />
+        </section>
+      </div>
+
+      {placing && !locked && <Placement draft={draft} set={(x) => setDraft((y) => ({ ...y, ...x }))} chapters={chapters} topics={topics} />}
+      {!d.inBook && <p className="ui-muted">{q.chapterId ? 'Not in the book yet: its chapter has no text, or its statement is empty.' : 'Not in the book: it has no chapter. The AI may still see it as an example when it writes exercises.'}</p>}
+
+      <div className="pr-actions">
+        {/* aria-disabled, not disabled: a save leaves nothing to save, and the button pressed keeps keyboard focus. */}
+        {dirty && <button type="button" className="ui-btn" aria-disabled={patch.isPending || undefined} onClick={save}><Icon name="check" />Save</button>}
+        {dirty && <button type="button" className="ui-btn ui-btn--ghost" onClick={() => { setDraft(draftOf(base)); }}>Discard my changes</button>}
+        {q.status !== 'verified' && act('Mark as verified', () => patch.mutate({ fields: { status: 'verified' }, done: 'Marked as verified' }))}
+        <button type="button" className="ui-btn" aria-expanded={placing} aria-disabled={locked || undefined} onClick={() => { if (!locked) setPlacing(!placing); }}>Change topic</button>
+        {q.chapterId ? act('Take out of the book', () => patch.mutate({ fields: { chapterId: null }, done: 'Taken out of the book' })) : !placing && act('Put in the book', () => setPlacing(true))}
+        {!d.busy && act('Check with AI', () => { if (!check.isPending) check.mutate(); })}
+        {canRead && !offerRead && readButton(false)}
+        <button type="button" className="ui-btn ui-btn--ghost ui-btn--danger pr-actions__end" onClick={() => setDeleting(true)}><Icon name="trash" />Delete</button>
+      </div>
+      {!d.busy && <p className="ui-muted pr-small">Check with AI sends the question to {checker ?? 'the model in Connections'}, which solves it again and compares the results.{canRead && !offerRead ? ` Read again with AI: ${readSends[0]!.toLowerCase()}${readSends.slice(1)}` : ''}</p>}
+
+      <Checks q={q} pid={pid} />
+
+      <ConfirmDialog open={deleting} title="Delete question" message="This question is removed from the book and cannot be restored." confirmLabel="Delete question" danger busy={remove.isPending} onClose={() => setDeleting(false)} onConfirm={() => remove.mutate()} />
+      <ConfirmDialog open={blocker.state === 'blocked'} title="Leave without saving?" message="You changed this question and did not save it." confirmLabel="Leave without saving" cancelLabel="Go on editing" danger onClose={() => blocker.reset?.()} onConfirm={() => blocker.proceed?.()} />
+    </>
+  );
+}
+
+const WHY_NOT = {
+  edited: 'You edited this question, so the AI does not read it again. Correct the text below.',
+  'no-page': 'No page of your files holds this question. Correct the text below.',
+  'left-out': 'Its file is left out of the book in Sources, so its page cannot be read. Correct the text below.',
+};
+const LAST = {
+  unreadable: 'The AI could not read this question on its page, so the text stayed as it was',
+  failed: 'The last reading failed, and the text stayed as it was',
+  unchanged: 'The AI read the page again and found the same text',
+  edited: 'You edited the question while the AI was reading it, so your text stayed. What the AI read is in Review',
+};
+
+function PageImage({ rid, idx, name }: { rid: string; idx: number; name: string }) {
+  const [failed, setFailed] = useState(false);
+  const url = apiUrl('GET /api/resources/:rid/pages/:idx/image', { params: { rid, idx } });
+  return (
+    <figure>
+      {failed ? <p className="ui-muted">This page could not be shown.</p> : <a href={url} target="_blank" rel="noreferrer" title="Open the page in a new tab"><img src={url} alt={name} loading="lazy" onError={() => setFailed(true)} /></a>}
+      <figcaption className="ui-muted ui-wrap">{name}</figcaption>
+    </figure>
+  );
+}
+
+/** Before and after of what the AI wrote, with Undo and Keep. The change is already in the question. */
+function Changes({ pid, items, locked }: { pid: string; items: AiChange[]; locked: boolean }) {
+  const toast = useToast();
+  const refresh = useRefreshQuestions(pid);
+  const model = useModelLabel(items[0]!.model);
+  const decide = useMutation({
+    mutationFn: (action: 'undo' | 'keep') => api('POST /api/projects/:id/changes/decide', { params: { id: pid }, body: { action, ids: items.map((c) => c.id) } }),
+    onSuccess: (r, action) => { refresh(); if (r.refused.length) toast(r.refused[0]!.reason, { tone: 'danger' }); else toast(action === 'undo' ? 'The text is back as it was' : 'Change kept'); },
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+  });
+  const button = (action: 'undo' | 'keep', label: string) => <button type="button" className="ui-btn ui-btn--sm" aria-disabled={decide.isPending || locked || undefined} title={locked ? 'Save first' : undefined} onClick={() => { if (!decide.isPending && !locked) decide.mutate(action); }}>{label}</button>;
+  const order = [...items].sort((a, b) => TEXTS.indexOf(a.field ?? 'statement') - TEXTS.indexOf(b.field ?? 'statement'));
+  return (
+    <section className="pr-change" aria-label="Changed by AI">
+      <div className="pr-tags"><ChangedByAi /><span className="ui-muted">{[timeAgo(items[0]!.createdAt), model, items[0]!.reason === 'read-again' ? 'read again from its page' : items[0]!.reason === 'fix' ? 'fix for a finding' : 'rewritten'].filter(Boolean).join(', ')}</span></div>
+      {order.map((c) => (
+        <div key={c.id} className="pr-change__pair">
+          <LivePreview source={c.before} label={`${PART_LABEL[c.field ?? 'statement']} before`} />
+          <LivePreview source={c.after} label={`${PART_LABEL[c.field ?? 'statement']} after`} />
+        </div>
+      ))}
+      <div className="pr-send">{button('undo', 'Undo')}{button('keep', 'Keep')}<span className="ui-muted">The change is already in the question. Keep only takes this mark away.</span></div>
+    </section>
+  );
+}
+
+function Placement({ draft, set, chapters, topics }: { draft: Draft; set: (d: Partial<Draft>) => void; chapters: QuestionChapter[]; topics: { id: string; name: string }[] }) {
+  const known = new Set(topics.map((t) => t.id));
+  return (
+    <section className="pr-placement" aria-label="Topic and chapter">
+      <div className="pr-meta">
+        <label className="ui-field"><span className="ui-field__label">Chapter</span>
+          <select className="ui-select ui-select--sm" value={draft.chapterId ?? ''} onChange={(e) => set({ chapterId: e.target.value || null })}>
+            <option value="">None, not in the book</option>{chapters.map((c) => <option key={c.chapterId} value={c.chapterId}>{c.number}. {c.title}</option>)}</select></label>
+        <label className="ui-field"><span className="ui-field__label">Difficulty</span>
+          <select className="ui-select ui-select--sm" value={draft.difficulty} onChange={(e) => set({ difficulty: e.target.value as Difficulty })}>{DIFFS.map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
+        <label className="ui-field"><span className="ui-field__label">Origin</span>
+          <select className="ui-select ui-select--sm" value={draft.origin} onChange={(e) => set({ origin: e.target.value as QuestionOrigin })}>{ORIGINS.map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
+      </div>
+      <fieldset className="pr-topiclist"><legend className="ui-field__label">Topics</legend>
+        {topics.map((t) => (
+          // An id of a topic that Map topics replaced since names nothing: the first choice drops it.
+          <label key={t.id} className="ui-check"><input type="checkbox" checked={draft.topicIds.includes(t.id)} onChange={(e) => set({ topicIds: [...draft.topicIds.filter((x) => known.has(x) && x !== t.id), ...(e.target.checked ? [t.id] : [])] })} /><span className="ui-wrap">{t.name}</span></label>
+        ))}
+        {topics.length === 0 && <span className="ui-muted">No topics yet.</span>}
+      </fieldset>
+    </section>
+  );
+}
+
+function Checks({ q, pid }: { q: Question; pid: string }) {
+  return (
+    <section aria-label="Checks" className="pr-checks">
+      <h3 className="ui-meta">Checks</h3>
+      {q.checks.length === 0 ? <p className="ui-muted">No check has run on this text.</p> : <ul className="pr-checks__list">{q.checks.map((c, i) => <Check key={i} c={c} />)}</ul>}
+      {q.status === 'issue' && <p><Link to={`/books/${pid}/review`}>See its finding in Review</Link></p>}
+    </section>
+  );
+}
+
+function Check({ c }: { c: Question['checks'][number] }) {
+  const model = useModelLabel(c.model);
+  const imported = c.method === 'lint' && c.detail === 'imported';
+  return (
+    <li className={`pr-check${c.ok ? ' is-ok' : ' is-bad'}`}>
+      <Icon name={c.ok ? 'check' : 'x'} size={14} />
+      <span><strong>{imported ? 'Read from the page of its file' : `${CHECK_LABEL[c.method]}: ${c.ok ? 'passed' : 'failed'}`}</strong>{model && <span className="ui-muted">, by {model}</span>}{!imported && <><br /><span className="ui-muted ui-wrap">{c.detail}</span></>}</span>
+    </li>
+  );
+}

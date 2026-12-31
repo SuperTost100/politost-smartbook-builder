@@ -1,0 +1,3 @@
+.wr-switch .ui-tab { text-decoration: none; }
+.wr-switch .ui-tab[aria-current='page'] { background: var(--accent-soft); color: var(--accent-text); }
+@media (max-width: 720px) { .wr-switch .ui-tab { height: 40px; } }

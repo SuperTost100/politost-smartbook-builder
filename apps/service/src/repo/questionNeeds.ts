@@ -58,7 +58,7 @@ export function questionLights(ctx: AppContext, projectId: string): QuestionLigh
 export interface BookTopics {
   names: Map<string, { name: string; priority: string }>;
   /** Null before there is an outline: then no topic counts as removed. */
-  chapters: { id: string; title: string; topicIds: string[] }[] | null;
+  chapters: { id: string; title: string; sectionIds: string[]; topicIds: string[] }[] | null;
 }
 
 export function bookTopics(ctx: AppContext, projectId: string): BookTopics {
@@ -68,7 +68,7 @@ export function bookTopics(ctx: AppContext, projectId: string): BookTopics {
   const outline = row ? json<Pick<Outline, 'chapters'>>(row.outline, { chapters: [] }) : null;
   return {
     names: new Map(ctx.db.all<{ id: string; name: string; priority: string }>('SELECT id, name, priority FROM topics WHERE project_id = ? ORDER BY rowid', projectId).map((t) => [t.id, t])),
-    chapters: outline && outline.chapters.map((c) => ({ id: c.id, title: c.title, topicIds: [...new Set((c.sections ?? []).flatMap((s) => s.topicIds ?? []))] })),
+    chapters: outline && outline.chapters.map((c) => ({ id: c.id, title: c.title, sectionIds: (c.sections ?? []).map((s) => s.id), topicIds: [...new Set((c.sections ?? []).flatMap((s) => s.topicIds ?? []))] })),
   };
 }
 
