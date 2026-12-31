@@ -1,11 +1,13 @@
 import { onOutlineApproved } from '../pipeline/runs.ts';
+import { examSessionTotal } from '../pipeline/exam.ts';
+import { badInput } from '../repo/errors.ts';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { bookOptionsSchema, outlineSchema, projectInputSchema, type BookOptionsPatch } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import {
   approveOutline, archiveProject, unarchiveProject, createProject, deleteProject, getProjectSummary, getTopic, latestOutlineRevision,
-  listOutlineHistory, listProjects, listTopics, saveOutline, updateProject, updateTopic,
+  getOutlineRevision, listOutlineHistory, listProjects, listTopics, saveOutline, sectionsToSettle, updateProject, updateTopic,
 } from '../repo/index.ts';
 import { idParam, parse, projectOf } from './util.ts';
 
@@ -60,13 +62,13 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.get('/api/projects/:id/outline', async (req) => {
     const id = projectOf(ctx, req);
-    return { current: latestOutlineRevision(ctx, id), history: listOutlineHistory(ctx, id) };
+    return { current: latestOutlineRevision(ctx, id), history: listOutlineHistory(ctx, id), examSessions: examSessionTotal(ctx, id) };
   });
 
   app.put('/api/projects/:id/outline', async (req) => {
     const id = projectOf(ctx, req);
-    const body = parse(z.object({ outline: outlineSchema, baseRevId: z.string().nullable().default(null) }), req.body);
-    const rev = saveOutline(ctx, id, { outline: body.outline, baseRevId: body.baseRevId, origin: 'human' });
+    const body = parse(z.object({ outline: outlineSchema, baseRevId: z.string().nullable().default(null), typing: z.boolean().optional() }), req.body);
+    const rev = saveOutline(ctx, id, { outline: body.outline, baseRevId: body.baseRevId, origin: 'human', typing: body.typing });
     ctx.events.emit('outline.created', { revId: rev.id, origin: 'human' }, { projectId: id });
     return rev;
   });
@@ -74,6 +76,10 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/projects/:id/outline/approve', async (req) => {
     const id = projectOf(ctx, req);
     const { revId } = parse(z.object({ revId: z.string().min(1) }), req.body);
+    const rev = getOutlineRevision(ctx, id, revId);
+    // An outline approved before keeps its approval, whatever it was approved with.
+    const open = rev.approvedAt ? 0 : sectionsToSettle(ctx, id, rev.outline);
+    if (open) throw badInput(open === 1 ? 'One section has no source material.' : `${open} sections have no source material.`, 'For each one, add sources, allow outside material or remove it. Then approve the outline.');
     const approved = approveOutline(ctx, id, revId);
     onOutlineApproved(ctx, id);
     return approved;

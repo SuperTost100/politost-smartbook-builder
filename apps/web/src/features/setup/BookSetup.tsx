@@ -42,6 +42,7 @@ const FIELD_LABEL: Record<FieldKey, string> = {
   'options.offProgram': 'Sections outside the course program', 'options.outlineGate': 'Outline approval gate', 'options.firstChapterGate': 'First-chapter approval gate',
   'options.exercisesPerTopic': 'Exercises per topic', 'options.exercisesPerHotTopic': 'Exercises per high-priority topic', 'options.noClaudeFallback': 'When Claude usage runs out',
   'options.reviewSamples': 'Reviewer reads per chapter', 'options.chapterScope': 'Chapters in scope', 'options.selfCheck': 'Self-check', 'options.studentCheck': 'Student check',
+  'options.examKinds': 'How the exam is', 'options.examNotes': 'Notes on the exam',
 };
 const CHOICE_LABEL: Partial<Record<FieldKey, Record<string, string>>> = {
   language: { it: 'Italian', en: 'English' }, 'options.labLanguage': { python: 'Python', matlab: 'MATLAB' }, 'options.figurePolicy': { helpful: 'Where they help', generous: 'Generous' },

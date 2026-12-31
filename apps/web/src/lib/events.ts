@@ -20,10 +20,10 @@ const TASK_SUCCEEDED_KEYS = ['questions', 'assets', 'enrichments', 'issues', 'to
  */
 const INVALIDATE: Record<string, string[]> = {
   // `resources` is here because a split with AI replaces a file's questions and its counts while the run is still going.
-  'task.state': ['runs', 'run', 'project', 'projects', 'program', 'alignment', 'resources'],
+  'task.state': ['runs', 'run', 'project', 'projects', 'program', 'alignment', 'resources', 'sources-state'],
   'task.progress': ['run'],
   // A run that starts or ends changes which issues are being fixed.
-  'run.state': ['issues', 'section', 'runs', 'run', 'project', 'projects', 'program', 'alignment'],
+  'run.state': ['issues', 'section', 'runs', 'run', 'project', 'projects', 'program', 'alignment', 'sources-state'],
   'content.saved': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects', 'changes'],
   'proposal.created': ['contents', 'section', 'history', 'issues'],
   'proposal.decided': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
@@ -32,8 +32,8 @@ const INVALIDATE: Record<string, string[]> = {
   'question.updated': ['questions', 'topics', 'changes'],
   'asset.updated': ['assets', 'preview'],
   'enrichment.updated': ['enrichments'],
-  'resource.state': ['resources', 'pages', 'page', 'source-index', 'links', 'project', 'projects'],
-  'link.state': ['links', 'resources', 'pages', 'page', 'project', 'projects'],
+  'resource.state': ['resources', 'pages', 'page', 'source-index', 'links', 'sources-state', 'project', 'projects'],
+  'link.state': ['links', 'sources-state', 'resources', 'pages', 'page', 'project', 'projects'],
   'outline.created': ['outline', 'contents', 'topics', 'project', 'projects'],
   'export.ready': ['exports', 'project', 'projects'],
 };

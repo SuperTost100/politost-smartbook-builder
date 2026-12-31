@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
-import { getLink, getResource, linksOfResource, listLinks, notReady, updateLink } from '../repo/index.ts';
+import { getLink, getResource, linksOfResource, listLinks, notReady, sourcesState, updateLink } from '../repo/index.ts';
 import { scanLinks, scanUnscannedFiles } from '../extract/scan.ts';
 import { acceptArchive, attachFile, chooseDocument, dropLinkSource, readLinks } from '../pipeline/links.ts';
 import { idParam, parse, projectOf } from './util.ts';
@@ -17,6 +17,13 @@ export function registerLinkRoutes(app: FastifyInstance, ctx: AppContext) {
     const projectId = projectOf(ctx, req);
     await scanUnscannedFiles(ctx, projectId);
     return listLinks(ctx, projectId);
+  });
+
+  app.get('/api/projects/:id/sources/state', async (req) => {
+    const projectId = projectOf(ctx, req);
+    // Files read before links were found in them get their links here, so the counts of the first view are complete.
+    await scanUnscannedFiles(ctx, projectId);
+    return sourcesState(ctx, projectId);
   });
 
   app.post('/api/resources/:rid/links/scan', async (req) => {

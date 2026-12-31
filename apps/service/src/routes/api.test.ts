@@ -344,7 +344,7 @@ describe('resources', () => {
 describe('outline', () => {
   it('detects a stale base revision and approval moves the project to drafting', async () => {
     const { body: p } = await t.req('POST', '/api/projects', projectBody('outline'));
-    const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'A' }] }] };
+    const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'A', outside: true }] }] };
 
     const first = await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null });
     assert.equal(first.status, 200);

@@ -6,7 +6,7 @@ import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import { ExtractError } from '../extract/errors.ts';
 import {
-  claimResource, deleteResource, getPage, getResource, getSourceIndex, listPages, listResources, notReady, runActive, sourceBusy, updateResource,
+  claimResource, deleteResource, getPage, getResource, getSourceIndex, leavePagesOut, listPages, listResources, notReady, runActive, sourceBusy, sourceStates, updateResource,
 } from '../repo/index.ts';
 import { computePriorities } from '../pipeline/prepare.ts';
 import { workedOnQuestions } from '../pipeline/examSplit.ts';
@@ -132,6 +132,17 @@ export function registerResourceRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/resources/:rid/pages/read', async (req) => {
     const body = parse(z.object({ pages: z.array(z.number().int().min(0)).max(5000).optional() }), req.body ?? {});
     return deps.readPages(ctx, getResource(ctx, idParam(req, 'rid')).id, body.pages);
+  });
+
+  app.post('/api/resources/:rid/pages/leave-out', async (req) => {
+    const r = getResource(ctx, idParam(req, 'rid'));
+    const body = parse(z.object({ pages: z.array(z.number().int().min(0)).max(5000).optional(), out: z.boolean() }), req.body);
+    const state = sourceStates(ctx, r.projectId).find((s) => s.resourceId === r.id)!;
+    const pages = body.pages ?? (body.out ? [...state.image, ...state.garbled, ...state.failed.map((p) => p.idx)] : state.leftOut);
+    if (pages.some((p) => p >= state.pages)) throw new HttpError(404, 'not_found', 'This file does not have one of those pages.', 'Reload the page and try again.');
+    leavePagesOut(ctx, r.id, pages, body.out);
+    ctx.events.emit('resource.state', { resourceId: r.id }, { projectId: r.projectId });
+    return { ok: true as const };
   });
 
   app.get('/api/resources/:rid/pages/:idx', async (req) => getPage(ctx, getResource(ctx, idParam(req, 'rid')).id, intParam(req, 'idx')));

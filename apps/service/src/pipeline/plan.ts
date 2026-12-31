@@ -5,7 +5,7 @@ import { json, newId, now } from '../db/db.ts';
 import { runRole } from '../llm/index.ts';
 import { TaskError, WaitForUser, type TaskContext } from '../queue/queue.ts';
 import { chapterPlanPrompt, chapterPlanSchema, outlinePrompt, plannedOutlineSchema, programItemsText, type ChapterPlan } from './prompts.ts';
-import { readyProgram } from '../repo/program.ts';
+import { examAnswer, readyProgram } from '../repo/program.ts';
 import { appendExamGuides, chapterExamStats, chapterTopicIds, examFrequency, examLabel, examSessionTotal, examSymbols, frequencyWord, type ExamQuestionRef } from './exam.ts';
 import { sourceIndexesText } from './prepare.ts';
 import { loadOutline, loadProject, loadTopics, slugify, truncate } from './util.ts';
@@ -30,7 +30,9 @@ export async function outlinePlan(ctx: AppContext, t: TaskContext) {
   const { data, route } = await runRole(ctx, {
     role: 'planner',
     ...outlinePrompt({
-      title: project.title, subject: project.subject, language: project.language, audience: project.audience, goals: project.goals, topics: topicText,
+      title: project.title, subject: project.subject, language: project.language, audience: project.audience,
+      // With a program, the author's answer about the exam is part of the exam format.
+      goals: [project.goals, program ? '' : examAnswer(project.options)].filter(Boolean).join('\n'), topics: topicText,
       indexes: sourceIndexesText(ctx, resources), sessions, program: program ? { items: program.items, exam: program.examFormat } : undefined, profile: subjectProfileOf(project),
     }),
     schema: plannedOutlineSchema, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,

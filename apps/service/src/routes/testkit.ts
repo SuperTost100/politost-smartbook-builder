@@ -47,8 +47,9 @@ export async function startApp(): Promise<TestApp> {
 
 export const projectBody = (slug = 'analisi-1') => ({ title: 'Analisi 1', subject: 'Analisi matematica', slug, authors: ['Ada'], language: 'it' });
 
+/** No topics, so its sections allow outside material: without that choice the API does not approve them. */
 export const sampleOutline = {
-  chapters: [{ id: 'c1', slug: 'limiti', title: 'Limiti', sections: [{ id: 's1', title: 'Definizione' }, { id: 's2', title: 'Teoremi' }] }],
+  chapters: [{ id: 'c1', slug: 'limiti', title: 'Limiti', sections: [{ id: 's1', title: 'Definizione', outside: true }, { id: 's2', title: 'Teoremi', outside: true }] }],
 };
 
 /** Project with an approved one-chapter outline. Returns ids. */

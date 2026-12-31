@@ -15,10 +15,12 @@ const MAX_ITEMS = 400;
 
 /**
  * A running reading would overwrite a new input or the author's edits with items from the old text. A cancelling one
- * still counts until its task exits (activeRun leaves it out so a new reading starts a run of its own).
+ * still counts until its task exits (activeRun leaves it out so a new reading starts a run of its own). Map topics can
+ * read the program too, so its unfinished reading counts as well.
  */
 const readingBlocker = (ctx: AppContext, id: string) => (activeRun(ctx, id, 'program')
-  || ctx.db.get(`SELECT id FROM runs WHERE project_id = ? AND kind = 'program' AND status = 'cancelling' LIMIT 1`, id))
+  || ctx.db.get(`SELECT id FROM runs WHERE project_id = ? AND kind = 'program' AND status = 'cancelling' LIMIT 1`, id)
+  || ctx.db.get(`SELECT id FROM tasks WHERE project_id = ? AND kind = 'program.parse' AND state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped') LIMIT 1`, id))
   ? new HttpError(409, 'program_running', 'The program is being read right now.', 'Wait for the reading to finish, then try again.')
   : null;
 
@@ -27,11 +29,12 @@ export function registerProgramRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.put('/api/projects/:id/program', async (req) => {
     const id = projectOf(ctx, req);
-    const input = parse(programInputSchema, req.body);
+    const { read, ...input } = parse(programInputSchema.extend({ read: z.boolean().default(true) }), req.body);
     if (!input.text.trim() && !input.url) throw new HttpError(400, 'invalid', 'There is no program to read.', 'Paste the program text or give the address of the course guide.');
     const reading = readingBlocker(ctx, id);
     if (reading) throw reading;
-    saveProgramInput(ctx, id, { text: input.text, url: input.url });
+    saveProgramInput(ctx, id, { text: input.text, url: input.url }, read);
+    if (!read) return { program: getProgram(ctx, id)!, run: null };
     try {
       const run = deps.startRun(ctx, id, 'program');
       return { program: getProgram(ctx, id)!, run };

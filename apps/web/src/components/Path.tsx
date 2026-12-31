@@ -3,13 +3,13 @@ import { STEPS, STEP_LABEL, type StepId } from '@smartbuilder/domain';
 import { Icon } from './Icon';
 import './path.css';
 
-/** The head of a step's screen: "Step 5 of 6", the name, one line that says what the screen is for, and its switch or actions on the right. */
-export function StepHead({ step, lede, children }: { step: StepId; lede: string; children?: ReactNode }) {
+/** The head of a step's screen: "Step 5 of 6", the name (or `title`, as in "New book"), one line that says what the screen is for, and its switch or actions on the right. */
+export function StepHead({ step, title, lede, children }: { step: StepId; title?: string; lede: string; children?: ReactNode }) {
   return (
     <div className="ui-page__head">
       <div>
         <p className="pt-stepno">Step {STEPS.indexOf(step) + 1} of {STEPS.length}</p>
-        <h1 className="ui-screen-title">{STEP_LABEL[step]}</h1>
+        <h1 className="ui-screen-title">{title ?? STEP_LABEL[step]}</h1>
         <p className="ui-lede">{lede}</p>
       </div>
       {children && <div className="ui-page__actions">{children}</div>}
