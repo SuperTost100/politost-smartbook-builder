@@ -117,11 +117,10 @@ export function ProgramCoverage({ outline, items, onExclude }: { outline: Outlin
           <li key={item.key} className="ol-topic is-gap">
             <div className="ol-topic__top">
               <span className="ol-topic__name ui-wrap">{item.title}</span>
+              {onExclude && excluding !== item.key && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => { setExcluding(item.key); setReason(''); }}>Leave out</button>}
               <span className="ui-badge ui-badge--warning">Uncovered</span>
             </div>
-            {!onExclude ? null : excluding !== item.key ? (
-              <div className="ol-topic__row"><button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => { setExcluding(item.key); setReason(''); }}>Leave out</button></div>
-            ) : (
+            {onExclude && excluding === item.key && (
               <form className="ol-exclude" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) { onExclude(item.key, reason.trim()); setExcluding(null); } }}>
                 <input className="ui-input ui-input--sm" aria-label={`Reason for leaving out ${item.title}`} placeholder="Why leave it out" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
                 <button type="submit" className="ui-btn ui-btn--sm" disabled={!reason.trim()}>Leave out</button>

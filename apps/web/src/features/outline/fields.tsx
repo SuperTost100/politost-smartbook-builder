@@ -22,7 +22,9 @@ export function Lines({ id, label, value, onChange, rows = 2 }: { id: string; la
 
 export function TopicPicker({ topics, value, onChange, id }: { topics: Topic[]; value: string[]; onChange: (v: string[]) => void; id: string }) {
   const [q, setQ] = useState('');
-  const shown = topics.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
+  // The linked ones first, in the order the list opened with, so a tick does not move the line under the pointer.
+  const [first] = useState(() => new Set(value));
+  const shown = [...topics.filter((t) => first.has(t.id)), ...topics.filter((t) => !first.has(t.id))].filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
   if (topics.length === 0) return <p className="ui-muted ol-hint">No topics yet. Map topics on Sources finds them.</p>;
   return (
     <div className="ui-field">
@@ -43,7 +45,8 @@ export function TopicPicker({ topics, value, onChange, id }: { topics: Topic[]; 
 
 export function ProgramPicker({ items, value, onChange, id }: { items: ProgramItem[]; value: string[]; onChange: (v: string[]) => void; id: string }) {
   const [q, setQ] = useState('');
-  const shown = items.filter((t) => t.title.toLowerCase().includes(q.toLowerCase()));
+  const [first] = useState(() => new Set(value));
+  const shown = [...items.filter((t) => first.has(t.key)), ...items.filter((t) => !first.has(t.key))].filter((t) => t.title.toLowerCase().includes(q.toLowerCase()));
   // Keys the program no longer has stay listed, so the author can untick them.
   const stale = value.filter((k) => !items.some((t) => t.key === k));
   return (

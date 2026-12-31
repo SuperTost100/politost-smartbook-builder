@@ -50,6 +50,11 @@ export default function OutlinePage() {
   // Items from an earlier reading stay in use while a new one runs or fails, as in the service.
   const programItems = programQ.data?.items ?? [];
 
+  const programLinked = useMemo(() => {
+    const own = (draft?.chapters ?? []).flatMap((c) => c.sections).filter((s) => s.role !== 'exam-guide');
+    return programItems.length > 0 && own.filter((s) => s.programItems.length).length * 2 > own.length;
+  }, [draft, programItems.length]);
+
   const approved = !!current?.approvedAt && !edit.waiting;
   const readOnly = approved && !reopened;
   const approvedBefore = !!current?.approvedAt || (outlineQ.data?.history ?? []).some((h) => h.approvedAt);
@@ -96,7 +101,7 @@ export default function OutlinePage() {
   };
 
   const ctx: OutlineContext = {
-    pid, topics, topicById, resources, programItems, programKnown: programQ.data !== undefined, standing, editing, setEditing, readOnly,
+    pid, topics, topicById, resources, programItems, programKnown: programQ.data !== undefined, programLinked, standing, editing, setEditing, readOnly,
     allowOutside: (ids, allow = true) => update((o) => ({
       ...o,
       chapters: o.chapters.map((c) => ({ ...c, sections: c.sections.map((s) => { if (!ids.includes(s.id)) return s; const { outside: _, ...rest } = s; return allow ? { ...rest, outside: true } : rest; }) })),
@@ -258,15 +263,15 @@ function Standing({ ctx, outline, onShow }: { ctx: OutlineContext; outline: Outl
       {!readOnly && open.length > 0 && (
         <>
           <p><strong>{plural(open.length, 'section')} in {chapterList(chapters)} {open.length === 1 ? 'has' : 'have'} none.</strong> {whyBare(bare)} The writer would have nothing to write from.</p>
-          <p>{open.length === 1 ? 'Choose here, or in its chapter below:' : `Choose for all ${open.length} here, or chapter by chapter below:`}</p>
+          <p>{open.length === 1 ? 'Choose here, or in its chapter below:' : `Choose for ${open.length === 2 ? 'both' : `all ${open.length}`} here, or chapter by chapter below:`}</p>
           <SourceChoice ctx={ctx} ids={open} removeLabel={open.length === 1 ? 'Remove it' : 'Remove them'} them={open.length > 1} />
           <p className="ui-muted ol-hint">If you add sources, map the topics again on Sources. Then link the new topics to the sections here, or generate the outline again.</p>
         </>
       )}
-      <p className="ui-muted">
-        {programItems.length > 0 && <>Course program: {p.done} of {programItems.length} items have a section.{p.gaps > 0 && <> <button type="button" className="ui-btn ui-btn--link" onClick={() => onShow('ol-program')}>See the {p.gaps === 1 ? 'one' : p.gaps} without</button></>} </>}
-        {topics.length > 0 && <>Topics: {t.done} of {topics.length} are in a section.{t.gaps > 0 && <> <button type="button" className="ui-btn ui-btn--link" onClick={() => onShow('ol-topics')}>See the {t.gaps === 1 ? 'one' : t.gaps} without</button></>}</>}
-      </p>
+      <div className="ui-muted">
+        {programItems.length > 0 && <p>Course program: {p.done} of {programItems.length} items have a section.{p.gaps > 0 && <> <button type="button" className="ui-btn ui-btn--link" onClick={() => onShow('ol-program')}>See the {p.gaps === 1 ? 'one' : p.gaps} without</button></>}</p>}
+        {topics.length > 0 && <p>Topics: {t.done} of {topics.length} are in a section.{t.gaps > 0 && <> <button type="button" className="ui-btn ui-btn--link" onClick={() => onShow('ol-topics')}>See the {t.gaps === 1 ? 'one' : t.gaps} without</button></>}</p>}
+      </div>
     </section>
   );
 }

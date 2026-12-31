@@ -25,7 +25,7 @@ test('the first view has one line per chapter, and loads neither the questions n
   await openChapter(page, /Limiti e continuità/);
   await expect(page.locator('.ol-section')).toHaveCount(4);
   // Two topics whose pages touch read as one range, linked to its first page.
-  const source = page.locator('.ol-section', { hasText: 'Definizione di limite' }).getByRole('link', { name: '1 to 20' });
+  const source = page.locator('.ol-section', { hasText: 'Definizione di limite' }).getByRole('link', { name: '1 to 20', exact: true });
   await expect(source).toHaveAttribute('href', '/books/p1/sources/rs1/pages/1');
   await expect(page.getByRole('textbox')).toHaveCount(0);
 });
@@ -73,7 +73,7 @@ test('leaving saves first and asks only when the save fails', async ({ page }) =
   await page.getByLabel('Title of section 1.1').fill('Prima di uscire');
   const asked = () => page.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
   expect(await asked()).toBe(true);
-  await page.getByRole('link', { name: '1 to 20' }).click();
+  await page.getByRole('link', { name: '1 to 20', exact: true }).click();
   await expect(page).toHaveURL(/\/sources\/rs1\/pages\/1$/);
   expect(sent.at(-1)!.outline.chapters[0].sections[0].title).toBe('Prima di uscire');
 
@@ -84,11 +84,11 @@ test('leaving saves first and asks only when the save fails', async ({ page }) =
   await page.getByRole('button', { name: 'Edit section 1.1' }).click();
   await page.getByLabel('Title of section 1.1').fill('Non salvato');
   await expect(page.getByText('Not saved. The disk is full.')).toBeVisible();
-  await page.getByRole('link', { name: '1 to 20' }).click();
+  await page.getByRole('link', { name: '1 to 20', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Leave without saving?' });
   await dialog.getByRole('button', { name: 'Keep editing' }).click();
   await expect(page.getByLabel('Title of section 1.1')).toHaveValue('Non salvato');
-  await page.getByRole('link', { name: '1 to 20' }).click();
+  await page.getByRole('link', { name: '1 to 20', exact: true }).click();
   await dialog.getByRole('button', { name: 'Leave without saving' }).click();
   await expect(page).toHaveURL(/\/sources\/rs1\/pages\/1$/);
 });

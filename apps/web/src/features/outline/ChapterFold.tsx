@@ -18,6 +18,8 @@ export interface OutlineContext {
   programItems: ProgramItem[];
   /** False until the program has loaded once: before that every assigned item would look removed. */
   programKnown: boolean;
+  /** Most sections teach an item of the program, so one without any is worth a note. A program added after the outline is linked nowhere yet. */
+  programLinked: boolean;
   /** Null until the sources and the topics are known. */
   standing: SourceStanding | null;
   /** The id of the chapter or section whose fields are open. */
@@ -70,7 +72,7 @@ export function ChapterFold({ ctx, chapter, index, count, open, onToggle, takenS
       id={`ol-chapter-${chapter.id}`}
       open={open}
       onToggle={onToggle}
-      title={<><span className="ol-fold-num">{n}</span>{chapter.title || 'Untitled chapter'}</>}
+      title={<span className="ol-fold-title"><span className="ol-fold-num">{n}</span> <span>{chapter.title || 'Untitled chapter'}</span></span>}
       meta={standing ? <>{chapterMeta(chapter, standing)}{openIds.length > 0 && <span className="ui-badge ui-badge--warning ol-nosource">No source</span>}</> : num(chapter.sections.length, 'section')}
     >
       {!readOnly && openIds.length > 1 && (
@@ -143,7 +145,7 @@ function SectionRow({ ctx, section, label, index, count, onChange, onMove, onMer
   const needsChoice = !!standing?.open.has(section.id);
   return (
     <li className="ol-section">
-      <div className="ol-section__head">
+      <div className={`ol-section__head${readOnly ? ' is-read' : ''}`}>
         <span className="ol-num">{label}</span>
         <h4 className="ol-section__title">{section.title || 'Untitled section'}</h4>
         {readOnly ? <span className="ui-muted ol-depth-text">{DEPTH[section.depth]}</span> : (
@@ -157,7 +159,7 @@ function SectionRow({ ctx, section, label, index, count, onChange, onMove, onMer
       </div>
       <div className="ol-section__info">
         {guide ? <p>Written from the exam questions of the chapter.</p> : <Sources ctx={ctx} section={section} />}
-        {!guide && ctx.programItems.length > 0 && !section.programItems.length && <p>No item of the course program.</p>}
+        {!guide && ctx.programLinked && !section.programItems.length && <p>No item of the course program.</p>}
         {needsChoice && !readOnly && <SourceChoice ctx={ctx} ids={[section.id]} removeLabel="Remove" small />}
       </div>
       {editing && <SectionFields ctx={ctx} section={section} label={label} index={index} count={count} guide={guide} onChange={onChange} onMove={onMove} onMerge={onMerge} canMerge={canMerge} />}
