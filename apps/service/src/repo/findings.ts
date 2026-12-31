@@ -80,17 +80,16 @@ export function findingsOverview(ctx: AppContext, projectId: string): FindingsOv
   };
 }
 
-/** The latest check of the text or of the exercises that ended. A chapter whose text had not changed was not read again, so it does not count. */
+/** The latest time chapters were read for problems, and by which check. A chapter whose text had not changed was not read again, so it does not count. */
 function lastCheck(ctx: AppContext, projectId: string): FindingsOverview['checks']['last'] {
-  const run = ctx.db.get<{ id: string; finished_at: string; snapshot: string }>(`SELECT id, finished_at, snapshot FROM runs WHERE project_id = ? AND kind = 'review' AND status = 'completed' ORDER BY rowid DESC LIMIT 1`, projectId);
-  if (!run) return null;
-  const read = ctx.db.get<{ n: number; mode: string | null; asked: number }>(
-    `SELECT COALESCE(SUM(json_extract(result, '$.reused') IS NOT 1), 0) AS n, MAX(json_extract(input, '$.mode')) AS mode, COUNT(*) AS asked FROM tasks WHERE run_id = ? AND kind = 'chapter.review' AND state = 'succeeded'`, run.id)!;
-  // Runs from before the scope was recorded say it in their tasks.
-  const scope = json<{ reviewScope?: ReviewScope }>(run.snapshot, {}).reviewScope
-    ?? (read.asked ? { mode: read.mode === 'full' || read.mode === 'recheck' ? read.mode : 'changed' as const }
-      : { exercises: ctx.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM tasks WHERE run_id = ? AND kind = 'question.verify'`, run.id)!.n });
-  return { at: run.finished_at, scope, chapters: read.n };
+  const last = ctx.db.get<{ run_id: string; finished_at: string; mode: string | null; snapshot: string }>(
+    `SELECT t.run_id, t.finished_at, json_extract(t.input, '$.mode') AS mode, r.snapshot FROM tasks t JOIN runs r ON r.id = t.run_id
+     WHERE t.project_id = ? AND t.kind = 'chapter.review' AND t.state = 'succeeded' AND json_extract(t.result, '$.reviewed') IS NOT NULL ORDER BY t.finished_at DESC, t.rowid DESC LIMIT 1`, projectId);
+  if (!last) return null;
+  // Runs from before the scope was recorded say it in their tasks. A review that is part of writing the book reads what was written.
+  const scope = json<{ reviewScope?: ReviewScope }>(last.snapshot, {}).reviewScope ?? { mode: last.mode === 'full' || last.mode === 'recheck' ? last.mode : 'changed' as const };
+  const chapters = ctx.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM tasks WHERE run_id = ? AND kind = 'chapter.review' AND state = 'succeeded' AND json_extract(result, '$.reused') IS NOT 1`, last.run_id)!.n;
+  return { at: last.finished_at, scope, chapters };
 }
 
 export interface FindingFilter { tab?: FindingTab; kind?: string; severity?: IssueSeverity; source?: ReviewIssue['source']; status?: IssueStatus; offset?: number; limit?: number }
