@@ -1,13 +1,13 @@
 // Fixes from the 0.8.0-alpha release check. The books are built through the API; the states that need a run or a link use the mock.
 import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test';
-import { mockApi, mockData } from './mocks';
+import { mockApi, mockData, sourcesStateOf } from './mocks';
 
 const H = { 'x-smartbuilder': '1' };
 const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
 const outline = {
-  chapters: [{ id: 'c1', slug: 'limiti', title: 'Limiti', sections: [{ id: 's1', title: 'Definizione di limite', topicIds: [], depth: 'standard', objectives: [], subsections: [] }] }],
+  chapters: [{ id: 'c1', slug: 'limiti', title: 'Limiti', sections: [{ id: 's1', title: 'Definizione di limite', topicIds: [], outside: true, depth: 'standard', objectives: [], subsections: [] }] }],
   exclusions: [],
   notation: '',
 };
@@ -57,14 +57,21 @@ test.describe('Export', () => {
   });
 });
 
-test('saving over an approved outline says that it needs approval again and what the book follows meanwhile', async ({ page, request }) => {
+test('changing an approved outline says that it needs approval again and what the book follows meanwhile', async ({ page, request }) => {
   const book = await makeBook(request, 'Il limite di una funzione.');
   await page.goto(`/books/${book}/outline`);
+  await page.getByRole('button', { name: 'Back to editing' }).click();
+  await expect(page.getByText('Once you change something, the new version needs your approval.')).toBeVisible();
+  await page.getByRole('button', { name: /1\s*Limiti/ }).click();
+  await page.getByRole('button', { name: 'Edit section 1.1' }).click();
   await page.getByLabel('Title of section 1.1').fill('Che cos\'è un limite');
-  await expect(page.getByText('The outline needs your approval again once they are saved.')).toBeVisible();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.locator('.ui-toast')).toContainText('Outline saved, not approved yet. The book keeps the approved outline until you approve this one.');
-  await expect(page.locator('.ui-lede')).toContainText('The book keeps the outline you approved before until you approve this one.');
+  await expect(page.getByText('The outline is not approved.')).toBeVisible();
+  await expect(page.getByText('The book keeps the outline you approved before until you approve this one.')).toBeVisible();
+  // Saved without a button: the text is there after a reload.
+  await expect(page.getByText('Changes are saved as you type.')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: /1\s*Limiti/ }).click();
+  await expect(page.getByRole('heading', { name: 'Che cos\'è un limite' })).toBeVisible();
 });
 
 test.describe('Manuscript', () => {
@@ -563,20 +570,27 @@ test.describe('Sources', () => {
     id, projectId: 'p1', resourceId: 'rsDeck', page: 0, pageLabel: '1', origin: 'annotation', address: `https://example.org/${id}`, printed: '', anchor: `page ${id}`, ticked: true, guess: '', state: 'found', reason: null, httpStatus: null,
     repaired: false, archive: null, offer: null, childId: null, readFrom: null, needsLogin: false, public: false, publicUrl: null, updatedAt: ago(1), ...over,
   });
-  async function open(page: Page, files: unknown[], links: unknown[], readings: unknown[] = []) {
+  async function open(page: Page, files: Record<string, any>[], links: Record<string, any>[], readings: unknown[] = []) {
+    const pages = [0, 1, 2].map((i) => ({ id: `sp${i}`, idx: i, label: String(i + 1), quality: readings[i] ? 'empty' : 'good', transcribed: false, reading: (readings[i] ?? null) as any }));
     await mockApi(page);
     await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, files));
-    await page.route(/\/api\/resources\/rsDeck\/pages$/, (route) => answer(route, [0, 1, 2].map((i) => ({ id: `sp${i}`, idx: i, label: String(i + 1), quality: readings[i] ? 'empty' : 'good', transcribed: false, reading: readings[i] ?? null }))));
+    await page.route(/\/api\/resources\/rsDeck\/pages$/, (route) => answer(route, pages));
     await page.route(/\/api\/projects\/p1\/links$/, (route) => answer(route, links));
+    await page.route(/\/api\/projects\/p1\/sources\/state$/, (route) => answer(route, sourcesStateOf(files, () => pages, links, { topics: null })));
     await page.goto('/books/p1/sources');
   }
+  /** Opens the file in the list of files that need the author, which loads its pages and links. */
+  const openNeeded = (page: Page) => page.getByRole('list', { name: 'Files that need you' }).getByRole('button', { name: /^See the/ }).click();
+  /** Opens the line of the file in its group. */
+  const openFile = (page: Page) => page.locator('.so-role').getByRole('button', { name: /^lezione-3\.pdf/ }).click();
 
   test('with every slide read, only the links are called unread', async ({ page }) => {
     await open(page, [deck()], [link('uno'), link('due'), link('letto', { state: 'dead', httpStatus: 404, reason: 'The page no longer exists (error 404).' })]);
+    await openNeeded(page);
     await expect(page.getByText('All 3 slides read.')).toBeVisible();
-    const end = page.getByRole('region', { name: 'What happens next' });
+    const end = page.getByRole('region', { name: 'Next action' });
     await expect(end).toContainText('2 links are still unread.');
-    await expect(end).toContainText('Map topics comes next, once every ticked link is read or unticked.');
+    await expect(end).toContainText('The button opens the 2 ticked links.');
   });
 
   test('an address with a slide that does not exist says so instead of opening the nearest one', async ({ page }) => {
@@ -593,12 +607,14 @@ test.describe('Sources', () => {
 
   test('a slide of a file left out of the book cannot be sent again, and the row says why', async ({ page }) => {
     await open(page, [deck({ included: false, inBook: false })], [], [null, { state: 'failed', error: 'The model did not answer.', retryAt: null }]);
+    await openFile(page);
     await expect(page.getByRole('button', { name: 'Read it again' })).toBeDisabled();
     await expect(page.getByText('The file is left out of the book, so nothing is sent.')).toBeVisible();
   });
 
   test('a deck left out of the book does not ask to tick its links', async ({ page }) => {
     await open(page, [deck({ included: false, inBook: false })], [link('uno')]);
+    await openFile(page);
     await expect(page.getByText('The file is left out of the book, so its links are not read. The ticks stay as they are for when you include it.')).toBeVisible();
     await expect(page.getByText('Tick the links the builder should read.')).toHaveCount(0);
   });
@@ -608,6 +624,7 @@ test.describe('Sources', () => {
       link('morto', { state: 'dead', httpStatus: 404, reason: 'The page no longer exists (error 404), and the Internet Archive has no copy of it.' }),
       link('posta', { state: 'failed', address: 'mailto:docente@example.org', reason: 'This is a mail address, not a page to read.' }),
     ]);
+    await openNeeded(page);
     const dead = page.locator('.so-link').filter({ hasText: 'example.org/morto' });
     await expect(dead.getByRole('button', { name: 'Read this link again' })).toBeVisible();
     const mail = page.locator('.so-link').filter({ hasText: 'mailto:' });
@@ -627,13 +644,16 @@ test.describe('Sources', () => {
       await answer(route, link('uno', { ticked }));
     });
     await page.reload();
+    await openFile(page);
     const box = page.locator('.so-link').getByRole('checkbox');
     await expect(box).not.toBeChecked();
     await box.evaluate(async (el: HTMLInputElement) => { for (let i = 0; i < 7; i++) { el.click(); await new Promise((r) => setTimeout(r, 20)); } });
     await expect(box).toBeChecked();
     await expect.poll(() => sent.length).toBe(7);
     await expect.poll(() => stored).toBe(true);
+    // Ticked, the link waits to be opened, so after a reload its file is in the list of files that need the author.
     await page.reload();
+    await openNeeded(page);
     await expect(box).toBeChecked();
   });
 
@@ -642,6 +662,7 @@ test.describe('Sources', () => {
     await open(page, [deck()], [link('uno')]);
     await page.route(/\/api\/projects\/p1\/links$/, (route) => (down ? route.abort() : route.fallback()));
     await page.route(/\/api\/links\/uno$/, (route) => route.abort());
+    await openNeeded(page);
     const box = page.locator('.so-link').getByRole('checkbox');
     await expect(box).toBeChecked();
     down = true;
@@ -652,6 +673,7 @@ test.describe('Sources', () => {
 
   test('a mail address found on a slide cannot be ticked for reading', async ({ page }) => {
     await open(page, [deck()], [link('uno'), link('posta', { ticked: false, address: 'mailto:docente@example.org', guess: 'The builder\'s guess: a mail address, not a page to read.' })]);
+    await openNeeded(page);
     await expect(page.locator('.so-link').filter({ hasText: 'mailto:' }).getByRole('checkbox')).toBeDisabled();
     await expect(page.locator('.so-link').filter({ hasText: 'example.org/uno' }).getByRole('checkbox')).toBeEnabled();
   });

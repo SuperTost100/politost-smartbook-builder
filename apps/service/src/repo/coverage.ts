@@ -15,8 +15,9 @@ const READABLE = new Set(['pdf', 'docx', 'pptx']);
  * `needsYou` is the one rule for "this file needs the author": the book uses the file, and it could not be read, its exam
  * split looks wrong, pages wait for the AI reading or could not be read, or a ticked link was not opened, failed or offers
  * a document. Pages and links the author left out do not count.
+ * `totals: false` leaves `pages` and `read` at 0: counting them reads every page of the book, which the books list cannot wait for.
  */
-export function sourceStates(ctx: AppContext, projectId: string): SourceState[] {
+export function sourceStates(ctx: AppContext, projectId: string, totals = true): SourceState[] {
   const files = ctx.db.all<Rec>(`SELECT r.id, r.kind, r.role, r.status, r.meta, ${inBookSql('r')} AS in_book FROM resources r WHERE r.project_id = ? ORDER BY r.created_at, r.rowid`, projectId);
   const states = new Map<string, SourceState>();
   const out = new Map<string, Set<number>>();
@@ -25,7 +26,7 @@ export function sourceStates(ctx: AppContext, projectId: string): SourceState[] 
     out.set(f.id, new Set(json<{ leftOut?: number[] }>(f.meta, {}).leftOut ?? []));
   }
   const readable = new Set(files.filter((f) => READABLE.has(f.kind)).map((f) => f.id as string));
-  for (const p of ctx.db.all<Rec>(
+  if (totals) for (const p of ctx.db.all<Rec>(
     `SELECT p.resource_id, p.quality = 'good' AS good, p.transcript IS NOT NULL AS transcribed, COUNT(*) AS n FROM pages p JOIN resources r ON r.id = p.resource_id
      WHERE r.project_id = ? GROUP BY 1, 2, 3`, projectId)) {
     const s = states.get(p.resource_id)!;
@@ -63,7 +64,7 @@ export function sourceStates(ctx: AppContext, projectId: string): SourceState[] 
 
 /** The ids of the sources that need the author (see `sourceStates` for the rule). Sources lists them, and the open points of the book count them. */
 export function sourcesThatNeedAuthor(ctx: AppContext, projectId: string): string[] {
-  return sourceStates(ctx, projectId).filter((s) => s.needsYou).map((s) => s.resourceId);
+  return sourceStates(ctx, projectId, false).filter((s) => s.needsYou).map((s) => s.resourceId);
 }
 
 /** The first view of the Sources screen. */

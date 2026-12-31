@@ -6,8 +6,8 @@ const H = { 'x-smartbuilder': '1' };
 
 const outline = {
   chapters: [{ id: 'c1', slug: 'limiti', title: 'Limiti', sections: [
-    { id: 's1', title: 'Funzioni monotone', topicIds: [], depth: 'standard', objectives: [], subsections: [] },
-    { id: 's2', title: 'Da scrivere', topicIds: [], depth: 'standard', objectives: [], subsections: [] },
+    { id: 's1', title: 'Funzioni monotone', topicIds: [], outside: true, depth: 'standard', objectives: [], subsections: [] },
+    { id: 's2', title: 'Da scrivere', topicIds: [], outside: true, depth: 'standard', objectives: [], subsections: [] },
   ] }],
   exclusions: [],
   notation: '',

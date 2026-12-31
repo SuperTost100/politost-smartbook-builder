@@ -1,5 +1,5 @@
-import type { Outline, OutlineChapter, OutlineSection, ProgramItem, Question, Topic } from '@smartbuilder/domain';
-import { newId, slugify } from './format';
+import { coveredTopics, hasSourceMaterial, needsSourceChoice, type Outline, type OutlineChapter, type OutlineSection, type ProgramItem, type Resource, type Topic } from '@smartbuilder/domain';
+import { newId, slugify } from './format.ts';
 
 export function emptyOutline(): Outline {
   return { chapters: [], exclusions: [], programExclusions: [], notation: '' };
@@ -34,6 +34,8 @@ export function mergeSections(sections: OutlineSection[], from: number, into: nu
     programItems: [...new Set([...a.programItems, ...b.programItems])],
     depth: rank(a.depth) >= rank(b.depth) ? a.depth : b.depth,
     subsections: [...a.subsections, { id: newId('ss'), title: b.title, objectives: b.objectives }, ...b.subsections],
+    // Outside material allowed for either part stays allowed for the whole.
+    ...(a.outside || b.outside ? { outside: true } : {}),
   };
   return sections.map((s, i) => (i === into ? merged : s)).filter((_, i) => i !== from);
 }
@@ -51,11 +53,6 @@ export function coverage(outline: Outline, topics: Topic[]): TopicCoverage[] {
   outline.chapters.forEach((c, ci) => c.sections.forEach((s, si) => { if (s.role !== 'exam-guide') s.topicIds.forEach((t) => bySection.set(t, [...(bySection.get(t) ?? []), { id: s.id, title: s.title, chapter: ci + 1, number: `${ci + 1}.${si + 1}` }])); }));
   const excl = new Map(outline.exclusions.map((e) => [e.topicId, e.reason]));
   return topics.map((topic) => ({ topic, sections: bySection.get(topic.id) ?? [], excludedReason: excl.get(topic.id) ?? null }));
-}
-
-/** Distinct authentic exam sessions in the book; the denominator for "appears in N of M". */
-export function examSessionTotal(questions: Question[]): number {
-  return new Set(questions.filter((q) => q.kind === 'exam' && q.examGroup).map((q) => q.examGroup)).size;
 }
 
 export function sessionsPhrase(n: number, total: number): string {
@@ -76,4 +73,91 @@ export function programCoverage(outline: Outline, items: ProgramItem[]): Program
   outline.chapters.forEach((c, ci) => c.sections.forEach((s, si) => s.programItems.forEach((k) => bySection.set(k, [...(bySection.get(k) ?? []), { id: s.id, title: s.title, number: `${ci + 1}.${si + 1}` }]))));
   const excl = new Map(outline.programExclusions.map((e) => [e.item, e.reason]));
   return items.map((item) => ({ item, sections: bySection.get(item.key) ?? [], excludedReason: excl.get(item.key) ?? null }));
+}
+
+// ---------- source material ----------
+
+export interface SourceStanding {
+  /** Sections some source of the book covers, exam guides included: they are written from the exam questions. */
+  covered: Set<string>;
+  /** Sections that still need one of the three choices. */
+  open: Set<string>;
+  total: number;
+}
+
+/** Which sections have source material and which need a choice, with the rule the service applies at the approval. */
+export function sourceStanding(outline: Outline, topics: Topic[], inBook: ReadonlySet<string>, bookAllowsOutside: boolean): SourceStanding {
+  const topicIds = coveredTopics(topics, inBook);
+  const sections = outline.chapters.flatMap((c) => c.sections);
+  return {
+    covered: new Set(sections.filter((s) => hasSourceMaterial(s, topicIds)).map((s) => s.id)),
+    open: new Set(sections.filter((s) => needsSourceChoice(s, topicIds, bookAllowsOutside)).map((s) => s.id)),
+    total: sections.length,
+  };
+}
+
+/** What a chapter's line says about its sections. */
+export function chapterMeta(chapter: OutlineChapter, st: Pick<SourceStanding, 'covered'>): string {
+  const n = chapter.sections.length;
+  if (!n) return 'No sections yet';
+  const count = `${n} ${n === 1 ? 'section' : 'sections'}`;
+  const bare = chapter.sections.filter((s) => !st.covered.has(s.id));
+  if (!bare.length) return n === 1 ? `${count}, with source material` : `${count}, all with source material`;
+  // With the choice made, the line says what the writer will use instead.
+  if (bare.every((s) => s.outside)) return `${count}, ${bare.length === n ? 'on' : `${bare.length} on`} outside material`;
+  return bare.length === n ? `${count}, no source material` : `${count}, ${bare.length} without source material`;
+}
+
+export interface SectionSource { resource: Resource; from: number; to: number }
+
+/** The pages each section comes from: the page ranges of its topics, joined where they touch, in the order of the files. 0-based. */
+export function sectionSources(section: Pick<OutlineSection, 'topicIds'>, topics: ReadonlyMap<string, Topic>, resources: Resource[]): SectionSource[] {
+  const ranges = section.topicIds.flatMap((id) => topics.get(id)?.sources ?? []);
+  return resources.flatMap((resource) => {
+    const joined: SectionSource[] = [];
+    for (const r of ranges.filter((x) => x.resourceId === resource.id).sort((a, b) => a.pageFrom - b.pageFrom)) {
+      const last = joined.at(-1);
+      if (last && r.pageFrom <= last.to + 1) last.to = Math.max(last.to, r.pageTo);
+      else joined.push({ resource, from: r.pageFrom, to: r.pageTo });
+    }
+    return joined;
+  });
+}
+
+/** Takes sections out. A chapter goes with them when nothing but its exam guide is left, because the guide has no exam topics then. */
+export function removeSections(outline: Outline, ids: ReadonlySet<string>): Outline {
+  return {
+    ...outline,
+    chapters: outline.chapters.flatMap((c) => {
+      if (!c.sections.some((s) => ids.has(s.id))) return [c];
+      const left = c.sections.filter((s) => !ids.has(s.id));
+      return left.some((s) => s.role !== 'exam-guide') ? [{ ...c, sections: left }] : [];
+    }),
+  };
+}
+
+/** Puts back what a removal took out, each at its old place, and keeps every edit made since. */
+export function putBack(now: Outline, before: Outline, removed: Outline): Outline {
+  const kept = new Set(removed.chapters.flatMap((c) => [c.id, ...c.sections.map((s) => s.id)]));
+  const chapters = [...now.chapters];
+  before.chapters.forEach((old, i) => {
+    if (!kept.has(old.id)) { chapters.splice(Math.min(i, chapters.length), 0, old); return; }
+    const at = chapters.findIndex((c) => c.id === old.id);
+    if (at < 0) return;
+    const sections = [...chapters[at].sections];
+    old.sections.forEach((s, k) => { if (!kept.has(s.id)) sections.splice(Math.min(k, sections.length), 0, s); });
+    chapters[at] = { ...chapters[at], sections };
+  });
+  return { ...now, chapters };
+}
+
+/** What stops the outline from being saved, in words, or null. The service would refuse it with a message about the data. */
+export function cannotSave(outline: Outline): string | null {
+  const slugs = new Set<string>();
+  for (const [i, c] of outline.chapters.entries()) {
+    if (!/^[a-z0-9-]+$/.test(c.slug)) return `Chapter ${i + 1} has no short name.`;
+    if (slugs.has(c.slug)) return `Two chapters have the short name "${c.slug}".`;
+    slugs.add(c.slug);
+  }
+  return null;
 }
