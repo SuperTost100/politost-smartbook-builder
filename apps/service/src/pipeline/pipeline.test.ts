@@ -3002,6 +3002,66 @@ const events = (type: string) => ctx.db.all<{ data: string }>('SELECT data FROM 
 // startRun wakes the queue; these tests only look at the planned tasks.
 const parkQueue = () => { (ctx.queue as unknown as { wake(): void }).wake = () => undefined; };
 
+describe('r3a. "Read again with AI" reads a question that was read before', () => {
+  const id0 = (o: Record<string, unknown> = {}) => {
+    if (!ctx.db.get('SELECT 1 FROM resources WHERE id = ?', 'r-exam')) {
+      seedResource(ctx, { projectId: P, id: 'r-exam', role: 'exams' });
+      seedPage(ctx, 'r-exam', 0, 'Esercizio 1 testo', '# Esercizio 1\nCalcola.');
+    }
+    return q({ origin: 'authentic', kind: 'exercise', resource_id: 'r-exam', page_from: 0, page_to: 0, exam_group: 'Giugno', number: '1', statement: 'Vale x2.', solution: 'Fa x2.', status: 'verified', imported_at: '2026-01-01', ...o });
+  };
+  const again = (id: string) => questionImport(ctx, startTask('question.import', { questionId: id, readAgain: true }));
+
+  test('the new text replaces the old one and waits for its check as a draft', async () => {
+    const id = id0({ hint: 'Usa la regola.', checks: [{ method: 'independent-solve', ok: true, detail: 'vecchio' }] });
+    fake.next(examRead({ number: '1', statement: 'Vale $x^2$.', solution: 'Fa $x^2$.' }));
+    assert.deepEqual(await again(id), { readable: true });
+    assert.deepEqual([row(id).statement, row(id).solution, row(id).hint, row(id).status], ['Vale $x^2$.', 'Fa $x^2$.', 'Usa la regola.', 'draft']);
+    assert.doesNotMatch(String(row(id).checks), /vecchio/);
+  });
+
+  test('a page that cannot be read leaves text, chapter and status as they are, without a finding', async () => {
+    const id = id0({ chapter_id: 'c1' });
+    const before = row(id);
+    fake.next(examRead({ number: '1', readable: false }));
+    assert.deepEqual(await again(id), { readable: false, kept: true });
+    assert.deepEqual(row(id), before);
+    assert.equal(issues().length, 0);
+  });
+
+  test('a page without a solution keeps the good one the question has, with no call to write another', async () => {
+    const id = id0({ solution: 'Fa $x^2$.' });
+    fake.next(examRead({ number: '1', statement: 'Vale $x^2$.', solution: '' }));
+    await again(id);
+    assert.equal(row(id).solution, 'Fa $x^2$.');
+    assert.equal(fake.calls.length, 1);
+  });
+
+  test('the same text again changes nothing, and text the author edited is not read', async () => {
+    const same = id0({ statement: 'Vale $x^2$.', solution: 'Fa $x^2$.' });
+    fake.next(examRead({ number: '1', statement: 'Vale $x^2$.', solution: 'Fa $x^2$.' }));
+    assert.deepEqual(await again(same), { readable: true, unchanged: true });
+    assert.deepEqual([row(same).rev, row(same).status], [1, 'verified']);
+    const edited = id0({ edited_at: '2026-01-02' });
+    assert.deepEqual(await again(edited), { skipped: 'edited by the author' });
+  });
+
+  test('one call reads the exercises it lists, read before or not, and each import takes its text from it', async () => {
+    const a = id0();
+    const b = id0({ number: '2', imported_at: null });
+    const other = id0({ number: '3' });
+    fake.next(examRead({ number: '1', statement: 'Vale $x^2$.', solution: 'Uno.' }, { number: '2', statement: 'Vale $x^3$.', solution: 'Due.' }));
+    const key = `${sessionImportKey('r-exam', 'Giugno')}:again-1`;
+    const result = await sessionImport(ctx, startTask('question.session', { resourceId: 'r-exam', examGroup: 'Giugno', questionIds: [a, b], readAgain: true }, { key }));
+    const t = startTask('question.import', { questionId: b, readAgain: true });
+    t.deps[key] = result;
+    assert.deepEqual(await questionImport(ctx, t), { readable: true });
+    assert.equal(row(b).statement, 'Vale $x^3$.');
+    assert.equal(row(other).statement, 'Vale x2.');
+    assert.equal(fake.calls.length, 1);
+  });
+});
+
 describe('r3. verifying again never overwrites an author-repaired authentic question', () => {
   beforeEach(parkQueue);
   const examQ = (o: Record<string, unknown> = {}) => {

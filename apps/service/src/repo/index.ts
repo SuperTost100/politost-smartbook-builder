@@ -16,6 +16,7 @@ export * from './bookInput.ts';
 export * from './program.ts';
 export * from './findings.ts';
 export * from './questionNeeds.ts';
+export * from './questionViews.ts';
 export * from './coverage.ts';
 export * from './sinceExport.ts';
 export * from './changes.ts';

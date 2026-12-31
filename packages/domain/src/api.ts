@@ -8,6 +8,7 @@ import type {
   SourceIndex, TaskRow, Topic, UsageRow, UsageSummary, Role,
 } from './index.ts';
 import type { AiChange, DecideChangesResult } from './path.ts';
+import type { QuestionDetail, QuestionFilter, QuestionList, QuestionOverview } from './questionViews.ts';
 
 export interface ProviderStatus {
   provider: string;
@@ -263,6 +264,14 @@ export interface Api {
   'PATCH /api/questions/:qid': { body: Partial<Question> & { rev: number }; res: Question };
   'DELETE /api/questions/:qid': { res: { ok: true } };
   'POST /api/questions/:qid/verify': { res: RunSummary };
+  /** Counts only: per tab, per chapter and topic, and of what needs a look. */
+  'GET /api/projects/:id/questions/overview': { res: QuestionOverview };
+  /** Query: QuestionFilter, offset, limit (default 25, at most 100). In the order of the files, or of writing. */
+  'GET /api/projects/:id/questions/list': { res: QuestionList };
+  /** One question in full. Query: the QuestionFilter it was opened from, for the previous and the next one. */
+  'GET /api/questions/:qid': { res: QuestionDetail };
+  /** Reads questions again from the pages of their files and checks them. Never one the author edited, nor one a job is already reading. */
+  'POST /api/projects/:id/questions/read-again': { body: { questionIds?: string[]; filter?: QuestionFilter }; res: RunSummary };
 
   'GET /api/projects/:id/assets': { res: Asset[] };
   /** Raw asset bytes. */
