@@ -49,6 +49,21 @@ export interface SectionView {
   issues: ReviewIssue[];
   /** Compiled reader Markdown for this section, with final numbers. */
   compiled: string;
+  /** What unfinished jobs do in this section. */
+  jobs?: SectionJob[];
+  /** How many versions the History has. */
+  versions?: number;
+}
+
+/** The work of an unfinished job in one section or chapter introduction. */
+export interface SectionJob {
+  runId: string;
+  /** now: the AI works on it. queued: it waits for its turn. */
+  state: 'now' | 'queued';
+  /** The findings it fixes: their passages are locked until it ends. */
+  issueIds: string[];
+  /** The passage it rewrites, when only one was asked for. */
+  selection: string | null;
 }
 
 /** A revision in the History list, with what its figure action did when it changed one figure. */
@@ -66,6 +81,10 @@ export interface SectionEntry {
   proposal: boolean;
   /** Open and proposed issues on the section. */
   openIssues: number;
+  /** An unfinished job works on the section now, or will. */
+  job?: SectionJob['state'];
+  /** Passages the AI changed that the author has not kept or undone. Left out when there are none. */
+  changes?: number;
 }
 
 export interface ChapterEntry {
@@ -75,6 +94,8 @@ export interface ChapterEntry {
   hasIntro: boolean;
   /** Some of the chapter's text is not blank, so the export holds the chapter. */
   hasText: boolean;
+  /** What the list shows for the introduction, when there is something to show. */
+  intro?: Partial<Pick<SectionEntry, 'proposal' | 'openIssues' | 'job' | 'changes'>>;
   sections: SectionEntry[];
 }
 

@@ -8,6 +8,7 @@ import { HttpError } from '../server.ts';
 import {
   activeIssuesByNode, currentHead, currentHeads, effectiveOutline, findNode, getProject, latestEvidenceByNode, pendingProposals, listAssets, publicLinkSources, replaceLintIssues,
 } from '../repo/index.ts';
+import { jobsByNode, newChangesByNode } from '../repo/nodeJobs.ts';
 import { deps } from './deps.ts';
 import { outlineNodeIds, sectionRole } from '../pipeline/util.ts';
 
@@ -142,6 +143,8 @@ function viewOf(ctx: AppContext, projectId: string, outline: Outline, only: { ch
   return {
     chapterId: c.id, sectionId: nodeId, title: s?.title ?? c.title, current: heads.get(nodeId) ?? null, proposal: proposals.get(nodeId) ?? null,
     evidence: evidence.get(nodeId) ?? null, issues: issues.get(nodeId) ?? [], compiled: s ? compiled.sections[s.id] ?? '' : compiled.intro,
+    jobs: jobsByNode(ctx, projectId).get(nodeId) ?? [],
+    versions: ctx.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM content_revisions WHERE project_id = ? AND node_id = ?', projectId, nodeId)!.n,
   };
 }
 
@@ -152,11 +155,21 @@ export function buildContents(ctx: AppContext, projectId: string): BookContents 
   const heads = currentHeads(ctx, projectId);
   const proposals = pendingProposals(ctx, projectId);
   const issues = activeIssuesByNode(ctx, projectId);
+  const jobs = jobsByNode(ctx, projectId);
+  const changes = newChangesByNode(ctx, projectId);
   const hasText = (id: string) => !!heads.get(id)?.markdown.trim();
+  // The job in work comes first in the list of a node. Undefined fields are left out of the answer.
+  const marks = (id: string) => ({ job: jobs.get(id)?.[0].state, changes: changes.get(id) });
+  const introMarks = (id: string) => {
+    // An exercise's finding is filed under its chapter too, and a chapter without an introduction has no text a finding can be about.
+    const findings = heads.has(id) ? issues.get(id)?.filter((x) => !x.questionId).length : 0;
+    const m = { proposal: proposals.has(id) || undefined, openIssues: findings || undefined, ...marks(id) };
+    return Object.values(m).some((v) => v !== undefined) ? m : undefined;
+  };
   return {
     chapters: outline.chapters.map((c, i) => ({
-      chapterId: c.id, number: i + 1, title: c.title, hasIntro: heads.has(c.id), hasText: hasText(c.id) || c.sections.some((s) => hasText(s.id)),
-      sections: c.sections.map((s) => ({ sectionId: s.id, title: s.title, drafted: heads.has(s.id), proposal: proposals.has(s.id), openIssues: issues.get(s.id)?.length ?? 0 })),
+      chapterId: c.id, number: i + 1, title: c.title, hasIntro: heads.has(c.id), hasText: hasText(c.id) || c.sections.some((s) => hasText(s.id)), intro: introMarks(c.id),
+      sections: c.sections.map((s) => ({ sectionId: s.id, title: s.title, drafted: heads.has(s.id), proposal: proposals.has(s.id), openIssues: issues.get(s.id)?.length ?? 0, ...marks(s.id) })),
     })),
     formulaNumbers: bookNumbering(outline, heads, getProject(ctx, projectId).language).formulaNumbers,
   };

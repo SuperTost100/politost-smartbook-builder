@@ -59,6 +59,15 @@ function taskState(raw: string): unknown {
   }
 }
 
+/** A task that writes a section, an introduction or a figure of one. The checks of questions, by the thousand, are not among them. */
+function writesText(raw: string): boolean {
+  try {
+    return /^(section\.|chapter\.intro$|figure\.redraw$)/.test(String((JSON.parse(raw) as Partial<ServiceEvent>).data?.kind));
+  } catch {
+    return false;
+  }
+}
+
 /** The query keys an event refreshes. `name` is the SSE event name, `raw` its data. */
 export function eventKeys(name: string, raw: string): string[] {
   let type: string | undefined;
@@ -74,6 +83,8 @@ export function eventKeys(name: string, raw: string): string[] {
   if (state === 'succeeded') keys.push(...TASK_SUCCEEDED_KEYS);
   // A task that ends lets go of the issues it was fixing, also while its run goes on.
   if (['succeeded', 'failed', 'cancelled', 'skipped'].includes(String(state))) keys.push('issues', 'section');
+  // The chapter list marks the sections a job works on, and a section locks the passages it holds, from the moment a task starts.
+  if (type === 'task.state' && writesText(raw)) keys.push('contents', 'section');
   return keys;
 }
 
