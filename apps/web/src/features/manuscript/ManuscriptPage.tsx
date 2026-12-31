@@ -424,7 +424,7 @@ export default function ManuscriptPage() {
                       {(close) => (
                         <>
                           {blocks.length > 0 && <button type="button" role="menuitem" className="ui-menu__item" onClick={() => { close(); addFigure(); }}>Add a figure after {sel === null ? `passage ${Math.min(focusIdx, blocks.length - 1) + 1}` : 'the selected passage'}</button>}
-                          {project?.options.outsideMaterial && rev && <button type="button" role="menuitem" className="ui-menu__item" disabled={research.isPending} onClick={() => { close(); research.mutate(); }}>Find outside sources with AI</button>}
+                          {(project?.options.outsideMaterial || chapter?.sections.some((s) => s.sectionId === nodeId && s.outside)) && rev && <button type="button" role="menuitem" className="ui-menu__item" disabled={research.isPending} onClick={() => { close(); research.mutate(); }}>Find outside sources with AI</button>}
                           {([['figures', 'Figures of the book'], ['ide', 'Code examples'], ['graphs', 'Graphs']] as const).map(([tab, label]) => <Link key={tab} role="menuitem" className="ui-menu__item" to={`/books/${pid}/extras?tab=${tab}`}>{label}</Link>)}
                         </>
                       )}

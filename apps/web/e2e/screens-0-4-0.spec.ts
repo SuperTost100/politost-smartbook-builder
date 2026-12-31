@@ -1,8 +1,8 @@
-// States of the screens built from the 0.4.0 mockup: Book setup, Sources, Review, Connections and the Run panel's warnings.
+// States of the screens built from the 0.4.0 mockup: Setup, Sources, Review, Connections and the Run panel's warnings.
 // Every test runs on the in-browser API mock; the tests override only the routes whose answer they need.
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { DEFAULT_ROUTES, JOBS, ROLE_LABELS, type Role, type RoleRoute } from '@smartbuilder/domain';
-import { mockApi, mockData } from './mocks';
+import { mockApi, mockData, sourcesStateOf } from './mocks';
 import { jobView } from './jobMock';
 import type { RunSummary } from '@smartbuilder/domain';
 
@@ -10,7 +10,7 @@ const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ st
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const noOverflow = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 
-// ---------- Book setup ----------
+// ---------- Setup ----------
 
 type KeptBook = { book: Record<string, unknown> & { options: Record<string, unknown> }; patches: { options?: Record<string, unknown> }[] };
 /** The book as the service keeps it: a PATCH merges its options, and every later GET returns them. Pass `kept` to share one book between pages. */
@@ -31,30 +31,40 @@ async function keepBook(page: Page, subject?: string, kept?: KeptBook): Promise<
   return { book, patches };
 }
 
-test.describe('Book setup', () => {
+/** Setup shows one line per group: this opens the ones a test works in. */
+async function openLines(page: Page, ...ids: string[]) {
+  for (const id of ids) {
+    const line = page.locator(`#su-line-${id} > h3 > button`);
+    if ((await line.getAttribute('aria-expanded')) === 'false') await line.click();
+  }
+}
+
+test.describe('Setup', () => {
   test.beforeEach(async ({ page }) => { await mockApi(page); });
 
   test('the four options save and come back after a reload', async ({ page }) => {
     const { patches } = await keepBook(page, 'Elettrotecnica');
     await page.goto('/books/p1/settings');
-    const area = page.getByLabel('Subject area');
+    await openLines(page, 'area', 'content', 'usage');
+    const area = page.getByLabel('Kind of course');
     await expect(area).toHaveValue('');
     await expect(area.locator('option:checked')).toHaveText('Automatic (Electronics)');
-    await expect(page.getByText('Automatic follows the subject and the title')).toBeVisible();
+    await expect(page.getByText('Automatic follows the course and the title')).toBeVisible();
 
     await area.selectOption('physics');
-    await expect(page.getByText('Automatic follows the subject and the title')).toHaveCount(0);
+    await expect(page.getByText('Automatic follows the course and the title')).toHaveCount(0);
     await page.getByRole('radio', { name: /Generous/ }).check();
     await page.getByRole('radio', { name: /European/ }).check();
     await page.getByRole('radio', { name: /Pause until it resets/ }).check();
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page.getByText('Book setup saved')).toBeVisible();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
 
     expect(patches).toHaveLength(1);
     expect(patches[0].options).toMatchObject({ subjectArea: 'physics', figurePolicy: 'generous', circuitSymbols: 'european', noClaudeFallback: true });
 
     await page.goto('/books/p1/settings');
-    await expect(page.getByLabel('Subject area')).toHaveValue('physics');
+    await openLines(page, 'area', 'content', 'usage');
+    await expect(page.getByLabel('Kind of course')).toHaveValue('physics');
     await expect(page.getByRole('radio', { name: /Generous/ })).toBeChecked();
     await expect(page.getByRole('radio', { name: /European/ })).toBeChecked();
     await expect(page.getByRole('radio', { name: /Pause until it resets/ })).toBeChecked();
@@ -64,20 +74,25 @@ test.describe('Book setup', () => {
   test('a book without an area shows Automatic with the inferred one, and saving keeps it unset', async ({ page }) => {
     const { patches } = await keepBook(page);
     await page.goto('/books/p1/settings');
-    await expect(page.getByLabel('Subject area')).toHaveValue('');
-    await expect(page.getByLabel('Subject area').locator('option:checked')).toHaveText('Automatic (Mathematics)');
+    await openLines(page, 'area', 'content', 'usage');
+    await expect(page.getByLabel('Kind of course')).toHaveValue('');
+    await expect(page.getByLabel('Kind of course').locator('option:checked')).toHaveText('Automatic (Mathematics)');
     await expect(page.getByRole('radio', { name: /Where they help/ })).toBeChecked();
     await expect(page.getByRole('radio', { name: /Continue on the fallback model/ })).toBeChecked();
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page.getByText('Book setup saved')).toBeVisible();
-    expect(patches[0]).toEqual({}); // nothing changed, so the area is not sent and stays unset
+    // Nothing changed, so there is nothing to save.
+    await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    await page.getByLabel('Reviewer reads per chapter').fill('3');
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
+    expect(patches).toEqual([{ options: { reviewSamples: 3 } }]); // the area is not sent and stays unset
   });
 
   test('Reviewer reads per chapter refuses anything but a whole number from 1 to 5, and says so at the field', async ({ page }) => {
     const { patches } = await keepBook(page);
     await page.goto('/books/p1/settings');
+    await openLines(page, 'usage');
     const field = page.getByLabel('Reviewer reads per chapter');
-    const save = page.getByRole('button', { name: 'Save setup' });
+    const save = page.getByRole('button', { name: 'Save changes' });
     await expect(field).toHaveAttribute('aria-describedby', 'su-samples-hint');
     await expect(page.locator('#su-samples-hint')).toContainText('How many independent reviewer calls');
     for (const text of ['', '2.5', '0', '6']) {
@@ -85,14 +100,20 @@ test.describe('Book setup', () => {
       await expect(page.getByText('Enter a whole number from 1 to 5.')).toBeVisible();
       await expect(field).toHaveAttribute('aria-invalid', 'true');
       await expect(field).toHaveAttribute('aria-describedby', 'su-samples-error su-samples-hint');
-      await expect(save).toBeDisabled();
       await field.press('Enter');
+      await expect(page.getByRole('region', { name: 'Next action' }).getByText('Fix the number that is marked.')).toBeVisible();
     }
+    expect(patches).toHaveLength(0);
+    // Save with the line closed opens it again and puts the focus on the field.
+    await page.locator('#su-line-usage > h3 > button').click();
+    await expect(field).toHaveCount(0);
+    await save.click();
+    await expect(field).toBeFocused();
     expect(patches).toHaveLength(0);
     await field.fill('4');
     await expect(page.getByText('Enter a whole number from 1 to 5.')).toHaveCount(0);
     await field.press('Enter');
-    await expect(page.getByText('Book setup saved')).toBeVisible();
+    await expect(page.getByText('Setup saved')).toBeVisible();
     expect(patches).toEqual([{ options: { reviewSamples: 4 } }]);
   });
 
@@ -103,15 +124,17 @@ test.describe('Book setup', () => {
     await keepBook(other, undefined, kept);
     await page.goto('/books/p1/settings');
     await other.goto('/books/p1/settings');
+    await openLines(page, 'readers');
+    await openLines(other, 'readers', 'usage');
     await expect(other.getByLabel('Audience')).toHaveValue(String(kept.book.audience));
 
     await page.getByLabel('Audience').fill('Primo anno TEST');
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page.getByText('Book setup saved')).toBeVisible();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
 
     await other.getByLabel('Reviewer reads per chapter').fill('3');
-    await other.getByRole('button', { name: 'Save setup' }).click();
-    await expect(other.getByText('Book setup saved')).toBeVisible();
+    await other.getByRole('button', { name: 'Save changes' }).click();
+    await expect(other.getByText('Setup saved')).toBeVisible();
 
     expect(kept.patches).toEqual([{ audience: 'Primo anno TEST' }, { options: { reviewSamples: 3 } }]);
     expect(kept.book.audience).toBe('Primo anno TEST');
@@ -126,15 +149,17 @@ test.describe('Book setup', () => {
     await keepBook(other, undefined, kept);
     await page.goto('/books/p1/settings');
     await other.goto('/books/p1/settings');
+    await openLines(page, 'readers');
+    await openLines(other, 'readers');
     await expect(other.getByLabel('Audience')).toHaveValue(String(kept.book.audience));
 
     await page.getByLabel('Audience').fill('Primo tab');
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page.getByText('Book setup saved')).toBeVisible();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
 
     await other.getByLabel('Audience').fill('Secondo tab');
     await other.getByRole('textbox', { name: 'Goals' }).fill('Orale facoltativo');
-    const save = other.getByRole('button', { name: 'Save setup' });
+    const save = other.getByRole('button', { name: 'Save changes' });
     await save.click();
     const dialog = other.getByRole('dialog', { name: 'This field was saved elsewhere' });
     await expect(dialog).toBeVisible();
@@ -151,13 +176,14 @@ test.describe('Book setup', () => {
 
     // Keep mine saves over it.
     await page.goto('/books/p1/settings');
+    await openLines(page, 'readers');
     await page.getByLabel('Audience').fill('Terzo valore');
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page.getByText('Book setup saved')).toBeVisible();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
     await other.getByLabel('Audience').fill('Mio valore');
     await save.click();
     await dialog.getByRole('button', { name: 'Keep mine' }).click();
-    await expect(other.getByText('Book setup saved')).toBeVisible();
+    await expect(other.getByText('Setup saved')).toBeVisible();
     expect(kept.patches.at(-1)).toEqual({ audience: 'Mio valore', goals: 'Orale facoltativo' });
     expect(kept.book.audience).toBe('Mio valore');
     await other.close();
@@ -170,12 +196,14 @@ test.describe('Book setup', () => {
     await keepBook(other, undefined, kept);
     await page.goto('/books/p1/settings');
     await other.goto('/books/p1/settings');
+    await openLines(page, 'title', 'readers');
+    await openLines(other, 'title', 'readers');
     await expect(other.getByRole('textbox', { name: 'Title', exact: true })).toHaveValue(String(kept.book.title));
 
     await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Titolo dal primo tab');
     await page.getByRole('textbox', { name: 'Goals' }).fill('Obiettivi dal primo tab');
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page.getByText('Book setup saved')).toBeVisible();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
 
     // The read before the save is slow, and the author types into Goals while it runs.
     let reads = 0;
@@ -184,7 +212,7 @@ test.describe('Book setup', () => {
       return route.fallback();
     });
     await other.getByRole('textbox', { name: 'Title', exact: true }).fill('Titolo dal secondo tab');
-    await other.getByRole('button', { name: 'Save setup' }).click();
+    await other.getByRole('button', { name: 'Save changes' }).click();
     await other.getByRole('textbox', { name: 'Goals' }).fill('Scritto durante la lettura');
     const dialog = other.getByRole('dialog', { name: 'This field was saved elsewhere' });
     await expect(dialog).toBeVisible();
@@ -195,18 +223,19 @@ test.describe('Book setup', () => {
     await other.close();
   });
 
-  test('one tab that saves, goes Back and saves the same field again gets no conflict', async ({ page }) => {
+  test('one tab that saves the same field twice gets no conflict and stays on Setup', async ({ page }) => {
     const kept = await keepBook(page);
     await page.goto('/books/p1/settings');
+    await openLines(page, 'readers');
     const goals = page.getByRole('textbox', { name: 'Goals' });
+    const save = page.getByRole('button', { name: 'Save changes' });
     await goals.fill('Primo salvataggio');
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page).toHaveURL(/\/sources/);
-    await page.goBack();
-    await expect(goals).toHaveValue('Primo salvataggio');
+    await save.click();
+    await expect(save).toBeDisabled();
+    await expect(page).toHaveURL(/\/settings$/);
     await goals.fill('Secondo salvataggio');
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page).toHaveURL(/\/sources/);
+    await save.click();
+    await expect(save).toBeDisabled();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(kept.patches).toEqual([{ goals: 'Primo salvataggio' }, { goals: 'Secondo salvataggio' }]);
   });
@@ -218,14 +247,16 @@ test.describe('Book setup', () => {
     await keepBook(other, undefined, kept);
     await page.goto('/books/p1/settings');
     await other.goto('/books/p1/settings');
+    await openLines(page, 'readers');
+    await openLines(other, 'readers');
     await expect(other.getByLabel('Audience')).toHaveValue(String(kept.book.audience));
     await page.getByLabel('Audience').fill('identical again');
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page.getByText('Book setup saved')).toBeVisible();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
     await other.getByLabel('Audience').fill('identical again');
     await other.getByRole('textbox', { name: 'Goals' }).fill('Solo gli obiettivi');
-    await other.getByRole('button', { name: 'Save setup' }).click();
-    await expect(other.getByText('Book setup saved')).toBeVisible();
+    await other.getByRole('button', { name: 'Save changes' }).click();
+    await expect(other.getByText('Setup saved')).toBeVisible();
     expect(kept.patches).toEqual([{ audience: 'identical again' }, { goals: 'Solo gli obiettivi' }]);
     await other.close();
   });
@@ -233,19 +264,21 @@ test.describe('Book setup', () => {
   test('the inferred area can be pinned, and Automatic takes the pin away', async ({ page }) => {
     const { book, patches } = await keepBook(page);
     await page.goto('/books/p1/settings');
-    const area = page.getByLabel('Subject area');
+    await openLines(page, 'area');
+    const area = page.getByLabel('Kind of course');
     await expect(area.locator('option:checked')).toHaveText('Automatic (Mathematics)');
     await area.selectOption('mathematics'); // the area Automatic shows: choosing it saves it
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page.getByText('Book setup saved')).toBeVisible();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
     expect(patches[0].options).toMatchObject({ subjectArea: 'mathematics' });
     expect(book.options.subjectArea).toBe('mathematics');
 
     await page.goto('/books/p1/settings');
+    await openLines(page, 'area');
     await expect(area).toHaveValue('mathematics');
     await area.selectOption('');
-    await page.getByRole('button', { name: 'Save setup' }).click();
-    await expect(page.getByText('Book setup saved')).toBeVisible();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
     expect(patches[1].options).toMatchObject({ subjectArea: null });
     expect(book.options.subjectArea).toBeUndefined();
   });
@@ -253,13 +286,14 @@ test.describe('Book setup', () => {
   test('circuit symbols are offered for electronics and physics and hidden for mathematics', async ({ page }) => {
     await keepBook(page);
     await page.goto('/books/p1/settings');
-    await expect(page.getByLabel('Subject area').locator('option:checked')).toHaveText('Automatic (Mathematics)');
+    await openLines(page, 'area', 'content');
+    await expect(page.getByLabel('Kind of course').locator('option:checked')).toHaveText('Automatic (Mathematics)');
     await expect(page.getByRole('radiogroup', { name: 'Circuit symbols' })).toHaveCount(0);
     for (const [area, shown] of [['electronics', true], ['physics', true], ['chemistry', false], ['mechanics', false]] as const) {
-      await page.getByLabel('Subject area').selectOption(area);
+      await page.getByLabel('Kind of course').selectOption(area);
       await expect(page.getByRole('radiogroup', { name: 'Circuit symbols' })).toHaveCount(shown ? 1 : 0);
     }
-    await page.getByLabel('Subject area').selectOption('electronics');
+    await page.getByLabel('Kind of course').selectOption('electronics');
     await expect(page.getByRole('radio', { name: /American/ })).toBeChecked();
     await expect(page.locator('.su-sym svg')).toHaveCount(2);
   });
@@ -267,10 +301,11 @@ test.describe('Book setup', () => {
   test('what the area sets is read from the profile table', async ({ page }) => {
     await keepBook(page);
     await page.goto('/books/p1/settings');
+    await openLines(page, 'area');
     const effects = page.getByRole('term').filter({ hasText: 'Figure kinds' }).locator('..');
     await expect(effects).toContainText('Function plots');
     await expect(effects).not.toContainText('Molecule structures');
-    await page.getByLabel('Subject area').selectOption('chemistry');
+    await page.getByLabel('Kind of course').selectOption('chemistry');
     await expect(effects).toContainText('Function plots, molecule structures, energy-level diagrams, orbital boxes, electrochemical cells, periodic table highlights, drawings (circuits, diagrams, sketches), photos');
     await expect(effects).toContainText('Notation hints');
     await expect(effects).toContainText('How to write species, charges, states of matter');
@@ -280,6 +315,7 @@ test.describe('Book setup', () => {
   test('the figure options are disabled while figures are off', async ({ page }) => {
     await keepBook(page, 'Elettrotecnica');
     await page.goto('/books/p1/settings');
+    await openLines(page, 'content');
     await expect(page.getByRole('radio', { name: /Generous/ })).toBeEnabled();
     const figures = page.locator('label.ui-switch', { hasText: 'Figures' });
     await figures.click(); // the switch hides its checkbox behind the track, so a click on the label turns it
@@ -291,6 +327,7 @@ test.describe('Book setup', () => {
 
   test('the usage-limit choice and Connections agree', async ({ page }) => {
     await page.goto('/books/p1/settings');
+    await openLines(page, 'usage');
     await expect(page.getByText('the jobs that start on Claude never use their fallback for this book')).toBeVisible();
     await expect(page.getByText('Any other failure, such as a timeout, is retried and then stops the task.')).toBeVisible();
     await page.goto('/connections');
@@ -301,11 +338,46 @@ test.describe('Book setup', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await keepBook(page, 'Elettrotecnica');
     await page.goto('/books/p1/settings');
+    await openLines(page, 'content');
     await page.getByRole('radio', { name: /Where they help/ }).focus();
     await page.keyboard.press('ArrowDown');
     await expect(page.getByRole('radio', { name: /Generous/ })).toBeChecked();
     await noOverflow(page);
   });
+
+  test('each line says its values, a closed line keeps what was typed, and leaving asks first', async ({ page }) => {
+    const { patches } = await keepBook(page);
+    await page.goto('/books/p1/settings');
+    const exam = page.locator('#su-line-exam');
+    await expect(exam).toContainText('Not filled in');
+    await openLines(page, 'exam');
+    await exam.getByLabel('Oral', { exact: true }).check();
+    await exam.getByLabel('Anything else about the exam (optional)').fill('Un caso di studio');
+    await expect(exam).toContainText('Oral, with a note');
+    await expect(exam).toContainText('Unsaved changes');
+    // Another line opens and this one closes: nothing is lost.
+    await openLines(page, 'title');
+    await exam.locator('> h3 > button').click();
+    await openLines(page, 'exam');
+    await expect(exam.getByLabel('Anything else about the exam (optional)')).toHaveValue('Un caso di studio');
+
+    await page.getByRole('link', { name: 'All books' }).click();
+    const leave = page.getByRole('dialog', { name: 'Leave without saving?' });
+    await leave.getByRole('button', { name: 'Stay' }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
+    expect(patches).toEqual([{ options: { examKinds: ['oral'], examNotes: 'Un caso di studio' } }]);
+    await expect(exam).not.toContainText('Unsaved changes');
+
+    await openLines(page, 'title');
+    await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Scartato');
+    await page.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(page.getByRole('textbox', { name: 'Title', exact: true })).not.toHaveValue('Scartato');
+    await page.getByRole('link', { name: 'All books' }).click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
 });
 
 // ---------- Sources ----------
@@ -397,8 +469,9 @@ test.describe('Questions: read again with AI', () => {
 test.describe('Sources: exam split warning', () => {
   /** The resources list the way the service would keep it, so a role change or a finished split shows up on the next fetch. */
   async function keepResources(page: Page, rows: Record<string, unknown>[]) {
-    const state = { rows, patches: [] as { rid: string; body: Record<string, unknown> }[], splits: 0 };
+    const state = { rows, patches: [] as { rid: string; body: Record<string, unknown> }[], splits: 0, run: null as null | { summary: unknown } };
     await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, state.rows));
+    await page.route(/\/api\/projects\/p1\/sources\/state$/, (route) => answer(route, sourcesStateOf(state.rows, () => [], [], { mapRun: state.run?.summary ?? null })));
     await page.route(/\/api\/resources\/(\w+)$/, (route) => {
       const req = route.request();
       if (req.method() !== 'PATCH') return route.fallback();
@@ -416,6 +489,7 @@ test.describe('Sources: exam split warning', () => {
     return state;
   }
   test.beforeEach(async ({ page }) => { await mockApi(page); });
+  const needs = (page: Page) => page.getByRole('list', { name: 'Files that need you' }).getByRole('listitem');
 
   test('a good split shows its counts and a bad one shows the warning with both actions', async ({ page }) => {
     await keepResources(page, [examOk, examBad(), resource({ id: 'rsMd', role: 'mixed', filename: 'lab.md', kind: 'md' })]);
@@ -423,7 +497,7 @@ test.describe('Sources: exam split warning', () => {
     const ok = page.getByRole('listitem').filter({ hasText: 'Temi_desame_2019-2023.pdf' });
     await expect(ok.getByText('14 sessions · 63 questions found')).toBeVisible();
     await expect(ok.getByRole('alert')).toHaveCount(0);
-    const bad = page.getByRole('listitem').filter({ hasText: 'esami-2024.pdf' });
+    const bad = needs(page).filter({ hasText: 'esami-2024.pdf' });
     const warning = bad.getByRole('alert');
     await expect(warning).toContainText('1 session and 0 questions found in esami-2024.pdf');
     await expect(warning).toContainText('No question was split out of this one');
@@ -445,8 +519,9 @@ test.describe('Sources: exam split warning', () => {
   const splitTask = (over: Record<string, unknown> = {}) => ({ id: 'tk7', runId: 'r7', kind: 'resource.split', label: 'Split esami-2024.pdf with AI', state: 'running', attempts: 1, provider: 'codex', error: null, waitReason: null, resourceId: 'rsBad', applied: null, startedAt: ago(1), finishedAt: null, ...over });
   const NOT_APPLIED = 'The AI split of esami-2024.pdf was not applied. The solution of exercise 2 of "Esame del 12 febbraio 2024" does not start with the line the model quoted on page 9, or it comes before the exercise.';
   /** The newest Map topics run as the service lists it, and its tasks. A test changes `run.summary` and `run.tasks` to move the run on. */
-  async function keepRun(page: Page, summary: ReturnType<typeof aiRun> | null, tasks: unknown[] = []) {
+  async function keepRun(page: Page, state: { run: null | { summary: unknown } }, summary: ReturnType<typeof aiRun> | null, tasks: unknown[] = []) {
     const run = { summary, tasks, detailFetches: 0 };
+    state.run = run;
     await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, run.summary ? [run.summary] : []));
     await page.route(/\/api\/runs\/r7$/, (route) => { run.detailFetches++; return answer(route, { ...run.summary, tasks: run.tasks, usage: [] }); });
     return run;
@@ -454,13 +529,13 @@ test.describe('Sources: exam split warning', () => {
 
   test('Split with AI shows the run, and an answer the service did not accept leaves the warning with its reason', async ({ page }) => {
     const state = await keepResources(page, [examBad()]);
-    const run = await keepRun(page, null);
+    const run = await keepRun(page, state, null);
     await page.route(/\/api\/resources\/rsBad\/split$/, (route) => { state.splits++; run.summary = aiRun('running'); run.tasks = [splitTask()]; return answer(route, run.summary); });
     await page.goto('/books/p1/sources');
     await page.getByRole('button', { name: 'Split with AI' }).click();
     const busy = page.getByRole('status').filter({ hasText: 'Splitting esami-2024.pdf with AI' });
     await expect(busy).toBeVisible();
-    await expect(busy.getByRole('link', { name: 'Open run' })).toHaveAttribute('href', '/books/p1/run');
+    await expect(busy.getByRole('link', { name: 'Open the job' })).toHaveAttribute('href', '/books/p1/run/r7');
     await expect(page.getByRole('button', { name: 'Split with AI' })).toHaveCount(0);
 
     // The run finishes: the split task says it did not apply, and the run summary carries the reason.
@@ -476,7 +551,7 @@ test.describe('Sources: exam split warning', () => {
 
   test('a split the service accepted replaces the warning with the counts', async ({ page }) => {
     const state = await keepResources(page, [examBad()]);
-    const run = await keepRun(page, null);
+    const run = await keepRun(page, state, null);
     await page.route(/\/api\/resources\/rsBad\/split$/, (route) => { run.summary = aiRun('running'); run.tasks = [splitTask()]; return answer(route, run.summary); });
     await page.goto('/books/p1/sources');
     await page.getByRole('button', { name: 'Split with AI' }).click();
@@ -491,31 +566,31 @@ test.describe('Sources: exam split warning', () => {
   });
 
   test('the row finds its split again after the page is left and opened again', async ({ page }) => {
-    await keepResources(page, [examBad()]);
-    const run = await keepRun(page, aiRun('running'), [splitTask(), splitTask({ id: 'tk8', kind: 'resource.questions', label: 'Split other.pdf into questions', resourceId: 'rsOther', state: 'queued' })]);
+    const state = await keepResources(page, [examBad()]);
+    const run = await keepRun(page, state, aiRun('running'), [splitTask(), splitTask({ id: 'tk8', kind: 'resource.questions', label: 'Split other.pdf into questions', resourceId: 'rsOther', state: 'queued' })]);
     await page.goto('/books/p1/sources');
     // No component state knows about this run: the row reads it from the project's runs and their tasks.
     const busy = page.getByRole('status').filter({ hasText: 'Splitting esami-2024.pdf with AI' });
     await expect(busy).toBeVisible();
     await expect(page.getByRole('button', { name: 'Split with AI' })).toHaveCount(0);
-    await busy.getByRole('link', { name: 'Open run' }).click();
-    await expect(page).toHaveURL(/\/books\/p1\/run$/);
+    await busy.getByRole('link', { name: 'Open the job' }).click();
+    await expect(page).toHaveURL(/\/books\/p1\/run\/r7$/);
     run.summary = aiRun('completed', [{ taskId: 'tk7', label: 'Split esami-2024.pdf with AI', message: NOT_APPLIED }]);
     run.tasks = [splitTask({ state: 'succeeded', applied: false, finishedAt: ago(0) })];
-    await page.getByRole('link', { name: 'Sources' }).first().click();
+    await page.goto('/books/p1/sources');
     const alert = page.getByRole('alert');
     await expect(alert).toContainText('The AI split of esami-2024.pdf was not applied.');
     await expect(alert).toContainText('The file keeps the split it had.');
   });
 
   test('the split actions wait until the row knows whether a split is running', async ({ page }) => {
-    await keepResources(page, [examBad()]);
+    const state = await keepResources(page, [examBad()]);
+    state.run = { summary: aiRun('running') };
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
-    await page.route(/\/api\/projects\/p1\/runs$/, async (route) => { await held; return answer(route, [aiRun('running')]); });
-    await page.route(/\/api\/runs\/r7$/, (route) => answer(route, { ...aiRun('running'), tasks: [splitTask()], usage: [] }));
+    await page.route(/\/api\/runs\/r7$/, async (route) => { await held; return answer(route, { ...aiRun('running'), tasks: [splitTask()], usage: [] }); });
     await page.goto('/books/p1/sources');
-    // The runs have not arrived yet, so a split may already be under way: the actions are there but cannot be used.
+    // The tasks of the job have not arrived yet, so a split may already be under way: the actions are there but cannot be used.
     await expect(page.getByRole('button', { name: 'Split with AI' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Mark as not an exam' })).toBeDisabled();
     release();
@@ -525,18 +600,19 @@ test.describe('Sources: exam split warning', () => {
 
   test('a run that fails after a split that was applied says so, and does not say the old split was kept', async ({ page }) => {
     // The split task replaced the questions and left no warning, then the topic map failed.
-    await keepResources(page, [examOk, examBad({ splitSessions: 9, splitQuestions: 41, splitWarning: null })]);
-    await keepRun(page, aiRun('failed'), [splitTask({ state: 'succeeded', applied: true, finishedAt: ago(1) }), splitTask({ id: 'tk9', kind: 'topics.map', label: 'Map the topics', resourceId: null, state: 'failed' })]);
+    const state = await keepResources(page, [examOk, examBad({ splitSessions: 9, splitQuestions: 41, splitWarning: null })]);
+    await keepRun(page, state, aiRun('failed'), [splitTask({ state: 'succeeded', applied: true, finishedAt: ago(1) }), splitTask({ id: 'tk9', kind: 'topics.map', label: 'Map the topics', resourceId: null, state: 'failed' })]);
     await page.goto('/books/p1/sources');
+    await page.getByRole('button', { name: /^esami-2024\.pdf/ }).click();
     const note = page.getByRole('listitem').filter({ hasText: 'esami-2024.pdf' }).getByRole('alert');
-    await expect(note).toContainText('The new split was saved, but the run failed afterwards, so the topics may not use it yet.');
+    await expect(note).toContainText('The new split was saved, but the job failed afterwards, so the topics may not use it yet.');
     await expect(note).not.toContainText('keeps the split it had');
     await expect(note.getByRole('button', { name: 'Try again' })).toHaveCount(0);
   });
 
   test('a split task that failed or was cancelled leaves the old split and offers another try', async ({ page }) => {
-    await keepResources(page, [examBad()]);
-    const run = await keepRun(page, aiRun('failed'), [splitTask({ state: 'failed', error: { message: 'The model answered with text that is not valid.' } })]);
+    const state = await keepResources(page, [examBad()]);
+    const run = await keepRun(page, state, aiRun('failed'), [splitTask({ state: 'failed', error: { message: 'The model answered with text that is not valid.' } })]);
     await page.goto('/books/p1/sources');
     const alert = page.getByRole('alert');
     await expect(alert).toContainText('The split with AI failed, so the file keeps the split it had. The model answered with text that is not valid.');
@@ -577,6 +653,7 @@ test.describe('Sources: exam split warning', () => {
   test('Mark as not an exam changes the role to Theory, the one role whose questions stop counting, and Undo brings the warning back', async ({ page }) => {
     const state = await keepResources(page, [examBad()]);
     await page.goto('/books/p1/sources');
+    await needs(page).getByRole('button', { name: /^See the/ }).or(needs(page).getByRole('button', { name: 'Open the file' })).click();
     await page.getByRole('button', { name: 'Mark as not an exam' }).click();
     const note = page.getByRole('status').filter({ hasText: 'Marked as not an exam' });
     await expect(note).toContainText('The role is now Theory, so the questions of this file no longer count as exam questions');
@@ -598,7 +675,7 @@ test.describe('Sources: exam split warning', () => {
 });
 
 test.describe('Sources: AI work waits for a button that says what it sends', () => {
-  const deck = resource({ id: 'rsDeck', filename: 'lezione-3.pdf', pageCount: 6, size: 2_000_000, slides: true });
+  const deck = resource({ id: 'rsDeck', filename: 'lezione-3.pdf', pageCount: 6, size: 2_000_000, slides: true, pagesNeedingVision: 2, pagesTranscribed: 0 });
   /** Six slides: slide 2 has garbled text and slide 4 is an image, so both wait for AI reading until they are transcribed. */
   const slides = (over: (i: number) => Record<string, unknown> = () => ({})) =>
     Array.from({ length: 6 }, (_, i) => ({ id: `sp${i}`, idx: i, label: String(i + 1), quality: i === 1 ? 'garbled' : i === 3 ? 'empty' : 'good', transcribed: false, reading: null, ...over(i) }));
@@ -609,12 +686,24 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     childId: null, readFrom: null, needsLogin: false, public: false, publicUrl: null, updatedAt: ago(1), ...over,
   });
 
-  async function deckBook(page: Page, pages: unknown[], links: unknown[], evidenceMode?: 'local' | 'notebooklm') {
+  /** The book of one deck. A test changes `book` to add files or move Map topics on; the counts follow the files, pages and links. */
+  async function deckBook(page: Page, pages: Record<string, any>[], links: Record<string, any>[], evidenceMode?: 'local' | 'notebooklm') {
+    const book = { files: [deck] as Record<string, any>[], mapRun: null as unknown, topics: null as unknown, leftOut: {} as Record<string, number[]> };
     await mockApi(page, evidenceMode ? { evidenceMode } : {});
-    await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, [deck]));
+    await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, book.files));
     await page.route(/\/api\/resources\/rsDeck\/pages$/, (route) => answer(route, pages));
     await page.route(/\/api\/projects\/p1\/links$/, (route) => answer(route, links));
+    await page.route(/\/api\/projects\/p1\/sources\/state$/, (route) => answer(route, sourcesStateOf(book.files, (rid) => (rid.startsWith('rsDeck') ? pages : allRead.slice(0, 3)), links, { mapRun: book.mapRun, topics: book.topics, leftOut: book.leftOut })));
+    return book;
   }
+  const mapped = () => ({ count: mockData().topics.length, mappedAt: ago(300), sources: 1 });
+  /** The mock book is being written; these tests are about a book that has only just been mapped. */
+  const atOutline = (page: Page, over: Record<string, unknown> = {}) => page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], stage: 'outline', activeRun: null, ...over }));
+  const needs = (page: Page) => page.getByRole('list', { name: 'Files that need you' }).getByRole('listitem');
+  /** Opens the file in the list of files that need the author, which loads its pages and links. */
+  const openNeeded = (page: Page) => needs(page).getByRole('button', { name: /^See the/ }).click();
+  /** Opens the line of the file in its group. */
+  const openFile = (page: Page, name = 'lezione-3.pdf') => page.locator('.so-role').getByRole('button', { name: new RegExp(`^${name.replace('.', '\\.')}`) }).click();
 
   test('adding a deck sends nothing, and one button named after what it reads sends the unread slides and opens the ticked links', async ({ page }) => {
     await deckBook(page, slides(), [link({}), link({ id: 'l2', ticked: false, anchor: 'a citation' })]);
@@ -622,16 +711,54 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     await page.route(/\/api\/resources\/rsDeck\/pages\/read$/, (route) => { posts.push(route.request().postDataJSON()); return answer(route, slides()); });
     await page.route(/\/api\/projects\/p1\/links\/read$/, (route) => { posts.push(route.request().postDataJSON()); return answer(route, []); });
     await page.goto('/books/p1/sources');
-    const end = page.getByRole('region', { name: 'What happens next' });
+    const end = page.getByRole('region', { name: 'Next action' });
     await expect(end).toContainText('1 deck added. Nothing has left this computer.');
     await expect(end).toContainText('The button sends the images of 2 slides to Codex (GPT-6 Sol) and opens the 1 ticked link. Nothing goes to NotebookLM yet.');
-    await expect(page.getByRole('button', { name: 'Map topics' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Map topics', exact: true })).toHaveCount(0);
+    // Mapping without them stays possible, as the plain second button, and it says what it sends.
+    await expect(end.getByRole('button', { name: 'Map topics anyway' })).not.toHaveClass(/ui-btn--accent/);
+    await expect(end).toContainText('Map topics anyway leaves them out.');
     await page.getByRole('button', { name: 'Read 2 slides and 1 link' }).click();
     await expect.poll(() => posts).toEqual([{ pages: [1, 3] }, { linkIds: ['l1'] }]);
   });
 
+  test('pages can be left out, which only stops the builder asking, and taken back from the toast', async ({ page }) => {
+    const book = await deckBook(page, slides(), []);
+    const posts: unknown[] = [];
+    await page.route(/\/api\/resources\/rsDeck\/pages\/leave-out$/, (route) => {
+      const body = route.request().postDataJSON() as { pages: number[]; out: boolean };
+      posts.push(body);
+      book.leftOut = { rsDeck: body.out ? body.pages : [] };
+      return answer(route, slides());
+    });
+    await page.goto('/books/p1/sources');
+    const card = needs(page);
+    await card.getByRole('button', { name: 'Leave these 2 slides out' }).click();
+    await expect(page.getByText('2 slides left out. You can still read them later.')).toBeVisible();
+    await expect(card).toContainText('2 slides left out. Nothing else to do.');
+    await expect(page.getByRole('button', { name: 'Map topics', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(card.getByRole('button', { name: 'Leave these 2 slides out' })).toBeVisible();
+    expect(posts).toEqual([{ pages: [1, 3], out: true }, { pages: [1, 3], out: false }]);
+  });
+
+  test('in a mapped book one button reads the unread slides of every file that has them', async ({ page }) => {
+    const book = await deckBook(page, slides(), []);
+    book.files = [deck, { ...deck, id: 'rsDeck2', filename: 'lezione-4.pdf' }];
+    book.topics = mapped();
+    const posts: unknown[] = [];
+    await page.route(/\/api\/resources\/rsDeck2?\/pages\/read$/, (route) => {
+      posts.push([new URL(route.request().url()).pathname.split('/')[3], route.request().postDataJSON()]);
+      return answer(route, slides());
+    });
+    await page.goto('/books/p1/sources');
+    await expect(page.getByText('Sends the images of 4 slides from 2 files to')).toBeVisible();
+    await page.getByRole('button', { name: 'Read all 4 slides with AI' }).click();
+    await expect.poll(() => posts).toEqual([['rsDeck', { pages: [1, 3] }], ['rsDeck2', { pages: [1, 3] }]]);
+  });
+
   test('Map topics says where the text goes, following the evidence setting', async ({ page }) => {
-    const end = page.getByRole('region', { name: 'What happens next' });
+    const end = page.getByRole('region', { name: 'Next action' });
     await deckBook(page, allRead, [], 'local');
     await page.goto('/books/p1/sources');
     await expect(end).toContainText('6 of 6 slides read.');
@@ -651,17 +778,22 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
   });
 
   test('while Map topics runs the button waits, and when it has finished the topics lead to the outline', async ({ page }) => {
-    await deckBook(page, allRead, []);
-    const runs = { list: [aiRun('running')] };
-    await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, runs.list));
+    const book = await deckBook(page, allRead, []);
+    await atOutline(page);
+    book.mapRun = aiRun('running');
     await page.goto('/books/p1/sources');
-    const end = page.getByRole('region', { name: 'What happens next' });
+    const end = page.getByRole('region', { name: 'Next action' });
     await expect(end).toContainText('Map topics is running.');
     await expect(page.getByRole('button', { name: 'Map topics is running' })).toBeDisabled();
-    runs.list = [aiRun('completed')];
+    await expect(end.getByRole('link', { name: 'Open the job' })).toHaveAttribute('href', '/books/p1/run/r7');
+    book.mapRun = aiRun('completed');
+    book.topics = mapped();
     await page.reload();
-    await expect(end).toContainText(`Map topics finished: ${mockData().topics.length} topics found in 1 deck.`);
+    await expect(end).toContainText('1 deck is in and the topics are mapped.');
+    await expect(end).toContainText('Next: step 3, Outline.');
     await expect(page.getByRole('link', { name: 'Go to Outline' })).toBeVisible();
+    await page.getByRole('button', { name: `See the ${mockData().topics.length} topics` }).click();
+    await expect(page.getByRole('list', { name: 'Topics found' }).getByRole('listitem')).toHaveCount(mockData().topics.length);
   });
 
   const troubled = [
@@ -676,6 +808,7 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     await page.route(/\/api\/links\/ld\/archive$/, (route) => { asked.push('archive'); return answer(route, troubled[1]); });
     await page.route(/\/api\/projects\/p1\/links\/read$/, (route) => { asked.push(JSON.stringify(route.request().postDataJSON())); return answer(route, []); });
     await page.goto('/books/p1/sources');
+    await needs(page).getByRole('button', { name: 'Open the links' }).click();
     const row = (words: string) => page.locator('.so-link').filter({ hasText: `Behind the words "${words}"` });
     const why = (words: string) => row(words).locator('p').filter({ hasText: /^Why:/ });
     await expect(why('the notes')).toHaveText('Why: The site refused the builder (error 403), which is how sites turn away automated readers.');
@@ -686,13 +819,15 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     await row('the old page').getByRole('button', { name: 'Use the archived copy' }).click();
     await row('the busy page').getByRole('button', { name: 'Read this link again' }).click();
     await expect.poll(() => asked).toEqual(['archive', '{"linkIds":["lf"]}']);
-    await expect(page.getByRole('region', { name: 'What happens next' })).toContainText('0 of 3 links read, 3 could not be read.');
+    await expect(page.getByRole('region', { name: 'Next action' })).toContainText('0 of 3 links read, 3 could not be read.');
   });
 
   test('the link rows and the slide screen fit a phone', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await deckBook(page, allRead, troubled);
     await page.goto('/books/p1/sources');
+    await noOverflow(page);
+    await openNeeded(page);
     await expect(page.getByRole('button', { name: 'Use the archived copy' })).toBeVisible();
     await noOverflow(page);
     await page.getByRole('link', { name: 'Slide 2, read with AI' }).click();
@@ -717,49 +852,54 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     const reason = 'The address is garbled in the PDF text, and the slide image read by the AI model does not show it clearly either. Add the page by hand, or save it as PDF and add the file to this link.';
     await deckBook(page, allRead, [link({ id: 'lg', origin: 'text', anchor: '', address: null, printed: 'h#ps://cultura.example.eu/it/se%ori', state: 'failed', reason })]);
     await page.goto('/books/p1/sources');
+    await openNeeded(page);
     const row = page.locator('.so-link').filter({ hasText: 'Printed on the slide' });
     await expect(row.locator('p').filter({ hasText: /^Why:/ })).toContainText('does not show it clearly either.');
     await expect(row.getByRole('button', { name: 'Add the saved PDF' })).toBeVisible();
     await expect(row.getByRole('button', { name: 'Leave it out' })).toBeVisible();
     await expect(row.getByRole('button', { name: 'Read this link again' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Map topics' })).toBeEnabled();
-    await expect(page.getByRole('region', { name: 'What happens next' })).toContainText('0 of 1 link read, 1 could not be read.');
+    await expect(page.getByRole('region', { name: 'Next action' })).toContainText('0 of 1 link read, 1 could not be read.');
   });
 
-  test('the next step waits for the slide and link lists, and says so when one of them fails', async ({ page }) => {
-    await deckBook(page, slides(), [link({})]);
-    let release!: () => void;
-    const held = new Promise<void>((r) => { release = r; });
-    await page.route(/\/api\/resources\/rsDeck\/pages$/, async (route) => { await held; return answer(route, slides()); });
+  test('the first view asks for the files and their counts, and the pages, links and topics only when opened', async ({ page }) => {
+    const book = await deckBook(page, slides(), [link({})]);
+    book.topics = mapped();
+    const asked: string[] = [];
+    page.on('request', (r) => { const path = new URL(r.url()).pathname; if (/\/(pages|links|topics)$/.test(path)) asked.push(path); });
     await page.goto('/books/p1/sources');
-    const end = page.getByRole('region', { name: 'What happens next' });
-    await expect(end).toContainText('Checking which slides and links still need reading.');
-    await expect(page.getByRole('button', { name: 'Map topics' })).toHaveCount(0);
-    release();
-    await expect(page.getByRole('button', { name: 'Read 2 slides and 1 link' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Need you (1)' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Totals' })).toContainText('1 file, 6 slides. 1 file needs you.');
+    await page.waitForTimeout(500);
+    expect(asked).toEqual([]);
+    await openNeeded(page);
+    await expect(page.getByRole('group', { name: 'The 6 slides' })).toBeVisible();
+    expect(asked.sort()).toEqual(['/api/projects/p1/links', '/api/resources/rsDeck/pages']);
+  });
 
-    await page.unrouteAll();
-    await deckBook(page, slides(), [link({})]);
-    await page.route(/\/api\/resources\/rsDeck\/pages$/, (route) => answer(route, { error: { code: 'down', message: 'The service is down.' } }, 500));
+  test('a book whose sources cannot be counted says so and offers no next step', async ({ page }) => {
+    await deckBook(page, slides(), []);
+    await page.route(/\/api\/projects\/p1\/sources\/state$/, (route) => answer(route, { error: { code: 'down', message: 'The service is down.' } }, 500));
     await page.goto('/books/p1/sources');
-    await expect(end).toContainText('The screen could not check which slides and links still need reading.');
+    await expect(page.getByRole('alert')).toContainText('The sources could not be loaded. The service is down.', { timeout: 15_000 });
     await expect(page.getByRole('button', { name: /^(Map topics|Read )/ })).toHaveCount(0);
   });
 
   test('when the sources changed after Map topics, Map topics again is the next step and says what it sends', async ({ page }) => {
-    await deckBook(page, allRead, [], 'local');
-    await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [aiRun('completed')]));
-    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], topicsOutdated: true }));
+    const book = await deckBook(page, allRead, [], 'local');
+    book.mapRun = aiRun('completed');
+    book.topics = mapped();
+    await atOutline(page, { topicsOutdated: true });
     await page.goto('/books/p1/sources');
-    const end = page.getByRole('region', { name: 'What happens next' });
+    const end = page.getByRole('region', { name: 'Next action' });
     await expect(end).toContainText(`The topics are out of date. The sources changed after Map topics found these ${mockData().topics.length} topics.`);
     await expect(end).toContainText('Evidence is searched on this computer, so nothing goes to NotebookLM.');
     await expect(end.getByRole('button', { name: 'Map topics again' })).toHaveClass(/ui-btn--accent/);
     await expect(end.getByRole('link', { name: 'Go to Outline' })).not.toHaveClass(/ui-btn--accent/);
 
-    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], topicsOutdated: false }));
+    await atOutline(page, { topicsOutdated: false });
     await page.reload();
-    await expect(end).toContainText(`Map topics finished: ${mockData().topics.length} topics found in 1 deck.`);
+    await expect(end).toContainText('1 deck is in and the topics are mapped.');
     await expect(end.getByRole('link', { name: 'Go to Outline' })).toHaveClass(/ui-btn--accent/);
   });
 
@@ -768,23 +908,23 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     const child = (inBook: boolean) => resource({ id: 'rsLinked', kind: 'url', filename: 'Settori culturali', slides: false, pageCount: 1, linkedFrom: { linkId: 'lx', resourceId: 'rsLeft', page: 0 }, fromLink: true, included: true, inBook });
     for (const [inBook, text] of [[false, 'It reads 1 deck.'], [true, 'It reads 1 deck and 1 linked page.']] as const) {
       await page.unrouteAll();
-      await deckBook(page, allRead, []);
-      await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, [left, deck, child(inBook)]));
-      await page.route(/\/api\/resources\/rsLeft\/pages$/, (route) => answer(route, allRead));
-      await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [aiRun('running')]));
+      const book = await deckBook(page, allRead, []);
+      book.files = [left, deck, child(inBook)];
+      book.mapRun = aiRun('running');
       await page.goto('/books/p1/sources');
-      await expect(page.getByRole('region', { name: 'What happens next' })).toContainText(`Map topics is running. ${text}`);
+      await expect(page.getByRole('region', { name: 'Next action' })).toContainText(`Map topics is running. ${text}`);
     }
   });
 
   test('a file the author added keeps its own card when a link reads the same content', async ({ page }) => {
     const own = resource({ id: 'rsOwn', filename: 'dispensa.pdf', slides: false, pageCount: 3, linkedFrom: { linkId: 'l1', resourceId: 'rsDeck', page: 2 }, fromLink: false });
-    await deckBook(page, allRead, [link({ state: 'read', childId: 'rsOwn', readFrom: 'page' })]);
-    await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, [deck, own]));
+    const book = await deckBook(page, allRead, [link({ state: 'read', childId: 'rsOwn', readFrom: 'page' })]);
+    book.files = [deck, own];
     await page.route(/\/api\/resources\/rsOwn\/pages$/, (route) => answer(route, allRead.slice(0, 3)));
     await page.goto('/books/p1/sources');
     const card = page.locator('.so-file').filter({ has: page.getByRole('heading', { name: 'dispensa.pdf' }) });
     await expect(card).toBeVisible();
+    await openFile(page, 'dispensa.pdf');
     await expect(card.getByRole('button', { name: 'Delete dispensa.pdf' })).toBeVisible();
   });
 
@@ -793,14 +933,15 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     await deckBook(page, slides((i) => (i === 0 ? { reading: failed } : { transcribed: true })), []);
     await page.route(/\/api\/resources\/rsDeck\/pages\/0$/, (route) => answer(route, { id: 'sp0', resourceId: 'rsDeck', idx: 0, label: '1', text: 'Il corso presenta i concetti principali.', quality: 'good', transcript: null, transcriptModel: null, reading: failed }));
     await page.goto('/books/p1/sources');
-    const card = page.locator('.so-file').filter({ has: page.getByRole('heading', { name: 'lezione-3.pdf' }) });
+    const card = needs(page).filter({ hasText: 'lezione-3.pdf' });
+    await openNeeded(page);
     await expect(card).toContainText('All 6 slides read.');
     // The page has text, so only the reading with AI failed: nothing on the card says the slide could not be read.
     await expect(card).toContainText('Slide 1: reading with AI failed. The model answered with nothing.');
     await expect(card).toContainText('Reading with AI failed: 1');
     await expect(card).not.toContainText('could not be read', { ignoreCase: true });
     await expect(card.getByRole('button', { name: 'Read it again' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'What happens next' })).toContainText('6 of 6 slides read.');
+    await expect(page.getByRole('region', { name: 'Next action' })).toContainText('6 of 6 slides read.');
     await page.goto('/books/p1/sources/rsDeck/slides/1');
     await expect(page.locator('.so-slide__text')).toContainText('Il corso presenta i concetti principali.');
     await expect(page.getByText('No text yet.')).toHaveCount(0);
@@ -826,6 +967,7 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
       link({ id: 'lr', anchor: 'the report', address: 'https://example.org/report', state: 'read', readFrom: 'document', offer: { ...offer, choice: 'whole' }, reason: why }),
     ]);
     await page.goto('/books/p1/sources');
+    await openNeeded(page);
     // One under the choice that waits, one under the document read before.
     await expect(page.getByRole('alert').filter({ hasText: why })).toHaveCount(2);
     await expect(page.getByText('Read from the document: the whole of it, 12 pages.')).toBeVisible();
@@ -833,8 +975,8 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
 
   test('a file left out whose page list failed does not hold back the next step', async ({ page }) => {
     const left = { ...deck, id: 'rsLeft', filename: 'lezione-2.pdf', included: false, inBook: false };
-    await deckBook(page, allRead, []);
-    await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, [left, deck]));
+    const book = await deckBook(page, allRead, []);
+    book.files = [left, deck];
     await page.route(/\/api\/resources\/rsLeft\/pages$/, (route) => answer(route, { error: { code: 'down', message: 'The service is down.' } }, 500));
     await page.goto('/books/p1/sources');
     await expect(page.getByRole('button', { name: 'Map topics' })).toBeEnabled();
@@ -846,6 +988,7 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
     const posts: unknown[] = [];
     await page.route(/\/api\/resources\/rsDeck\/pages\/read$/, (route) => { posts.push(route.request().postDataJSON()); return answer(route, slides()); });
     await page.goto('/books/p1/sources');
+    await openNeeded(page);
     await page.getByRole('link', { name: 'Slide 2, text garbled' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Slide 2 of 6' })).toBeVisible();
     await expect(page.getByText('Sends the image of slide 2 to Codex (GPT-6 Sol).')).toBeVisible();

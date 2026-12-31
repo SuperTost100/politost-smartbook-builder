@@ -110,7 +110,7 @@ function EnrichmentList({ pid, items, loading, error, kind }: { pid: string; ite
     <div className="ui-stack">
       {loading && <div className="ui-skeleton" style={{ height: 160 }} />}
       {!!error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(error)}</div>}
-      {!loading && items.length === 0 && <div className="ui-empty"><p className="ui-empty__text">{kind === 'ide' ? 'No code examples yet. Turn them on in Book setup and drafting adds runnable examples to the sections that need them.' : 'No graphs yet. Turn them on in Book setup and drafting adds function plots where they help.'}</p></div>}
+      {!loading && items.length === 0 && <div className="ui-empty"><p className="ui-empty__text">{kind === 'ide' ? 'No code examples yet. Turn them on in Setup and drafting adds runnable examples to the sections that need them.' : 'No graphs yet. Turn them on in Setup and drafting adds function plots where they help.'}</p></div>}
       <ul className="ex-list">{items.map((e) => <li key={e.id}><EnrichmentCard e={e} pid={pid} /></li>)}</ul>
     </div>
   );

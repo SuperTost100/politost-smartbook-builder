@@ -4,6 +4,7 @@
 // provider gives. A restart goes on with the pages that were waiting; only a page the builder died on is a failure to retry.
 import type { PageLight } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
+import { json } from '../db/db.ts';
 import { transcribePage } from '../evidence/index.ts';
 import { TaskError } from '../queue/queue.ts';
 import { HttpError } from '../server.ts';
@@ -44,10 +45,11 @@ export async function readingIdle(projectId: string): Promise<void> {
  * their quality (the author can ask for a page with good text by name, and its failure is retried like any other).
  */
 export function pagesToRead(ctx: AppContext, resourceId: string): number[] {
+  const out = new Set(json<{ leftOut?: number[] }>(ctx.db.get<{ meta: string }>('SELECT meta FROM resources WHERE id = ?', resourceId)?.meta, {}).leftOut ?? []);
   return ctx.db.all<{ idx: number }>(
     `SELECT idx FROM pages WHERE resource_id = ?
        AND ((quality IN ('garbled', 'empty') AND transcript IS NULL AND vision_state IS NULL) OR vision_state = 'failed') ORDER BY idx`, resourceId,
-  ).map((r) => Number(r.idx));
+  ).map((r) => Number(r.idx)).filter((idx) => !out.has(idx));
 }
 
 /** Queues the pages for reading and returns the page list with their new state. */

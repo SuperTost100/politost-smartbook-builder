@@ -260,7 +260,7 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
       topics: topics.map((tp) => `- ${tp.name}: ${tp.examSessions ? `asked ${frequencyWord(examFrequency(tp.examSessions, sessions), 'en')} at the exam` : 'not asked at the exam'}${tp.priority === 'high' ? ' (high priority)' : ''}`).join('\n') || '(none)',
       examSymbols: examSymbols(ctx, projectId, section.topicIds),
       earlier: earlier.join('\n'), knownFormulas: known.map((k) => `${k.key}: ${k.label}`).join('\n'), sectionIds,
-      evidence: ev.notes, pages: ev.pages, summary: ev.summary, figures, outside: project.options.outsideMaterial,
+      evidence: ev.notes, pages: ev.pages, summary: ev.summary, figures, outside: project.options.outsideMaterial, sectionOutside: !project.options.outsideMaterial && !!section.outside,
       bookFigures: project.options.figures ? bookFigureList(bookFigures(ctx, projectId, nodeId)) : '',
       teaches: project.options.labLanguage === 'matlab' ? 'matlab' : undefined,
       program: program ? { items: section.programItems.map((k) => program.items.find((i) => i.key === k)).filter((i) => !!i), exam: program.examFormat } : undefined,

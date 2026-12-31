@@ -12,6 +12,7 @@ import { currentFixJob, issuesBeingFixed } from '../repo/issues.ts';
 import { effectiveOutline, findNode } from '../repo/outline.ts';
 import { listQuestions } from '../repo/questions.ts';
 import { buildContents } from '../routes/views.ts';
+import { getProgram } from '../repo/program.ts';
 import { inBookSql } from '../repo/util.ts';
 
 export interface RunScope {
@@ -62,11 +63,16 @@ export function startRun(ctx: AppContext, projectId: string, kind: RunSummary['k
       break;
     }
     case 'research': {
-      if (!project.options.outsideMaterial) throw new HttpError(409, 'outside_off', 'Outside material is off for this book.', 'Turn on "Use verified outside material" in Setup, then try again.');
+      // With the book's option off, only the sections whose outline allows outside material can be researched.
+      const allowed = project.options.outsideMaterial ? null
+        : new Set((loadOutline(ctx, projectId)?.outline.chapters ?? []).flatMap((c) => c.sections).filter((s) => s.outside).map((s) => s.id));
+      if (allowed && (scope.nodeIds?.length ? scope.nodeIds.some((id) => !allowed.has(id)) : !allowed.size)) {
+        throw new HttpError(409, 'outside_off', 'Outside material is off for this book.', 'Turn on "Use verified outside material" in Setup, or allow it for the section in Outline, then try again.');
+      }
       // The given sections, or every drafted section of the given chapters (all chapters when none are given).
       const nodeIds = scope.nodeIds?.length ? scope.nodeIds : (loadOutline(ctx, projectId)?.outline.chapters ?? [])
         .filter((c) => !scope.chapterIds?.length || scope.chapterIds.includes(c.id))
-        .flatMap((c) => c.sections.map((s) => s.id)).filter((id) => headRevision(ctx, projectId, id));
+        .flatMap((c) => c.sections.map((s) => s.id)).filter((id) => (!allowed || allowed.has(id)) && headRevision(ctx, projectId, id));
       if (!nodeIds.length) throw new HttpError(409, 'nothing_to_research', 'No drafted section to research.', 'Draft the section first.');
       const stamp = Date.now().toString(36);
       runId = ctx.queue.createRun(projectId, 'research', nodeIds.map((nodeId) => ({ kind: 'section.research', key: `research:${nodeId}:${stamp}`, label: 'Look for outside material', input: { nodeId }, pool: 'research', maxAttempts: 2 })));
@@ -167,6 +173,11 @@ function prepareRun(ctx: AppContext, projectId: string, splitResourceId?: string
     deps: specs.filter((s) => s.kind === 'resource.index' || s.kind === 'resource.questions' || s.kind === 'resource.split').map((s) => s.key), pool: 'editor',
   });
   ctx.db.run(`UPDATE projects SET stage = 'mapping', updated_at = ? WHERE id = ? AND stage = 'sources'`, now(), projectId);
+  // A program saved with the new book is read here, with the sources, because saving it alone sends nothing.
+  const program = getProgram(ctx, projectId);
+  if (program?.status === 'idle' && !program.parsedAt && !program.items.length && (program.text.trim() || program.url)) {
+    specs.push({ kind: 'program.parse', key: 'program', label: 'Read the course program', pool: 'planner', maxAttempts: 2 });
+  }
   const existing = activeRun(ctx, projectId, 'prepare');
   if (existing) {
     ctx.queue.addTasks(existing, projectId, specs);

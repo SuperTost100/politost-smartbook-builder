@@ -147,7 +147,7 @@ function OfferChoice({ l, unit, actions, busy, onDone }: { l: ResourceLink; unit
         </fieldset>
       )}
       <div className="so-actions">
-        {offer.pageCount !== null && <button type="button" className="ui-btn ui-btn--sm ui-btn--accent" disabled={busy} onClick={() => choose(pick)}>Read the document</button>}
+        {offer.pageCount !== null && <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => choose(pick)}>Read the document</button>}
         <button type="button" className="ui-btn ui-btn--sm" disabled={busy} onClick={() => choose('none')}>Leave it out</button>
       </div>
       <p className="ui-muted">Links inside linked pages are not followed. A document offered by a cover page is the one exception.</p>

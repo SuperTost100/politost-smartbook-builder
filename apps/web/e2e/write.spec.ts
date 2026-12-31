@@ -4,7 +4,8 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 const H = { 'x-smartbuilder': '1' };
-const section = (id: string, title: string) => ({ id, title, topicIds: [], depth: 'standard', objectives: [], subsections: [] });
+// No source covers the sections, so the outline allows outside material: without that choice it cannot be approved.
+const section = (id: string, title: string) => ({ id, title, topicIds: [], depth: 'standard', objectives: [], subsections: [], outside: true });
 const outline = {
   chapters: [
     { id: 'c1', slug: 'insiemi', title: 'Insiemi', sections: [section('s1', 'Operazioni'), section('s2', 'Intervalli')] },
@@ -255,4 +256,16 @@ test('on a phone the chapters are one line that opens, and no state makes the pa
   await page.getByRole('navigation', { name: 'Chapters and sections' }).getByRole('link', { name: /Intervalli/ }).click();
   await expect(page).toHaveURL(/manuscript\/s2$/);
   await expect(page.getByRole('navigation', { name: 'Chapters and sections' })).toHaveCount(0);
+});
+
+test('outside sources are offered in a section whose outline allows them, and not in the others of the same book', async ({ page }) => {
+  const item = page.getByRole('menuitem', { name: 'Find outside sources with AI' });
+  await open(page);
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await expect(item).toBeVisible();
+  await alter(page, '/contents', (c) => ({ ...c, chapters: c.chapters.map((ch: { sections: object[] }) => ({ ...ch, sections: ch.sections.map((s) => ({ ...s, outside: undefined })) })) }));
+  await open(page);
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Figures of the book' })).toBeVisible();
+  await expect(item).toHaveCount(0);
 });

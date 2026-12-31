@@ -55,7 +55,7 @@ describe('subject area inference', () => {
     assert.deepEqual([...SUBJECT_PROFILES.chemistry.figureKinds].sort(), [...FIGURE_KINDS].sort(), 'chemistry keeps every kind it has today');
   });
 
-  test('Book setup offers circuit symbols for electronics and physics only', () => {
+  test('Setup offers circuit symbols for electronics and physics only', () => {
     assert.deepEqual(SUBJECT_AREAS.filter((a) => SUBJECT_PROFILES[a].hasCircuits), ['physics', 'electronics']);
   });
 

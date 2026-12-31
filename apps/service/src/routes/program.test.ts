@@ -161,7 +161,7 @@ describe('alignment', () => {
     assert.equal(all.status, 200);
 
     // The outline moves on: the report is stale.
-    const rev = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline: { chapters: [{ id: 'c1', slug: 'limiti', title: 'Limiti', sections: [{ id: 's1', title: 'A' }, { id: 's2', title: 'B' }] }] }, baseRevId: outlineRevId })).body;
+    const rev = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline: { chapters: [{ id: 'c1', slug: 'limiti', title: 'Limiti', sections: [{ id: 's1', title: 'A', outside: true }, { id: 's2', title: 'B', outside: true }] }] }, baseRevId: outlineRevId })).body;
     await t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: rev.id });
     const stale = await t.req('POST', `/api/projects/${projectId}/alignment/apply`, { reportId: r.id });
     assert.equal(stale.status, 409);

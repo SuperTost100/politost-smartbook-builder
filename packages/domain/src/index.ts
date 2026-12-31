@@ -9,6 +9,7 @@ export * from './subjects.ts';
 export * from './path.ts';
 export * from './findings.ts';
 export * from './questionViews.ts';
+export * from './coverage.ts';
 
 // ---------- Model routing ----------
 
@@ -93,6 +94,10 @@ export type Settings = z.infer<typeof settingsSchema>;
 
 // ---------- Projects ----------
 
+/** The forms an exam can take. A book can have more than one. */
+export const EXAM_KINDS = ['exercises', 'open', 'quiz', 'oral', 'project'] as const;
+export type ExamKind = (typeof EXAM_KINDS)[number];
+
 export const bookOptionsSchema = z.object({
   outsideMaterial: z.boolean().default(false),
   ide: z.boolean().default(true),
@@ -124,6 +129,9 @@ export const bookOptionsSchema = z.object({
   selfCheck: z.boolean().default(true),
   /** After the self-check, a student reader flags places where a first-year student gets stuck and the writer patches only those places. No screen yet: set it through the project options API. */
   studentCheck: z.boolean().default(true),
+  /** The author's answer to "How is the exam?" in Setup. The course program adds the details. */
+  examKinds: z.array(z.enum(EXAM_KINDS)).optional(),
+  examNotes: z.string().max(2000).optional(),
 });
 export type BookOptions = z.infer<typeof bookOptionsSchema>;
 /** A patch of the options: a key left out keeps its value, and `subjectArea: null` clears the area so it is inferred again. */
@@ -420,6 +428,8 @@ export const outlineSectionSchema = z.object({
   programItems: z.array(z.string()).default([]),
   /** 'exam-guide' is the chapter's closing "Come viene chiesto all'esame" section, written from the chapter's exam questions. */
   role: z.enum(['content', 'exam-guide']).default('content'),
+  /** The author allows outside material for this section, because no source covers it. The book's own option covers every section. */
+  outside: z.boolean().optional(),
 });
 export const outlineChapterSchema = z.object({
   id: z.string(),

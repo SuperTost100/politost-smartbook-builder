@@ -10,6 +10,7 @@ import type {
 import type { AiChange, DecideChangesResult } from './path.ts';
 import type { AnswerResult, BookPlace, FindingAnswer, FindingDetail, FindingRow, FindingsOverview, JobPiece, JobView } from './findings.ts';
 import type { QuestionDetail, QuestionFilter, QuestionList, QuestionOverview } from './questionViews.ts';
+import type { SourcesState } from './coverage.ts';
 
 export interface ProviderStatus {
   provider: string;
@@ -96,6 +97,8 @@ export interface SectionEntry {
   proposal: boolean;
   /** Open and proposed issues on the section. */
   openIssues: number;
+  /** The outline allows outside material for this section. */
+  outside?: true;
   /** An unfinished job works on the section now, or will. */
   job?: SectionJob['state'];
   /** Passages the AI changed that the author has not kept or undone. Left out when there are none. */
@@ -265,6 +268,10 @@ export interface Api {
    * Links found in the book's files (PDF, Word and PowerPoint), ordered by file, page and position. Files read before links
    * were found are scanned now, on this computer, without a model. Nothing is opened on the web.
    */
+  /** What the builder got from every source, as counts, and where Map topics stands. */
+  'GET /api/projects/:id/sources/state': { res: SourcesState };
+  /** Leaves unread pages out, so the builder stops asking about them, or takes them back. Without `pages`: every page of the file that needs the author. */
+  'POST /api/resources/:rid/pages/leave-out': { body: { pages?: number[]; out: boolean }; res: { ok: true } };
   'GET /api/projects/:id/links': { res: ResourceLink[] };
   /** Finds the links of one file again. Links already read keep their state and source. */
   'POST /api/resources/:rid/links/scan': { res: ResourceLink[] };
@@ -286,8 +293,10 @@ export interface Api {
   'GET /api/projects/:id/topics': { res: Topic[] };
   'PATCH /api/topics/:tid': { body: Partial<Pick<Topic, 'name' | 'priority' | 'description'>>; res: Topic };
 
-  'GET /api/projects/:id/outline': { res: { current: OutlineRevision | null; history: Pick<OutlineRevision, 'id' | 'createdAt' | 'origin' | 'approvedAt'>[] } };
-  'PUT /api/projects/:id/outline': { body: { outline: Outline; baseRevId: string | null }; res: OutlineRevision };
+  /** examSessions: the exam sessions of the book's questions, for "appears in N of M". The service always sets it. */
+  'GET /api/projects/:id/outline': { res: { current: OutlineRevision | null; history: Pick<OutlineRevision, 'id' | 'createdAt' | 'origin' | 'approvedAt'>[]; examSessions?: number } };
+  /** typing: a save made while the author types. It takes the place of the one before it, so the history keeps one version per sitting. */
+  'PUT /api/projects/:id/outline': { body: { outline: Outline; baseRevId: string | null; typing?: boolean }; res: OutlineRevision };
   'POST /api/projects/:id/outline/approve': { body: { revId: string }; res: OutlineRevision };
 
   /** Starts a run. kind=prepare: extract+map; plan: outline; generate: draft everything in scope. */
@@ -363,8 +372,8 @@ export interface Api {
 
   /** The course program; null fields until the author saves one. */
   'GET /api/projects/:id/program': { res: CourseProgram | null };
-  /** Save pasted text and/or a course guide URL and start a `program` run that reads it into items. */
-  'PUT /api/projects/:id/program': { body: ProgramInput; res: { program: CourseProgram; run: RunSummary } };
+  /** Save pasted text and/or a course guide URL and start a `program` run that reads it into items. With `read: false` nothing is sent and no run starts: Map topics reads the program with the sources. */
+  'PUT /api/projects/:id/program': { body: ProgramInput & { read?: boolean }; res: { program: CourseProgram; run: RunSummary | null } };
   /** Replace the parsed items and exam format after the author edited them. Keys must stay unique. */
   'PUT /api/projects/:id/program/items': { body: { items: ProgramItem[]; examFormat: ExamFormat }; res: CourseProgram };
   'DELETE /api/projects/:id/program': { res: { ok: true } };
