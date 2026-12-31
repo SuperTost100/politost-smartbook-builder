@@ -179,11 +179,14 @@ test.describe('report a problem', () => {
     await expect(button).toBeVisible();
     await page.keyboard.press('Tab');
     await expect(button).toBeFocused();
+    // No margin on a phone. With the line at the bottom of the window, where the button would stand, the button is below the toolbar.
+    const lineBottom = () => page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().bottom);
+    await page.evaluate((by) => window.scrollBy(0, by), await lineBottom() - 844);
+    await expect.poll(async () => (await button.boundingBox())!.y).toBeLessThan(300);
+    const line = await lineBottom();
     const b = await button.boundingBox();
     expect(b!.x).toBeGreaterThanOrEqual(0);
     expect(b!.x + b!.width).toBeLessThanOrEqual(390);
-    // No margin on a phone. This line is where the button would stand at the bottom of the window, so the button is below the toolbar.
-    const line = await page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().bottom);
     expect(line).toBeGreaterThan(844 - 16 - b!.height);
     expect(b!.y).toBeGreaterThan(await page.locator('.ms-toolbar').evaluate((el) => el.getBoundingClientRect().bottom));
     expect(b!.y + b!.height).toBeLessThan(300);
