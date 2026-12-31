@@ -486,5 +486,7 @@ export const MIGRATIONS: string[] = [
   // 20: when an accepted proposal became the current text. Null for text that was current from the moment it was written.
   `
   ALTER TABLE content_revisions ADD COLUMN applied_at TEXT;
+  -- Finds the latest one without reading the texts, which are long.
+  CREATE INDEX content_applied ON content_revisions(project_id, applied_at) WHERE applied_at IS NOT NULL;
   `,
 ];

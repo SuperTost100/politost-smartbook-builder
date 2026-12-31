@@ -76,10 +76,17 @@ const QUESTION_WRITER: Record<string, 'author' | 'ai'> = { author: 'author', gen
 
 const RUN_OF_TASK = '(SELECT run_id FROM tasks WHERE id = task_id) AS run_id';
 
-/** The latest change of a section or a question. The rowid finds the newest section without reading the texts, which are long. */
+/**
+ * The latest change of a section or a question. The rowid finds the newest section without reading the texts, which are long.
+ * An accepted proposal is older than the moment it changed the text, so the latest of those is looked up by its own time.
+ */
 function textChanged(ctx: AppContext, projectId: string): BookPoints['textChanged'] {
-  const s = ctx.db.get<{ at: string; origin: string; task_id: string | null; run_id: string | null }>(
+  type Section = { at: string; origin: string; task_id: string | null; run_id: string | null };
+  const written = ctx.db.get<Section>(
     `SELECT created_at AS at, origin, task_id, ${RUN_OF_TASK} FROM content_revisions WHERE rowid = (SELECT MAX(rowid) FROM content_revisions WHERE project_id = ? AND status = 'current')`, projectId);
+  const accepted = ctx.db.get<Section>(
+    `SELECT applied_at AS at, origin, task_id, ${RUN_OF_TASK} FROM content_revisions WHERE project_id = ? AND applied_at IS NOT NULL ORDER BY applied_at DESC LIMIT 1`, projectId);
+  const s = accepted && (!written || accepted.at > written.at) ? accepted : written;
   const q = ctx.db.get<{ at: string; origin: string; run_id: string | null }>(
     `SELECT created_at AS at, origin, ${RUN_OF_TASK} FROM question_revisions WHERE rowid = (
        SELECT r.rowid FROM questions q CROSS JOIN question_revisions r ON r.question_id = q.id WHERE q.project_id = ? ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1)`, projectId);

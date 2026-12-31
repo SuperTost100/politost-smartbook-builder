@@ -116,6 +116,8 @@ test('the points of a book: the approval it waits for, the findings nobody holds
   rev('s2', 'ai', '2026-12-05T10:00:00.000Z', { status: 'proposal' });
   let points = getProjectSummary(t.ctx, pid).points!;
   assert.deepEqual([points.textChanged, points.rewrites], [{ at: '2026-12-02T10:00:00.000Z', by: 'author' }, 1], 'a rewrite that waits is not in the text yet');
+  t.ctx.db.run(`UPDATE content_revisions SET status = 'current', applied_at = '2026-12-02T12:00:00.000Z' WHERE project_id = ? AND status = 'proposal'`, pid);
+  assert.deepEqual(getProjectSummary(t.ctx, pid).points!.textChanged, { at: '2026-12-02T12:00:00.000Z', by: 'ai' }, 'an accepted rewrite changed the text when it was accepted');
   const q = (await t.req('POST', `/api/projects/${pid}/questions`, { kind: 'exercise', statement: 'Quanto vale?', solution: '2', difficulty: 'facile', topicIds: [], chapterId: 'c1' })).body;
   t.ctx.db.run(`UPDATE question_revisions SET created_at = '2026-12-03T10:00:00.000Z', origin = 'format' WHERE question_id = ?`, q.id);
   assert.deepEqual(getProjectSummary(t.ctx, pid).points!.textChanged, { at: '2026-12-03T10:00:00.000Z', by: 'builder' });
