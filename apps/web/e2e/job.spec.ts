@@ -262,3 +262,16 @@ test('on a phone nothing scrolls sideways and the buttons are tall enough to tou
     expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
 });
+
+test('a link to an older job opens that job while a newer one is running, and a link to the other one changes the page', async ({ page }) => {
+  await mockApi(page);
+  const waiting = runOf({ id: 'r8', status: 'running', createdAt: '2026-12-30T08:00:00.000Z' });
+  await jobRoutes(page, fixing(), { runs: [waiting, runOf({ fixesIssues: true })] });
+  await page.route(/\/api\/runs\/r8\/job$/, (route) => route.fulfill({ json: jobView(waiting, { title: 'Rewriting 1.1', earlier: 1, progress: { unit: 'section', total: 1, done: 0, now: 0, queued: 1, failed: 0 } }) }));
+  await page.goto('/books/p1/run/r8');
+  await expect(page.getByRole('heading', { level: 1, name: 'Rewriting 1.1' })).toBeVisible();
+  await page.getByRole('button', { name: /^Earlier jobs of this book/ }).click();
+  await page.locator('.rn-run[href="/books/p1/run/r9"]').click();
+  await expect(page).toHaveURL(/\/run\/r9$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Fixing 39 findings' })).toBeVisible();
+});
