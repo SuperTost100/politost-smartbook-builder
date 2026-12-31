@@ -129,7 +129,7 @@ test('a change of the AI is marked by whole words at its passage, with Undo and 
   const card = passage(page, 2).getByRole('region', { name: 'Changed by AI' });
   await expect(card.locator('del')).toHaveText(['tutti', 'elementi.']);
   await expect(card.locator('ins')).toHaveText(['elementi di entrambi.']);
-  await expect(card.locator('.katex')).toHaveCount(2);
+  await expect(card.locator('.katex:visible')).toHaveCount(2);
   await card.getByRole('button', { name: 'Before and after' }).click();
   await expect(card.getByRole('heading', { name: 'Before' })).toBeVisible();
   await card.getByRole('button', { name: 'Undo' }).click();
@@ -244,6 +244,11 @@ test('on a phone the chapters are one line that opens, and no state makes the pa
   await passage(page, 3).locator('.ms-content').click();
   await page.getByRole('button', { name: 'Report a problem' }).click();
   expect(await wide()).toBeLessThanOrEqual(1);
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  const menu = (await page.getByRole('menu').boundingBox())!;
+  expect(menu.x).toBeGreaterThanOrEqual(0);
+  expect(menu.x + menu.width).toBeLessThanOrEqual(390);
+  await page.keyboard.press('Escape');
   const line = page.getByRole('button', { name: /Chapter 1, section 1\.1/ });
   await expect(page.getByRole('navigation', { name: 'Chapters and sections' })).toHaveCount(0);
   await line.click();

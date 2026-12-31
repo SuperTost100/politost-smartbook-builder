@@ -18,11 +18,11 @@ async function open(page: Page, o: { theme?: 'light' | 'dark'; stock?: boolean; 
 }
 
 const figureBlock = (page: Page) => page.locator('.ms-block', { has: page.locator('.sb-figure') });
+// A click on the figure itself selects its passage; the actions then stand under it.
+const selectFigure = (page: Page) => figureBlock(page).locator('.ms-content').click();
 async function openDialog(page: Page) {
-  await figureBlock(page).click();
-  // Below 1100 px the evidence drawer covers the block's own buttons, so the drawer offers the same entry.
-  const narrow = page.viewportSize()!.width < 1100;
-  await page.locator(narrow ? '.ev-drawer' : '.ms-actions').getByRole('button', { name: 'Edit figure' }).click();
+  await selectFigure(page);
+  await page.locator('.ms-actions').getByRole('button', { name: 'Edit figure' }).click();
   const dialog = page.getByRole('dialog', { name: /^Figure/ });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('.fd-preview img')).toHaveJSProperty('complete', true);
@@ -43,7 +43,7 @@ async function typeSource(page: Page, text: string) {
 }
 
 test.describe('Extras, Figures tab', () => {
-  test('lists the figures the text uses once each, with no editing, and a link into the Manuscript', async ({ page }) => {
+  test('lists the figures the text uses once each, with no editing, and a link into its section', async ({ page }) => {
     await open(page);
     // Two saves leave two older copies of the figure behind (the service keeps them for History).
     for (const caption of ['Prima didascalia nuova.', 'Seconda didascalia nuova.']) {
@@ -63,7 +63,7 @@ test.describe('Extras, Figures tab', () => {
     await expect(page.getByRole('button', { name: 'Import file' })).toHaveCount(0);
     await noOverflow(page);
     await shot(page, 'extras-figures');
-    await card.getByRole('link', { name: 'Edit in the Manuscript' }).click();
+    await card.getByRole('link', { name: 'Edit in its section' }).click();
     await expect(page).toHaveURL(/\/manuscript\/s1$/);
     await expect(page.getByRole('dialog', { name: /^Figure/ })).toBeVisible();
     await expect(page.getByRole('dialog', { name: /^Figure/ }).getByLabel('Caption')).toHaveValue('Seconda didascalia nuova.');
@@ -77,8 +77,8 @@ test.describe('History, figure versions', () => {
     await dialog.getByLabel('Caption').fill('Nuova didascalia');
     await dialog.getByRole('button', { name: 'Save figure' }).click();
     await expect(dialog).toBeHidden();
-    await page.getByRole('button', { name: 'History' }).click();
-    await expect(page.getByRole('dialog', { name: 'History' }).getByText('Figure "Amplificatore invertente": caption changed to "Nuova didascalia"')).toBeVisible();
+    await page.getByRole('link', { name: /^History/ }).click();
+    await expect(page.getByRole('list', { name: 'Versions' }).getByText('Figure "Amplificatore invertente": caption changed to "Nuova didascalia"')).toBeVisible();
   });
 });
 
@@ -86,8 +86,9 @@ test.describe('History, a Restore', () => {
   test('says it is a restore and which version it restored, and its own note does not describe the difference', async ({ page }) => {
     const fm = await open(page);
     fm.restored = true;
-    const [listed] = await Promise.all([page.waitForResponse((r) => r.url().endsWith('/sections/s1/history')), page.getByRole('button', { name: 'History' }).click()]);
-    const history = page.getByRole('dialog', { name: 'History' });
+    const [listed] = await Promise.all([page.waitForResponse((r) => r.url().endsWith('/sections/s1/history')), page.getByRole('link', { name: /^History/ }).click()]);
+    await expect(page.getByRole('heading', { level: 2, name: /History of this section/ })).toBeVisible();
+    const history = page.getByRole('list', { name: 'Versions' });
     // The time is read from the version the list was given: a second look at the clock could fall in the next minute.
     const restoredAt = ((await listed.json()) as { id: string; createdAt: string }[]).find((r) => r.id === 'rvf0')!.createdAt;
     const when = await page.evaluate((iso) => new Date(iso).toLocaleString('en', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }), restoredAt);
@@ -290,8 +291,9 @@ test.describe('figure dialog, leaving the page with unsaved edits', () => {
     await mockFigureApi(page);
     await page.goto('/books/p1/manuscript/s2');
     await expect(page.locator('.ms-block').first()).toBeVisible();
-    // A move the app makes itself (the outline rail), so Back is a move the router knows about.
-    await page.locator('.ms-rail').getByRole('link', { name: /Definizione di limite/ }).click();
+    // A move the app makes itself (the chapter list), so Back is a move the router knows about. This mock's outline has no s2,
+    // so no chapter is open, and the chapter's row leads to its first section.
+    await page.getByRole('navigation', { name: 'Chapters and sections' }).getByRole('link', { name: /Limiti/ }).click();
     await expect(page).toHaveURL(/manuscript\/s1$/);
     await expect(page.locator('.ms-block', { has: page.locator('.sb-figure') })).toBeVisible();
     const dialog = await openDialog(page);
@@ -493,10 +495,10 @@ test.describe('Extras link to a figure', () => {
     // Another tab saves a new copy of the figure. This page is not told, so its cached section still has the old one.
     fm.elsewhere({ caption: 'Didascalia nuova da un altro tab.' }, { quiet: true });
     await page.clock.fastForward(11_000);
-    await page.getByRole('link', { name: 'Extras' }).click();
+    await page.getByRole('link', { name: 'Figures, code examples and graphs of the book' }).click();
     const card = page.locator('.ex-card');
     await expect(card).toContainText('Didascalia nuova da un altro tab.');
-    await card.getByRole('link', { name: 'Edit in the Manuscript' }).click();
+    await card.getByRole('link', { name: 'Edit in its section' }).click();
     const dialog = page.getByRole('dialog', { name: /^Figure/ });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByLabel('Caption')).toHaveValue('Didascalia nuova da un altro tab.');
@@ -562,9 +564,10 @@ test.describe('figure block (2g)', () => {
     await open(page);
     await expect(figureBlock(page).locator('.ms-fig-badge')).toHaveText('Drawn');
     await expect(page.getByRole('button', { name: 'Edit figure' })).toHaveCount(0);
-    await figureBlock(page).click();
+    await selectFigure(page);
     await expect(page.locator('.ms-actions').getByRole('button', { name: 'Edit figure' })).toBeVisible();
-    await expect(page.locator('.ev-drawer').getByRole('button', { name: 'Edit figure' })).toBeVisible();
+    await expect(page.locator('.ms-actions').getByRole('button', { name: 'Edit markup' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit figure' })).toHaveCount(1);
     await shot(page, '2g-figure-block');
   });
 
@@ -848,7 +851,7 @@ test.describe('Add figure', () => {
     await expect(pop.getByRole('button', { name: /Describe a drawing/ })).toBeVisible();
     await expect(pop.getByRole('button', { name: /Upload an image/ })).toBeVisible();
     await expect(pop.getByRole('button', { name: /Search photos/ })).toBeVisible();
-    await expect(pop.getByText('The figure goes after this block.')).toBeVisible();
+    await expect(pop.getByText('The figure goes after this passage.')).toBeVisible();
     await shot(page, '3a-chooser');
     await page.keyboard.press('Escape');
     await expect(pop).toBeHidden();
@@ -880,7 +883,7 @@ test.describe('Add figure', () => {
     expect(fm.writes.find((w) => w.call.endsWith('/figures/draw'))!.body).toEqual({ baseRevId: 'rvf2', afterBlock: 1, description: 'An op-amp with R1 and R2, the input grounded.', caption: 'Amplificatore di prova' });
     await shot(page, '3b-drawing');
     fm.complete();
-    await expect(page.getByText(/Figure added after block 2/)).toBeVisible({ timeout: 12_000 });
+    await expect(page.getByText(/Figure added after passage 2/)).toBeVisible({ timeout: 12_000 });
     await expect(ghost).toBeHidden();
     await expect(page.locator('.ms-block .sb-figure')).toHaveCount(2);
     await expect(page.locator('.ms-block', { has: page.locator('.sb-figure') }).first().locator('.ms-fig-badge')).toHaveText('Drawn');
@@ -919,7 +922,7 @@ test.describe('Add figure', () => {
     await expect(failed).toBeHidden();
     await expect(page.locator('.ms-ghost-fig')).toContainText('Drawing the figure from your description');
     fm.complete();
-    await expect(page.getByText(/Figure added after block 2/)).toBeVisible({ timeout: 12_000 });
+    await expect(page.getByText(/Figure added after passage 2/)).toBeVisible({ timeout: 12_000 });
     await expect(page.locator('.ms-ghost-fig')).toBeHidden();
     await expect(page.locator('.ms-block .sb-figure')).toHaveCount(2);
   });
@@ -935,7 +938,7 @@ test.describe('Add figure', () => {
     await pop.getByLabel('Caption').fill('Schema del circuito di prova');
     await shot(page, '3c-upload');
     await pop.getByRole('button', { name: 'Add figure' }).click();
-    await expect(page.getByText('Image added after block 2')).toBeVisible();
+    await expect(page.getByText('Image added after passage 2')).toBeVisible();
     await expect(page.locator('.ms-block .sb-figure')).toHaveCount(2);
     expect(fm.writes.some((w) => w.call.endsWith('/figures/upload'))).toBe(true);
   });
@@ -955,7 +958,7 @@ test.describe('Add figure', () => {
     await pop.getByLabel('Caption').fill('Una scheda');
     await shot(page, '3d-search');
     await pop.getByRole('button', { name: 'Add photo' }).click();
-    await expect(page.getByText('Photo added after block 2')).toBeVisible();
+    await expect(page.getByText('Photo added after passage 2')).toBeVisible();
     expect(fm.writes.find((w) => w.call.endsWith('/figures/photo'))!.body).toMatchObject({ searchId: 'sr1', index: 1, caption: 'Una scheda', afterBlock: 1 });
     await expect(page.locator('.ms-block .sb-figure')).toHaveCount(2);
   });
@@ -1075,7 +1078,7 @@ test.describe('review findings of the figure dialog', () => {
     fm.readMs = 900; // the new figure's details are still on their way when the dialog closes
     await dialog.getByRole('button', { name: 'Save figure' }).click();
     await expect(dialog).toBeHidden();
-    await figureBlock(page).click();
+    await selectFigure(page);
     await page.locator('.ms-actions').getByRole('button', { name: 'Edit figure' }).click();
     dialog = page.getByRole('dialog', { name: /^Figure/ });
     await expect(dialog.getByRole('status', { name: 'Loading the figure' })).toBeVisible();
@@ -1233,7 +1236,7 @@ test.describe('review findings of the figure dialog', () => {
 
   test('when the asset list fails the dialog says so instead of showing a skeleton forever', async ({ page }) => {
     await open(page, { assetsFail: true });
-    await figureBlock(page).click();
+    await selectFigure(page);
     await page.locator('.ms-actions').getByRole('button', { name: 'Edit figure' }).click();
     const dialog = page.getByRole('dialog', { name: /^Figure/ });
     await expect(dialog.getByRole('alert')).toContainText('The asset list could not be read.', { timeout: 15_000 });
@@ -1246,7 +1249,7 @@ test.describe('review findings of the figure dialog', () => {
     // The list loads, but without the picture this block names.
     await page.route(/\/api\/projects\/p1\/assets$/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
     await page.reload();
-    await figureBlock(page).click();
+    await selectFigure(page);
     await page.locator('.ms-actions').getByRole('button', { name: 'Edit figure' }).click();
     const dialog = page.getByRole('dialog', { name: /^Figure/ });
     await expect(dialog.getByRole('alert')).toContainText('The picture of this figure is not among the book', { timeout: 15_000 });
@@ -1277,13 +1280,13 @@ test.describe('review findings of the figure dialog', () => {
     await expect(dialog).toBeHidden();
   });
 
-  test('on a narrow screen focus goes back to the Edit figure button of the drawer that opened the dialog', async ({ page }) => {
+  test('on a narrow screen focus goes back to the Edit figure button under the passage that opened the dialog', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page);
     const dialog = await openDialog(page);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toBeHidden();
-    await expect(page.locator('.ev-drawer').getByRole('button', { name: 'Edit figure' })).toBeFocused();
+    await expect(page.locator('.ms-actions').getByRole('button', { name: 'Edit figure' })).toBeFocused();
   });
 
   test('Add figure waits for the autosave that is on its way and goes on from the revision it wrote', async ({ page }) => {

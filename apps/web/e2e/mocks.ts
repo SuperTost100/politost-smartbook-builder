@@ -235,6 +235,7 @@ export async function mockApi(page: Page, opts: { empty?: boolean; program?: boo
     if (/\/issues$/.test(path)) return json([issue, issue2]);
     if (/\/contents$/.test(path)) return json(contentsOf(chapters));
     if (/\/issues\/quotes$/.test(path)) return json({});
+    if (/\/api\/projects\/\w+\/changes$/.test(path) && method === 'GET') return json({ total: 0, items: [] });
     const sec = /\/sections\/(\w+)$/.exec(path);
     if (sec && method === 'GET') return json(chapters.flatMap((c) => c.sections).find((s) => s.sectionId === sec[1]) ?? chapters[0].sections[0]);
     if (/\/chapters\/\w+\/preview$/.test(path)) return json({ markdown: compiled1, number: 1, assets: {} });

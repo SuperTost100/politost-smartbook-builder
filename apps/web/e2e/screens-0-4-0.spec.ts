@@ -1285,16 +1285,16 @@ test.describe('Review: graph findings', () => {
     expect((await fix).postDataJSON()).toEqual({ issueIds: ['t1'] });
   });
 
-  test('in the Manuscript a graph note offers no AI fix', async ({ page }) => {
+  test('at its passage in Write a graph note offers no AI fix', async ({ page }) => {
     await mockApi(page);
     const s1 = mockData().chapters[0].sections[0];
     await page.route(/\/api\/projects\/p1\/sections\/s1$/, (route) => answer(route, { ...s1, issues: [graph] }));
     await page.goto('/books/p1/manuscript/s1');
-    const note = page.locator('.ev-issue').filter({ hasText: 'Carica del condensatore' });
+    const note = page.locator('.ms-findings li').filter({ hasText: 'Carica del condensatore' });
     await expect(note).toBeVisible();
-    await expect(note.getByRole('button', { name: 'Accept as is' })).toBeVisible();
-    await expect(note.getByRole('button', { name: 'Ask AI to fix' })).toHaveCount(0);
-    await expect(note.getByRole('link', { name: 'Open in Extras' })).toHaveAttribute('href', '/books/p1/extras?tab=graphs');
+    await expect(note.getByRole('button', { name: 'Accept as it is' })).toBeVisible();
+    await expect(note.getByRole('button', { name: 'Fix', exact: true })).toHaveCount(0);
+    await expect(note.getByRole('link', { name: 'Open the graph' })).toHaveAttribute('href', '/books/p1/extras?tab=graphs');
   });
 });
 
@@ -1302,11 +1302,11 @@ test.describe('Reader preview', () => {
   test('Back to editing returns to the section the preview was opened from, and to the first section of another chapter', async ({ page }) => {
     await mockApi(page);
     await page.goto('/books/p1/manuscript/s2');
-    await page.getByRole('link', { name: 'Reader preview' }).click();
+    await page.getByRole('link', { name: 'See it as in the reader' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/preview\/c1$/);
     await page.getByRole('link', { name: 'Back to editing' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/manuscript\/s2$/);
-    await page.getByRole('link', { name: 'Reader preview' }).click();
+    await page.getByRole('link', { name: 'See it as in the reader' }).click();
     await page.getByRole('button', { name: 'Cap. 2 →' }).click();
     await page.getByRole('link', { name: 'Back to editing' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/manuscript\/s4$/);
@@ -1315,7 +1315,7 @@ test.describe('Reader preview', () => {
   test('right after a reload, Back to editing waits for the chapters and still returns to the section', async ({ page }) => {
     await mockApi(page);
     await page.goto('/books/p1/manuscript/s2');
-    await page.getByRole('link', { name: 'Reader preview' }).click();
+    await page.getByRole('link', { name: 'See it as in the reader' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/preview\/c1$/);
     // The chapters arrive late after the reload, as on a slow connection.
     await page.route(/\/api\/projects\/p1\/contents$/, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.fallback(); });
