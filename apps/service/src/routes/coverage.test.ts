@@ -159,6 +159,18 @@ describe('the exam and the program of a new book', () => {
     t.ctx.queue.cancel(run.id);
   });
 
+  it('does not send the saved program when the author splits one exam file with AI, only on Map topics', async () => {
+    const p = await book('split-program');
+    await t.req('PUT', `/api/projects/${p}/program`, { text: 'Limiti. Derivate.', read: false });
+    const exams = source(p, { role: 'exams' });
+    const reads = (runId: string) => t.ctx.db.all(`SELECT id FROM tasks WHERE run_id = ? AND kind = 'program.parse'`, runId).length;
+    const split = startRun(t.ctx, p, 'prepare', { splitResourceId: exams });
+    assert.equal(reads(split.id), 0);
+    const map = startRun(t.ctx, p, 'prepare');
+    assert.equal(reads(map.id), 1);
+    t.ctx.queue.cancel(map.id);
+  });
+
   it('gives the planner and the writer what the author said about the exam', async () => {
     const p = await book('exam-answer');
     saveProgramItems(t.ctx, p, { items: [{ key: 'limiti', title: 'Limiti', details: '', proofs: [] }], examFormat: { written: true, oral: false, proofs: 'some', summary: 'Due ore.' } });

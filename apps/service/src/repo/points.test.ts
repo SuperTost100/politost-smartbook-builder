@@ -156,13 +156,21 @@ test('a source counts once among the sources to settle, whatever is wrong with i
   const page = (rid: string, idx: number, quality: string, more: Record<string, unknown> = {}) => t.ctx.db.insert('pages', { id: newId(), resource_id: rid, idx, label: String(idx), text: '', quality, ...more });
   const link = (rid: string, state: string, more: Record<string, unknown> = {}) => t.ctx.db.insert('resource_links', { id: newId(), project_id: pid, resource_id: rid, page: 0, key: newId(), origin: 'text', ticked: 1, state, created_at: now(), updated_at: now(), ...more });
   const count = () => getProjectSummary(t.ctx, pid).points!.sources;
-  source('p-ok'); page('p-ok', 0, 'good'); page('p-ok', 1, 'garbled', { transcript: 'letta' }); page('p-ok', 2, 'empty', { vision_state: 'queued' }); link('p-ok', 'found'); link('p-ok', 'dead'); link('p-ok', 'offered', { ticked: 0 });
+  source('p-ok'); page('p-ok', 0, 'good'); page('p-ok', 1, 'garbled', { transcript: 'letta' }); page('p-ok', 2, 'empty', { vision_state: 'queued' }); link('p-ok', 'read'); link('p-ok', 'dead', { ticked: 0 }); link('p-ok', 'offered', { ticked: 0 });
   source('p-out', { status: 'failed', included: 0 });
   assert.equal(count(), 0);
   source('p-failed', { status: 'failed' });
   source('p-pages'); page('p-pages', 0, 'empty'); page('p-pages', 1, 'garbled'); link('p-pages', 'offered');
   source('p-link'); link('p-link', 'dead', { details: { archive: { url: 'https://web.archive.org/x', capturedAt: '2023-01-01' } } });
   assert.equal(count(), 3);
+
+  // The rule Sources lists files by: a link not opened yet and a split that looks wrong count, pages left out do not.
+  source('p-unopened'); link('p-unopened', 'found');
+  source('p-split', { role: 'exams', meta: { split: { role: 'exams', warning: 'no_questions' } } });
+  source('p-left', { meta: { leftOut: [0] } }); page('p-left', 0, 'empty', { vision_state: 'failed' });
+  assert.equal(count(), 5);
+  const listed = (await t.req('GET', `/api/projects/${pid}/sources/state`)).body.sources.filter((s: { needsYou: boolean }) => s.needsYou);
+  assert.equal(listed.length, 5);
 });
 
 test('a rewrite counts only while its section or chapter is in the outline, and the one that answers a finding comes first', async () => {

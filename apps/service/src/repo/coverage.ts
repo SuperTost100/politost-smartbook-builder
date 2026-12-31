@@ -86,6 +86,8 @@ export function leavePagesOut(ctx: AppContext, resourceId: string, pages: number
     const cur = new Set(json<{ leftOut?: number[] }>(ctx.db.get<Rec>('SELECT meta FROM resources WHERE id = ?', resourceId)?.meta, {}).leftOut ?? []);
     for (const p of pages) if (leave) cur.add(p); else cur.delete(p);
     ctx.db.run(`UPDATE resources SET meta = json_set(COALESCE(meta, '{}'), '$.leftOut', json(?)) WHERE id = ?`, JSON.stringify([...cur].sort((a, b) => a - b)), resourceId);
+    // A page left out is not tried again by itself, and one that waits its turn is not read.
+    if (leave) ctx.db.run(`UPDATE pages SET vision_retry_at = NULL, vision_state = NULLIF(vision_state, 'queued') WHERE resource_id = ? AND idx IN (SELECT value FROM json_each(?))`, resourceId, JSON.stringify(pages));
   });
 }
 
