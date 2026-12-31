@@ -716,7 +716,7 @@ describe('exports', () => {
     try {
       const refused = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true });
       assert.equal(refused.status, 409);
-      assert.match(refused.body.error.message, /1 check failed/);
+      assert.equal(refused.body.error.message, 'The final export waits for 1 finding without an answer.');
       // A draft has no approval to refuse, so the read-back error is what it gets.
       assert.equal((await t.req('POST', `/api/projects/${projectId}/exports`, { approved: false })).status, 500);
     } finally {
@@ -736,7 +736,7 @@ describe('exports', () => {
     try {
       const refused = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true });
       assert.equal(refused.status, 409);
-      assert.match(refused.body.error.message, /1 check failed/);
+      assert.equal(refused.body.error.message, 'The final export waits for 1 finding without an answer.');
       assert.ok(refused.body.error.action);
       assert.equal((await t.req('GET', `/api/projects/${projectId}/exports`)).body.length, 0);
 
@@ -1038,7 +1038,7 @@ describe('exports', () => {
     t.ctx.db.insert('review_issues', { id, project_id: projectId, node_id: 's1', source: 'review', severity: 'blocker', category: 'math', message: 'Soluzione errata', created_at: now() });
     const refused = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true });
     assert.equal(refused.status, 409);
-    assert.match(refused.body.error.message, /review problem/);
+    assert.equal(refused.body.error.message, 'The final export waits for 1 finding without an answer.');
 
     await t.req('PATCH', `/api/issues/${id}`, { status: 'dismissed' });
     const ok = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true });
@@ -1382,7 +1382,7 @@ describe('review fixes (server)', () => {
     t.ctx.db.insert('review_issues', { id, project_id: projectId, node_id: 's1', source: 'review', severity: 'blocker', category: 'math', message: 'Errore', status: 'proposed', resolution: 'Proposal p1', created_at: now() });
     const refused = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true });
     assert.equal(refused.status, 409);
-    assert.match(refused.body.error.message, /1 review problem is still open/);
+    assert.equal(refused.body.error.message, 'The final export waits for 1 finding without an answer.');
     await t.req('PATCH', `/api/issues/${id}`, { status: 'fixed' });
     assert.equal((await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true })).status, 200);
   });

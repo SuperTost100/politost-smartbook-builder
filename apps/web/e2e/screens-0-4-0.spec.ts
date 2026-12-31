@@ -1349,13 +1349,13 @@ test.describe('Export: after Fix with AI', () => {
     });
     await page.goto('/books/p1/export');
     await expect(page.getByText('1 error to fix before the book is valid.')).toBeVisible();
-    await page.getByRole('button', { name: 'Fix with AI (1)' }).click();
+    await page.getByRole('button', { name: 'Fix 1 finding with AI' }).click();
     await expect(page.getByRole('button', { name: 'Fixing…' })).toBeVisible();
     running = false;
     fixed = true;
     release();
     await expect(page.getByText('No errors. The package is valid.')).toBeVisible();
-    await expect(page.getByRole('button', { name: /Fix with AI/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /with AI/ })).toHaveCount(0);
   });
 });
 

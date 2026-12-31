@@ -411,16 +411,16 @@ test('a quota wait shows when it resumes and offers no Continue or Skip', async 
   await expect(page.getByRole('button', { name: 'Skip' })).toHaveCount(0);
 });
 
-test('Approve and export counts blockers that are only proposed', async ({ page }) => {
-  const issue = (id: string, status: string, severity: string) => ({ id, projectId: bookId, nodeId: 's1', questionId: null, revId: null, source: 'review', severity, category: 'math', quote: '', message: 'm', suggestion: '', status, resolution: '', createdAt: new Date().toISOString() });
-  await page.route(`**/api/projects/${bookId}/issues`, (route) => route.fulfill({ json: [issue('i1', 'proposed', 'blocker'), issue('i2', 'open', 'minor')] }));
+test('the final export waits while a finding has no answer, and offers a draft', async ({ page }) => {
+  // The count includes a fix that only waits as a proposal: the service counts it (export.test.ts).
+  await page.route(`**/api/projects/${bookId}/export-overview`, (route) => route.fulfill({ json: { chapters: 1, sections: 2, exercises: 0, examQuestions: 0, findings: { fixed: 0, dismissed: 0, accepted: 0, unanswered: 2 }, outlineApproved: true, exports: 0, latest: null, lastFinal: null, changed: [] } }));
   await page.route(`**/api/projects/${bookId}/validate`, (route) => route.fulfill({ json: { ok: true, errors: [], warnings: [], lint: [] } }));
   await page.goto(`/books/${bookId}/export`);
-  // Validation runs by itself when the page opens.
-  await expect(page.getByText('No errors. The package is valid.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Validate again' })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Approve and export' })).toBeDisabled();
-  await expect(page.getByText(/1 blocker issue still unresolved/)).toBeVisible();
+  const next = page.getByRole('region', { name: 'Next action' });
+  await expect(next).toContainText('The final export waits until every finding has an answer. 2 findings have none yet.');
+  await expect(next.getByRole('link', { name: 'Go to Review' })).toHaveAttribute('href', `/books/${bookId}/review`);
+  await expect(next.getByRole('button', { name: 'Export a draft' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Export the book' })).toHaveCount(0);
 });
 
 test('manuscript figures resolve whether the map is keyed by assets/<file> or the bare name', async ({ page }) => {

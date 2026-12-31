@@ -1,0 +1,102 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { splitBlocks } from '@smartbuilder/content/blocks';
+import type { ExportChange } from '@smartbuilder/domain';
+import { api, errorText } from '../../lib/api';
+import { plural } from '../../lib/format';
+import { Fold, ChangedByAi } from '../../components/Path';
+import { MathText } from '../../components/MathText';
+import { DiffList } from '../manuscript/DiffList';
+import { day, dayAt } from './dates';
+import '../manuscript/manuscript.css';
+
+export const PAGE = 25;
+
+const REASON: Record<NonNullable<ExportChange['reason']>, string> = { report: 'fix for your report', fix: 'fix for a finding', rewrite: 'rewrite you asked for', 'read-again': 'read again from the exam page' };
+const FIELD = { statement: 'Text of the question', hint: 'Hint', solution: 'Solution' };
+
+/** One line on what happened to an item: how much of it, who did it, when and why. */
+export function summary(c: ExportChange): string {
+  const when = day(c.at);
+  const what = c.kind === 'question' ? (c.added ? 'new question' : '') : c.added ? 'new section' : plural(c.passages, 'passage');
+  const who = c.by === 'author' ? `edited by you ${when}`
+    : c.by === 'builder' ? `tidied by the builder ${when}`
+      : c.reason === 'report' ? `fixed by AI ${when} for your report`
+        : c.reason === 'fix' ? `fixed by AI ${when} for a finding`
+          : c.reason === 'rewrite' ? `rewritten by AI ${when}`
+            : c.reason === 'read-again' ? `read again by AI ${when}`
+              : c.added ? `written by AI ${when}` : `changed by AI ${when}`;
+  return [what, who].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase());
+}
+
+/** Before and after of one item, asked for when its line is opened. */
+function Change({ pid, change }: { pid: string; change: ExportChange }) {
+  const [mode, setMode] = useState<'inline' | 'side'>('inline');
+  const text = useQuery({
+    queryKey: ['export-change', pid, change.id, change.at],
+    queryFn: () => api('GET /api/projects/:id/export-overview/:itemId', { params: { id: pid, itemId: change.id } }),
+  });
+  const blocks = (md: string) => splitBlocks(md).map((b) => b.text);
+  return (
+    <>
+      <div className="ex2-change">
+        <div className="ui-row">
+          {change.by === 'ai' && <ChangedByAi />}
+          <span className="ui-muted">
+            {change.by === 'ai' ? [dayAt(change.at), change.model, change.reason && REASON[change.reason]].filter(Boolean).join(', ')
+              : `${change.by === 'author' ? 'Edited by you' : 'Tidied by the builder'} ${dayAt(change.at)}`}
+          </span>
+        </div>
+        <div className="ui-tabs ex2-mode" role="group" aria-label="How to show the change">
+          <button type="button" className="ui-tab" aria-pressed={mode === 'inline'} onClick={() => setMode('inline')}>Marked changes</button>
+          <button type="button" className="ui-tab" aria-pressed={mode === 'side'} onClick={() => setMode('side')}>Before and after</button>
+        </div>
+      </div>
+      {text.isLoading && <div className="ui-skeleton" style={{ height: 96 }} />}
+      {text.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(text.error)}</div>}
+      {text.data?.parts.map((p) => (
+        <div key={p.field ?? 'text'} className="ex2-part">
+          {p.field && <h4 className="ui-meta">{FIELD[p.field]}</h4>}
+          <DiffList before={blocks(p.before)} after={blocks(p.after)} mode={mode} headLabels={['At the last export', 'Now']} />
+        </div>
+      ))}
+    </>
+  );
+}
+
+export function ChangedSince({ pid, changes, since }: { pid: string; changes: ExportChange[]; since: string }) {
+  const [shown, setShown] = useState(PAGE);
+  return (
+    <section className="ui-card ex2-card" aria-labelledby="ex2-changed">
+      <div className="ex2-card__head">
+        <h2 className="ui-panel-title" id="ex2-changed">Changed since the last export</h2>
+        <span className="ui-muted">{day(since)}</span>
+      </div>
+      {!changes.length && <p className="ex2-card__note ui-muted">No text changed since that export.</p>}
+      {changes.length > 0 && (
+        <div className="ex2-changes">
+          {changes.slice(0, shown).map((c) => (
+            <Fold
+              key={c.id}
+              title={(
+                <>
+                  {c.number && c.kind !== 'question' && <span className="ex2-num">{c.number}</span>}
+                  {c.kind === 'question' && c.number ? c.title.replace(' · ', ` ${c.number} · `) : c.title}
+                  {c.excerpt && <span className="ex2-excerpt"><MathText text={c.excerpt} /></span>}
+                </>
+              )}
+              meta={summary(c)}
+            >
+              <Change pid={pid} change={c} />
+            </Fold>
+          ))}
+        </div>
+      )}
+      {changes.length > shown && (
+        <div className="ex2-card__note">
+          <button type="button" className="ui-btn" onClick={() => setShown((n) => n + PAGE)}>Show {Math.min(PAGE, changes.length - shown)} more of {changes.length - shown}</button>
+        </div>
+      )}
+    </section>
+  );
+}
