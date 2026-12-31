@@ -59,9 +59,10 @@ export function TopicCoverage({ outline, topics, total, onExclude }: { outline: 
 
   return (
     <>
-      {gaps > 0 && (
+      {(gaps > 0 || onlyGaps) && (
         <label className="ui-check"><input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} />Show uncovered only</label>
       )}
+      {onlyGaps && gaps === 0 && <p className="ui-muted ol-hint">Every topic is in a section or excluded.</p>}
       <ul className="ol-cov">
         {shown.map(({ topic, sections, excludedReason }) => {
           const gap = sections.length === 0 && excludedReason === null;

@@ -7,6 +7,8 @@ import { qk, useOutline } from '../../lib/queries';
 
 /** Long enough to join the letters of a word into one save. */
 const PAUSE_MS = 700;
+/** How many saves in a row `flush` makes while the author goes on typing. */
+const FLUSH_SAVES = 5;
 
 export type SaveState = { kind: 'saved' | 'waiting' | 'saving' } | { kind: 'failed'; reason: string };
 
@@ -34,11 +36,11 @@ export function useOutlineDraft(pid: string) {
 
   const isDirty = () => JSON.stringify(live.current) !== saved.current.text;
 
-  const adopt = useCallback((rev: OutlineRevision | null) => {
+  const adopt = useCallback((rev: OutlineRevision) => {
     window.clearTimeout(timer.current);
-    live.current = rev?.outline ?? null;
-    saved.current = { text: JSON.stringify(live.current), revId: rev?.id ?? null };
-    if (rev) seen.current.add(rev.id);
+    live.current = rev.outline;
+    saved.current = { text: JSON.stringify(live.current), revId: rev.id };
+    seen.current.add(rev.id);
     stopped.current = false;
     setDraft(live.current);
     setConflict(null);
@@ -46,17 +48,15 @@ export function useOutlineDraft(pid: string) {
   }, []);
 
   // A revision made elsewhere (a job, another window) replaces the one on screen while nothing waits to be saved. With
-  // edits waiting, their save is refused and the author chooses.
-  const loaded = query.data !== undefined;
+  // edits waiting, their save is refused and the author chooses. A book with no outline has nothing to take: the draft starts empty.
   useEffect(() => {
-    if (!loaded || running.current || isDirty()) return;
-    if (current ? !seen.current.has(current.id) : saved.current.revId === null) adopt(current);
-  }, [loaded, current, state, adopt]);
+    if (current && !running.current && !isDirty() && !seen.current.has(current.id)) adopt(current);
+  }, [current, state, adopt]);
 
-  /** Sends what is not saved yet. True when everything is saved. `over` saves on top of another revision, which stays in the history. */
-  const flush = useCallback((over?: string | null): Promise<boolean> => {
+  /** One save of what is on screen now. False when it was not saved. `over` saves on top of another revision, which stays in the history. */
+  const send = useCallback((over?: string | null): Promise<boolean> => {
     window.clearTimeout(timer.current);
-    if (running.current) return running.current.then((ok) => (ok ? flush() : false));
+    if (running.current) return running.current.then((ok) => (ok ? send() : false));
     // Typing that ended where it began leaves nothing to send.
     if (over === undefined && !isDirty()) { setState({ kind: 'saved' }); return Promise.resolve(true); }
     const outline = live.current;
@@ -89,11 +89,23 @@ export function useOutlineDraft(pid: string) {
     return work;
   }, [pid, qc]);
 
+  /**
+   * Saves until nothing is left to save, and says whether that is so. Typing during a save is sent by the next one. False
+   * when a save fails or is refused, and when the author still types after several saves.
+   */
+  const flush = useCallback(async (over?: string | null): Promise<boolean> => {
+    for (let n = 0; n < FLUSH_SAVES; n++) {
+      if (!(await send(n ? undefined : over))) return false;
+      if (!isDirty()) return true;
+    }
+    return false;
+  }, [send]);
+
   const later = useCallback(() => {
     window.clearTimeout(timer.current);
     // Typing during a save is sent after it.
-    timer.current = window.setTimeout(() => void flush(), PAUSE_MS);
-  }, [flush]);
+    timer.current = window.setTimeout(() => void send(), PAUSE_MS);
+  }, [send]);
 
   const update = useCallback((fn: (o: Outline) => Outline) => {
     if (!live.current) return;
@@ -107,7 +119,7 @@ export function useOutlineDraft(pid: string) {
   /** The first outline of a book, written by hand. */
   const start = useCallback((o: Outline) => { live.current = o; setDraft(o); setState({ kind: 'waiting' }); later(); }, [later]);
 
-  const loadLatest = async () => adopt((await query.refetch()).data?.current ?? null);
+  const loadLatest = async () => { const latest = (await query.refetch()).data?.current; if (latest) adopt(latest); };
   const saveOver = async () => { const fresh = await query.refetch(); return flush(fresh.data?.current?.id ?? null); };
 
   useEffect(() => () => window.clearTimeout(timer.current), []);

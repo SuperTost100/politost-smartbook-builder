@@ -93,6 +93,85 @@ test('leaving saves first and asks only when the save fails', async ({ page }) =
   await expect(page).toHaveURL(/\/sources\/rs1\/pages\/1$/);
 });
 
+test('a book with no outline shows its first step and then rests', async ({ page }) => {
+  await page.route(/\/api\/projects\/p1\/outline$/, (route) => (route.request().method() === 'GET' ? answer(route, { current: null, history: [], examSessions: 0 }) : route.fallback()));
+  await page.goto('/books/p1/outline');
+  await expect(page.getByText('No outline yet.')).toBeVisible();
+  // A page that renders without end keeps the main thread busy. The built app reports no error for it.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const busy = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'ScriptDuration')!.value;
+  const before = await busy();
+  await page.waitForTimeout(1000);
+  expect(await busy() - before).toBeLessThan(0.3);
+
+  // The first outline by hand still starts from here.
+  await page.getByRole('button', { name: 'Write it by hand' }).click();
+  await expect(page.getByLabel('Title of chapter 1')).toBeVisible();
+});
+
+test('leaving during a save also saves what was typed after the save was sent', async ({ page }) => {
+  const sent = saves(page);
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route(/\/outline$/, async (route) => { if (route.request().method() === 'PUT' && sent.length === 1) await held; await route.fallback(); });
+  await page.goto('/books/p1/outline');
+  await openChapter(page, /Limiti e continuità/);
+  await page.getByRole('button', { name: 'Edit section 1.1' }).click();
+  const title = page.getByLabel('Title of section 1.1');
+  await title.fill('Primo titolo');
+  await page.getByRole('link', { name: '1 to 20', exact: true }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  await title.fill('Secondo titolo');
+  release();
+  await expect(page).toHaveURL(/\/sources\/rs1\/pages\/1$/);
+  expect(sent.map((s) => s.outline.chapters[0].sections[0].title)).toEqual(['Primo titolo', 'Secondo titolo']);
+});
+
+test('leaving while the typing goes on asks after a few saves, and leaves once everything is saved', async ({ page }) => {
+  const sent = saves(page);
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.goto('/books/p1/outline');
+  await openChapter(page, /Limiti e continuità/);
+  await page.getByRole('button', { name: 'Edit section 1.1' }).click();
+  const title = page.getByLabel('Title of section 1.1');
+  // The author types during each of the first five saves.
+  await page.route(/\/outline$/, async (route) => {
+    if (route.request().method() === 'PUT') {
+      const n = sent.length;
+      if (n <= 5) await title.fill(`Titolo ${n}`); else await held;
+    }
+    await route.fallback();
+  });
+  await title.fill('Titolo 0');
+  await page.getByRole('link', { name: '1 to 20', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Leave without saving?' })).toBeVisible();
+  release();
+  await expect(page).toHaveURL(/\/sources\/rs1\/pages\/1$/);
+  expect(sent.at(-1)!.outline.chapters[0].sections[0].title).toBe('Titolo 5');
+});
+
+test('the filter of uncovered topics stays after the last one is settled', async ({ page }) => {
+  await page.goto('/books/p1/outline');
+  await page.getByRole('button', { name: /^Topic coverage/ }).click();
+  const panel = page.locator('#ol-topics');
+  const filter = panel.getByLabel('Show uncovered only');
+  const all = await panel.locator('.ol-topic').count();
+  await filter.check();
+  const gaps = panel.locator('.ol-topic.is-gap');
+  for (let left = await gaps.count(); left > 0; left--) {
+    await gaps.first().getByRole('button', { name: 'Exclude' }).click();
+    await panel.getByLabel(/Reason for excluding/).fill('Fuori programma');
+    await panel.locator('form').getByRole('button', { name: 'Exclude' }).click();
+    await expect(gaps).toHaveCount(left - 1);
+  }
+  await expect(panel.getByText('Every topic is in a section or excluded.')).toBeVisible();
+  await filter.click();
+  await expect(panel.locator('.ol-topic')).toHaveCount(all);
+  await expect(filter).toHaveCount(0);
+});
+
 test.describe('sections without source material', () => {
   // The two sections of chapter 2 lose their source.
   test.beforeEach(async ({ page }) => {

@@ -65,7 +65,7 @@ export default function OutlinePage() {
 
   const approve = useMutation({
     mutationFn: async () => {
-      // A save that fails has already said why.
+      // A save that fails has already said why, and one that is still open shows as Saving.
       if (!(await edit.flush())) return null;
       return api('POST /api/projects/:id/outline/approve', { params: { id: pid }, body: { revId: edit.revId()! } });
     },
@@ -91,6 +91,8 @@ export default function OutlinePage() {
     void edit.flush().then((ok) => { if (!live) return; if (ok) blocker.proceed(); else setAsking(true); });
     return () => { live = false; };
   }, [blocker.state]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The question came because the author was still typing. Once that is saved too, nothing is left to ask.
+  useEffect(() => { if (asking && !edit.waiting) blocker.proceed?.(); }, [asking, edit.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Takes sections or a chapter out, with a way back that keeps the edits made meanwhile. */
   const takeOut = (after: Outline, what: string) => {
