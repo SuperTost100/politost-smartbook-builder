@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { STEPS, STEP_LABEL, type ProjectSummary } from '@smartbuilder/domain';
 import { WaitsForYou } from '../../components/Path';
@@ -11,14 +12,25 @@ export function useBookSummary(bookId: string | undefined): ProjectSummary | und
   return project.data ?? projects.data?.find((p) => p.id === bookId);
 }
 
+/** The height of a book's line when it was last on screen, kept in this browser. A book that stopped has a taller one. */
+const lineKey = (bookId: string) => `smartbuilder.path-line.${bookId}`;
+function lastLineHeight(bookId: string): number | undefined {
+  try { return Number(localStorage.getItem(lineKey(bookId))) || undefined; } catch { return undefined; /* storage unavailable */ }
+}
+
 /**
  * The six steps and the line that says where the book stands. The tile of the open screen is filled, the step where the book
- * stands has a ring. Without a summary yet it draws the steps and an empty line of the same height, so the page below stays put.
+ * stands has a ring. Without a summary yet it draws the steps and an empty line as tall as this book's was last time, so the page below stays put.
  */
 export function BookPathNav({ bookId, summary }: { bookId: string; summary: ProjectSummary | undefined }) {
   const { pathname } = useLocation();
   const open = stepOfPath(pathname);
   const path = summary && bookPath(summary);
+  const line = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!path || !line.current) return;
+    try { localStorage.setItem(lineKey(bookId), String(line.current.offsetHeight)); } catch { /* storage unavailable */ }
+  }, [bookId, path?.line.text]);
 
   return (
     <div className="sh-path">
@@ -44,14 +56,14 @@ export function BookPathNav({ bookId, summary }: { bookId: string; summary: Proj
           })}
         </ol>
       </nav>
-      {!path ? <div className="sh-line" aria-busy="true"><span className="ui-skeleton sh-line__wait" /></div>
+      {!path ? <div className="sh-line" aria-busy="true" style={{ height: lastLineHeight(bookId) }}><span className="ui-skeleton sh-line__wait" /></div>
         : path.waits ? (
-          <div className="sh-line sh-line--waits">
+          <div ref={line} className="sh-line sh-line--waits">
             <WaitsForYou />
             <p><strong>{path.line.lead}</strong> {path.line.text}</p>
             <Link className="ui-btn ui-btn--sm" to={path.waits.action.to}>{path.waits.approval ? 'Go to the approval' : 'See the job'}</Link>
           </div>
-        ) : <div className="sh-line"><p><strong>{path.line.lead}</strong> {path.line.text}</p></div>}
+        ) : <div ref={line} className="sh-line"><p><strong>{path.line.lead}</strong> {path.line.text}</p></div>}
     </div>
   );
 }
