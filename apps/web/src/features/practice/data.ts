@@ -3,7 +3,8 @@ import type { QuestionFilter } from '@smartbuilder/domain';
 import { api } from '../../lib/api';
 import { qk } from '../../lib/queries';
 import { useRouteLabel } from '../sources/data';
-import { joinNames, PAGE_SIZE } from './model';
+import { modelsPhrase } from '../sources/model';
+import { PAGE_SIZE } from './model';
 
 const query = (f: QuestionFilter) => ({ ...f }) as Record<string, string | undefined>;
 
@@ -18,11 +19,12 @@ export const useQuestionList = (pid: string, filter: QuestionFilter, offset: num
     placeholderData: keepPreviousData, enabled: o.enabled ?? true, refetchInterval: o.live ? 30_000 : false,
   });
 
-export const useQuestionDetail = (id: string | null, filter: QuestionFilter) =>
+/** One question of the book `pid`. The service answers 404 for a question of another book. */
+export const useQuestionDetail = (pid: string, id: string | null, filter: QuestionFilter) =>
   useQuery({
-    queryKey: [...qk.question(id ?? ''), filter],
-    queryFn: ({ signal }) => api('GET /api/questions/:qid', { params: { qid: id! }, query: query(filter), signal }),
-    placeholderData: (prev) => (prev?.question.id === id ? prev : undefined), enabled: !!id, refetchInterval: (q) => (q.state.data?.busy ? 10_000 : false),
+    queryKey: [...qk.question(id ?? ''), pid, filter],
+    queryFn: ({ signal }) => api('GET /api/questions/:qid', { params: { qid: id! }, query: { ...query(filter), project: pid }, signal }),
+    placeholderData: (prev) => (prev?.question.id === id && prev.question.projectId === pid ? prev : undefined), enabled: !!id, refetchInterval: (q) => (q.state.data?.busy ? 10_000 : false),
   });
 
 /** What the AI changed in one question and the author has not looked at yet. */
@@ -40,8 +42,13 @@ export function useReadAgain(pid: string) {
   return useMutation({ mutationFn: (what: { questionIds?: string[]; filter?: QuestionFilter }) => api('POST /api/projects/:id/questions/read-again', { params: { id: pid }, body: what }), onSuccess: refresh });
 }
 
-/** The models that get the pages and copy the questions out of them, and with `check` the one that solves them again. Null while the settings load. */
+/**
+ * Every model that may get the text of a question read again: the ones that read the pages and copy the question out, the one
+ * that writes a missing solution, the one that repairs its formatting, and with `check` the two that solve it again. Null
+ * while the settings load.
+ */
 export function useReaders(check: boolean): string | null {
-  const checker = useRouteLabel('checker').primary;
-  return joinNames([useRouteLabel('vision').primary, useRouteLabel('bulk').primary, check ? checker : null]);
+  const reading = [useRouteLabel('vision'), useRouteLabel('bulk'), useRouteLabel('exercises'), useRouteLabel('editor')];
+  const checking = [useRouteLabel('checker'), useRouteLabel('reviewer')];
+  return modelsPhrase(check ? [...reading, ...checking] : reading) || null;
 }

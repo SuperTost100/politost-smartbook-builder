@@ -14,7 +14,7 @@ import { useToast } from '../../components/Toast';
 import { DifficultyTag } from '../../reader/DifficultyTag';
 import { useModelLabel, useRouteLabel } from '../sources/data';
 import { useQuestionChanges, useReadAgain, useReaders, useRefreshQuestions } from './data';
-import { ORIGINS, PART_LABEL, STATUS_LABEL, STATUS_TONE } from './model';
+import { keepTyped, ORIGINS, PART_LABEL, STATUS_LABEL, STATUS_TONE } from './model';
 
 const DIFFS: Difficulty[] = ['facile', 'medio', 'difficile'];
 const TEXTS: QuestionPart[] = ['statement', 'hint', 'solution'];
@@ -26,8 +26,8 @@ const draftOf = (q: Question): Draft => ({ statement: q.statement, hint: q.hint,
 const same = (a: Draft, b: Draft) => (Object.keys(a) as (keyof Draft)[]).every((k) => String(a[k]) === String(b[k]));
 
 /** One question beside the list, or as a screen of its own on a phone, and the next action under it. */
-export function QuestionPanel({ pid, id, detail, error, chapters, within, phone, onOpen, onBack }: {
-  pid: string; id: string; detail: QuestionDetail | undefined; error: unknown; chapters: QuestionChapter[]; /** The name of the filter the list shows, or null for the questions of one topic. */ within: string | null; phone: boolean; onOpen: (id: string) => void; onBack: () => void;
+export function QuestionPanel({ pid, id, detail, error, chapters, within, phone, onOpen, onBack, onDirty }: {
+  pid: string; id: string; detail: QuestionDetail | undefined; error: unknown; chapters: QuestionChapter[]; /** The name of the filter the list shows, or null for the questions of one topic. */ within: string | null; phone: boolean; onOpen: (id: string) => void; onBack: () => void; /** Told whether the open question has text that is not saved. */ onDirty: (yes: boolean) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -61,7 +61,7 @@ export function QuestionPanel({ pid, id, detail, error, chapters, within, phone,
           </div>
         </header>
         {error && !detail ? <div className="ui-banner ui-banner--danger" role="alert">{errorText(error)}</div>
-          : detail ? <Body key={id} pid={pid} d={detail} chapters={chapters} onFilled={setOwnsFilled} onDeleted={() => (detail.at.next ? onOpen(detail.at.next) : onBack())} />
+          : detail ? <Body key={id} pid={pid} d={detail} chapters={chapters} onFilled={setOwnsFilled} onDirty={onDirty} onDeleted={() => (detail.at.next ? onOpen(detail.at.next) : onBack())} />
             : <div className="ui-skeleton pr-panel__wait" aria-label="Loading the question" />}
       </section>
       {detail && (
@@ -79,7 +79,7 @@ export function QuestionPanel({ pid, id, detail, error, chapters, within, phone,
 const titleOf = (d: QuestionDetail) => (d.bookId ? `Question ${d.bookId}` : d.question.number ? `Question ${/^\d/.test(d.question.number) ? 'no. ' : ''}${d.question.number}` : d.question.kind === 'exam' ? 'Exam question' : 'Exercise');
 
 /** The question itself. Mounted once per question, so a draft never crosses over to another one. */
-function Body({ pid, d, chapters, onFilled, onDeleted }: { pid: string; d: QuestionDetail; chapters: QuestionChapter[]; /** Whether this part shows the one filled button of the screen. */ onFilled: (yes: boolean) => void; onDeleted: () => void }) {
+function Body({ pid, d, chapters, onFilled, onDirty, onDeleted }: { pid: string; d: QuestionDetail; chapters: QuestionChapter[]; /** Whether this part shows the one filled button of the screen. */ onFilled: (yes: boolean) => void; onDirty: (yes: boolean) => void; onDeleted: () => void }) {
   const q = d.question;
   const toast = useToast();
   const refresh = useRefreshQuestions(pid);
@@ -95,12 +95,7 @@ function Body({ pid, d, chapters, onFilled, onDeleted }: { pid: string; d: Quest
   const [conflict, setConflict] = useState<string | null>(null);
   const dirty = !same(draft, draftOf(base));
   const take = (next: Question) => { setBase(next); setDraft(draftOf(next)); setConflict(null); };
-  useEffect(() => {
-    if (q.rev <= base.rev) return;
-    if (!dirty) take(q);
-    else if (same(draftOf(q), draftOf(base))) setBase(q);
-    else setConflict('Saving would put your text over the newer one.');
-  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [part, setPart] = useState<QuestionPart>(d.garbled[0] ?? 'statement');
   const [placing, setPlacing] = useState(false);
@@ -108,9 +103,18 @@ function Body({ pid, d, chapters, onFilled, onDeleted }: { pid: string; d: Quest
 
   const patch = useMutation({
     mutationFn: ({ fields }: { fields: Partial<Question>; done: string }) => api('PATCH /api/questions/:qid', { params: { qid: q.id }, body: { ...fields, rev: base.rev } }),
-    onSuccess: (next, { done }) => { take(next); refresh(); toast(done); },
+    onMutate: () => draft,
+    // The author can go on typing while the save is on its way: that stays in the draft, on top of the saved question.
+    onSuccess: (next, { done }, sent) => { setBase(next); setDraft((x) => keepTyped(x, sent, draftOf(next))); setConflict(null); refresh(); toast(done); },
     onError: (e) => { if (isConflict(e)) setConflict(errorText(e)); else failed(e); },
   });
+  // A question fetched while a save is on its way can be that save itself, so it waits for the answer.
+  useEffect(() => {
+    if (q.rev <= base.rev || patch.isPending) return;
+    if (!dirty) take(q);
+    else if (same(draftOf(q), draftOf(base))) setBase(q);
+    else setConflict('Saving would put your text over the newer one.');
+  }, [q, patch.isPending]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => { if (dirty && !patch.isPending) patch.mutate({ fields: draft, done: 'Question saved' }); };
   const check = useMutation({
     mutationFn: () => api('POST /api/questions/:qid/verify', { params: { qid: q.id } }),
@@ -136,7 +140,7 @@ function Body({ pid, d, chapters, onFilled, onDeleted }: { pid: string; d: Quest
   useEffect(() => { onFilled(offerRead); return () => onFilled(false); }, [offerRead]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const readButton = (filled: boolean) => <button type="button" className={`ui-btn${filled ? ' ui-btn--accent' : ''}`} aria-disabled={read.isPending || dirty || undefined} title={dirty ? 'Save first' : undefined} onClick={() => { if (!read.isPending && !dirty) readAgain(); }}><Icon name="sparkle" />Read again with AI</button>;
-  const readSends = `Sends ${plural(d.readAgain.pages, 'page')} of ${d.source?.filename ?? 'the file'} to ${readers ?? 'the models in Connections'}.`;
+  const readSends = `Sends ${plural(d.readAgain.pages, 'page')} of ${d.source?.filename ?? 'the file'}, and the text read from ${d.readAgain.pages === 1 ? 'it' : 'them'}, to ${readers ?? 'the models in Connections'}.`;
   const parts = TEXTS.filter((p) => p !== 'hint' || q.kind === 'exercise' || draft.hint);
   // Only while the text can be saved as it is: these write one field of the stored question, next to no unsaved one.
   const act = (label: string, run: () => void, icon?: ReactNode) => <button type="button" className="ui-btn" aria-disabled={dirty || patch.isPending || locked || undefined} title={dirty ? 'Save first' : undefined} onClick={() => { if (!dirty && !patch.isPending && !locked) run(); }}>{icon}{label}</button>;
@@ -201,7 +205,7 @@ function Body({ pid, d, chapters, onFilled, onDeleted }: { pid: string; d: Quest
       <div className="pr-actions">
         {/* aria-disabled, not disabled: a save leaves nothing to save, and the button pressed keeps keyboard focus. */}
         {dirty && <button type="button" className="ui-btn" aria-disabled={patch.isPending || undefined} onClick={save}><Icon name="check" />Save</button>}
-        {dirty && <button type="button" className="ui-btn ui-btn--ghost" onClick={() => { setDraft(draftOf(base)); }}>Discard my changes</button>}
+        {dirty && <button type="button" className="ui-btn ui-btn--ghost" aria-disabled={patch.isPending || undefined} onClick={() => { if (!patch.isPending) setDraft(draftOf(base)); }}>Discard my changes</button>}
         {q.status !== 'verified' && act('Mark as verified', () => patch.mutate({ fields: { status: 'verified' }, done: 'Marked as verified' }))}
         <button type="button" className="ui-btn" aria-expanded={placing} aria-disabled={locked || undefined} onClick={() => { if (!locked) setPlacing(!placing); }}>Change topic</button>
         {q.chapterId ? act('Take out of the book', () => patch.mutate({ fields: { chapterId: null }, done: 'Taken out of the book' })) : !placing && act('Put in the book', () => setPlacing(true))}
