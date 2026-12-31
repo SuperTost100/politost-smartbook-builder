@@ -31,7 +31,9 @@ test('Find a book reads the title and the subject, without accents and capitals'
 test('the counts of a card say who changed the text last, or when a finished book was exported', () => {
   const say = (p: ProjectSummary) => bookCounts(groupBooks([p], '', now).you[0] ?? groupBooks([p], '', now).work[0]!, now);
   assert.equal(say(book('b', {}, { toAnswer: 1, textChanged: { at: at(3), by: 'ai' } })), '7 sources, 26 sections, 88 questions, text last changed on 3 Dec by AI');
-  assert.equal(say(book('b', { activeRun: fixing }, { beingFixed: 3, textChanged: { at: at(26, 9), by: 'ai' } })), '7 sources, 26 sections, 88 questions, text last changed today by the fix job');
+  assert.equal(say(book('b', { activeRun: fixing }, { beingFixed: 3, textChanged: { at: at(26, 9), by: 'ai', runId: 'r' } })), '7 sources, 26 sections, 88 questions, text last changed today by the fix job');
+  // The change is older than the job that runs now, or nobody knows which job made it.
+  for (const runId of ['before', undefined]) assert.match(say(book('b', { activeRun: fixing }, { beingFixed: 3, textChanged: { at: at(26, 9), by: 'ai', runId } })), /changed today by AI$/);
   assert.equal(say(book('b', {}, { garbledQuestions: 5 })), '7 sources, 26 sections, 88 questions, exported on 4 Dec');
   assert.equal(say(book('b', { stage: 'drafting', counts: { resources: 2, sections: 31, drafted: 5, questions: 0, openIssues: 0 } }, { textChanged: { at: at(25, 23, 40), by: 'author' } })), '2 sources, 31 sections planned, 5 written, text last changed yesterday by you');
   assert.equal(say(book('b', { stage: 'sources', outlineRevId: null, counts: { resources: 1, sections: 0, drafted: 0, questions: 0, openIssues: 0 } })), '1 source');

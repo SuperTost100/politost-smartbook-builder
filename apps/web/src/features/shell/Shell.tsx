@@ -55,8 +55,9 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
   const summary = useBookSummary(bookId);
   const projects = useProjects();
   const navigate = useNavigate();
-  // A book that stopped has its own line under the steps, with the way on.
-  const job = summary?.points?.gate ? null : jobLine(summary?.activeRun);
+  // A job that stopped has its own line under the steps, with the way on.
+  const run = summary?.activeRun;
+  const job = run && summary?.points?.gate?.runId === run.id ? null : jobLine(run);
   const bar = useRef<HTMLElement>(null);
   // Sticky panes elsewhere position themselves under the bar. The path is part of the page and scrolls away with it.
   useEffect(() => {

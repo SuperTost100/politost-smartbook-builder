@@ -36,7 +36,7 @@ export function bookCounts(b: ListedBook, now = new Date()): string {
   const text = points?.textChanged;
   if (exported) parts.push(`exported ${onDay(exported, now)}`);
   else if (text) {
-    const by = text.by === 'author' ? 'you' : text.by === 'builder' ? 'Smart Builder' : b.path.job && activeRun?.fixesIssues ? 'the fix job' : 'AI';
+    const by = text.by === 'author' ? 'you' : text.by === 'builder' ? 'Smart Builder' : text.runId && text.runId === activeRun?.id && activeRun.fixesIssues ? 'the fix job' : 'AI';
     const minutes = (now.getTime() - new Date(text.at).getTime()) / 60_000;
     parts.push(`text last changed ${minutes < 60 ? timeAgo(text.at) : onDay(text.at, now)} by ${by}`);
   }

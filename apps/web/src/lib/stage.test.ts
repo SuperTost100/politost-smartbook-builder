@@ -98,7 +98,8 @@ test('export: ready, changed since the last one, and done', () => {
   const ready = see(book());
   assert.deepEqual([ready.steps[4], ready.steps[5], ready.line, ready.next], ['✓ Every finding answered', '> Ready for the final export', 'This book is at step 6 of 6, Export: ready for the final export.', 'Go to Export /books/b/export']);
   const changed = see(book({ stage: 'export' }, { lastFinalExport: at(4), changedSinceExport: 1 }));
-  assert.equal(changed.line, 'This book is at step 6 of 6, Export: 1 section changed since 4 Dec.');
+  assert.equal(changed.line, 'This book is at step 6 of 6, Export: changed in 1 place since 4 Dec.');
+  assert.equal(see(book({ stage: 'export' }, { lastFinalExport: at(4), changedSinceExport: 5 })).steps[5], '> Changed in 5 places since 4 Dec');
 
   const done = see(book({ stage: 'export' }, { lastFinalExport: at(4) }));
   assert.deepEqual([done.steps[5], done.line, done.need], ['✓ Exported 4 Dec', 'All six steps of this book are done.', 'nothing']);
@@ -108,6 +109,50 @@ test('export: ready, changed since the last one, and done', () => {
   assert.equal(garbled.card, 'All six steps are done. One point is still open in Write.');
   assert.deepEqual([garbled.next, garbled.need], ['See the garbled questions /books/b/practice?need=garbled', 'you']);
   assert.equal(see(book({ stage: 'export' }, { garbledQuestions: 2, rewrites: 1 })).line, 'All six steps of this book are done. 2 points are still open in Write: 1 AI rewrite waits for you and 2 questions from past exams look garbled.');
+});
+
+test('a finding whose fix waits as a rewrite has no answer yet: Review stays open and leads to the rewrite', () => {
+  const one = see(book({ stage: 'export' }, { proposed: 1, rewrites: 1, rewriteNodeId: 's7' }));
+  assert.deepEqual(one.steps.slice(4), ['> 1 fix waits for your approval', '- Waits for Review']);
+  assert.equal(one.line, 'This book is at step 5 of 6, Review: 1 fix waits for your approval.');
+  assert.equal(one.card, 'Step 5 of 6, Review. 1 fix waits for your approval, and the final export waits for it.');
+  assert.deepEqual([one.next, one.need, one.points], ['See the rewrite /books/b/manuscript/s7', 'you', ['1 AI rewrite waits for you']]);
+
+  // Findings without any answer come first, and the sentence names both.
+  const both = see(book({}, { toAnswer: 3, proposed: 2, rewrites: 1, rewriteNodeId: 's7' }));
+  assert.equal(both.steps[4], '> 3 findings wait for your answer');
+  assert.equal(both.card, 'Step 5 of 6, Review. 3 findings wait for your answer and 2 fixes wait for your approval, and the final export waits for them.');
+  assert.equal(both.next, 'Answer the findings /books/b/review');
+  // The rewrite is of a section that left the outline: the finding can still be answered in Review.
+  assert.equal(see(book({}, { proposed: 1, rewriteNodeId: null })).next, 'Go to Review /books/b/review');
+  assert.equal(see(book({ activeRun: run() }, { proposed: 1, beingFixed: 11, rewriteNodeId: 's7' })).card, 'Step 5 of 6, Review. 1 fix waits for your approval. The other 11 open findings are in the fix job.');
+});
+
+test('text edited after a review does not hold the export: every finding has its answer', () => {
+  const s = see(book({ review: { at: at(3), clean: false } as unknown as ProjectSummary['review'] }));
+  assert.equal(s.next, 'Go to Export /books/b/export');
+});
+
+test('the wait names the job that waits, also when a newer job runs and the book stands elsewhere', () => {
+  const gate = { kind: 'other' as const, runId: 'old', taskId: 't', chapterId: null, chapterNumber: null, reason: 'Claude is not signed in.', since: at(26, 9, 5), job: { kind: 'regenerate' as const, title: 'Rewriting 1.1', fixesIssues: false } };
+  const p = book({ activeRun: run({ id: 'new', kind: 'export', title: 'Exporting the book', fixesIssues: false }) }, { gate });
+  const s = see(p);
+  assert.equal(s.line, 'This book stopped at step 4 of 6, Write. Rewriting 1.1 has waited for you since today at 09:05. Claude is not signed in.');
+  assert.equal(s.next, 'See the job /books/b/run/old');
+  assert.equal(bookPath(p, now).at, 'export');
+});
+
+test('a paused job needs the author, and a job that waits for a usage limit does not', () => {
+  const paused = see(book({ activeRun: run({ status: 'paused' }) }, { beingFixed: 11 }));
+  assert.deepEqual([paused.need, paused.next], ['you', 'See the job /books/b/run/r1']);
+  assert.equal(paused.line, 'This book is at step 5 of 6, Review: fixing 39 findings is paused.');
+  assert.equal(paused.card, 'Step 5 of 6, Review. The job is paused, and nothing more happens until you resume it.');
+  assert.equal(see(book({ activeRun: run({ status: 'paused' }) }, { beingFixed: 11, toAnswer: 7 })).next, 'Answer the 7 findings /books/b/review');
+  // A job beside a finished book.
+  const done = see(book({ stage: 'export', activeRun: run({ kind: 'research', status: 'paused', title: 'Looking for outside material', fixesIssues: false }) }, { lastFinalExport: at(4) }));
+  assert.deepEqual([done.need, done.next, done.line], ['you', 'See the job /books/b/run/r1', 'All six steps of this book are done. Looking for outside material is paused.']);
+  const limit = see(book({ activeRun: run({ waiting: { taskId: 't', reason: '', action: '', kind: 'quota', retryAt: at(27) } }) }, { beingFixed: 11 }));
+  assert.equal(limit.need, 'work');
 });
 
 test('a summary without points still gets its path from the counts', () => {

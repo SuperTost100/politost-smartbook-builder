@@ -39,7 +39,7 @@ export interface BookPath {
 const JOB_STEP: Record<RunSummary['kind'], StepId> = {
   program: 'setup', prepare: 'sources', plan: 'outline', generate: 'write', research: 'write', figures: 'write', figure: 'write', regenerate: 'write', review: 'review', align: 'review', export: 'export',
 };
-function stepOfJob(run: RunSummary): StepId {
+function stepOfJob(run: Pick<RunSummary, 'kind' | 'fixesIssues' | 'reviewScope'>): StepId {
   if (run.kind === 'regenerate' && run.fixesIssues) return 'review';
   // A question that is read or checked again is asked for among the questions of the book.
   if (run.kind === 'review' && run.reviewScope && 'exercises' in run.reviewScope) return 'write';
@@ -53,7 +53,7 @@ const NO_POINTS: BookPoints = {
 
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const waitFor = (n: number, one: string, what: string) => `${plural(n, one)} ${n === 1 ? 'waits' : 'wait'} for ${what}`;
+const waitFor = (n: number, one: string, what: string, many?: string) => `${plural(n, one, many)} ${n === 1 ? 'waits' : 'wait'} for ${what}`;
 /** "a", "a and b", "a, b and c". */
 const listed = (parts: string[]) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 
@@ -63,7 +63,10 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   const points = p.points ?? { ...NO_POINTS, toAnswer: c.openIssues };
   const run = p.activeRun && !TERMINAL_RUN.has(p.activeRun.status) ? p.activeRun : null;
   const job = run && { run, step: stepOfJob(run) };
+  const paused = run?.status === 'paused';
+  /** The job in a sentence: its name, and that it is paused, because then it waits for the author. */
   const title = run ? jobTitle(run) : '';
+  const doing = paused ? `${title} is paused` : title;
   const seeJob: PathLink = { label: 'See the job', to: run ? `${base}/run/${run.id}` : `${base}/run` };
   const goTo = (step: StepId): PathLink => ({ label: `Go to ${STEP_LABEL[step]}`, to: `${base}/${STEP_SCREEN[step]}` });
 
@@ -73,6 +76,9 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   const finalExport = points.lastFinalExport ?? (points.lastExport?.approved ? points.lastExport.createdAt : null);
   const exported = !!finalExport || p.stage === 'export';
   const { gate, toAnswer, beingFixed } = points;
+  // A finding whose fix waits as a rewrite is not answered, so it holds the final export like an open one.
+  const proposed = points.proposed ?? 0;
+  const unanswered = toAnswer + proposed;
 
   let at: StepId | null;
   if (gate?.kind === 'outline') at = 'outline';
@@ -80,7 +86,7 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   // Map topics leaves the stage at mapping. Once it is over, the outline comes next.
   else if (!approved) at = planned || run?.kind === 'plan' || (p.stage === 'mapping' && run?.kind !== 'prepare') ? 'outline' : 'sources';
   else if (!written || run?.kind === 'generate') at = 'write';
-  else if (toAnswer || beingFixed || job?.step === 'review' || (p.review === null && !exported)) at = 'review';
+  else if (unanswered || beingFixed || job?.step === 'review' || (p.review === null && !exported)) at = 'review';
   else at = exported && !points.changedSinceExport ? null : 'export';
   const reached = at ? STEPS.indexOf(at) : STEPS.length;
 
@@ -95,10 +101,10 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
       : gate?.kind === 'chapter' ? `${approvalOf} waits for your approval`
         : written ? listed([plural(c.sections, 'section'), ...(c.questions ? [plural(c.questions, 'question')] : [])]).replace(' and ', ', ')
           : `${c.drafted} of ${plural(c.sections, 'section')} written`,
-    review: toAnswer ? (written ? waitFor(toAnswer, 'finding', 'your answer') : `${plural(toAnswer, 'finding')} so far`)
+    review: unanswered && !written ? `${plural(unanswered, 'finding')} so far` : toAnswer ? waitFor(toAnswer, 'finding', 'your answer') : proposed ? waitFor(proposed, 'fix', 'your approval', 'fixes')
       : !written ? 'After writing' : beingFixed ? `${plural(beingFixed, 'finding')} being fixed` : p.review === null && !exported ? 'Not checked yet' : 'Every finding answered',
     export: at === 'export' && !exported ? 'Ready for the final export'
-      : at === 'export' ? `${plural(points.changedSinceExport, 'section')} changed since ${finalExport ? shortDay(finalExport, now) : 'the last export'}`
+      : at === 'export' ? `Changed in ${plural(points.changedSinceExport, 'place')} since ${finalExport ? shortDay(finalExport, now) : 'the last export'}`
         : at === null ? (finalExport ? `Exported ${shortDay(finalExport, now)}` : 'Exported')
           : at === 'review' ? 'Waits for Review' : 'After review',
   };
@@ -131,29 +137,35 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   switch (at) {
     case null: status = ''; next = open[0]?.action ?? { label: 'Open', to: base }; break;
     case 'sources':
-      status = working ? title : c.resources ? `${plural(c.resources, 'source')} added, and the topics are not mapped yet` : 'No sources yet';
+      status = working ? doing : c.resources ? `${plural(c.resources, 'source')} added, and the topics are not mapped yet` : 'No sources yet';
       if (working) card = 'The outline comes after this job';
       next = working ? seeJob : c.resources ? goTo('sources') : { label: 'Add sources', to: `${base}/sources` };
       break;
     case 'outline':
-      status = working ? title : planned ? 'The outline waits for your approval' : 'The topics are mapped, and the outline is not planned yet';
+      status = working ? doing : planned ? 'The outline waits for your approval' : 'The topics are mapped, and the outline is not planned yet';
       if (working) card = 'You approve the outline when this job is done';
       next = working ? seeJob : goTo('outline');
       break;
     case 'write':
-      status = working ? `${title}, ${c.drafted} of ${plural(c.sections, 'section')} written` : `${c.drafted} of ${plural(c.sections, 'section')} ${c.drafted === 1 ? 'is' : 'are'} written`;
+      status = working ? `${doing}, ${c.drafted} of ${plural(c.sections, 'section')} written` : `${c.drafted} of ${plural(c.sections, 'section')} ${c.drafted === 1 ? 'is' : 'are'} written`;
       if (working) card = `${c.drafted} of ${plural(c.sections, 'section')} ${c.drafted === 1 ? 'is' : 'are'} written so far`;
       next = working ? seeJob : goTo('write');
       break;
     case 'review': {
-      const wait = toAnswer ? waitFor(toAnswer, 'finding', 'your answer') : '';
-      status = working ? (wait ? `${title}, and ${wait}` : title) : wait || own.review;
+      const wait = [toAnswer ? waitFor(toAnswer, 'finding', 'your answer') : '', proposed ? waitFor(proposed, 'fix', 'your approval', 'fixes') : ''].filter(Boolean).join(' and ');
+      const rewrite: PathLink | null = proposed && points.rewriteNodeId ? { label: proposed === 1 ? 'See the rewrite' : 'See the rewrites', to: `${base}/manuscript/${points.rewriteNodeId}` } : null;
+      status = working ? (wait ? `${doing}, and ${wait}` : doing) : wait || own.review;
       if (working) card = [wait, beingFixed ? (wait ? `The other ${plural(beingFixed, 'open finding')} ${beingFixed === 1 ? 'is' : 'are'} in the fix job` : 'No finding waits for you') : ''].filter(Boolean).join('. ') || 'No finding waits for you';
-      else if (wait) card = `${wait}, and the final export waits for ${toAnswer === 1 ? 'it' : 'them'}`;
-      next = toAnswer ? { label: toAnswer === 1 ? 'Answer the finding' : working ? `Answer the ${toAnswer} findings` : 'Answer the findings', to: `${base}/review` } : working ? seeJob : goTo('review');
+      else if (wait) card = `${wait}, and the final export waits for ${unanswered === 1 ? 'it' : 'them'}`;
+      next = toAnswer ? { label: toAnswer === 1 ? 'Answer the finding' : working ? `Answer the ${toAnswer} findings` : 'Answer the findings', to: `${base}/review` } : rewrite ?? (working ? seeJob : goTo('review'));
       break;
     }
     case 'export': status = own.export; next = goTo('export'); break;
+  }
+  // Nothing goes on until the author resumes it, so the job comes next when nothing else waits.
+  if (paused && !(at === 'review' && unanswered)) {
+    if (working) card = 'The job is paused, and nothing more happens until you resume it';
+    if (!open.length) next = seeJob;
   }
 
   let line: PathLine;
@@ -161,7 +173,10 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   let waits: BookPath['waits'] = null;
   if (gate) {
     const since = dayTime(gate.since, now);
-    const step = at ?? job?.step ?? 'write';
+    // Several jobs can be open, so the wait is told from the job that waits. Without its name, the newest one tells it if it is the same.
+    const waiting = gate.job ?? (run?.id === gate.runId ? run : null);
+    const waitingTitle = waiting ? jobTitle(waiting) : 'The job';
+    const step = gate.kind !== 'other' && at ? at : waiting ? stepOfJob(waiting) : at ?? 'write';
     const lead = `topped at step ${stepNumber(step)} of ${STEPS.length}, ${STEP_LABEL[step]}.`;
     const left = c.sections - c.drafted;
     const [text, short, action]: [string, string, PathLink] = gate.kind === 'chapter' ? [
@@ -170,22 +185,23 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
       { label: `Read and approve ${lower(approvalOf)}`, to: `${base}/manuscript${gate.chapterId ? `/${gate.chapterId}` : ''}` },
     ] : gate.kind === 'outline' ? [
       `The outline has waited for your approval since ${since}, and nothing is written until you approve it.`, 'The outline is planned. Nothing is written until you approve it.', goTo('outline'),
-    ] : [`${title || 'The job'} has waited for you since ${since}. ${gate.reason}`.trim(), gate.reason || `${title || 'The job'} waits for you.`, seeJob.to.endsWith('/run') ? { label: 'See the job', to: `${base}/run/${gate.runId}` } : seeJob];
+    ] : [`${waitingTitle} has waited for you since ${since}. ${gate.reason}`.trim(), gate.reason || `${waitingTitle} waits for you.`, { label: 'See the job', to: `${base}/run/${gate.runId}` }];
     waits = { since: gate.since, approval: gate.kind !== 'other', action };
     line = { lead: `This book s${lead}`, text };
     onCard = { lead: `S${lead}`, text: short };
     next = action;
   } else if (!at) {
     const where = [...new Set(open.map((o) => STEP_LABEL[o.step]))];
+    const alsoPaused = paused ? `${title} is paused.` : '';
     const still = open.length ? `${open.length === 1 ? 'One point is' : `${open.length} points are`} still open in ${listed(where)}` : '';
-    line = { lead: 'All six steps of this book are done.', text: still && `${still}: ${listed(open.map((o) => o.text))}.` };
-    onCard = { lead: 'All six steps are done.', text: still && `${still}.` };
+    line = { lead: 'All six steps of this book are done.', text: [still && `${still}: ${listed(open.map((o) => o.text))}.`, alsoPaused].filter(Boolean).join(' ') };
+    onCard = { lead: 'All six steps are done.', text: [still && `${still}.`, alsoPaused].filter(Boolean).join(' ') };
   } else {
     line = { lead: `This book is at ${place}:`, text: `${lower(status)}.` };
     onCard = { lead: `${upper(place!)}.`, text: `${upper(card ?? status)}.` };
   }
 
-  const asks = !!gate || !!toAnswer || open.length > 0 || (at !== null && !job);
+  const asks = !!gate || paused || unanswered > 0 || open.length > 0 || (at !== null && !job);
   return { steps, at, job, waits, line, card: onCard, points: open, next, need: asks ? 'you' : job ? 'work' : 'nothing' };
 }
 
