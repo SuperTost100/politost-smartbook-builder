@@ -8,7 +8,7 @@ import { HttpError } from '../server.ts';
 import {
   activeIssuesByNode, currentHead, currentHeads, effectiveOutline, findNode, getProject, latestEvidenceByNode, pendingProposals, listAssets, publicLinkSources, replaceLintIssues,
 } from '../repo/index.ts';
-import { jobsByNode, newChangesByNode } from '../repo/nodeJobs.ts';
+import { jobsByNode, newChangesByNode, rewritesWithoutText } from '../repo/nodeJobs.ts';
 import { deps } from './deps.ts';
 import { outlineNodeIds, sectionRole } from '../pipeline/util.ts';
 
@@ -144,6 +144,7 @@ function viewOf(ctx: AppContext, projectId: string, outline: Outline, only: { ch
     chapterId: c.id, sectionId: nodeId, title: s?.title ?? c.title, current: heads.get(nodeId) ?? null, proposal: proposals.get(nodeId) ?? null,
     evidence: evidence.get(nodeId) ?? null, issues: issues.get(nodeId) ?? [], compiled: s ? compiled.sections[s.id] ?? '' : compiled.intro,
     jobs: jobsByNode(ctx, projectId).get(nodeId) ?? [],
+    withoutText: rewritesWithoutText(ctx, projectId, nodeId, heads.get(nodeId) ?? null),
     versions: ctx.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM content_revisions WHERE project_id = ? AND node_id = ?', projectId, nodeId)!.n,
   };
 }

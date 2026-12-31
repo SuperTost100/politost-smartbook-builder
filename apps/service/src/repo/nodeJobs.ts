@@ -1,5 +1,5 @@
 // What the unfinished jobs of a book do to its sections, for the chapter list and for the passages a job holds.
-import type { SectionJob } from '@smartbuilder/domain';
+import type { RewriteWithoutText, SectionJob } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 
 /**
@@ -30,4 +30,25 @@ export function newChangesByNode(ctx: AppContext, projectId: string): Map<string
   const rows = ctx.db.all<{ node: string; n: number }>(
     `SELECT node_id AS node, COUNT(*) AS n FROM ai_changes WHERE project_id = ? AND state = 'new' AND node_id IS NOT NULL AND question_id IS NULL GROUP BY node_id`, projectId);
   return new Map(rows.map((r) => [r.node, r.n]));
+}
+
+/**
+ * Rewrites the author asked for here that ended with no new text, the last one of each passage. One goes away when the
+ * author asks again, when its passage changes, or, for the whole section, when the section does.
+ */
+export function rewritesWithoutText(ctx: AppContext, projectId: string, nodeId: string, current: { markdown: string; createdAt: string } | null): RewriteWithoutText[] {
+  const rows = ctx.db.all<{ taskId: string; runId: string; instruction: string | null; selection: string | null; warning: string | null; revId: string | null; at: string | null }>(
+    `SELECT id AS taskId, run_id AS runId, json_extract(input, '$.instruction') AS instruction, json_extract(input, '$.selection') AS selection,
+            json_extract(result, '$.warning') AS warning, json_extract(result, '$.revId') AS revId, finished_at AS at
+     FROM tasks WHERE project_id = ? AND kind = 'section.revise' AND json_extract(input, '$.nodeId') = ? AND json_extract(input, '$.issueIds') IS NULL
+     ORDER BY created_at DESC, rowid DESC`, projectId, nodeId);
+  const seen = new Set<string>();
+  return rows.flatMap((r) => {
+    const selection = r.selection || null;
+    if (seen.has(selection ?? '')) return [];
+    seen.add(selection ?? '');
+    if (!current || !r.warning || r.revId || !r.at) return [];
+    if (selection ? !current.markdown.includes(selection) : current.createdAt > r.at) return [];
+    return [{ taskId: r.taskId, runId: r.runId, instruction: r.instruction ?? '', selection, message: r.warning }];
+  });
 }

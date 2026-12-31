@@ -35,6 +35,7 @@ import { useRefresh } from './useRefresh';
 import { useSection, useSectionEditor } from './useSectionEditor';
 import { firstPick, useSentencePick, type Pick } from './useSentencePick';
 import { madeBy, when } from './words';
+import { useReadAnswers, WithoutText } from './WithoutText';
 import { WriteSwitch } from './WriteSwitch';
 import './manuscript.css';
 
@@ -251,6 +252,13 @@ export default function ManuscriptPage() {
   }, [section]);
   const rewriteCard = section?.proposal ? <RewriteCard key={section.proposal.id} pid={pid} section={section} rewrite={rewrite} /> : null;
 
+  // Rewrites that ended with no new text, at the passage they were asked for or above the text.
+  const answers = useReadAnswers();
+  const noText = (section?.withoutText ?? NONE).filter((r) => !answers.read.includes(r.taskId)).map((r) => ({ ...r, at: r.selection ? blocks.findIndex((b) => b.source.trim() === r.selection!.trim()) : -1 }));
+  const noTextNode = (r: (typeof noText)[number]) => (
+    <WithoutText key={r.taskId} item={r} onRead={() => answers.put(r.taskId)} onAsk={() => setRewriteAsk({ nodeId: nodeId!, selection: r.selection ?? undefined, instruction: r.instruction })} />
+  );
+
   // A passage the open editor holds already is not shown a second time under it.
   const { editing: editingIdx, covered, draft, startEdit: beginEdit, cancelEdit, changeText, removeDraftBlock, saving, prepareInsert } = editor;
   const inEditor = useCallback((i: number) => editingIdx !== null && i > editingIdx && i <= editingIdx + covered, [editingIdx, covered]);
@@ -431,6 +439,7 @@ export default function ManuscriptPage() {
                   </div>
                 )}
                 {rewriteCard && rewriteAt === null && rewriteCard}
+                {noText.filter((r) => r.at < 0).map(noTextNode)}
                 {changes.length > 1 && <AllChanges pid={pid} changes={changes} />}
                 {draft && blockedEdit && (
                   <div className="ui-banner ui-banner--warning" role="alert">
@@ -490,6 +499,7 @@ export default function ManuscriptPage() {
                           panelNode={sel !== b.index || !panel || locks.has(b.index) ? undefined : panel.name === 'report'
                             ? <ReportPanel block={b} pick={pick ?? firstPick(b.source)} onPick={setPick} onClose={closePanel} kept={reportText} />
                             : <SourcesPanel name={nameOf(b)} quote={(pick ?? firstPick(b.source)).quote} cites={cites.get(b.index) ?? NONE} resources={resources.data} focusNote={panel.note} gathered={section.evidence?.notes.length ?? 0} onClose={closePanel} />}
+                          note={noText.some((r) => r.at === b.index) ? noText.filter((r) => r.at === b.index).map(noTextNode) : undefined}
                           instead={rewriteAt === b.index ? rewriteCard : undefined}
                           edit={editingIdx === b.index ? editProps : undefined}
                           figure={figureOf.get(b.index)}

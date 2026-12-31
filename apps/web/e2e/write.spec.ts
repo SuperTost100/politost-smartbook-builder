@@ -154,6 +154,26 @@ test('a rewrite that waits stands at its passage, says why, and is applied again
   await expect.poll(() => sent).toEqual({ action: 'accept', revId: 'pr1', headRevId: head.id });
 });
 
+test('a rewrite that ended with no new text says why at its passage, with the request to put in other words', async ({ page }) => {
+  await alter(page, '/sections/s1', (s) => ({ ...s, withoutText: [{ taskId: 'nt1', runId: 'job-1', instruction: "Di' che non può essere vuota.", selection: S1[2], message: 'The AI changed nothing for this rewrite.' }] }));
+  let asked: unknown;
+  await page.route(`**/api/projects/${book}/sections/s1/regenerate`, (route) => { asked = route.request().postDataJSON(); return route.fulfill({ json: job() }); });
+  await open(page);
+  const note = passage(page, 3).getByRole('region', { name: 'Rewrite with no new text' });
+  await expect(note).toContainText('The AI changed nothing for this rewrite.');
+  await expect(note).toContainText("Di' che non può essere vuota.");
+  await note.getByRole('button', { name: 'Ask in other words' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Rewrite with AI' });
+  await expect(dialog.getByLabel('What to change')).toHaveValue("Di' che non può essere vuota.");
+  await dialog.getByLabel('What to change').fill('Fai un esempio con due insiemi disgiunti.');
+  await dialog.getByRole('button', { name: 'Rewrite with AI' }).click();
+  await expect.poll(() => asked).toEqual({ instruction: 'Fai un esempio con due insiemi disgiunti.', selection: S1[2] });
+  await note.getByRole('button', { name: 'Close' }).click();
+  await page.reload();
+  await expect(passage(page, 3)).toBeVisible();
+  await expect(note).toHaveCount(0);
+});
+
 test('a draft follows the text when the AI changed another passage, and is saved on top of it', async ({ page, request }) => {
   await open(page);
   await passage(page, 3).focus();

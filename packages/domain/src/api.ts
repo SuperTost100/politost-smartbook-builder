@@ -51,6 +51,8 @@ export interface SectionView {
   compiled: string;
   /** What unfinished jobs do in this section. */
   jobs?: SectionJob[];
+  /** Rewrites the author asked for here that ended with no new text. */
+  withoutText?: RewriteWithoutText[];
   /** How many versions the History has. */
   versions?: number;
 }
@@ -64,6 +66,17 @@ export interface SectionJob {
   issueIds: string[];
   /** The passage it rewrites, when only one was asked for. */
   selection: string | null;
+}
+
+/** A rewrite that changed nothing, with what was asked, so the author can ask again in other words. */
+export interface RewriteWithoutText {
+  taskId: string;
+  runId: string;
+  instruction: string;
+  /** The passage it was asked for, or null for the whole section. */
+  selection: string | null;
+  /** Why nothing changed, as full sentences ready to show. */
+  message: string;
 }
 
 /** A revision in the History list, with what its figure action did when it changed one figure. */

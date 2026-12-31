@@ -52,6 +52,8 @@ interface Props {
   /** What is open under the selected passage. */
   panel?: PanelName;
   panelNode?: ReactNode;
+  /** Shown under the passage: a rewrite of it that ended with no new text. */
+  note?: ReactNode;
   /** Shown in place of the passage: the rewrite that would replace it. */
   instead?: ReactNode;
   edit?: BlockEdit;
@@ -126,6 +128,7 @@ export const BlockView = memo(function BlockView(p: Props) {
             </div>
           )}
           {lock ? <LockNote pid={pid} lock={lock} /> : findings.length > 0 && <FindingList findings={findings} quoteNotes={p.quoteNotes} />}
+          {!lock && p.note}
           {selected && !lock && (
             <div className="ms-actions" role="group" aria-label={`Actions for passage ${at + 1}`}>
               {figure && <button type="button" className="ui-btn ui-btn--sm" onClick={(e) => p.onEditFigure(at, e.currentTarget)} aria-haspopup="dialog">Edit figure</button>}

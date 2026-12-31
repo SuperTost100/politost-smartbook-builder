@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { api, errorText } from '../../lib/api';
 import { Dialog } from '../../components/Dialog';
@@ -12,6 +12,8 @@ export interface RewriteTarget {
   nodeId: string;
   /** One passage of the section, by its source. Without it the whole section is written again. */
   selection?: string;
+  /** What was asked before, to be put in other words. */
+  instruction?: string;
   /** "Ask for changes to chapter 1": the parts of the chapter to choose from, by name. */
   chapter?: { number: number; parts: { id: string; name: string }[] };
 }
@@ -24,7 +26,15 @@ export function RegenerateDialog({ pid, target, onClose }: { pid: string; target
   const [instruction, setInstruction] = useState('');
   const [part, setPart] = useState('');
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { if (target) { setPart(target.nodeId); setError(null); } }, [target]);
+  // What was typed for the same passage comes back; another one starts empty.
+  const last = useRef('');
+  useEffect(() => {
+    if (!target) return;
+    setPart(target.nodeId); setError(null);
+    const key = `${target.nodeId}\n${target.selection ?? ''}\n${!!target.chapter}`;
+    if (target.instruction !== undefined) setInstruction(target.instruction); else if (key !== last.current) setInstruction('');
+    last.current = key;
+  }, [target]);
   const { selection, chapter } = target ?? {};
   const title = chapter ? `Ask for changes to chapter ${chapter.number}` : selection ? 'Rewrite with AI' : 'Regenerate section';
   const go = useMutation({
