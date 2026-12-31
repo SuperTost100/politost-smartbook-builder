@@ -2,7 +2,7 @@
 import type { JobProgress, ReviewScope, RunSummary, TaskState } from '@smartbuilder/domain';
 import { type Db, json } from '../db/db.ts';
 
-interface JobRun { id: string; projectId: string; kind: RunSummary['kind']; snapshot: { nodeIds?: string[]; reviewScope?: ReviewScope }; fixesIssues: boolean }
+interface JobRun { id: string; projectId: string; kind: RunSummary['kind']; ended: boolean; snapshot: { nodeIds?: string[]; reviewScope?: ReviewScope; outcome?: JobProgress }; fixesIssues: boolean }
 
 /** How many tasks of a kind are in a state. */
 export interface KindCount { kind: string; state: TaskState; n: number }
@@ -46,6 +46,7 @@ interface FixTask { kind: string; state: TaskState; label: string; nodeId: strin
  * A fix job counts findings, not tasks. One finding can go through several tasks (the fix, a second try, the check of the
  * exercise after it), and it is settled when the last of them ends. Then its status says how it went: a finding that is still
  * open could not be fixed. One the author opened again with Undo was fixed by the job, and still counts as done.
+ * A job that ended has the outcome the queue recorded then. Jobs from before that was recorded are counted from today's findings.
  */
 function fixJob(db: Db, run: JobRun): { title: string; progress: JobProgress } {
   const tasks = db.all<FixTask>(
@@ -66,7 +67,8 @@ function fixJob(db: Db, run: JobRun): { title: string; progress: JobProgress } {
     else if (all.some((t) => t.state === 'running') || fixes.every((t) => !UNFINISHED.includes(t.state))) progress.now++;
     else progress.queued++;
   }
-  if (settled.length) {
+  const outcome = run.ended ? run.snapshot.outcome : undefined;
+  if (settled.length && !outcome) {
     const open = new Set(db.all<{ id: string }>(`SELECT id FROM review_issues WHERE status = 'open' AND id IN (SELECT value FROM json_each(?))`, JSON.stringify(settled.map((s) => s.id))).map((r) => r.id));
     const changed = open.size
       ? new Set(db.all<{ id: string }>(`SELECT j.value AS id FROM ai_changes c, json_each(c.issue_ids) j WHERE c.run_id = ? AND c.state = 'undone'`, run.id).map((r) => r.id))
@@ -80,7 +82,7 @@ function fixJob(db: Db, run: JobRun): { title: string; progress: JobProgress } {
 
   const only = held.size === 1 ? [...held.values()][0]![0]! : null;
   const place = only && (exerciseName(only.label) ?? nodeName(db, run.projectId, only.nodeId));
-  return { title: `Fixing ${plural(held.size, 'finding')}${place ? ` in ${place}` : ''}`, progress };
+  return { title: `Fixing ${plural(held.size, 'finding')}${place ? ` in ${place}` : ''}`, progress: outcome ?? progress };
 }
 
 /** "exercise E3.2" from the name of the task, which was given the number of the exercise in the book when the job started. */
