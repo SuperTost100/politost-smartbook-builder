@@ -948,6 +948,7 @@ test.describe('Questions and the count on the Review step', () => {
   });
 
   test('the Review step counts every open finding, minor ones too', async ({ page }) => {
+    const issues = [issue('m1', 'major'), issue('b1', 'blocker'), ...Array.from({ length: 8 }, (_, i) => issue(`n${i + 1}`, 'minor'))];
     await reviewData(page, [...issues, issue('d1', 'minor', { status: 'dismissed' })]);
     await page.goto('/books/p1/review');
     await expect(page.locator('.sh-step').nth(4)).toContainText('10 findings');
