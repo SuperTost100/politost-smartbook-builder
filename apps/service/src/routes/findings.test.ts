@@ -121,6 +121,17 @@ test('the quote of a finding is whole, although it is stored cut in the middle o
   assert.equal(gone.quoteState, 'gone');
 });
 
+test('a fix that waits for approval says why, and one stored without a reason says only that it waits', async () => {
+  const reason = 'This fix waits for you because you edited this section while the AI was writing.';
+  t.ctx.db.insert('content_revisions', { id: 'p1', project_id: P, node_id: 's1', kind: 'section', status: 'proposal', markdown: 'x', origin: 'repair', wait_reason: reason, created_at: now() });
+  t.ctx.db.insert('content_revisions', { id: 'p2', project_id: P, node_id: 's2', kind: 'section', status: 'proposal', markdown: 'x', origin: 'repair', created_at: now() });
+  finding('w1', { status: 'proposed', resolution: 'Proposal p1' });
+  finding('w2', { status: 'proposed', resolution: 'Proposal p2', node_id: 's2' });
+  const outcome = async (id: string) => ((await t.req('GET', `/api/findings/${id}`)).body as FindingDetail).outcome;
+  assert.equal(await outcome('w1'), reason);
+  assert.equal(await outcome('w2'), 'The fix waits for your approval in Write.');
+});
+
 test('a line is cut between words and never inside a formula', () => {
   assert.equal(cutText('Sia $a + b + c$ un numero', 10), 'Sia …');
   assert.equal(cutText('Sia $a + b$ un numero molto grande', 16), 'Sia $a + b$ un …');

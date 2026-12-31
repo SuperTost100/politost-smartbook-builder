@@ -72,8 +72,14 @@ function findingDetail(ctx: AppContext, id: string): FindingDetail {
     what: kind.what, fix: fixLine(kind, !!issue.questionId), hand: kind.hand ?? null, foundBy: foundBy(issue), message: plainMessage(issue.category, issue.message),
     quote: fullQuote(ctx, issue, view?.current?.markdown ?? ''),
     quoteState: view && active ? quoteState(issue, mapSection(view).blocks) : null,
-    outcome: outcomeText(issue), runId,
+    outcome: waitReason(ctx, issue) ?? outcomeText(issue), runId,
   };
+}
+
+/** Why the fix of this finding was not applied by itself. Texts written before this was stored have no reason. */
+function waitReason(ctx: AppContext, issue: ReviewIssue): string | null {
+  const revId = issue.status === 'proposed' ? /^Proposal (\S+)$/.exec(issue.resolution)?.[1] : undefined;
+  return revId ? ctx.db.get<{ wait_reason: string | null }>('SELECT wait_reason FROM content_revisions WHERE id = ? AND project_id = ?', revId, issue.projectId)?.wait_reason ?? null : null;
 }
 
 /** The section of a finding, or null when the outline no longer has it. */
