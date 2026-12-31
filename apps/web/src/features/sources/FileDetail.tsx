@@ -8,8 +8,8 @@ import { bytes } from '../../lib/format';
 import { Icon } from '../../components/Icon';
 import { ExamSplit } from './ExamSplit';
 import { LinkRow } from './LinkRow';
-import { ROLES, hasPages, type SourceActions, useLeaveOut, useReading } from './data';
-import { count, hasText, inBook, inBrackets, isRead, pageState, readingStarted, retryTime, unitOf, type PageState, type Row } from './model';
+import { ROLES, hasPages, type SourceActions, useLeaveOut, useReading, useRouteLabel } from './data';
+import { count, hasText, inBook, inBrackets, isRead, modelsPhrase, pageState, readingStarted, retryTime, unitOf, waitsToOpen, type PageState, type Row } from './model';
 
 const KIND: Record<Resource['kind'], string> = { pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint', md: 'Markdown', url: 'Web page' };
 type CellState = PageState | 'left';
@@ -53,7 +53,7 @@ export function FileDetail({ pid, row, linked, mapRun, actions, onDelete, inCard
       {pages.isLoading && <div className="ui-skeleton so-skeleton" aria-label="Loading the pages" />}
       {pages.error && <div className="ui-banner ui-banner--danger" role="alert">The pages could not be loaded. {errorText(pages.error)}</div>}
       {pages.data && pages.data.length > 0 && <PagesSection pid={pid} row={row} pages={pages.data} actions={actions} />}
-      {s.links.total > 0 && <LinksSection pid={pid} r={r} linked={linked} actions={actions} />}
+      {s.links.total > 0 && <LinksSection pid={pid} r={r} linked={linked} actions={actions} inCard={inCard} />}
       {r.status === 'ready' && !r.slides && <FileIndex pid={pid} r={r} />}
     </div>
   );
@@ -128,8 +128,10 @@ function PagesSection({ pid, row: { r, s }, pages, actions }: { pid: string; row
   );
 }
 
-function LinksSection({ pid, r, linked, actions }: { pid: string; r: Resource; linked: Map<string, Resource>; actions: SourceActions }) {
+function LinksSection({ pid, r, linked, actions, inCard }: { pid: string; r: Resource; linked: Map<string, Resource>; actions: SourceActions; inCard: boolean }) {
   const all = useLinks(pid);
+  const reading = useReading(pid);
+  const vision = useRouteLabel('vision');
   const unit = unitOf(r);
   const Unit = unit === 'slide' ? 'Slide' : 'Page';
   if (all.isLoading) return <div className="ui-skeleton so-skeleton" aria-label="Loading the links" />;
@@ -137,6 +139,8 @@ function LinksSection({ pid, r, linked, actions }: { pid: string; r: Resource; l
   const links: ResourceLink[] = (all.data ?? []).filter((l) => l.resourceId === r.id);
   if (!links.length) return null;
   const started = readingStarted(links);
+  // The card around a file has this button. A file opened in its group has no card until it is closed.
+  const toOpen = !inCard && inBook(r) ? links.filter(waitsToOpen).length : 0;
   const groups = new Map<number, ResourceLink[]>();
   for (const l of links) groups.set(l.page, [...(groups.get(l.page) ?? []), l]);
   return (
@@ -160,6 +164,12 @@ function LinksSection({ pid, r, linked, actions }: { pid: string; r: Resource; l
           </ul>
         </div>
       ))}
+      {toOpen > 0 && (
+        <div className="so-actions">
+          <button type="button" className="ui-btn ui-btn--sm" disabled={reading.isPending} onClick={() => reading.mutate({ pages: [], linksOf: [r.id] })}>Open {count(toOpen, 'link')}</button>
+          <span className="ui-muted">An address that is garbled in the PDF is read from its {unit} image, which goes to {modelsPhrase([vision]) || 'the vision model'}.</span>
+        </div>
+      )}
     </section>
   );
 }
