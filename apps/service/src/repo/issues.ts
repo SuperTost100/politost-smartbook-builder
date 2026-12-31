@@ -1,4 +1,4 @@
-import { GRAPH_NOTE_CATEGORIES, type IssueSeverity, type ReviewIssue, type ReviewState } from '@smartbuilder/domain';
+import { GRAPH_NOTE_CATEGORIES, type IssueSeverity, type ReviewIssue, type ReviewState, type RunStatus } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { notFound } from './errors.ts';
@@ -14,10 +14,18 @@ export function mapIssue(r: Rec): ReviewIssue {
 
 /** Each issue that a task of an unfinished run still has to fix, with that run. A cancelling run counts, because its running task can still finish and change the text. */
 export function issuesBeingFixed(ctx: AppContext, projectId: string): Map<string, string> {
+  // The task that corrects one plot names its issue as `issueId`.
   const rows = ctx.db.all<{ issueId: string; runId: string }>(
-    `SELECT j.value AS issueId, t.run_id AS runId FROM runs r JOIN tasks t ON t.run_id = r.id, json_each(t.input, '$.issueIds') j
-     WHERE r.project_id = ? AND r.status IN ('running', 'pausing', 'paused', 'waiting', 'cancelling') AND t.state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped')`, projectId);
+    `SELECT j.value AS issueId, t.run_id AS runId FROM runs r JOIN tasks t ON t.run_id = r.id, json_each(t.input) k, json_each(CASE k.type WHEN 'array' THEN k.value ELSE json_array(k.value) END) j
+     WHERE r.project_id = ? AND r.status IN ('running', 'pausing', 'paused', 'waiting', 'cancelling') AND t.state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped') AND k.key IN ('issueIds', 'issueId')`, projectId);
   return new Map(rows.map((r) => [r.issueId, r.runId]));
+}
+
+/** The job that fixes findings and has not ended, the latest one. A rewrite of a selection is not one. A new fix joins it, unless it is being cancelled. */
+export function currentFixJob(ctx: AppContext, projectId: string): { id: string; status: RunStatus } | null {
+  return ctx.db.get<{ id: string; status: RunStatus }>(
+    `SELECT id, status FROM runs r WHERE project_id = ? AND kind = 'regenerate' AND status IN ('running', 'pausing', 'paused', 'waiting', 'cancelling')
+       AND EXISTS (SELECT 1 FROM tasks WHERE run_id = r.id AND json_extract(input, '$.issueIds') IS NOT NULL) ORDER BY status = 'cancelling', rowid DESC LIMIT 1`, projectId) ?? null;
 }
 
 const mapIssues = (ctx: AppContext, projectId: string, rows: Rec[]): ReviewIssue[] => {

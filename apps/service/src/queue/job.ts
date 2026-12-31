@@ -12,7 +12,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 export function describeJob(db: Db, run: JobRun, kinds: KindCount[]): { title: string; progress: JobProgress } {
   if (run.fixesIssues) return fixJob(db, run);
-  return { title: titleOf(db, run, kinds), progress: progressOf(run, kinds) };
+  return { title: titleOf(db, run, kinds), progress: run.kind === 'prepare' ? filesRead(db, run.id) ?? countUp('step', kinds) : progressOf(run, kinds) };
 }
 
 // ---------- progress ----------
@@ -30,6 +30,19 @@ function progressOf(run: JobRun, kinds: KindCount[]): JobProgress {
   return counted ?? countUp('step', kinds);
 }
 
+/** Reading the sources counts files. A file goes through several tasks, and is done when all of them are. Null for a job that reads none. */
+function filesRead(db: Db, runId: string): JobProgress | null {
+  const files = db.all<{ running: number; failed: number; left: number; stopped: number }>(
+    `SELECT SUM(state = 'running') AS running, SUM(state = 'failed') AS failed, SUM(state NOT IN ('succeeded', 'skipped', 'cancelled')) AS left, SUM(state = 'cancelled') AS stopped FROM tasks
+     WHERE run_id = ? AND kind LIKE 'resource.%' GROUP BY COALESCE(json_extract(input, '$.resourceId'), id)`, runId);
+  if (!files.length) return null;
+  const n = (test: (f: (typeof files)[number]) => boolean) => files.filter(test).length;
+  return {
+    unit: 'file', total: files.length, done: n((f) => !f.left && !f.stopped), now: n((f) => f.running > 0), failed: n((f) => !f.running && f.failed > 0),
+    queued: n((f) => !f.running && !f.failed && f.left > 0),
+  };
+}
+
 function countUp(unit: JobProgress['unit'], rows: KindCount[]): JobProgress {
   const sum = (...states: TaskState[]) => rows.reduce((a, r) => a + (states.includes(r.state) ? r.n : 0), 0);
   return {
@@ -40,7 +53,34 @@ function countUp(unit: JobProgress['unit'], rows: KindCount[]): JobProgress {
 
 // ---------- fix jobs ----------
 
-interface FixTask { kind: string; state: TaskState; label: string; nodeId: string | null; questionId: string | null; ids: string | null; reopened: number | null }
+interface FixTask extends Omit<FixAttempt, 'stale'> { stale: number | null; label: string; nodeId: string | null; questionId: string | null; ids: string | null; issueId: string | null }
+
+/** How a resolution begins when the AI fix, or one of the tasks it hands work to, left the finding open. A new one in the pipeline goes here too. */
+const FAILED = new RegExp(`^(?:${[
+  'The AI fix was undone because the check after it failed: ', 'The AI fix was not applied: ', 'The AI fix did not resolve it: ', 'The AI fix found the text already right on this point',
+  'The AI fix changed nothing', 'The AI fix does not change the data of a statement', 'The AI said the text already fixes this, but the check disagreed: ',
+  'The section changed while the ', 'The formatter could not fix this', 'The graph was not redrawn\\.', 'The graph was redrawn but failed its check again: ', 'The redrawn graph was not applied: ',
+  '\\d+ graphs of this section fail their check', 'No figure answered this issue: ', 'No figure was added: ', 'An earlier attempt of this task stored its result', 'No corrected plot matched the text\\.',
+].join('|')})`);
+
+/** Whether the resolution of an open finding says that a fix was tried and failed. Undo by the author does not say that. */
+export const saysFailed = (resolution: string): boolean => FAILED.test(resolution);
+
+/** A task that tried to fix a finding, with what its result says: the text changed while it worked, why it did nothing, and its warning. */
+export interface FixAttempt { kind: string; state: TaskState; stale: boolean; skipped: string | null; warning: string | null }
+
+/**
+ * Whether a finding is still open because the job could not fix it. `tasks` are the ones that tried, and all have ended. One
+ * that the author opened again after a good fix, with Undo or by hand, did not fail, and neither did one whose fix the
+ * author turned down.
+ */
+export function fixFailed(f: { status: string; resolution: string }, tasks: FixAttempt[]): boolean {
+  const last = tasks.findLast((t) => t.state !== 'cancelled');
+  if (f.status !== 'open' || !last) return false;
+  // A task that failed wrote nothing on the finding: what stands there is from an earlier job.
+  if (last.state === 'failed' || saysFailed(f.resolution)) return true;
+  return !f.resolution && (last.stale || last.state === 'skipped' || last.skipped === 'no text yet' || (last.kind === 'figure.plot' && !!last.warning));
+}
 
 /**
  * A fix job counts findings, not tasks. One finding can go through several tasks (the fix, a second try, the check of the
@@ -50,33 +90,32 @@ interface FixTask { kind: string; state: TaskState; label: string; nodeId: strin
  */
 function fixJob(db: Db, run: JobRun): { title: string; progress: JobProgress } {
   const tasks = db.all<FixTask>(
-    `SELECT kind, state, label, json_extract(input, '$.nodeId') AS nodeId, json_extract(input, '$.questionId') AS questionId, json_extract(input, '$.issueIds') AS ids,
-       CASE WHEN kind = 'question.verify' THEN json_extract(result, '$.reopened') END AS reopened
+    `SELECT kind, state, label, json_extract(input, '$.nodeId') AS nodeId, json_extract(input, '$.questionId') AS questionId, json_extract(input, '$.issueIds') AS ids, json_extract(input, '$.issueId') AS issueId,
+       json_extract(result, '$.stale') AS stale, json_extract(result, '$.skipped') AS skipped, json_extract(result, '$.warning') AS warning
      FROM tasks WHERE run_id = ? ORDER BY created_at, rowid`, run.id);
   const checks = new Map<string, FixTask[]>();
   for (const t of tasks) if (t.kind === 'question.verify' && t.questionId) checks.set(t.questionId, [...(checks.get(t.questionId) ?? []), t]);
   const held = new Map<string, FixTask[]>();
-  for (const t of tasks) for (const id of json<string[]>(t.ids, [])) held.set(id, [...(held.get(id) ?? []), t]);
+  for (const t of tasks) for (const id of [...json<string[]>(t.ids, []), ...(t.issueId ? [t.issueId] : [])]) held.set(id, [...(held.get(id) ?? []), t]);
 
   const progress: JobProgress = { unit: 'finding', total: held.size, done: 0, now: 0, queued: 0, failed: 0 };
-  const settled: { id: string; tasks: FixTask[] }[] = [];
+  const settled: { id: string; fixes: FixTask[] }[] = [];
   for (const [id, fixes] of held) {
     const all = [...fixes, ...new Set(fixes.flatMap((t) => (t.questionId ? checks.get(t.questionId) ?? [] : [])))];
-    if (!all.some((t) => UNFINISHED.includes(t.state))) settled.push({ id, tasks: all });
+    if (!all.some((t) => UNFINISHED.includes(t.state))) settled.push({ id, fixes });
     // Between the fix and its check nothing runs for a moment, but the finding is in work.
     else if (all.some((t) => t.state === 'running') || fixes.every((t) => !UNFINISHED.includes(t.state))) progress.now++;
     else progress.queued++;
   }
   const outcome = run.ended ? run.snapshot.outcome : undefined;
   if (settled.length && !outcome) {
-    const open = new Set(db.all<{ id: string }>(`SELECT id FROM review_issues WHERE status = 'open' AND id IN (SELECT value FROM json_each(?))`, JSON.stringify(settled.map((s) => s.id))).map((r) => r.id));
-    const changed = open.size
-      ? new Set(db.all<{ id: string }>(`SELECT j.value AS id FROM ai_changes c, json_each(c.issue_ids) j WHERE c.run_id = ? AND c.state = 'undone'`, run.id).map((r) => r.id))
-      : new Set<string>();
+    const open = new Map(db.all<{ id: string; status: string; resolution: string }>(`SELECT id, status, resolution FROM review_issues WHERE status = 'open' AND id IN (SELECT value FROM json_each(?))`, JSON.stringify(settled.map((s) => s.id))).map((r) => [r.id, r]));
     for (const s of settled) {
-      if (!open.has(s.id) || (changed.has(s.id) && !s.tasks.some((t) => t.reopened))) progress.done++;
+      const f = open.get(s.id);
       // A finding whose task was stopped before its turn goes back to Review: it was neither fixed nor tried.
-      else if (s.tasks.some((t) => t.state !== 'cancelled')) progress.failed++;
+      if (f && s.fixes.every((t) => t.state === 'cancelled')) continue;
+      if (f && fixFailed(f, s.fixes.map((t) => ({ ...t, stale: t.stale === 1 })))) progress.failed++;
+      else progress.done++;
     }
   }
 

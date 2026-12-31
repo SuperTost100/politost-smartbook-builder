@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { newId, now } from '../db/db.ts';
 import type { TaskSpec } from '../queue/queue.ts';
 import { projectBody, startApp, type TestApp } from '../routes/testkit.ts';
+import { UNDONE_BY_AUTHOR } from './changeTracking.ts';
 import { getProjectSummary } from './projects.ts';
 
 let t: TestApp;
@@ -43,7 +44,8 @@ test('a fix job counts findings, grows when a fix joins it, and says which could
   ]);
   for (const key of ['a', 'b', 'q']) set(run, key, 'succeeded');
   // The author opened this one again with Undo: the job did fix it.
-  t.ctx.db.insert('ai_changes', { id: newId(), project_id: pid, reason: 'fix', run_id: run, issue_ids: [undone], before: 'a', after: 'b', state: 'undone', created_at: now() });
+  t.ctx.db.update('review_issues', stuck, { resolution: 'The AI fix did not resolve it: the sign is still wrong.' });
+  t.ctx.db.update('review_issues', undone, { resolution: UNDONE_BY_AUTHOR });
   assert.deepEqual(job(run), { title: 'Fixing 5 findings', progress: { unit: 'finding', total: 5, done: 2, now: 1, queued: 1, failed: 1 } });
 
   t.ctx.queue.addTasks(run, pid, [fix('d', [later])]);
@@ -51,8 +53,7 @@ test('a fix job counts findings, grows when a fix joins it, and says which could
 
   // The check undid the fix of the exercise and opened its finding again.
   set(run, 'qv', 'succeeded', { result: { ok: false, restored: true, reopened: 1 } });
-  t.ctx.db.update('review_issues', checked, { status: 'open' });
-  t.ctx.db.insert('ai_changes', { id: newId(), project_id: pid, reason: 'fix', run_id: run, issue_ids: [checked], before: 'a', after: 'b', state: 'undone', created_at: now() });
+  t.ctx.db.update('review_issues', checked, { status: 'open', resolution: 'The AI fix was undone because the check after it failed: the result differs.' });
   assert.deepEqual(job(run).progress, { unit: 'finding', total: 6, done: 2, now: 0, queued: 2, failed: 2 });
 
   // Stop gives the findings in the queue back: they were not tried, so they did not fail.

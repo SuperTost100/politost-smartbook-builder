@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
-import { getRunSummary, getTask, listRuns, usageForRun } from '../repo/index.ts';
+import { getRunSummary, getTask, jobPieces, jobView, listRuns, usageForRun } from '../repo/index.ts';
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
 
@@ -23,6 +23,13 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/runs/:runId', async (req) => {
     const run = getRunSummary(ctx, idParam(req, 'runId'));
     return { ...run, tasks: ctx.queue.tasks(run.id), usage: usageForRun(ctx, run.id) };
+  });
+
+  app.get('/api/runs/:runId/job', async (req) => jobView(ctx, idParam(req, 'runId')));
+
+  app.get('/api/runs/:runId/pieces', async (req) => {
+    const q = parse(z.object({ part: z.enum(['now', 'failed', 'next', 'done']), offset: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(100).default(25) }), req.query);
+    return jobPieces(ctx, idParam(req, 'runId'), q.part, q.offset, q.limit);
   });
 
   app.post('/api/runs/:runId/pause', async (req) => {

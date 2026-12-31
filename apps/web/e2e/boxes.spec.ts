@@ -189,6 +189,9 @@ $$\\frac{a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8}{b_1 + b_2 + b_3 + b_4 + 
     await expect(block).toContainText(':::remark');
     await expect(block.locator('.sb-box')).toHaveCount(0);
     await page.goto(`/books/${mixed}/review`);
+    // The only group is open from the start.
+    await expect(page.getByRole('button', { name: /^Problem with a box/ })).toHaveAttribute('aria-expanded', 'true');
+    await page.locator('.rv-row').first().click();
     await expect(page.getByText(/This box line starts with spaces/).first()).toBeVisible();
   });
 

@@ -39,6 +39,16 @@ const INVALIDATE: Record<string, string[]> = {
   'export.ready': ['exports', 'project', 'projects'],
 };
 
+/** The Review screen and the page of a job. While a job works, its tasks refresh the counts and the job; the lists only change with a finding. */
+const REVIEW_KEYS: Record<string, string[]> = {
+  'task.state': ['findings', 'job', 'job-pieces'],
+  'run.state': ['findings', 'finding-list', 'finding', 'job', 'job-pieces'],
+  'issue.created': ['findings', 'finding-list'],
+  'issue.updated': ['findings', 'finding-list', 'finding', 'job', 'job-pieces'],
+  'content.saved': ['findings', 'finding'],
+  'proposal.decided': ['findings', 'finding-list', 'finding'],
+};
+
 /**
  * Refreshes the queries under each key and returns the keys of those left for later: one that is still downloading keeps its
  * download, and is refreshed again after it. Starting over at every event would leave a slow connection with a pile of
@@ -69,7 +79,7 @@ export function eventKeys(name: string, raw: string): string[] {
     /* the type may only be in the SSE event name */
   }
   type = type && type in INVALIDATE ? type : (name !== 'message' ? name : undefined);
-  const keys = type && INVALIDATE[type] ? [...INVALIDATE[type]] : [];
+  const keys = type && INVALIDATE[type] ? [...INVALIDATE[type], ...(REVIEW_KEYS[type] ?? [])] : [];
   // Safety net: whatever a finished task wrote, the screens showing it refresh even if its own event is missing.
   const state = type === 'task.state' ? taskState(raw) : undefined;
   if (state === 'succeeded') keys.push(...TASK_SUCCEEDED_KEYS);

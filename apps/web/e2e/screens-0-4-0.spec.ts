@@ -3,6 +3,8 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { DEFAULT_ROUTES, JOBS, ROLE_LABELS, type Role, type RoleRoute } from '@smartbuilder/domain';
 import { mockApi, mockData } from './mocks';
+import { jobView } from './jobMock';
+import type { RunSummary } from '@smartbuilder/domain';
 
 const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -806,19 +808,28 @@ test.describe('Sources: AI work waits for a button that says what it sends', () 
   });
 });
 
-test.describe('Run panel: warnings', () => {
+test.describe('Page of a job: warnings', () => {
   test('a completed Map topics run with warnings is not shown as a plain success', async ({ page }) => {
     await mockApi(page);
     const run = aiRun('completed', [{ taskId: 'tk', label: 'Split esami-2024.pdf with AI', message: 'The AI split of esami-2024.pdf was not applied. The model found no exercise.' }]);
     await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [run, { ...aiRun('completed'), id: 'r6', createdAt: ago(60) }]));
-    await page.route(/\/api\/runs\/r7$/, (route) => answer(route, { ...run, tasks: [], usage: [] }));
+    await page.route(/\/api\/runs\/r7\/job$/, (route) => answer(route, jobView(run as RunSummary, { earlier: 1 })));
+    await page.route(/\/api\/runs\/r6\/job$/, (route) => answer(route, jobView({ ...aiRun('completed'), id: 'r6' } as RunSummary, { earlier: 1 })));
     await page.goto('/books/p1/run');
     const warnings = page.getByRole('region', { name: 'Warnings' });
-    await expect(warnings).toContainText('1 warning from this run');
+    await expect(warnings).toContainText('1 warning from this job');
     await expect(warnings).toContainText('Split esami-2024.pdf with AI');
     await expect(warnings).toContainText('The model found no exercise.');
-    await expect(page.getByText('Completed with warnings')).toHaveCount(2); // the head badge and the entry in the list
-    await expect(page.getByText('Completed', { exact: true })).toHaveCount(1); // the other run has no warnings
+    // Neither the job's own badge nor its line among the earlier jobs shows a plain success.
+    await expect(page.getByRole('region', { name: 'This job' })).toContainText('Done with warnings');
+    await page.getByRole('button', { name: /^Earlier jobs of this book/ }).click();
+    await expect(page.locator('.rn-run')).toHaveCount(1);
+    await expect(page.locator('.rn-run').getByText('Done', { exact: true })).toBeVisible(); // the other job has no warnings
+    await page.locator('.rn-run').click();
+    await expect(page).toHaveURL(/\/books\/p1\/run\/r6$/);
+    await expect(warnings).toHaveCount(0);
+    await page.getByRole('button', { name: /^Earlier jobs of this book/ }).click();
+    await expect(page.locator('.rn-run').getByText('Done with warnings')).toBeVisible();
   });
 
   test('at 375px the page of a job keeps the status badge inside the run card, names a fix run and scrolls its Usage table', async ({ page }) => {
@@ -830,17 +841,19 @@ test.describe('Run panel: warnings', () => {
     const usage = [{ provider: 'claude', model: 'claude-sonnet-5-5', role: 'editor', calls: 1, failed: 1, inputTokens: null, outputTokens: null }];
     await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [run]));
     await page.route(/\/api\/runs\/r7$/, (route) => answer(route, { ...run, tasks: [], usage }));
+    await page.route(/\/api\/runs\/r7\/job$/, (route) => answer(route, jobView(run as RunSummary, { title: 'Fixing 1 finding' })));
     await page.goto('/books/p1/run');
     const head = page.locator('.rn-head');
-    const badge = head.locator('.ui-badge').filter({ hasText: 'Completed with warnings' });
+    const badge = head.locator('.ui-badge').filter({ hasText: 'Done with warnings' });
     await expect(badge).toBeVisible();
     await expect.poll(async () => {
       const [h, b] = await Promise.all([head.boundingBox(), badge.boundingBox()]);
       return h && b ? Math.round(h.x + h.width - (b.x + b.width)) : -1;
     }).toBeGreaterThanOrEqual(16);
-    await expect(page.locator('.rn-title')).toHaveText('Fixing findings');
+    await expect(page.locator('main h1')).toHaveText('Fixing 1 finding');
+    await page.getByRole('button', { name: /^Steps and model usage/ }).click();
     // The Usage table scrolls sideways in a labelled region, and its right edge fades while there is more to see.
-    const table = page.getByRole('region', { name: 'Model calls of this run' });
+    const table = page.getByRole('region', { name: 'Model calls of this job' });
     await expect(table).toContainText('claude-sonnet-5-5');
     await expect(table).toHaveAttribute('data-more', 'end');
     await table.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
@@ -851,14 +864,10 @@ test.describe('Run panel: warnings', () => {
 // ---------- Review ----------
 
 const issue = (id: string, severity: string, over: Record<string, unknown> = {}) => ({ id, projectId: 'p1', nodeId: 's1', questionId: null, revId: null, source: 'review', severity, category: 'clarity', quote: '', message: `Message ${id}`, suggestion: '', status: 'open', resolution: '', createdAt: ago(3), ...over });
-const plotAsset = (over: Record<string, unknown> = {}) => ({ id: 'a1', projectId: 'p1', nodeId: 's1', filename: 'rc-filter.svg', mime: 'image/svg+xml', origin: 'plot', spec: null, caption: 'Risposta in frequenza del filtro RC', alt: 'Diagramma di Bode', checks: [], createdAt: ago(60), ...over });
-const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100" viewBox="0 0 160 100"><rect width="160" height="100" fill="#fff"/><path d="M10 80 C60 80 70 20 150 20" stroke="#2b2f3a" fill="none" stroke-width="3"/></svg>';
 
-async function reviewData(page: Page, issues: unknown[], opts: { review?: 'completed' | 'none'; assets?: unknown[] } = {}) {
+async function reviewData(page: Page, issues: unknown[], opts: { review?: 'completed' | 'none' } = {}) {
   await mockApi(page);
   await page.route(/\/api\/projects\/p1\/issues$/, (route) => answer(route, issues));
-  await page.route(/\/api\/projects\/p1\/assets$/, (route) => answer(route, opts.assets ?? []));
-  await page.route(/\/api\/assets\/\w+\/file$/, (route) => route.fulfill({ status: 200, contentType: 'image/svg+xml', body: svg }));
   const reviewRun = { id: 'r5', projectId: 'p1', kind: 'review', status: 'completed', createdAt: ago(4), finishedAt: ago(3), counts: { succeeded: 2 }, waiting: null, warnings: [] };
   await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, opts.review === 'none' ? [] : [reviewRun]));
   // The service says where the review stands: clean when every chapter was reviewed and nothing serious is open.
@@ -869,123 +878,8 @@ async function reviewData(page: Page, issues: unknown[], opts: { review?: 'compl
   await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...book, counts: { ...book.counts, openIssues: active }, activeRun: null, review: standing }));
 }
 
-test.describe('Review: minor notes', () => {
-  const issues = [
-    issue('m1', 'major', { category: 'correctness', message: 'Current division is reversed.' }),
-    issue('b1', 'blocker', { category: 'correctness', message: 'The solution does not match.' }),
-    ...Array.from({ length: 8 }, (_, i) => issue(`n${i + 1}`, 'minor', { category: 'style', message: `Small wording note ${i + 1}.`, source: 'lint' })),
-  ];
-
-  test('minor notes are one collapsed group, selected like every other open issue', async ({ page }) => {
-    await reviewData(page, issues);
-    await page.goto('/books/p1/review');
-    await expect(page.getByText('1 blocker, 1 major issue and 8 minor notes in the changed text.')).toBeVisible();
-    const group = page.locator('details.rv-minor');
-    await expect(group).not.toHaveAttribute('open', '');
-    await expect(group.locator('summary')).toContainText('8 minor notes');
-    await expect(group.locator('summary')).toContainText('all selected');
-    // The blockers and majors are above the group and selected.
-    const main = page.getByRole('list', { name: 'Blockers and major issues' });
-    await expect(main.getByRole('checkbox')).toHaveCount(2);
-    await expect(main.getByRole('checkbox').first()).toBeChecked();
-    await expect(page.getByRole('button', { name: 'Fix selected issues (10)' })).toBeEnabled();
-    await expect(page.getByLabel('Select all shown')).toBeChecked();
-  });
-
-  test('the group is a disclosure that opens from the keyboard and selects per issue and as a whole', async ({ page }) => {
-    await reviewData(page, issues);
-    await page.goto('/books/p1/review');
-    const group = page.locator('details.rv-minor');
-    await group.locator('summary').focus();
-    await page.keyboard.press('Enter');
-    await expect(group).toHaveAttribute('open', '');
-    // Six notes first, then the rest on request.
-    await expect(group.getByRole('checkbox', { name: /Select issue/ })).toHaveCount(6);
-    await group.getByRole('button', { name: 'Show the other 2 notes' }).click();
-    await expect(group.getByRole('checkbox', { name: /Select issue/ })).toHaveCount(8);
-
-    await group.getByRole('checkbox', { name: 'Select issue: Small wording note 1.' }).uncheck();
-    await expect(group.locator('summary')).toContainText('7 selected');
-    await expect(page.getByRole('button', { name: 'Fix selected issues (9)' })).toBeVisible();
-    await expect(page.getByLabel('Select all shown')).not.toBeChecked();
-
-    // With one note cleared the button selects the rest, and with all selected it clears them.
-    await group.getByRole('button', { name: 'Select all 8 minor notes' }).click();
-    await expect(group.locator('summary')).toContainText('all selected');
-    await group.getByRole('button', { name: 'Clear all 8 minor notes' }).click();
-    await expect(group.locator('summary')).toContainText('not selected');
-    await expect(page.getByRole('button', { name: 'Fix selected issues (2)' })).toBeVisible();
-    await group.getByRole('button', { name: 'Select all 8 minor notes' }).click();
-    await expect(page.getByRole('button', { name: 'Fix selected issues (10)' })).toBeVisible();
-
-    await page.keyboard.press('Shift+Tab');
-    await group.locator('summary').focus();
-    await page.keyboard.press('Space');
-    await expect(group).not.toHaveAttribute('open', '');
-  });
-
-  test('with one minor note the button names it in the singular', async ({ page }) => {
-    await reviewData(page, [issues[0], issues[2]]);
-    await page.goto('/books/p1/review');
-    const group = page.locator('details.rv-minor');
-    await group.locator('summary').click();
-    await group.getByRole('button', { name: 'Clear the minor note' }).click();
-    await expect(group.locator('summary')).toContainText('not selected');
-    await group.getByRole('button', { name: 'Select the minor note' }).click();
-    await expect(group.locator('summary')).toContainText('all selected');
-  });
-
-  test('Fix selected sends every selected issue, minor ones included', async ({ page }) => {
-    await reviewData(page, issues);
-    let sent: { issueIds: string[] } | null = null;
-    await page.route(/\/api\/projects\/p1\/issues\/fix$/, (route) => { sent = route.request().postDataJSON(); return answer(route, { id: 'r8', projectId: 'p1', kind: 'regenerate', status: 'running', createdAt: ago(0), finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] }); });
-    await page.goto('/books/p1/review');
-    await page.locator('details.rv-minor > summary').click();
-    await page.locator('details.rv-minor').getByRole('checkbox', { name: 'Select issue: Small wording note 2.' }).uncheck();
-    await page.getByRole('button', { name: 'Fix selected issues (9)' }).click();
-    await expect(page.getByText('Fixing 9 issues.')).toBeVisible();
-    expect(sent!.issueIds).toHaveLength(9);
-    expect(sent!.issueIds).toContain('n1');
-    expect(sent!.issueIds).not.toContain('n2');
-    expect(sent!.issueIds).toEqual(expect.arrayContaining(['m1', 'b1']));
-  });
-
-  test('an issue of an exercise opens the exercise, and an issue that a run is fixing is not sent again', async ({ page }) => {
-    await reviewData(page, [
-      issue('q', 'major', { nodeId: 'c1', questionId: 'q1', message: 'The answer of the exercise is wrong.' }),
-      issue('busy', 'major', { fixing: true, message: 'A run is fixing this.' }),
-    ]);
-    await page.goto('/books/p1/review');
-    await expect(page.getByRole('button', { name: 'Fix selected issues (1)' })).toBeEnabled();
-    await expect(page.getByRole('checkbox', { name: 'Select issue: A run is fixing this.' })).toHaveCount(0);
-    await expect(page.locator('.rv-item', { hasText: 'A run is fixing this.' })).toContainText('being fixed');
-    const where = page.locator('.rv-item', { hasText: 'The answer of the exercise is wrong.' }).locator('.rv-where');
-    await expect(where).toContainText('Exam question X2023-1 in Chapter 1');
-    await where.getByRole('link').click();
-    await expect(page).toHaveURL(/\/practice\?tab=exam&q=q1$/);
-    await expect(page.locator('.pr-item[aria-current="true"]')).toContainText('X2023-1');
-  });
-
-  test('Open run after a fix shows the run that holds the issue, also when a newer run is active', async ({ page }) => {
-    await reviewData(page, [issue('late', 'major', { message: 'An older run holds this.' })]);
-    const run = (id: string, minutes: number, kind: string) => ({ id, projectId: 'p1', kind, status: 'running', createdAt: ago(minutes), finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] });
-    const runs = [run('rNew', 1, 'review'), run('rOld', 9, 'regenerate')];
-    await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, runs));
-    await page.route(/\/api\/runs\/\w+$/, (route) => answer(route, { ...runs.find((r) => route.request().url().endsWith(r.id)), tasks: [], usage: [] }));
-    await page.route(/\/issues\/fix$/, (route) => answer(route, runs[1]));
-    await page.goto('/books/p1/review');
-    await page.getByRole('button', { name: 'Fix selected issues (1)' }).click();
-    await page.getByRole('link', { name: 'Open run' }).click();
-    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Rewriting');
-    // A link to another run wins over the run picked by hand: here to the page without a run, which shows the active one.
-    await page.getByRole('button', { name: /^Switch book/ }).click();
-    await page.getByRole('menuitem', { name: 'Jobs of this book' }).click();
-    await expect(page).toHaveURL(/\/run$/);
-    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Checking the book');
-    await page.locator('.rn-run').filter({ hasText: 'Rewriting' }).click();
-    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Rewriting');
-  });
-
+// The Review screen itself is in review.spec.ts.
+test.describe('Practice and the count on the Review tab', () => {
   test('Practice starts with the questions, and the counts per topic open on request', async ({ page }) => {
     await mockApi(page);
     await page.goto('/books/p1/practice?tab=exam');
@@ -1001,140 +895,6 @@ test.describe('Review: minor notes', () => {
     await reviewData(page, [...issues, issue('d1', 'minor', { status: 'dismissed' })]);
     await page.goto('/books/p1/review');
     await expect(page.locator('.sh-step').nth(4)).toContainText('10 findings');
-  });
-
-  test('with only minor notes the summary says nothing serious was found and the book is ready to export', async ({ page }) => {
-    await reviewData(page, issues.filter((i) => i.severity === 'minor').slice(0, 3));
-    await page.goto('/books/p1/review');
-    const summary = page.getByRole('status').filter({ hasText: 'No blockers or major issues in the changed text. The book is ready to export.' });
-    await expect(summary).toContainText('3 minor notes are left, and they do not hold back the export.');
-    await expect(summary.getByRole('link', { name: 'Go to Export' })).toHaveAttribute('href', '/books/p1/export');
-  });
-
-  test('without a finished review the page does not claim the book is ready', async ({ page }) => {
-    await reviewData(page, [], { review: 'none' });
-    await page.goto('/books/p1/review');
-    await expect(page.getByText('No open issues.')).toBeVisible();
-    await expect(page.getByText('The book is ready to export.')).toHaveCount(0);
-  });
-
-  test('before the issues are loaded the page claims nothing, and when they fail to load it still does not', async ({ page }) => {
-    await reviewData(page, []);
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    await page.route(/\/api\/projects\/p1\/issues$/, async (route) => { await gate; await answer(route, []); });
-    await page.goto('/books/p1/review');
-    await expect(page.locator('.ui-skeleton').first()).toBeVisible();
-    await expect(page.getByText('The book is ready to export.')).toHaveCount(0);
-    await expect(page.getByText('No open issues.')).toHaveCount(0);
-    release();
-    await expect(page.getByText('The book is ready to export.')).toBeVisible();
-
-    await page.unroute(/\/api\/projects\/p1\/issues$/);
-    await page.route(/\/api\/projects\/p1\/issues$/, (route) => answer(route, { error: { code: 'boom', message: 'The issues could not be read.' } }, 500));
-    await page.reload();
-    await expect(page.getByRole('alert')).toContainText('The issues could not be read.');
-    await expect(page.getByText('The book is ready to export.')).toHaveCount(0);
-    await expect(page.getByText('Nothing to review yet.')).toHaveCount(0);
-  });
-
-  test('the review field of the project decides when the service sends it, and a review under way holds the claim back', async ({ page }) => {
-    await reviewData(page, [], { review: 'none' });
-    const book = (over: Record<string, unknown>) => ({ ...mockData().projects[0], activeRun: null, ...over });
-    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, book({ review: { clean: true, openSerious: 0, reviewedAt: ago(3) } })));
-    await page.goto('/books/p1/review');
-    await expect(page.getByText('The book is ready to export.')).toBeVisible(); // no review run is listed, the field says clean
-
-    await page.unroute(/\/api\/projects\/p1$/);
-    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, book({ review: { clean: false, openSerious: 0, reviewedAt: ago(3) } })));
-    await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [{ id: 'r5', projectId: 'p1', kind: 'review', status: 'completed', createdAt: ago(4), finishedAt: ago(3), counts: { succeeded: 2 }, waiting: null, warnings: [] }]));
-    await page.reload();
-    await expect(page.getByText('No open issues.')).toBeVisible(); // the run completed, but the text changed after it
-    await expect(page.getByText('The book is ready to export.')).toHaveCount(0);
-
-    await page.unroute(/\/api\/projects\/p1$/);
-    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, book({ review: { clean: true, openSerious: 0, reviewedAt: ago(30) }, activeRun: { id: 'r9', projectId: 'p1', kind: 'review', status: 'running', createdAt: ago(1), finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] } })));
-    await page.reload();
-    // The header and the empty state each have the button: neither may start a second review.
-    const reviewing = page.getByRole('button', { name: 'Reviewing…' });
-    await expect(reviewing).toHaveCount(2);
-    for (const b of await reviewing.all()) await expect(b).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Run review' })).toHaveCount(0);
-    await expect(page.getByText('The book is ready to export.')).toHaveCount(0);
-  });
-
-  test('a lint note shows its message as written, dollar signs included, and a reviewer\'s note still shows its formula', async ({ page }) => {
-    await reviewData(page, [
-      issue('l1', 'major', { source: 'lint', category: 'math-mixed', message: 'Display math ($$) and inline math ($) in the same block; separate them with a blank line.' }),
-      issue('l2', 'major', { source: 'lint', category: 'math-blank-line', message: 'Blank line inside a display formula ($$ ... $$); remove it.' }),
-      issue('r1', 'major', { message: 'The bound $x^2 \\le 4$ needs $x$ real.' }),
-    ]);
-    await page.goto('/books/p1/review');
-    const mixed = page.locator('.rv-msg', { hasText: 'Display math' });
-    await expect(mixed).toHaveText('Display math ($$) and inline math ($) in the same block; separate them with a blank line.');
-    await expect(mixed.locator('.katex')).toHaveCount(0);
-    await expect(page.locator('.rv-msg', { hasText: 'Blank line inside' })).toHaveText('Blank line inside a display formula ($$ ... $$); remove it.');
-    const reviewer = page.getByRole('listitem').filter({ hasText: 'needs' });
-    await expect(reviewer.locator('.katex').first()).toBeVisible();
-  });
-
-  test('the severity filter "Minor" opens the group by itself', async ({ page }) => {
-    await reviewData(page, issues);
-    await page.goto('/books/p1/review');
-    await page.getByLabel('Severity').selectOption('minor');
-    await expect(page.locator('details.rv-minor')).toHaveAttribute('open', '');
-    await expect(page.getByRole('list', { name: 'Blockers and major issues' })).toHaveCount(0);
-  });
-});
-
-test.describe('Review: the Run review dialog', () => {
-  test('Tab and Shift+Tab stay inside the dialog, and Escape returns focus to Run review', async ({ page }) => {
-    await reviewData(page, []);
-    await page.unroute(/\/api\/projects\/p1$/);
-    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: null, review: { clean: true, openSerious: 0, reviewedAt: ago(3), sweepsDue: 1 } }));
-    await page.goto('/books/p1/review');
-    const opener = page.getByRole('button', { name: 'Run review' }).first(); // the empty list has a second one
-    await opener.focus();
-    await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Run review' });
-    await expect(dialog).toBeVisible();
-    const inside = () => page.evaluate(() => !!document.activeElement?.closest('dialog'));
-    const names: string[] = [];
-    for (let i = 0; i < 8; i++) {
-      await page.keyboard.press('Tab');
-      expect(await inside()).toBe(true);
-      names.push(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent || ''));
-    }
-    expect(names.slice(0, 5)).toEqual(['Cancel', 'Review only', 'Review and sweep', 'Close', 'Cancel']);
-    for (let i = 0; i < 5; i++) {
-      await page.keyboard.press('Shift+Tab');
-      expect(await inside()).toBe(true);
-    }
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-    await expect(opener).toBeFocused();
-  });
-
-  test('a click outside, the close button and Cancel return focus to Run review as Escape does', async ({ page }) => {
-    await reviewData(page, []);
-    await page.unroute(/\/api\/projects\/p1$/);
-    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: null, review: { clean: true, openSerious: 0, reviewedAt: ago(3), sweepsDue: 1 } }));
-    await page.goto('/books/p1/review');
-    const opener = page.getByRole('button', { name: 'Run review' }).first();
-    const dialog = page.getByRole('dialog', { name: 'Run review' });
-    const ways: [string, () => Promise<void>][] = [
-      ['outside', () => page.mouse.click(5, 450)],
-      ['close button', () => dialog.getByRole('button', { name: 'Close', exact: true }).click()],
-      ['Cancel', () => dialog.getByRole('button', { name: 'Cancel', exact: true }).last().click()],
-    ];
-    for (const [way, close] of ways) {
-      await opener.focus();
-      await page.keyboard.press('Enter');
-      await expect(dialog).toBeVisible();
-      await close();
-      await expect(dialog, way).toBeHidden();
-      await expect(opener, way).toBeFocused();
-    }
   });
 });
 
@@ -1220,63 +980,8 @@ test.describe('Extras: graphs', () => {
   });
 });
 
-test.describe('Review: figure issues', () => {
-  test('an issue about a figure shows its drawing on the figure plate, and one that cannot be tied shows none', async ({ page }) => {
-    const second = plotAsset({ id: 'a2', filename: 'bode-phase.svg', caption: 'Fase del filtro RC', alt: 'Fase' });
-    await reviewData(page, [
-      issue('f1', 'major', { category: 'figure', message: 'The label C is drawn over the label Vout.', quote: ':::image{src="assets/rc-filter.svg" alt="Diagramma di Bode"}' }),
-      issue('f2', 'major', { category: 'figure', nodeId: 's2', message: 'The only figure here repeats the text.' }),
-      issue('f3', 'minor', { category: 'figure', message: 'A figure of this section has thin lines.' }),
-      issue('t1', 'major', { category: 'correctness', message: 'Not a figure issue.' }),
-    ], { assets: [plotAsset(), second, plotAsset({ id: 'a3', nodeId: 's2', filename: 'only.svg', caption: 'Unica', alt: '' })] });
-    await page.goto('/books/p1/review');
-    const tied = page.getByRole('listitem').filter({ hasText: 'The label C is drawn over the label Vout.' });
-    await expect(tied.locator('.rv-thumb .sb-figure-frame img')).toBeVisible();
-    await expect(tied.locator('.rv-thumb img')).toHaveAttribute('src', '/api/assets/a1/file');
-    await expect(tied.locator('.rv-thumb')).toContainText('Risposta in frequenza del filtro RC');
-    await expect(tied.getByRole('link', { name: /Open the section with the figure/ })).toHaveAttribute('href', /\/books\/p1\/manuscript\/s1\?issue=f1/);
-    // The section s2 has one figure, so an issue about a figure of s2 is about that one.
-    const single = page.getByRole('listitem').filter({ hasText: 'The only figure here repeats the text.' });
-    await expect(single.locator('.rv-thumb img')).toHaveAttribute('src', '/api/assets/a3/file');
-    // Section s1 has two figures and this issue names neither: no thumbnail rather than a guess.
-    await page.locator('details.rv-minor > summary').click();
-    const ambiguous = page.getByRole('listitem').filter({ hasText: 'A figure of this section has thin lines.' });
-    await expect(ambiguous).toBeVisible();
-    await expect(ambiguous.locator('.rv-thumb')).toHaveCount(0);
-    await expect(page.getByRole('listitem').filter({ hasText: 'Not a figure issue.' }).locator('.rv-thumb')).toHaveCount(0);
-  });
-
-  test('the thumbnail fits a phone', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await reviewData(page, [issue('f1', 'major', { category: 'figure', message: 'Labels overlap.' })], { assets: [plotAsset()] });
-    await page.goto('/books/p1/review');
-    await expect(page.locator('.rv-thumb img')).toBeVisible();
-    await noOverflow(page);
-  });
-});
-
 test.describe('Review: graph findings', () => {
   const graph = issue('g1', 'minor', { source: 'lint', category: 'compile:graph-lint', message: 'The graph "Carica del condensatore": raw-notation, y axis title "Tensione v_C (V)" shows "_C" as written. Redraw it or fix it in Extras.' });
-
-  test('a graph note is listed with its section and the message Validate shows, and is never sent to the AI fix of the text', async ({ page }) => {
-    await reviewData(page, [graph, issue('t1', 'minor', { message: 'A text note.' })]);
-    await page.goto('/books/p1/review');
-    // The graph note has no checkbox, so the closed row does not say that all are selected.
-    await expect(page.locator('details.rv-minor > summary .ui-badge')).toHaveText('1 selected');
-    await page.locator('details.rv-minor > summary').click();
-    const card = page.getByRole('listitem').filter({ hasText: 'Carica del condensatore' });
-    await expect(card).toContainText('compile:graph-lint');
-    await expect(card.getByRole('link', { name: /Definizione di limite/ })).toBeVisible();
-    await expect(card.getByRole('checkbox')).toHaveCount(0);
-    await expect(card.getByRole('button', { name: 'Accept as is' })).toBeVisible();
-    await expect(card.getByRole('link', { name: 'Open in Extras' })).toHaveAttribute('href', '/books/p1/extras?tab=graphs');
-    await expect(page.getByRole('listitem').filter({ hasText: 'A text note.' }).getByRole('link', { name: 'Open in Extras' })).toHaveCount(0);
-    // The text note is selected as every open note is; the graph note is not counted.
-    await expect(page.getByText('1 of 1 selected')).toBeVisible();
-    const fix = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/issues/fix'));
-    await page.getByRole('button', { name: 'Fix selected issues (1)' }).click();
-    expect((await fix).postDataJSON()).toEqual({ issueIds: ['t1'] });
-  });
 
   test('in the Manuscript a graph note offers no AI fix', async ({ page }) => {
     await mockApi(page);

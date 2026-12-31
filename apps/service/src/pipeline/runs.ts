@@ -2,13 +2,13 @@
 import { createHash } from 'node:crypto';
 import { isGraphNote, type OutlineSection, type ReviewScope, type RunSummary } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
-import { now } from '../db/db.ts';
+import { newId, now } from '../db/db.ts';
 import { HttpError } from '../server.ts';
 import type { TaskSpec } from '../queue/queue.ts';
 import { isFormatIssue } from './formatting.ts';
 import { headRevision, loadOutline, loadProject } from './util.ts';
 import { bookQuestionIds } from '@smartbuilder/content/questionIds';
-import { issuesBeingFixed } from '../repo/issues.ts';
+import { currentFixJob, issuesBeingFixed } from '../repo/issues.ts';
 import { effectiveOutline, findNode } from '../repo/outline.ts';
 import { listQuestions } from '../repo/questions.ts';
 import { buildContents } from '../routes/views.ts';
@@ -55,17 +55,10 @@ export function startRun(ctx: AppContext, projectId: string, kind: RunSummary['k
       break;
     }
     case 'regenerate': {
+      if (scope.issueIds?.length && !scope.nodeIds?.length) { runId = fixIssues(ctx, projectId, scope.issueIds); break; }
       // An issue that an unfinished run still has to fix is left to that run, so a second click cannot rewrite the passage twice.
       const busy = scope.issueIds?.length ? issuesBeingFixed(ctx, projectId) : new Map<string, string>();
-      const fresh = scope.issueIds?.filter((id) => !busy.has(id));
-      const owners = [...new Set(scope.issueIds?.flatMap((id) => busy.get(id) ?? []))];
-      const joins = !!owners.length && !fresh!.length && !scope.nodeIds?.length;
-      // A run that is being cancelled will not finish the work, so its issues can be neither joined nor left to it.
-      if ((joins && owners.length > 1) || owners.some((id) => ctx.db.get(`SELECT id FROM runs WHERE id = ? AND status = 'cancelling'`, id))) {
-        throw new HttpError(409, 'already_fixing', 'Some of these issues are already being fixed in another run.', 'Wait for that run to stop, or open it from the Run panel.');
-      }
-      if (joins) { runId = owners[0]!; break; }
-      runId = ctx.queue.createRun(projectId, 'regenerate', regenerateSpecs(ctx, projectId, { ...scope, issueIds: fresh }));
+      runId = ctx.queue.createRun(projectId, 'regenerate', regenerateSpecs(ctx, projectId, { ...scope, issueIds: scope.issueIds?.filter((id) => !busy.has(id)) }));
       break;
     }
     case 'research': {
@@ -288,6 +281,34 @@ export function generateSpecs(ctx: AppContext, projectId: string, chapterIds?: s
   return specs;
 }
 
+/**
+ * Fixes issues in the fix job that is going, or in a new one. An issue that an unfinished run already holds is left to it, so
+ * no passage is rewritten twice for the same issue. A paused job takes the new issues and stays paused. Everything happens in
+ * one transaction, and the queue settles a job between transactions, so a job either takes the issues or has already ended:
+ * then they start a new job, and the ended one stays as it was.
+ */
+function fixIssues(ctx: AppContext, projectId: string, issueIds: string[]): string {
+  return ctx.db.tx(() => {
+    const busy = issuesBeingFixed(ctx, projectId);
+    const fresh = issueIds.filter((id) => !busy.has(id));
+    const owners = [...new Set(issueIds.flatMap((id) => busy.get(id) ?? []))];
+    const job = currentFixJob(ctx, projectId);
+    const stopping = (id: string) => !!ctx.db.get(`SELECT id FROM runs WHERE id = ? AND status = 'cancelling'`, id);
+    // A job that is being cancelled will not finish the work, so its issues can be neither joined nor left to it, and a new
+    // job next to it could rewrite a section that its last task is still writing.
+    if (job?.status === 'cancelling' || owners.some(stopping)) {
+      throw new HttpError(409, 'already_fixing', 'The job that fixes findings is stopping, so it takes no new ones.', 'Wait a moment for it to stop, then try again.');
+    }
+    if (!fresh.length) {
+      if (owners.length > 1) throw new HttpError(409, 'already_fixing', 'These findings are already being fixed, in more than one job.', 'Open the jobs of this book to see them.');
+      return owners[0]!;
+    }
+    const specs = regenerateSpecs(ctx, projectId, { issueIds: fresh });
+    if (job && ctx.queue.join(job.id, projectId, specs)) return job.id;
+    return ctx.queue.createRun(projectId, 'regenerate', specs);
+  });
+}
+
 /** What the Run screen calls each exercise with a number in the book: "exercise E3.2", "exam question X2023-1". */
 function questionNames(ctx: AppContext, projectId: string): Map<string, string> {
   const questions = listQuestions(ctx, projectId);
@@ -296,7 +317,8 @@ function questionNames(ctx: AppContext, projectId: string): Map<string, string> 
 }
 
 export function regenerateSpecs(ctx: AppContext, projectId: string, scope: RunScope): TaskSpec[] {
-  const stamp = Date.now().toString(36);
+  // Part of every key: two fixes of one section can join the same job within a millisecond, and a key the job already has adds nothing.
+  const stamp = `${Date.now().toString(36)}-${newId().slice(0, 8)}`;
   const specs: TaskSpec[] = [];
   let graphNotes = 0;
   const outline = effectiveOutline(ctx, projectId)?.revision.outline;
