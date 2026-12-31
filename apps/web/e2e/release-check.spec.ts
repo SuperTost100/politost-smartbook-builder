@@ -251,20 +251,20 @@ test.describe('wording and tone', () => {
     await expect(dialog).toBeHidden();
   });
 
-  test('answering Keep running leaves the run panel open behind the confirmation', async ({ page }) => {
+  test('answering Keep running leaves the page of the job as it was', async ({ page }) => {
     await mockApi(page);
     await page.goto('/books/p1/review');
-    await page.getByRole('button', { name: 'Open run panel' }).click();
-    const panel = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Cancel', exact: true }) }).first();
-    await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.locator('.sh-job').click();
+    await expect(page).toHaveURL(/\/books\/p1\/run\/r1$/);
+    const cancel = page.locator('main').getByRole('button', { name: 'Cancel', exact: true });
+    await cancel.click();
     const confirm = page.getByRole('dialog', { name: 'Cancel this run' });
     await confirm.getByRole('button', { name: 'Keep running' }).click();
     await expect(confirm).toBeHidden();
-    await expect(panel).toBeVisible();
-    await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await cancel.click();
     await page.keyboard.press('Escape');
     await expect(confirm).toBeHidden();
-    await expect(panel).toBeVisible();
+    await expect(cancel).toBeVisible();
   });
 
   test('skipping a file that is not a source is a notice, not an error', async ({ page }) => {

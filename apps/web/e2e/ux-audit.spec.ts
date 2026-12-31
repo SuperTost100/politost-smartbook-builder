@@ -107,14 +107,14 @@ test.describe('Outline: unsaved edits', () => {
     await title.fill('Definizione di limite, rivista');
     await expect(page.getByText('You have unsaved changes.')).toBeVisible();
 
-    await page.locator('.sh-tab', { hasText: 'Sources' }).click();
+    await page.locator('.sh-step', { hasText: 'Sources' }).click();
     const dialog = page.getByRole('dialog', { name: 'Leave without saving?' });
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: 'Keep editing' }).click();
     await expect(page).toHaveURL(/\/outline$/);
     await expect(title).toHaveValue('Definizione di limite, rivista');
 
-    await page.locator('.sh-tab', { hasText: 'Sources' }).click();
+    await page.locator('.sh-step', { hasText: 'Sources' }).click();
     await dialog.getByRole('button', { name: 'Leave without saving' }).click();
     await expect(page).toHaveURL(/\/sources$/);
   });
@@ -180,15 +180,17 @@ test.describe('Pages for a book or chapter that does not exist', () => {
     await page.route(/\/api\/projects\/nope(\/.*)?$/, (route) => answer(route, missing, 404));
     await page.goto('/books/nope/sources');
     const main = page.locator('main');
-    await expect(main.getByText('This book was not found. It may have been deleted.')).toBeVisible();
+    await expect(main.getByRole('heading', { name: "This book can't be found" })).toBeVisible();
     await expect(page.getByText(/project/i)).toHaveCount(0);
-    await expect(page.getByText(/Reload the page/)).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Switch book' })).not.toContainText('Loading…');
+    await expect(page.getByText(/Reload the page/i)).toHaveCount(0);
     // The bar offers nothing that belongs to a book.
     await expect(page).toHaveTitle('Book not found · Smart Builder');
-    await expect(page.locator('.sh-tab')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Open run panel' })).toHaveCount(0);
-    await main.getByRole('link', { name: 'All books' }).click();
+    await expect(page.getByRole('navigation', { name: 'Steps of the book' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Switch book/ })).toHaveCount(0);
+    await main.getByRole('link', { name: 'See archived books' }).click();
+    await expect(page).toHaveURL(/\/\?archived=1$/);
+    await page.goBack();
+    await main.getByRole('link', { name: 'Back to the books' }).click();
     await expect(page).toHaveURL(/\/$/);
   });
 
@@ -196,7 +198,7 @@ test.describe('Pages for a book or chapter that does not exist', () => {
     await page.route(/\/api\/projects\/p1\/chapters\/nope\/preview$/, (route) => answer(route, { error: { code: 'not_found', message: 'This chapter is not in the outline.', action: 'Reload the page.' } }, 404));
     await page.goto('/books/p1/preview/nope');
     await expect(page.getByText('This chapter is not in the outline.')).toBeVisible();
-    await expect(page.getByText(/Reload the page/)).toHaveCount(0);
+    await expect(page.getByText(/Reload the page/i)).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Cap\. \d/ })).toHaveCount(0);
     await expect(page).toHaveTitle('Chapter not found · Smart Builder');
     await page.getByRole('link', { name: 'Back to editing' }).click();
