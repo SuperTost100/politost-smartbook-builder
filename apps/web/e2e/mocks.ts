@@ -1,6 +1,8 @@
 /** In-browser API mock for screenshots and layout checks: independent of the service routes. */
 import type { Page, Route } from '@playwright/test';
-import type { AlignmentReport, CourseProgram } from '@smartbuilder/domain';
+import type { AlignmentReport, CourseProgram, ReviewIssue, RunSummary } from '@smartbuilder/domain';
+import { jobView } from './jobMock';
+import { overviewOf, reviewAnswer } from './reviewMocks';
 
 const now = new Date();
 const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString();
@@ -233,12 +235,18 @@ export async function mockApi(page: Page, opts: { empty?: boolean; program?: boo
       { id: 'q2', projectId: 'p1', kind: 'exam', origin: 'authentic', resourceId: 'rs2', pageFrom: 2, pageTo: 2, examGroup: 'Esame del 9 giugno 2023', examDate: null, number: '2', statement: 'Calcolare $\\lim_{x\\to0}\\frac{\\sin x}{x}$.', hint: '', solution: '', difficulty: 'facile', topicIds: ['t2'], chapterId: null, status: 'verified', checks: [], rev: 1, createdAt: ago(900), updatedAt: ago(900) },
     ]);
     if (/\/issues$/.test(path)) return json([issue, issue2]);
+    if (method === 'GET') {
+      const course = st.program?.status === 'ready' ? { items: st.program.items.length, checkedAt: st.report?.createdAt ?? null, toDecide: st.report && !st.report.appliedAt ? st.report.findings.length : 0 } : null;
+      const review = reviewAnswer(new URL(req.url()), [issue, issue2] as ReviewIssue[], { checks: { ...overviewOf([]).checks, program: course } });
+      if (review) return json(review);
+    }
     if (/\/contents$/.test(path)) return json(contentsOf(chapters));
     if (/\/issues\/quotes$/.test(path)) return json({});
     const sec = /\/sections\/(\w+)$/.exec(path);
     if (sec && method === 'GET') return json(chapters.flatMap((c) => c.sections).find((s) => s.sectionId === sec[1]) ?? chapters[0].sections[0]);
     if (/\/chapters\/\w+\/preview$/.test(path)) return json({ markdown: compiled1, number: 1, assets: {} });
     if (/\/runs$/.test(path)) return json([projects[0].activeRun]);
+    if (/\/api\/runs\/r1\/(job|pieces)$/.test(path)) return json(path.endsWith('/job') ? jobView(projects[0].activeRun as RunSummary) : { total: 0, items: [] });
     if (/\/api\/runs\/\w+$/.test(path)) return json({ ...projects[0].activeRun, tasks: [{ id: 'tk1', runId: 'r1', kind: 'draft', label: 'Draft: Definizione di limite', state: 'running', attempts: 1, provider: 'claude', error: null, waitReason: null, startedAt: ago(2), finishedAt: null }, { id: 'tk2', runId: 'r1', kind: 'draft', label: 'Draft: Limiti notevoli', state: 'failed', attempts: 2, provider: 'codex', error: { message: 'Codex is not signed in.', action: 'Run codex login in a terminal, then press Retry.' }, waitReason: null, startedAt: ago(5), finishedAt: ago(4) }], usage: [{ provider: 'claude', model: 'claude-sonnet-5', role: 'writer', calls: 8, inputTokens: 31200, outputTokens: 9800 }, { provider: 'codex', model: 'gpt-6-sol', role: 'reviewer', calls: 2, inputTokens: null, outputTokens: null }] });
     if (/\/exports$/.test(path)) return json([]);
     if (/\/assets$/.test(path) || /\/enrichments$/.test(path)) return json([]);

@@ -2,6 +2,8 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { mockApi, mockData } from './mocks';
 import { mockFigureApi } from './figures-mocks';
+import { jobView } from './jobMock';
+import type { RunSummary } from '@smartbuilder/domain';
 
 const H = { 'x-smartbuilder': '1' };
 
@@ -214,26 +216,27 @@ test.describe('reader preview', () => {
 });
 
 test.describe('wording and tone', () => {
-  test('the cancel-run confirmation offers Keep running and Cancel run, not two buttons that both say Cancel', async ({ page }) => {
+  test('the stop confirmation offers Keep running and Stop the job, and no button that says Cancel', async ({ page }) => {
     await mockApi(page);
     await page.goto('/books/p1/run');
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Cancel this run' });
+    await page.getByRole('button', { name: 'Stop the job' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Stop the job' });
     await expect(dialog.getByRole('button', { name: 'Keep running' })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Cancel run' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Stop the job' })).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Keep running' }).click();
     await expect(dialog).toBeHidden();
   });
 
-  test('the cancel-run confirmation closes when its run ends, and never asks about the next one', async ({ page }) => {
+  test('the stop confirmation closes when its job ends, and never asks about the next one', async ({ page }) => {
     await mockApi(page);
     const run = mockData().projects[0].activeRun!;
     let ended = false; let connected = false;
     let end!: () => void;
     const over = new Promise<void>((r) => { end = r; });
-    await page.route(/\/api\/projects\/p1\/runs$/, (route) => route.fulfill({ json: ended ? [{ ...run, id: 'r2' }] : [run] }));
-    await page.route(/\/api\/runs\/\w+$/, (route) => route.fulfill({ json: { ...run, id: route.request().url().split('/').pop(), tasks: [], usage: [] } }));
+    const first = () => ({ ...run, status: ended ? 'completed' : 'running' }) as RunSummary;
+    await page.route(/\/api\/projects\/p1\/runs$/, (route) => route.fulfill({ json: ended ? [{ ...run, id: 'r2', createdAt: new Date().toISOString() }, first()] : [first()] }));
+    await page.route(/\/api\/runs\/r1\/job$/, (route) => route.fulfill({ json: jobView(first()) }));
     await page.route(/\/api\/events/, async (route) => {
       const first = !connected;
       connected = true;
@@ -241,27 +244,29 @@ test.describe('wording and tone', () => {
       await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }, body: `retry: 600000\n\n${first ? 'event: run.state\ndata: {"type":"run.state","data":{}}\n\n' : ': connected\n\n'}` });
     });
     await page.goto('/books/p1/run');
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Cancel this run' });
+    await page.getByRole('button', { name: 'Stop the job' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Stop the job' });
     await expect(dialog).toBeVisible();
     ended = true;
-    const next = page.waitForResponse(/\/api\/runs\/r2$/);
     end();
-    await next;
     await expect(dialog).toBeHidden();
+    // The page stays on the job it showed, with nothing left to stop, although another job is running now.
+    await expect(page.getByRole('region', { name: 'This job' })).toContainText('Done');
+    await expect(page.getByRole('button', { name: 'Stop the job' })).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 
   test('answering Keep running leaves the run panel open behind the confirmation', async ({ page }) => {
     await mockApi(page);
     await page.goto('/books/p1/review');
     await page.getByRole('button', { name: 'Open run panel' }).click();
-    const panel = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Cancel', exact: true }) }).first();
-    await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
-    const confirm = page.getByRole('dialog', { name: 'Cancel this run' });
+    const panel = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Stop the job' }) }).first();
+    await panel.getByRole('button', { name: 'Stop the job' }).first().click();
+    const confirm = page.getByRole('dialog', { name: 'Stop the job' });
     await confirm.getByRole('button', { name: 'Keep running' }).click();
     await expect(confirm).toBeHidden();
     await expect(panel).toBeVisible();
-    await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await panel.getByRole('button', { name: 'Stop the job' }).first().click();
     await page.keyboard.press('Escape');
     await expect(confirm).toBeHidden();
     await expect(panel).toBeVisible();
