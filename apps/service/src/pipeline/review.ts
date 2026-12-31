@@ -606,7 +606,7 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   const frequency = stats ? ` The frequency word of this chapter is "${frequencyWord(examFrequency(stats.asked, stats.total), project.language)}".` : '';
   const requests = [
     t.task.input.instruction ? `Author's instruction: ${t.task.input.instruction}` : '',
-    t.task.input.selection ? `Apply it to this passage: "${t.task.input.selection}"` : '',
+    t.task.input.selection ? `${t.task.input.instruction ? 'Apply it to' : "The author asks for a new version of this passage, clearer and with the same content. Rewrite"} this passage: "${t.task.input.selection}"` : '',
     ...issues.map((i, n) => `${n + 1}. ${adds(i) ? '[add material] ' : ''}${i.message}${i.category === 'exam-stats' ? frequency : ''}${i.quote ? ` (at: "${i.quote}")` : ''}${i.suggestion ? ` Suggested fix: ${i.suggestion}` : ''}`),
   ].filter(Boolean).join('\n');
   if (!requests) {
@@ -621,7 +621,7 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   // blocks and its change was reverted for an open fence.
   const blocks = splitBlocks(head.markdown).map((b, i) => markBlock(b.text, baseCitations[String(i)]));
   // Blockers and the author's own instructions get the strongest writer; everything else the cheaper editor.
-  const instructed = !!t.task.input.instruction;
+  const instructed = !!(t.task.input.instruction || t.task.input.selection);
   const grows = issues.some(adds);
   const p = ctx.db.get('SELECT * FROM evidence_packets WHERE project_id = ? AND node_id = ? ORDER BY created_at DESC LIMIT 1', projectId, nodeId);
   const notes = json<EvidenceNote[]>(p?.notes, []);

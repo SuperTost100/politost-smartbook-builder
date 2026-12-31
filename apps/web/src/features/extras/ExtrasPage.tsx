@@ -34,7 +34,7 @@ export default function ExtrasPage() {
   useFocusWhenLost(selectedTab, `${ide.length}:${graphs.length}`);
 
   return (
-    <div className="ui-page ui-page--wide">
+    <div className="ui-page">
       <div className="ui-page__head">
         <div>
           <Link to={`/books/${pid}/manuscript`}>‹ Back to Write</Link>

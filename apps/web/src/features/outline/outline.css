@@ -1,4 +1,4 @@
-.ol-page { max-width: calc(960px + 2 * var(--space-6)); }
+.ol-page { max-width: calc(880px + 2 * var(--space-6)); }
 .ol-hint { font-size: 13px; line-height: 18px; margin: 0; }
 .ol-standing { display: flex; flex-direction: column; gap: var(--space-3); align-items: flex-start; }
 .ol-standing p { margin: 0; max-width: 76ch; }

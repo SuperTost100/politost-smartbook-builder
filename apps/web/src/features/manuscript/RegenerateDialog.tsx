@@ -43,7 +43,7 @@ export function RegenerateDialog({ pid, target, onClose }: { pid: string; target
     onError: (e) => setError(errorText(e)),
   });
   const submit = () => {
-    if (chapter && !instruction.trim()) { setError('Say what to change first.'); return; }
+    if (!selection && !instruction.trim()) { setError('Say what to change first.'); return; }
     go.mutate();
   };
   return (
@@ -62,7 +62,7 @@ export function RegenerateDialog({ pid, target, onClose }: { pid: string; target
           </div>
         )}
         <div className="ui-field">
-          <label className="ui-field__label" htmlFor="rg-inst">What to change {!chapter && <span className="ui-muted">(optional)</span>}</label>
+          <label className="ui-field__label" htmlFor="rg-inst">What to change {selection && <span className="ui-muted">(optional)</span>}</label>
           <textarea id="rg-inst" className="ui-textarea" rows={3} autoFocus value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="Explain the limit with an example before the definition" />
         </div>
         <p className="ui-muted">

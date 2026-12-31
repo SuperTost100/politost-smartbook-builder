@@ -155,6 +155,21 @@ test('a rewrite that waits stands at its passage, says why, and is applied again
   await expect.poll(() => sent).toEqual({ action: 'accept', revId: 'pr1', headRevId: head.id });
 });
 
+test('a whole section is rewritten only with an instruction, a passage also without one', async ({ page }) => {
+  const asked: unknown[] = [];
+  await page.route(`**/api/projects/${book}/sections/s1/regenerate`, (route) => { asked.push(route.request().postDataJSON()); return route.fulfill({ json: job() }); });
+  await open(page);
+  await page.getByRole('button', { name: 'Regenerate section' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Regenerate section' });
+  await expect(dialog).not.toContainText('(optional)');
+  await dialog.getByRole('button', { name: 'Regenerate section' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Say what to change first.');
+  expect(asked).toEqual([]);
+  await dialog.getByLabel('What to change').fill('Più esempi.');
+  await dialog.getByRole('button', { name: 'Regenerate section' }).click();
+  await expect.poll(() => asked).toEqual([{ instruction: 'Più esempi.' }]);
+});
+
 test('a rewrite that ended with no new text says why at its passage, with the request to put in other words', async ({ page }) => {
   await alter(page, '/sections/s1', (s) => ({ ...s, withoutText: [{ taskId: 'nt1', runId: 'job-1', instruction: "Di' che non può essere vuota.", selection: S1[2], message: 'The AI changed nothing for this rewrite.' }] }));
   let asked: unknown;
@@ -261,11 +276,11 @@ test('on a phone the chapters are one line that opens, and no state makes the pa
 test('outside sources are offered in a section whose outline allows them, and not in the others of the same book', async ({ page }) => {
   const item = page.getByRole('menuitem', { name: 'Find outside sources with AI' });
   await open(page);
-  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('button', { name: 'More tools' }).click();
   await expect(item).toBeVisible();
   await alter(page, '/contents', (c) => ({ ...c, chapters: c.chapters.map((ch: { sections: object[] }) => ({ ...ch, sections: ch.sections.map((s) => ({ ...s, outside: undefined })) })) }));
   await open(page);
-  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('button', { name: 'More tools' }).click();
   await expect(page.getByRole('menuitem', { name: 'Figures of the book' })).toBeVisible();
   await expect(item).toHaveCount(0);
 });

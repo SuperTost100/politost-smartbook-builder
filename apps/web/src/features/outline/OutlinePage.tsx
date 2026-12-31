@@ -245,7 +245,7 @@ function SaveLine({ state, onRetry, hidden }: { state: SaveState; onRetry: () =>
 
 /** How many sections have source material, what the rest need, and the coverage of the program and the topics. */
 function Standing({ ctx, outline, onShow }: { ctx: OutlineContext; outline: Outline; onShow: (panel: string) => void }) {
-  const { standing, programItems, topics, readOnly } = ctx;
+  const { standing, programItems, programLinked, topics, readOnly } = ctx;
   const program = useMemo(() => programCoverage(outline, programItems), [outline, programItems]);
   const covered = useMemo(() => coverage(outline, topics), [outline, topics]);
   if (!standing) return <div className="ui-skeleton" style={{ height: 96 }} />;
@@ -269,7 +269,7 @@ function Standing({ ctx, outline, onShow }: { ctx: OutlineContext; outline: Outl
         </>
       )}
       <div className="ui-muted">
-        {programItems.length > 0 && <p>Course program: {p.done} of {programItems.length} items have a section.{p.gaps > 0 && <> <button type="button" className="ui-btn ui-btn--link" onClick={() => onShow('ol-program')}>See the {p.gaps === 1 ? 'one' : p.gaps} without</button></>}</p>}
+        {programItems.length > 0 && <p>{programLinked || p.done * 2 > programItems.length ? `Course program: ${p.done} of ${programItems.length} items have a section.` : `Course program: only ${p.done} of ${programItems.length} items are linked to a section. To see whether the book covers the others, use "Check against the course program" on Review.`}{p.gaps > 0 && <> <button type="button" className="ui-btn ui-btn--link" onClick={() => onShow('ol-program')}>See the {p.gaps === 1 ? 'one' : p.gaps} without</button></>}</p>}
         {topics.length > 0 && <p>Topics: {t.done} of {topics.length} are in a section.{t.gaps > 0 && <> <button type="button" className="ui-btn ui-btn--link" onClick={() => onShow('ol-topics')}>See the {t.gaps === 1 ? 'one' : t.gaps} without</button></>}</p>}
       </div>
     </section>

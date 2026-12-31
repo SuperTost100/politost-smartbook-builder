@@ -64,6 +64,7 @@ export function registerManuscriptRoutes(app: FastifyInstance, ctx: AppContext) 
     const nodeId = idParam(req, 'nodeId');
     const body = parse(z.object({ instruction: z.string().max(4000).optional(), selection: z.string().max(20000).optional() }), req.body);
     nodeOf(ctx, projectId, nodeId);
+    if (!body.instruction?.trim() && !body.selection?.trim()) throw new HttpError(400, 'nothing_asked', 'Say what to change first.', 'The AI needs an instruction to rewrite a whole section.');
     return deps.startRun(ctx, projectId, 'regenerate', { nodeIds: [nodeId], instruction: body.instruction, selection: body.selection });
   });
 

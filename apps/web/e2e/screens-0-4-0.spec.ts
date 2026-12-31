@@ -361,7 +361,7 @@ test.describe('Setup', () => {
     await openLines(page, 'exam');
     await expect(exam.getByLabel('Anything else about the exam (optional)')).toHaveValue('Un caso di studio');
 
-    await page.getByRole('link', { name: 'All books' }).click();
+    await page.getByRole('link', { name: 'All books', exact: true }).click();
     const leave = page.getByRole('dialog', { name: 'Leave without saving?' });
     await leave.getByRole('button', { name: 'Stay' }).click();
     await expect(page).toHaveURL(/\/settings$/);
@@ -374,7 +374,7 @@ test.describe('Setup', () => {
     await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Scartato');
     await page.getByRole('button', { name: 'Discard changes' }).click();
     await expect(page.getByRole('textbox', { name: 'Title', exact: true })).not.toHaveValue('Scartato');
-    await page.getByRole('link', { name: 'All books' }).click();
+    await page.getByRole('link', { name: 'All books', exact: true }).click();
     await expect(page).toHaveURL(/\/$/);
   });
 

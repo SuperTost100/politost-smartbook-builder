@@ -97,7 +97,7 @@ export default function PracticePage() {
   const both = counts.data && counts.data.exercise.total + counts.data.exam.total;
   const title = filter && filterTitle(filter, kind, list.data?.total ?? 0);
   return (
-    <div className="ui-page ui-page--wide pr-page">
+    <div className="ui-page pr-page">
       <StepHead step="write" lede="The questions of the book: exercises for each topic, and exam practice kept apart.">
         <WriteSwitch pid={pid} view="questions" questions={both} />
       </StepHead>
