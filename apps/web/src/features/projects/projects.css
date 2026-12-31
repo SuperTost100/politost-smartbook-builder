@@ -20,7 +20,7 @@
 .pj-title a, .pj-row__title a { color: var(--ink); text-decoration: none; }
 .pj-title a:hover, .pj-row__title a:hover { color: var(--accent-text); }
 .pj-meta { color: var(--ink-muted); font-size: 14px; line-height: 20px; margin-top: calc(-1 * var(--space-1)); }
-.pj-step { font-size: 15px; line-height: 22px; max-width: 72ch; }
+.pj-step { font-size: 15px; line-height: 22px; max-width: 72ch; text-wrap: pretty; }
 .pj-step strong { font-weight: 600; }
 .pj-points { margin: 0; padding-left: var(--space-5); display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 22px; }
 .pj-points li::marker { color: var(--ink-subtle); }
