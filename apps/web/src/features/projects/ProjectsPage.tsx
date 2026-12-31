@@ -1,37 +1,53 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ProjectSummary } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
-import { qk, useExports, useProjects } from '../../lib/queries';
-import { STEPS, nextAction, stepIndex } from '../../lib/stage';
-import { plural, timeAgo } from '../../lib/format';
+import { qk, useProjects } from '../../lib/queries';
+import { jobCount, jobHold, jobTitle } from '../../lib/stage';
+import { dayTime, plural, waited } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/hooks';
 import { ConfirmDialog } from '../../components/Dialog';
 import { Icon } from '../../components/Icon';
+import { Menu } from '../../components/Menu';
+import { AiWorking, ProgressBar, WaitsForYou } from '../../components/Path';
 import { useToast } from '../../components/Toast';
+import { bookCounts, bookSummaryLine, groupBooks, shownPoints, type ListedBook } from './list';
 import './projects.css';
 
 export function ProjectsPage() {
   useDocumentTitle('Books');
   const { data, isLoading, error, refetch } = useProjects();
-  const [showArchived, setShowArchived] = useState(false);
-  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const showArchived = params.get('archived') === '1';
+  const [find, setFind] = useState('');
+  const { you, work, nothing, archived, total } = useMemo(() => groupBooks(data ?? [], find), [data, find]);
+  const hasArchived = (data ?? []).some((p) => p.archivedAt);
+  const ready = !isLoading && !error;
 
-  const all = data ?? [];
-  const live = all.filter((p) => !p.archivedAt).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const archived = all.filter((p) => p.archivedAt);
+  // "See archived books" on another page leads here: the list is at the bottom, so bring it into view once it is drawn.
+  const archivedRef = useRef<HTMLElement>(null);
+  const linked = useRef(showArchived);
+  useEffect(() => {
+    if (!ready || !linked.current) return;
+    linked.current = false;
+    archivedRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [ready]);
 
   return (
     <div className="ui-page">
       <div className="ui-page__head">
-        <h1 className="ui-screen-title">Books</h1>
-        <div className="ui-page__actions">
-          <button type="button" className="ui-btn ui-btn--accent" onClick={() => navigate('/new')}><Icon name="plus" />New book</button>
+        <div>
+          <h1 className="ui-screen-title">Books</h1>
+          {total > 0 && <p className="ui-lede">The books that need you come first, each with what is open and the next thing to do.</p>}
         </div>
+        {(!ready || total > 0) && (
+          <div className="ui-page__actions">
+            <Link className="ui-btn ui-btn--accent" to="/new"><Icon name="plus" />New book</Link>
+          </div>
+        )}
       </div>
 
-      {isLoading && <div className="ui-stack"><div className="ui-skeleton" style={{ height: 150 }} /><div className="ui-skeleton" style={{ height: 150 }} /></div>}
+      {isLoading && <div className="ui-stack" aria-busy="true"><div className="ui-skeleton" style={{ height: 40, maxWidth: 320 }} /><div className="ui-skeleton" style={{ height: 180 }} /><div className="ui-skeleton" style={{ height: 180 }} /></div>}
       {error && (
         <div className="ui-banner ui-banner--danger" role="alert">
           <div className="ui-banner__body">
@@ -42,103 +58,162 @@ export function ProjectsPage() {
         </div>
       )}
 
-      {!isLoading && !error && live.length === 0 && (
+      {ready && total === 0 && (
         <div className="ui-empty">
-          <p className="ui-empty__text">{archived.length > 0 ? 'All your books are archived. Show them below to restore one, or start a new book.' : 'A book starts from your course notes and past exams; add your first one to begin.'}</p>
-          <button type="button" className="ui-btn ui-btn--accent" onClick={() => navigate('/new')}><Icon name="plus" />New book</button>
+          <p className="ui-empty__text">{hasArchived ? 'All your books are archived. Show them below to restore one, or start a new book.' : 'A book starts from your course notes and past exams. Add your first one to begin.'}</p>
+          <Link className="ui-btn ui-btn--accent" to="/new"><Icon name="plus" />New book</Link>
         </div>
       )}
 
-      <ul className="pj-list">
-        {live.map((p, i) => <li key={p.id}><ProjectCard p={p} lead={i === 0 && live.length > 1} /></li>)}
-      </ul>
+      {ready && (total > 0 || hasArchived) && (
+        <div className="pj-find">
+          <input type="search" className="ui-input" placeholder="Find a book" aria-label="Find a book" value={find} onChange={(e) => setFind(e.target.value)} />
+          <span className="ui-muted" role="status">{find.trim() ? `${you.length + work.length + nothing.length} of ${plural(total, 'book')}` : plural(total, 'book')}</span>
+        </div>
+      )}
+      {ready && total > 0 && find.trim() && you.length + work.length + nothing.length === 0 && (
+        <p className="ui-muted">No book has “{find.trim()}” in its title or subject.{archived.length > 0 && ` ${plural(archived.length, 'archived book')} ${archived.length === 1 ? 'does' : 'do'}.`}</p>
+      )}
 
-      {archived.length > 0 && (
-        <div className="ui-stack">
-          <button type="button" className="ui-btn ui-btn--link" style={{ alignSelf: 'flex-start' }} aria-expanded={showArchived} onClick={() => setShowArchived((s) => !s)}>
+      <Group title="Need you" books={you}>{(b) => <BookCard book={b} />}</Group>
+      <Group title="AI working" books={work}>{(b) => <BookCard book={b} />}</Group>
+      <Group title="Nothing open" books={nothing} rows>{(b) => <BookRow book={b} />}</Group>
+
+      {ready && archived.length > 0 && (
+        <section ref={archivedRef} className="pj-group">
+          <button type="button" className="ui-btn ui-btn--link pj-archived" aria-expanded={showArchived} onClick={() => setParams(showArchived ? {} : { archived: '1' }, { replace: true })}>
             {showArchived ? 'Hide archived books' : `Show ${plural(archived.length, 'archived book')}`}
           </button>
-          {showArchived && <ul className="pj-list">{archived.map((p) => <li key={p.id}><ProjectCard p={p} lead={false} /></li>)}</ul>}
-        </div>
+          {showArchived && <ul className="pj-rows">{archived.map((b) => <li key={b.p.id}><BookRow book={b} /></li>)}</ul>}
+        </section>
       )}
     </div>
   );
 }
 
-function ProjectCard({ p, lead }: { p: ProjectSummary; lead: boolean }) {
+function Group({ title, books, rows, children }: { title: string; books: ListedBook[]; rows?: boolean; children: (b: ListedBook) => ReactNode }) {
+  const id = useId();
+  if (!books.length) return null;
+  return (
+    <section className="pj-group" aria-labelledby={id}>
+      <h2 id={id} className="ui-panel-title">{title} ({books.length})</h2>
+      <ul className={rows ? 'pj-rows' : 'pj-list'}>{books.map((b) => <li key={b.p.id}>{children(b)}</li>)}</ul>
+    </section>
+  );
+}
+
+/** A book with something open or a job at work: its state, where it stands, up to four open points and one next action. */
+function BookCard({ book }: { book: ListedBook }) {
+  const { p, path } = book;
+  const { shown, more } = shownPoints(path.points);
+  const job = path.job && `/books/${p.id}/run/${path.job.run.id}`;
+  return (
+    <article className={`pj-card${path.waits ? ' pj-card--waits' : ''}`} aria-labelledby={`pj-${p.id}`}>
+      <StateLine book={book} />
+      <div className="pj-body">
+        <div className="pj-main">
+          <h3 id={`pj-${p.id}`} className="pj-title"><Link to={`/books/${p.id}`}>{p.title}</Link></h3>
+          <p className="pj-meta">{bookCounts(book)}</p>
+          <p className="pj-step"><strong>{path.card.lead}</strong> {path.card.text}</p>
+          {shown.length > 0 && (
+            <ul className="pj-points" aria-label="Open points">
+              {shown.map((o) => <li key={o.text}><Link to={o.action.to}>{o.text}</Link></li>)}
+              {more > 0 && <li>{plural(more, 'more open point')}</li>}
+            </ul>
+          )}
+        </div>
+        <div className="pj-side">
+          <Link className="ui-btn ui-btn--accent" to={path.next.to}>{path.next.label}</Link>
+          {job && path.next.to !== job && <Link className="ui-btn" to={job}>See the job</Link>}
+          <Link className="ui-btn" to={`/books/${p.id}`}>Open the book</Link>
+        </div>
+      </div>
+      <BookMore book={book} />
+    </article>
+  );
+}
+
+/** The top line of a card: since when the book waits, or how far its job is. A book without either has none. */
+function StateLine({ book: { path } }: { book: ListedBook }) {
+  if (path.waits) {
+    return (
+      <div className="pj-state">
+        <WaitsForYou>{path.waits.approval ? 'Waits for your approval' : 'Waits for you'}</WaitsForYou>
+        <strong>since {dayTime(path.waits.since)}, for {waited(path.waits.since)}</strong>
+      </div>
+    );
+  }
+  if (!path.job) return null;
+  const { run } = path.job;
+  const hold = jobHold(run);
+  const count = jobCount(run);
+  const g = run.progress;
+  return (
+    <div className="pj-state">
+      {hold.tone === 'running' ? <AiWorking />
+        : hold.tone === 'paused' ? <span className="ui-badge">{hold.text}</span>
+          : <span className="ui-badge ui-badge--warning">{hold.text}</span>}
+      <strong>{jobTitle(run)}{count && `: ${count}`}</strong>
+      {g && g.total > 1 && <ProgressBar done={g.done} total={g.total} label={jobTitle(run)} />}
+    </div>
+  );
+}
+
+function BookRow({ book }: { book: ListedBook }) {
+  const { p } = book;
+  return (
+    <article className="pj-row" aria-labelledby={`pj-${p.id}`}>
+      <h3 id={`pj-${p.id}`} className="pj-row__title"><Link to={`/books/${p.id}`}>{p.title}</Link></h3>
+      <p className="pj-meta">{bookSummaryLine(book)}</p>
+      <div className="pj-row__actions">
+        <Link className="ui-btn ui-btn--sm" to={`/books/${p.id}`} aria-label={`Open ${p.title}`}>Open</Link>
+        <BookMore book={book} />
+      </div>
+    </article>
+  );
+}
+
+/** What is needed rarely: setup, the exported file, earlier jobs, archive and, for an archived book, restore and delete. */
+function BookMore({ book: { p } }: { book: ListedBook }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const navigate = useNavigate();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const action = nextAction(p);
-  const step = stepIndex(p.stage);
-  const exports = useExports(p.stage === 'export' ? p.id : undefined);
-  const latest = [...(exports.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-
   const refresh = () => void qc.invalidateQueries({ queryKey: qk.projects });
-  const archive = useMutation({
-    mutationFn: () => api('POST /api/projects/:id/archive', { params: { id: p.id } }),
-    onSuccess: () => { toast('Book archived'); refresh(); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
+  const onError = (e: unknown) => toast(errorText(e), { tone: 'danger' });
+  const params = { id: p.id };
   const unarchive = useMutation({
-    mutationFn: () => api('POST /api/projects/:id/unarchive', { params: { id: p.id } }),
-    onSuccess: () => { toast('Book restored'); refresh(); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+    mutationFn: () => api('POST /api/projects/:id/unarchive', { params }),
+    onSuccess: () => { toast('Book restored'); refresh(); }, onError,
+  });
+  const archive = useMutation({
+    mutationFn: () => api('POST /api/projects/:id/archive', { params }),
+    onSuccess: () => { toast('Book archived', { action: { label: 'Undo', onClick: () => unarchive.mutate() } }); refresh(); }, onError,
   });
   const remove = useMutation({
-    mutationFn: () => api('DELETE /api/projects/:id', { params: { id: p.id } }),
-    onSuccess: () => { toast('Book deleted'); setConfirmDelete(false); refresh(); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+    mutationFn: () => api('DELETE /api/projects/:id', { params }),
+    onSuccess: () => { toast('Book deleted'); setConfirmDelete(false); refresh(); }, onError,
   });
+  const file = p.points?.lastExport;
 
-  const { counts } = p;
   return (
-    <article className={`pj-card${lead ? ' pj-card--lead' : ''}${p.archivedAt ? ' pj-card--archived' : ''}`} aria-labelledby={`pj-${p.id}`}>
-      <div className="pj-main">
-        <div className="pj-head">
-          <h2 id={`pj-${p.id}`} className="pj-title"><Link to={`/books/${p.id}/${p.stage === 'drafting' || p.stage === 'review' ? 'manuscript' : 'sources'}`}>{p.title}</Link></h2>
-          <p className="pj-meta">
-            <span>{p.subject}</span>
-            <span aria-hidden="true">·</span>
-            <span className="ui-mono">{p.language}</span>
-            {p.authors.length > 0 && <><span aria-hidden="true">·</span><span>{p.authors.join(', ')}</span></>}
-            <span aria-hidden="true">·</span>
-            <span>updated {timeAgo(p.updatedAt)}</span>
-          </p>
-        </div>
-
-        <ol className="pj-track" aria-label="Stage">
-          {STEPS.map((s, i) => (
-            <li key={s} className={`pj-step${i < step ? ' is-done' : ''}${i === step ? ' is-current' : ''}`} aria-current={i === step ? 'step' : undefined}>
-              <span className="pj-step__mark" aria-hidden="true">{i < step ? <Icon name="check" size={11} /> : null}</span>
-              <span className="pj-step__label">{s}{i === step && p.stage === 'mapping' ? ' (Map topics)' : ''}</span>
-            </li>
-          ))}
-        </ol>
-
-        <ul className="pj-counts">
-          <li><strong>{counts.resources}</strong> {counts.resources === 1 ? 'source' : 'sources'}</li>
-          <li><strong>{counts.drafted}</strong> of {counts.sections} sections drafted</li>
-          <li><strong>{counts.questions}</strong> {counts.questions === 1 ? 'question' : 'questions'}</li>
-          <li className={counts.openIssues > 0 ? 'pj-counts__issues' : ''}><strong>{counts.openIssues}</strong> open {counts.openIssues === 1 ? 'issue' : 'issues'}</li>
-        </ul>
-        {action.note && <p className="pj-note" role="status">{action.note}</p>}
-      </div>
-
-      <div className="pj-side">
-        {action.kind === 'download' && latest ? (
-          <a className="ui-btn" href={apiUrl('GET /api/exports/:exportId/download', { params: { exportId: latest.id } })} download><Icon name="download" />Download .ptsb</a>
-        ) : (
-          <Link className="ui-btn" to={action.kind === 'download' ? action.to : action.to}>{action.kind === 'download' ? 'Export book' : action.label}</Link>
-        )}
-        <div className="ui-row pj-secondary">
-          <Link className="ui-btn ui-btn--ghost ui-btn--sm" to={`/books/${p.id}/settings`}>Setup</Link>
-          {!p.archivedAt && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => archive.mutate()} disabled={archive.isPending}>Archive</button>}
-          {p.archivedAt && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => unarchive.mutate()} disabled={unarchive.isPending}>Restore</button>}
-          {p.archivedAt && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--danger" onClick={() => setConfirmDelete(true)}>Delete</button>}
-        </div>
-      </div>
-
+    <div className="pj-more">
+      <Menu label={`More for ${p.title}`} buttonClass="ui-btn ui-btn--ghost ui-btn--sm" button={<>More<Icon name="chevron-down" size={14} /></>}>
+        {(close) => {
+          const item = (label: string, run: () => void, danger = false) => (
+            <button type="button" role="menuitem" className={`ui-menu__item${danger ? ' pj-danger' : ''}`} onClick={() => { close(); run(); }}>{label}</button>
+          );
+          return (
+            <>
+              {item('Setup', () => navigate(`/books/${p.id}/settings`))}
+              {item('Jobs', () => navigate(`/books/${p.id}/run`))}
+              {file && <a role="menuitem" className="ui-menu__item" href={apiUrl('GET /api/exports/:exportId/download', { params: { exportId: file.id } })} download onClick={close}>Download the last export</a>}
+              <div className="ui-menu__sep" />
+              {p.archivedAt ? <>{item('Restore', () => unarchive.mutate())}{item('Delete', () => setConfirmDelete(true), true)}</> : item('Archive', () => archive.mutate())}
+            </>
+          );
+        }}
+      </Menu>
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this book"
@@ -149,6 +224,6 @@ function ProjectCard({ p, lead }: { p: ProjectSummary; lead: boolean }) {
         onClose={() => setConfirmDelete(false)}
         onConfirm={() => remove.mutate()}
       />
-    </article>
+    </div>
   );
 }

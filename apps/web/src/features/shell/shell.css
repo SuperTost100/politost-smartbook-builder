@@ -9,6 +9,7 @@
 .sh-brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); height: var(--header-height); flex-shrink: 0; border-radius: var(--radius-sm); }
 .sh-brand:hover { color: var(--ink); }
 .sh-brand__word { font: 700 19px/1 var(--font-sans); letter-spacing: -0.015em; }
+.sh-all { font: 500 14px/1 var(--font-sans); color: var(--ink); white-space: nowrap; text-underline-offset: 3px; }
 .sh-switch {
   display: inline-flex; align-items: center; gap: var(--space-2); height: var(--control-sm); padding: 0 var(--space-2) 0 var(--space-3); max-width: 260px;
   border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: transparent; cursor: pointer; color: var(--ink);
@@ -18,51 +19,78 @@
 .sh-switch__title { font: 600 14px/1 var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sh-switch svg { color: var(--ink-muted); }
 
-/* Book sections: the reader's pill switcher. */
-.sh-tabs-row { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; }
-.sh-tabs { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface); overflow-x: auto; scrollbar-width: none; min-width: 0; }
-.sh-tabs::-webkit-scrollbar { display: none; }
-.sh-tab {
-  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 var(--space-3); border-radius: var(--radius-pill); flex-shrink: 0;
-  font: 500 12px/16px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-muted); text-decoration: none; white-space: nowrap;
-  transition: background-color 0.15s, color 0.15s;
-}
-.sh-tab:hover { color: var(--ink); background: var(--surface-raised); }
-.sh-tab.active { color: var(--accent-text); background: var(--accent-soft); }
-.sh-tab__count { font: 500 11px/1 var(--font-mono); letter-spacing: 0; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--danger-soft); color: var(--danger); display: inline-flex; align-items: center; justify-content: center; }
-.sh-right { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); }
-.sh-offline { font-size: 13px; color: var(--warning); }
+.sh-right { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.sh-offline { font-size: 13px; color: var(--warning); white-space: nowrap; }
 
-.sh-pill {
-  display: inline-flex; align-items: center; gap: var(--space-2); height: var(--control-sm); padding: 0 var(--space-3); border-radius: var(--radius-pill); border: 1px solid var(--border-control);
-  background: transparent; font: 600 13px/1 var(--font-sans); cursor: pointer; color: var(--ink); white-space: nowrap; transition: background-color 0.15s;
+/* The job that runs in the open book: one line that leads to its page. Nothing while the book is idle. */
+.sh-jobslot { display: inline-flex; min-width: 0; }
+.sh-job {
+  position: relative; display: flex; align-items: center; height: var(--control-sm); padding: 0 var(--space-3); min-width: 0; max-width: 420px; border-radius: var(--radius-pill); border: 1px solid var(--border-control);
+  color: var(--ink); font: 600 13px/18px var(--font-sans); text-decoration: none; white-space: pre; font-variant-numeric: tabular-nums; transition: background-color 0.15s;
 }
-.sh-pill:hover { background: var(--surface-raised); }
-.sh-pill__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-subtle); }
-.sh-pill--running .sh-pill__dot { background: var(--accent-text); animation: sh-pulse 1.4s ease-in-out infinite; }
-.sh-pill--waiting { border-color: transparent; background: var(--warning-soft); color: var(--warning); }
-.sh-pill--waiting .sh-pill__dot { background: var(--star); }
-.sh-pill--paused .sh-pill__dot { border-radius: 1px; }
-.sh-pill--failed { border-color: transparent; background: var(--danger-soft); color: var(--danger); }
-.sh-pill--failed .sh-pill__dot { background: var(--danger); }
+.sh-job:hover { background: var(--surface-raised); color: var(--ink); }
+.sh-job__dot { width: 8px; height: 8px; margin-right: var(--space-2); border-radius: 50%; background: var(--accent-text); flex-shrink: 0; }
+.sh-job--running .sh-job__dot { animation: sh-pulse 1.4s ease-in-out infinite; }
+.sh-job--waiting { border-color: transparent; background: var(--warning-soft); color: var(--warning); }
+.sh-job--waiting:hover { background: var(--warning-soft); color: var(--warning); }
+.sh-job--waiting .sh-job__dot { background: var(--star); }
+.sh-job--paused .sh-job__dot { border-radius: 1px; background: var(--ink-subtle); }
+.sh-job__title, .sh-job__hold { overflow: hidden; text-overflow: ellipsis; }
+.sh-job__count { flex-shrink: 0; }
 @keyframes sh-pulse { 50% { opacity: 0.35; transform: scale(0.8); } }
+@media (prefers-reduced-motion: reduce) { .sh-job--running .sh-job__dot { animation: none; } }
 
-.sh-run-dialog { width: min(520px, 100vw); }
-
-@media (max-width: 1360px) {
-  .sh-bar { flex-wrap: wrap; gap: 0 var(--space-4); }
-  .sh-brand, .sh-menu, .sh-right { height: var(--header-height); display: flex; align-items: center; }
-  .sh-tabs-row { order: 10; flex-basis: calc(100% + 2 * var(--space-6)); height: 52px; margin: 0 calc(-1 * var(--space-6)); padding: 0 var(--space-6); border-top: 1px solid var(--border); }
+/* The path of the book. Its heights are fixed for two lines of text, so nothing below moves when the summary arrives. */
+.sh-path { max-width: calc(var(--wide-width) + 2 * var(--space-6)); margin: 0 auto; padding: var(--space-4) var(--space-6) 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.sh-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.sh-steps li + li { border-left: 1px solid var(--border); }
+.sh-step {
+  position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: var(--space-2); align-content: start; height: 100%; min-height: 80px; padding: 10px var(--space-3);
+  color: var(--ink); text-decoration: none; transition: background-color 0.15s;
 }
-@media (max-width: 720px) {
-  .sh-bar { padding: 0 var(--space-4); }
-  .sh-tabs-row { flex-basis: calc(100% + 2 * var(--space-4)); margin: 0 calc(-1 * var(--space-4)); padding: 0 var(--space-4); }
-  .sh-brand__word { display: none; }
-  .sh-menu { flex: 1 1 0; min-width: 0; }
-  .sh-menu .sh-switch { max-width: 100%; }
-  .sh-right { margin-left: 0; gap: 6px; }
-  .sh-offline { display: none; }
+.sh-steps li:first-child .sh-step { border-radius: 11px 0 0 11px; }
+.sh-steps li:last-child .sh-step { border-radius: 0 11px 11px 0; }
+.sh-step:hover { background: var(--surface-raised); color: var(--ink); }
+.sh-step:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: -2px; }
+.sh-step__no { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border-control); font: 600 12px/1 var(--font-mono); color: var(--ink-muted); }
+.sh-step__label { font: 600 15px/24px var(--font-sans); }
+.sh-step__text { grid-column: 2; font-size: 13px; line-height: 18px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.sh-step.is-done .sh-step__no { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.sh-step.is-current .sh-step__no { border: 2px solid var(--accent-text); color: var(--accent-text); box-shadow: 0 0 0 3px var(--accent-soft); }
+.sh-step.is-open { background: var(--accent-soft); color: var(--accent-text); }
+.sh-step.is-open .sh-step__text { color: var(--ink); }
+.sh-step.is-open.is-current .sh-step__no { background: var(--surface); box-shadow: none; }
+
+.sh-line { display: flex; align-items: center; gap: var(--space-3); min-height: 28px; font-size: 14px; line-height: 20px; }
+.sh-line p { min-width: 0; overflow-wrap: anywhere; }
+.sh-line__wait { width: min(420px, 100%); height: 16px; }
+.sh-line--waits { padding: var(--space-3) var(--space-4); border: 1px solid var(--warning); border-radius: var(--radius-md); background: var(--surface); }
+.sh-line--waits p { flex: 1; }
+.sh-line--waits > .ui-btn { flex-shrink: 0; }
+
+@media (max-width: 960px) {
+  .sh-step { grid-template-columns: minmax(0, 1fr); min-height: 100px; row-gap: 2px; }
+  .sh-step__text { grid-column: 1; }
   .sh-conn__label { display: none; }
   .sh-conn { width: var(--control-sm); padding: 0; }
-  .sh-pill { padding: 0 10px; }
+}
+@media (max-width: 720px) {
+  .sh-bar { padding: 0 var(--space-4); gap: var(--space-3); min-height: 56px; }
+  .sh-brand { height: 56px; }
+  .sh-brand__word, .sh-all, .sh-offline { display: none; }
+  .sh-menu { flex: 0 1 auto; min-width: 0; }
+  .sh-menu .sh-switch { max-width: 100%; }
+  .sh-right { gap: 6px; flex-shrink: 0; }
+  /* The count alone fits. The name of the job stays for screen readers, and the page it opens says the rest. */
+  .sh-job { padding: 0 10px; }
+  .sh-job__title, .sh-job__hold { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .sh-job__dot:not(:has(~ .sh-job__count)) { margin-right: 0; }
+
+  .sh-path { padding: var(--space-3) var(--space-4) 0; }
+  .sh-step { justify-items: center; min-height: 60px; padding: var(--space-2) 2px; gap: var(--space-1); }
+  .sh-step__label { font-size: 12px; line-height: 16px; }
+  .sh-step__text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .sh-line { min-height: 40px; }
+  .sh-line--waits { flex-wrap: wrap; gap: var(--space-2); }
+  .sh-line--waits p { flex-basis: 100%; }
 }

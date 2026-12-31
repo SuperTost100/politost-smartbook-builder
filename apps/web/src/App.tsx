@@ -1,6 +1,8 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import { Shell } from './features/shell/Shell';
+import { BookStart } from './features/shell/BookPath';
+import { useBookId } from './lib/hooks';
 import { ProjectsPage } from './features/projects/ProjectsPage';
 
 const BookSetup = lazy(() => import('./features/setup/BookSetup'));
@@ -20,6 +22,10 @@ function Loading() {
   return <div className="ui-page" aria-busy="true"><div className="ui-skeleton" style={{ height: 28, width: 240 }} /><div className="ui-skeleton" style={{ height: 160 }} /></div>;
 }
 
+function StartOfBook() {
+  return <BookStart bookId={useBookId()} />;
+}
+
 export function App() {
   return (
     <Suspense fallback={<Loading />}>
@@ -29,7 +35,7 @@ export function App() {
           <Route path="new" element={<BookSetup />} />
           <Route path="connections" element={<ConnectionsPage />} />
           <Route path="books/:id">
-            <Route index element={<Navigate to="sources" replace />} />
+            <Route index element={<StartOfBook />} />
             <Route path="settings" element={<BookSetup />} />
             <Route path="sources/:rid?" element={<SourcesPage />} />
             <Route path="sources/:rid/slides/:n" element={<SlidePage />} />
@@ -41,7 +47,7 @@ export function App() {
             <Route path="extras" element={<ExtrasPage />} />
             <Route path="review" element={<ReviewPage />} />
             <Route path="export" element={<ExportPage />} />
-            <Route path="run" element={<RunPage />} />
+            <Route path="run/:runId?" element={<RunPage />} />
           </Route>
           <Route path="*" element={<div className="ui-page"><h1 className="ui-screen-title">Page not found</h1><p className="ui-lede">This address does not match a screen. Go back to your books.</p><a className="ui-btn ui-btn--accent" style={{ alignSelf: 'flex-start' }} href="/">Open books</a></div>} />
         </Route>
