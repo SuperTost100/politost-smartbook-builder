@@ -86,7 +86,7 @@
   .sh-job__title, .sh-job__hold { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .sh-job__dot:not(:has(~ .sh-job__count)) { margin-right: 0; }
 
-  .sh-path { padding: var(--space-3) var(--space-4) 0; }
+  .sh-path { padding-top: var(--space-3); }
   .sh-step { justify-items: center; min-height: 60px; padding: var(--space-2) 2px; gap: var(--space-1); }
   .sh-step__label { font-size: 12px; line-height: 16px; }
   .sh-step__text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

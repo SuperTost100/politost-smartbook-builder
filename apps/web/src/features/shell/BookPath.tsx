@@ -56,11 +56,15 @@ export function BookPathNav({ bookId, summary }: { bookId: string; summary: Proj
   );
 }
 
+export function PageLoading() {
+  return <div className="ui-page" aria-busy="true"><div className="ui-skeleton" style={{ height: 28, width: 240 }} /><div className="ui-skeleton" style={{ height: 160 }} /></div>;
+}
+
 /** /books/:id opens the step where the book stands, and the text of a book whose six steps are done. */
 export function BookStart({ bookId }: { bookId: string }) {
   const summary = useBookSummary(bookId);
   const { isError } = useProject(bookId);
-  if (!summary && !isError) return <div className="ui-page" aria-busy="true"><div className="ui-skeleton" style={{ height: 28, width: 240 }} /><div className="ui-skeleton" style={{ height: 160 }} /></div>;
+  if (!summary && !isError) return <PageLoading />;
   const at = summary ? bookPath(summary).at : 'sources';
   return <Navigate to={`/books/${bookId}/${STEP_SCREEN[at ?? 'write']}`} replace />;
 }

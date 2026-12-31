@@ -1000,7 +1000,7 @@ test.describe('Review: minor notes', () => {
   test('the Review step counts every open finding, minor ones too', async ({ page }) => {
     await reviewData(page, [...issues, issue('d1', 'minor', { status: 'dismissed' })]);
     await page.goto('/books/p1/review');
-    await expect(page.locator('.sh-step', { hasText: 'Review' })).toContainText('10 findings');
+    await expect(page.locator('.sh-step').nth(4)).toContainText('10 findings');
   });
 
   test('with only minor notes the summary says nothing serious was found and the book is ready to export', async ({ page }) => {

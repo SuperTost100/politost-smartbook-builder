@@ -124,8 +124,9 @@ function BookCard({ book }: { book: ListedBook }) {
         </div>
         <div className="pj-side">
           <Link className="ui-btn ui-btn--accent" to={path.next.to}>{path.next.label}</Link>
-          {job && path.next.to !== job && <Link className="ui-btn" to={job}>See the job</Link>}
-          <Link className="ui-btn" to={`/books/${p.id}`}>Open the book</Link>
+          {/* A book that stopped has one thing to do. Its title opens it, and More has its jobs. */}
+          {!path.waits && job && path.next.to !== job && <Link className="ui-btn" to={job}>See the job</Link>}
+          {!path.waits && <Link className="ui-btn" to={`/books/${p.id}`}>Open the book</Link>}
         </div>
       </div>
       <BookMore book={book} />

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { Icon, Logo } from '../../components/Icon';
 import { Menu } from '../../components/Menu';
@@ -8,7 +8,7 @@ import { useProject, useProjects } from '../../lib/queries';
 import { useDocumentTitle } from '../../lib/hooks';
 import { jobLine } from '../../lib/stage';
 import { useTheme } from '../../lib/theme';
-import { BookPathNav, useBookSummary } from './BookPath';
+import { BookPathNav, PageLoading, useBookSummary } from './BookPath';
 import './shell.css';
 
 export function Shell() {
@@ -26,7 +26,8 @@ export function Shell() {
       <TopBar bookId={bookId} stream={stream} />
       {bookId && <BookPathNav bookId={bookId} summary={summary} />}
       <main id="main" className="sh-main" tabIndex={-1}>
-        {missing ? <BookNotFound /> : <Outlet />}
+        {/* The code of a page loads on its first visit. The bar and the steps stay meanwhile. */}
+        {missing ? <BookNotFound /> : <Suspense fallback={<PageLoading />}><Outlet /></Suspense>}
       </main>
     </>
   );
@@ -54,7 +55,8 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
   const summary = useBookSummary(bookId);
   const projects = useProjects();
   const navigate = useNavigate();
-  const job = jobLine(summary?.activeRun);
+  // A book that stopped has its own line under the steps, with the way on.
+  const job = summary?.points?.gate ? null : jobLine(summary?.activeRun);
   const bar = useRef<HTMLElement>(null);
   // Sticky panes elsewhere position themselves under the bar. The path is part of the page and scrolls away with it.
   useEffect(() => {
