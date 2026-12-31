@@ -442,4 +442,31 @@ export const MIGRATIONS: string[] = [
   `
   CREATE INDEX tasks_project_kind ON tasks(project_id, kind, state);
   `,
+  // 18: every passage or question the AI changed for the author, with its text before and after (AiChange in @smartbuilder/domain).
+  // state is new until the author keeps or undoes it. Changes made before this migration have no row, so they carry no mark.
+  `
+  CREATE TABLE ai_changes (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    node_id TEXT,
+    question_id TEXT REFERENCES questions(id) ON DELETE CASCADE,
+    rev_id TEXT,
+    run_id TEXT,
+    task_id TEXT,
+    reason TEXT NOT NULL,
+    issue_ids TEXT NOT NULL DEFAULT '[]',
+    model TEXT,
+    field TEXT,
+    before TEXT NOT NULL,
+    after TEXT NOT NULL,
+    -- The block the passage had when it was written: where to look first when the same text is in the section twice.
+    block INTEGER,
+    state TEXT NOT NULL DEFAULT 'new',
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+  );
+  CREATE INDEX ai_changes_project ON ai_changes(project_id, state, created_at);
+  CREATE INDEX ai_changes_node ON ai_changes(node_id, state);
+  CREATE INDEX ai_changes_run ON ai_changes(run_id);
+  `,
 ];

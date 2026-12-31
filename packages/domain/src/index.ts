@@ -3,8 +3,10 @@
 import { z } from 'zod';
 
 export * from './api.ts';
+import type { BookPoints, JobProgress } from './path.ts';
 import { SUBJECT_AREAS, type SubjectArea } from './subjects.ts';
 export * from './subjects.ts';
+export * from './path.ts';
 
 // ---------- Model routing ----------
 
@@ -173,6 +175,8 @@ export interface ProjectSummary extends Project {
    * topics may be out of date. Optional so that fixtures written before it still type. The service always sets it.
    */
   topicsOutdated?: boolean;
+  /** What is open in the book. Optional so older fixtures still type. The service always sets it. */
+  points?: BookPoints;
 }
 
 // ---------- Resources and pages ----------
@@ -658,6 +662,13 @@ export interface RunSummary {
    * checked again. Null for other kinds and for review runs started before it was recorded. Optional so older fixtures still type.
    */
   reviewScope?: ReviewScope | null;
+  /**
+   * The name of the job, the same on every screen: "Fixing 39 findings", "Writing the book", "Map topics".
+   * Optional so older fixtures still type. The service always sets it.
+   */
+  title?: string;
+  /** How far the job is. Optional like title. */
+  progress?: JobProgress;
   /** A regenerate run whose tasks all fix issues (Fix selected issues, Ask AI to fix, Add and fix now), not a rewrite of a selection. */
   fixesIssues?: boolean;
 }
