@@ -1,21 +1,13 @@
 import { useMemo } from 'react';
 import { diffBlocks, diffWords, type BlockRow } from '../../lib/diff';
 
-function Words({ before, after, side }: { before: string; after: string; side: 'before' | 'after' | 'inline' }) {
+function Words({ before, after }: { before: string; after: string }) {
   const parts = useMemo(() => diffWords(before, after), [before, after]);
-  return (
-    <>
-      {parts.map((p, i) => {
-        if (p.type === 'eq') return <span key={i}>{p.text}</span>;
-        if (p.type === 'del') return side === 'after' ? null : <del key={i} className="pp-del">{p.text}</del>;
-        return side === 'before' ? null : <ins key={i} className="pp-add">{p.text}</ins>;
-      })}
-    </>
-  );
+  return parts.map((p, i) => (p.type === 'eq' ? <span key={i}>{p.text}</span> : p.type === 'del' ? <del key={i} className="df-del">{p.text}</del> : <ins key={i} className="df-add">{p.text}</ins>));
 }
 
-/** Block-level diff of two block lists: changed blocks only, with runs of unchanged blocks collapsed. */
-export function DiffList({ before, after, mode, headLabels }: { before: string[]; after: string[]; mode: 'inline' | 'side'; headLabels?: [string, string] }) {
+/** The source of two texts compared, for a draft in the editor: changed passages only, with runs of unchanged ones collapsed. */
+export function DiffList({ before, after }: { before: string[]; after: string[] }) {
   const rows = useMemo(() => diffBlocks(before, after), [before, after]);
   const items = useMemo(() => {
     const out: ({ row: BlockRow } | { skipped: number })[] = [];
@@ -26,31 +18,18 @@ export function DiffList({ before, after, mode, headLabels }: { before: string[]
     }
     return out;
   }, [rows]);
-  const changed = rows.filter((r) => r.kind !== 'same').length;
+  if (rows.every((r) => r.kind === 'same')) return <div className="dl-list"><div className="dl-skip">No differences</div></div>;
   return (
-    <div className={`pp-diff pp-diff--${mode}`}>
-      {mode === 'side' && headLabels && <div className="pp-cols pp-cols--head"><span className="ui-meta">{headLabels[0]}</span><span className="ui-meta">{headLabels[1]}</span></div>}
-      {changed === 0 && <div className="pp-skip ui-muted">No differences</div>}
-      {changed > 0 && items.map((it, i) => {
-        if ('skipped' in it) return <div key={i} className="pp-skip ui-muted">{it.skipped} unchanged {it.skipped === 1 ? 'block' : 'blocks'}</div>;
+    <div className="dl-list">
+      {items.map((it, i) => {
+        if ('skipped' in it) return <div key={i} className="dl-skip">{it.skipped} unchanged {it.skipped === 1 ? 'passage' : 'passages'}</div>;
         const r = it.row;
-        return mode === 'inline' ? (
-          <div key={i} className={`pp-row pp-row--${r.kind}`}>
-            {r.kind === 'changed' && <Words before={r.before!} after={r.after!} side="inline" />}
-            {r.kind === 'removed' && <del className="pp-del">{r.before}</del>}
-            {r.kind === 'added' && <ins className="pp-add">{r.after}</ins>}
-          </div>
-        ) : (
-          <div key={i} className={`pp-cols pp-row pp-row--${r.kind}`}>
-            <div>{r.kind === 'changed' ? <Words before={r.before!} after={r.after!} side="before" /> : r.kind === 'removed' ? <del className="pp-del">{r.before}</del> : null}</div>
-            <div>{r.kind === 'changed' ? <Words before={r.before!} after={r.after!} side="after" /> : r.kind === 'added' ? <ins className="pp-add">{r.after}</ins> : null}</div>
+        return (
+          <div key={i} className="dl-row">
+            {r.kind === 'changed' ? <Words before={r.before!} after={r.after!} /> : r.kind === 'removed' ? <del className="df-del">{r.before}</del> : <ins className="df-add">{r.after}</ins>}
           </div>
         );
       })}
     </div>
   );
-}
-
-export function countChanged(before: string[], after: string[]): number {
-  return diffBlocks(before, after).filter((r) => r.kind !== 'same').length;
 }

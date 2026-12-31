@@ -15,7 +15,7 @@ type Tab = 'figures' | 'ide' | 'graphs';
 const ORIGIN_LABEL: Record<Asset['origin'], string> = { plot: 'plot', structure: 'structure', diagram: 'diagram', stock: 'photo', 'generated-svg': 'generated', imported: 'imported' };
 
 export default function ExtrasPage() {
-  useDocumentTitle('Extras');
+  useDocumentTitle('Figures, code examples and graphs');
   const pid = useBookId();
   const [params, setParams] = useSearchParams();
   const tab = (['figures', 'ide', 'graphs'].includes(params.get('tab') ?? '') ? params.get('tab') : 'figures') as Tab;
@@ -37,12 +37,13 @@ export default function ExtrasPage() {
     <div className="ui-page ui-page--wide">
       <div className="ui-page__head">
         <div>
-          <h1 className="ui-screen-title">Extras</h1>
-          <p className="ui-lede">Figures, runnable code examples and graphs that go with the text.</p>
+          <Link to={`/books/${pid}/manuscript`}>‹ Back to Write</Link>
+          <h1 className="ui-screen-title">Figures, code examples and graphs</h1>
+          <p className="ui-lede">What goes with the text of the book, in one place.</p>
         </div>
       </div>
       <div ref={tabList} className="ui-tabs" role="tablist" aria-label="Extras">
-        {([['figures', `Figures (${placed.length})`], ['ide', `IDE examples (${ide.length})`], ['graphs', `Graphs (${graphs.length})`]] as const).map(([t, l]) => (
+        {([['figures', `Figures (${placed.length})`], ['ide', `Code examples (${ide.length})`], ['graphs', `Graphs (${graphs.length})`]] as const).map(([t, l]) => (
           <button key={t} ref={tab === t ? selectedTab : undefined} type="button" role="tab" className="ui-tab" aria-selected={tab === t} onClick={() => setParams({ tab: t }, { replace: true })}>{l}</button>
         ))}
       </div>
@@ -79,10 +80,10 @@ function withAssets(figures: PlacedFigure[], chapters: ChapterEntry[], assets: A
 function Figures({ pid, placed, loading, error }: { pid: string; placed: Placed[]; loading: boolean; error: unknown }) {
   return (
     <div className="ui-stack">
-      <p className="ui-muted">The figures the text of the book shows now. To change one, open it in the Manuscript: every change there is a version of the section, so History and Restore keep working.</p>
+      <p className="ui-muted">The figures the text of the book shows now. To change one, open it in its section: every change there is a version of the section, so you can go back in its History.</p>
       {loading && <div className="ui-skeleton" style={{ height: 160 }} />}
       {!!error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(error)}</div>}
-      {!loading && !error && placed.length === 0 && <div className="ui-empty"><p className="ui-empty__text">No figures in the text yet. Drafting adds plots and diagrams where the text needs them, and Add figure in the Manuscript adds your own.</p></div>}
+      {!loading && !error && placed.length === 0 && <div className="ui-empty"><p className="ui-empty__text">No figures in the text yet. Drafting adds plots and diagrams where the text needs them, and you can add your own from a section: More, then Add a figure.</p></div>}
       <ul className="ex-grid">{placed.map((f) => <li key={f.key}><FigureCard pid={pid} f={f} /></li>)}</ul>
     </div>
   );
@@ -98,7 +99,7 @@ function FigureCard({ pid, f }: { pid: string; f: Placed }) {
         <p className={`ex-caption${a.caption.trim() ? '' : ' ui-muted'}`}><TextWithMath text={a.caption.trim() || 'No caption'} /></p>
         <span className="ui-mono ui-wrap ex-fname">{a.filename}</span>
         <Checks checks={a.checks} />
-        <div><Link className="ui-btn ui-btn--sm" to={`/books/${pid}/manuscript/${f.nodeId}?figure=${encodeURIComponent(a.filename)}`}>Edit in the Manuscript</Link></div>
+        <div><Link className="ui-btn ui-btn--sm" to={`/books/${pid}/manuscript/${f.nodeId}?figure=${encodeURIComponent(a.filename)}`}>Edit in its section</Link></div>
       </div>
     </article>
   );

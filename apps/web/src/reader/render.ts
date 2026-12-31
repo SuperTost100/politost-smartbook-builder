@@ -68,14 +68,14 @@ export function exercisesIn(markdown: string): Exercise[] {
 }
 
 /**
- * The editor shows the source dialect, where formulas carry a symbolic key. For the live preview only,
- * give each key a provisional number so the reader parser accepts it.
+ * The editor shows the source dialect, where formulas carry a symbolic key. For a preview only,
+ * give each key a number so the reader parser accepts it: the one the book gives it when `numbers` has it, else a provisional one.
  */
-export function previewSource(markdown: string): string {
+export function previewSource(markdown: string, numbers?: Record<string, string>): string {
   const keys = new Map<string, string>();
   const idFor = (key: string) => {
     let id = keys.get(key);
-    if (!id) { id = `0.${keys.size + 1}`; keys.set(key, id); }
+    if (!id) { id = numbers && Object.hasOwn(numbers, key) ? numbers[key] : `0.${keys.size + 1}`; keys.set(key, id); }
     return id;
   };
   return markdown

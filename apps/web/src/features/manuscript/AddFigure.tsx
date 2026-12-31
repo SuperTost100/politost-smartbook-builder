@@ -18,6 +18,8 @@ interface Props {
   nodeId: string;
   /** Drawing needs the figures option of the book. */
   drawing: boolean;
+  /** The chooser is open from the start ("Add a figure" in the More menu). */
+  startOpen?: boolean;
   /** Saves the block's unsaved text, then says which text the figure is added to and which block it goes after. */
   prepare: () => Promise<FigureTarget>;
   /** A drawing was started: the page shows a placeholder after the block until the task ends. */
@@ -25,11 +27,11 @@ interface Props {
 }
 
 /** "Add figure" in the action row of the block editor: a small chooser under the button, with the three ways in. */
-export function AddFigure({ pid, nodeId, drawing, prepare, onDrawing }: Props) {
+export function AddFigure({ pid, nodeId, drawing, startOpen = false, prepare, onDrawing }: Props) {
   const qc = useQueryClient();
   const toast = useToast();
   const popId = useId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const [mode, setMode] = useState<Mode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const root = useRef<HTMLSpanElement>(null);
@@ -122,7 +124,7 @@ export function AddFigure({ pid, nodeId, drawing, prepare, onDrawing }: Props) {
       </button>
       {open && (
         <div className="ins-pop" id={popId} ref={pop} role="dialog" aria-label="Add a figure">
-          <p className="ins-where">The figure goes after this block. Unsaved changes to the block are saved first.</p>
+          <p className="ins-where">The figure goes after this passage. What you typed is saved first.</p>
           {opts.filter((o) => !o.hidden).map((o) => (
             <button key={o.id} type="button" className="ins-opt" aria-pressed={mode === o.id} onClick={() => choose(o.id)}>
               <Icon name={o.icon} size={18} /><span><strong>{o.title}</strong><span>{o.text}</span></span>
