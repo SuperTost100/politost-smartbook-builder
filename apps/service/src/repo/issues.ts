@@ -4,6 +4,9 @@ import { json, newId, now } from '../db/db.ts';
 import { notFound } from './errors.ts';
 import type { Rec } from './util.ts';
 
+/** The resolution of a finding that an undo opened again. */
+export const UNDONE_BY_AUTHOR = 'The AI fix was undone, and the text is back as it was before it.';
+
 export function mapIssue(r: Rec): ReviewIssue {
   return {
     id: r.id, projectId: r.project_id, nodeId: r.node_id ?? null, questionId: r.question_id ?? null, revId: r.rev_id ?? null, source: r.source,
@@ -109,9 +112,25 @@ export function resolveProposalIssues(ctx: AppContext, projectId: string, revId:
 }
 
 /**
+ * Takes back the author's answer. A finding whose fix still waits as a proposal in its section is proposed again, so applying
+ * that proposal closes it. Any other is open, and no longer names a proposal that was never applied.
+ */
+export function takeBackAnswers(ctx: AppContext, projectId: string, issueIds: string[]): void {
+  ctx.db.tx(() => {
+    for (const id of issueIds) {
+      const proposal = ctx.db.get<{ status: string; applied_at: string | null }>(
+        `SELECT c.status, c.applied_at FROM review_issues i JOIN content_revisions c ON c.id = substr(i.resolution, 10) AND c.project_id = i.project_id WHERE i.id = ? AND i.resolution LIKE 'Proposal %'`, id);
+      if (proposal?.status === 'proposal') ctx.db.run(`UPDATE review_issues SET status = 'proposed' WHERE id = ? AND project_id = ?`, id, projectId);
+      else ctx.db.run(`UPDATE review_issues SET status = 'open'${proposal && !proposal.applied_at ? `, resolution = ''` : ''} WHERE id = ? AND project_id = ?`, id, projectId);
+    }
+  });
+}
+
+/**
  * Replaces the open lint issues of a node with fresh findings. Resolved and dismissed history stays. An open issue listed in
  * `keepIds` that a fresh finding still matches (same rule, message and quote; or the quote as the formatter rewrote it; or the
  * only one of its rule and message when the quote changed some other way) keeps its row and id, because a running fix refers to it; its revision and quote move to the fresh finding's.
+ * A `compile:` finding that an undo opened again stays too: the text linter cannot find it, so only the package check closes it.
  */
 export function replaceLintIssues(
   ctx: AppContext, projectId: string, nodeId: string, revId: string | null,
@@ -157,7 +176,7 @@ export function replaceLintIssues(
       rows[open[0]] = r;
       used.add(r.id as string);
     }
-    ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'lint' AND status = 'open' AND ${notGraph}${used.size ? ` AND id NOT IN (${[...used].map(() => '?').join(',')})` : ''}`, projectId, nodeId, ...GRAPH_NOTE_CATEGORIES, ...used);
+    ctx.db.run(`DELETE FROM review_issues WHERE project_id = ? AND node_id = ? AND source = 'lint' AND status = 'open' AND ${notGraph} AND NOT (category LIKE 'compile:%' AND resolution = ?)${used.size ? ` AND id NOT IN (${[...used].map(() => '?').join(',')})` : ''}`, projectId, nodeId, ...GRAPH_NOTE_CATEGORIES, UNDONE_BY_AUTHOR, ...used);
     return findings.map((f, n) => {
       const same = rows[n];
       if (!same) return insertIssue(ctx, { projectId, nodeId, revId, source: 'lint', severity: f.severity, category: f.rule, message: f.message, quote: f.quote ?? '' });

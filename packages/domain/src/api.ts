@@ -346,8 +346,8 @@ export interface Api {
    * What the AI changed, newest first. Query: state (default new), runId, nodeId, questionId, issueId, offset, limit (default 25, at most 100).
    */
   'GET /api/projects/:id/changes': { res: { total: number; items: AiChange[] } };
-  /** Undo puts the passage back as it was and opens its findings again. Keep only takes the mark away. `runId` means every new change of that job. */
-  'POST /api/projects/:id/changes/decide': { body: { action: 'undo' | 'keep'; ids?: string[]; runId?: string }; res: DecideChangesResult };
+  /** Undo puts the passage back as it was and opens its findings again. Keep only takes the mark away. `runId` means every new change of that job, and `until` (the `createdAt` of the newest change on screen) leaves out later ones. */
+  'POST /api/projects/:id/changes/decide': { body: { action: 'undo' | 'keep'; ids?: string[]; runId?: string; until?: string }; res: DecideChangesResult };
 
   /** The Review screen: counts and groups, no list and no text. */
   'GET /api/projects/:id/findings': { res: FindingsOverview };
