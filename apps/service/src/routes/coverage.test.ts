@@ -3,6 +3,9 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SourceState, SourcesState } from '@smartbuilder/domain';
 import { newId, now } from '../db/db.ts';
+import type { Handler, TaskContext } from '../queue/queue.ts';
+import { jobView } from '../repo/job.ts';
+import { registerHandlers } from '../pipeline/index.ts';
 import { pagesToRead } from '../pipeline/pageReading.ts';
 import { startRun } from '../pipeline/runs.ts';
 import { draftPrompt } from '../pipeline/prompts.ts';
@@ -104,6 +107,54 @@ describe('sections without source material', () => {
     await t.req('PATCH', `/api/projects/${p}`, { options: { outsideMaterial: true } });
     assert.equal(sectionsWithoutSource(t.ctx, p), 0);
     assert.equal((await t.req('POST', `/api/projects/${p}/outline/approve`, { revId: rev.id })).status, 200);
+  });
+
+  it('hold back the automatic approval too, with the words of the manual one, and an approved outline stays approved', async () => {
+    const handlers = new Map<string, Handler>();
+    const register = t.ctx.queue.register;
+    t.ctx.queue.register = (kind, handler) => { handlers.set(kind, handler); };
+    registerHandlers(t.ctx);
+    t.ctx.queue.register = register;
+    /** Runs the automatic approval of `revId`, as the plan job does after it wrote the outline. */
+    const approveAfterPlan = async (p: string, revId: string) => {
+      const run = startRun(t.ctx, p, 'plan');
+      const task = t.ctx.db.get<{ id: string }>(`SELECT id FROM tasks WHERE run_id = ? AND kind = 'outline.autoapprove'`, run.id)!;
+      const result = await handlers.get('outline.autoapprove')!({ task: { id: task.id, projectId: p, runId: run.id }, deps: { outline: { revId } } } as unknown as TaskContext);
+      t.ctx.db.run(`UPDATE tasks SET state = 'succeeded', finished_at = ?, result = CASE WHEN id = ? THEN ? END WHERE run_id = ?`, now(), task.id, JSON.stringify(result), run.id);
+      t.ctx.db.run(`UPDATE runs SET status = 'completed', finished_at = ? WHERE id = ?`, now(), run.id);
+      return run.id;
+    };
+    const summary = async (p: string) => (await t.req('GET', `/api/projects/${p}`)).body;
+    const writing = (p: string) => t.ctx.db.all(`SELECT id FROM runs WHERE project_id = ? AND kind = 'generate'`, p).length;
+
+    const p = await book('auto-approve');
+    await t.req('PATCH', `/api/projects/${p}`, { options: { outlineGate: false } });
+    topic(p, 'T-c', source(p));
+    const o = outline();
+    o.chapters[0].sections[0].topicIds = ['T-c'];
+    const bare = (await t.req('PUT', `/api/projects/${p}/outline`, { outline: o, baseRevId: null })).body;
+    const planned = await approveAfterPlan(p, bare.id);
+    assert.deepEqual([(await summary(p)).outlineRevId, writing(p)], [null, 0], 'nothing is approved and nothing is written');
+    assert.equal((await summary(p)).points.sectionsWithoutSource, 1);
+    const refused = (await t.req('POST', `/api/projects/${p}/outline/approve`, { revId: bare.id })).body.error;
+    const job = jobView(t.ctx, planned);
+    assert.deepEqual(job.run.warnings.map((w) => w.message), [`${refused.message} ${refused.action}`]);
+    assert.ok(job.done.items.some((i) => i.step === 'Waits for your approval') && !job.done.items.some((i) => i.step === 'Outline approved'));
+
+    // Approved before the source was left out: the approval stands, and the writing starts.
+    t.ctx.db.update('outline_revisions', bare.id, { approved_at: '2026-12-01T00:00:00.000Z' });
+    await approveAfterPlan(p, bare.id);
+    assert.deepEqual([(await summary(p)).outlineRevId, writing(p)], [bare.id, 1]);
+    assert.equal(t.ctx.db.get<{ at: string }>('SELECT approved_at AS at FROM outline_revisions WHERE id = ?', bare.id)!.at, '2026-12-01T00:00:00.000Z');
+
+    const q = await book('auto-approve-covered');
+    await t.req('PATCH', `/api/projects/${q}`, { options: { outlineGate: false } });
+    topic(q, 'T-d', source(q));
+    const all = outline({ outside: true });
+    all.chapters[0].sections[0].topicIds = ['T-d'];
+    const ok = (await t.req('PUT', `/api/projects/${q}/outline`, { outline: all, baseRevId: null })).body;
+    await approveAfterPlan(q, ok.id);
+    assert.deepEqual([(await summary(q)).outlineRevId, writing(q)], [ok.id, 1]);
   });
 
   it('can be researched only when the outline allows outside material for them', async () => {

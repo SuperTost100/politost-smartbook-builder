@@ -240,7 +240,7 @@ export function PracticeFields({ f }: { f: BookForm }) {
 export function ApprovalFields({ f }: { f: BookForm }) {
   return (
     <>
-      <Toggle label="Wait for my approval of the outline" hint="Writing waits until you approve the outline." checked={f.d.options.outlineGate} onChange={(v) => f.opt('outlineGate', v)} />
+      <Toggle label="Wait for my approval of the outline" hint="Writing waits until you approve the outline. With this off, it still waits when a section has no source material." checked={f.d.options.outlineGate} onChange={(v) => f.opt('outlineGate', v)} />
       <Toggle label="Wait for my approval of chapter 1" hint="Chapters after the first wait until you approve chapter 1." checked={f.d.options.firstChapterGate} onChange={(v) => f.opt('firstChapterGate', v)} />
     </>
   );

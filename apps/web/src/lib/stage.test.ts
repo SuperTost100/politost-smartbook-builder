@@ -92,6 +92,9 @@ test('the steps before the text: sources, topics, outline, writing', () => {
   assert.equal(planned.card, 'Step 3 of 6, Outline. The outline waits for your approval.');
   assert.deepEqual(planned.points, ['12 sections have no source material and need a choice', '1 source needs you']);
 
+  // A new outline of a book that has an approved one waits too, and says which outline it is.
+  assert.deepEqual(see(book({ stage: 'outline' }, { sectionsWithoutSource: 2 })).points, ['2 sections of the new outline have no source material and need a choice']);
+
   const writing = see(book({ stage: 'drafting', activeRun: run({ kind: 'generate', title: 'Writing the book', fixesIssues: false }) }, { sources: 4, toAnswer: 2 }, { drafted: 5 }));
   assert.deepEqual(writing.steps.slice(3), ['> Writing the book', '- 2 findings so far', '- After review']);
   assert.equal(writing.line, 'This book is at step 4 of 6, Write: writing the book, 5 of 76 sections written.');

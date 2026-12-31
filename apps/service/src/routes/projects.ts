@@ -1,3 +1,4 @@
+import { approvalHold } from '../pipeline/plan.ts';
 import { onOutlineApproved } from '../pipeline/runs.ts';
 import { examSessionTotal } from '../pipeline/exam.ts';
 import { badInput } from '../repo/errors.ts';
@@ -7,7 +8,7 @@ import { bookOptionsSchema, outlineSchema, projectInputSchema, type BookOptionsP
 import type { AppContext } from '../context.ts';
 import {
   approveOutline, archiveProject, unarchiveProject, createProject, deleteProject, getProjectSummary, getTopic, latestOutlineRevision,
-  getOutlineRevision, listOutlineHistory, listProjects, listTopics, saveOutline, sectionsToSettle, updateProject, updateTopic,
+  getOutlineRevision, listOutlineHistory, listProjects, listTopics, saveOutline, updateProject, updateTopic,
 } from '../repo/index.ts';
 import { idParam, parse, projectOf } from './util.ts';
 
@@ -77,9 +78,8 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: AppContext) {
     const id = projectOf(ctx, req);
     const { revId } = parse(z.object({ revId: z.string().min(1) }), req.body);
     const rev = getOutlineRevision(ctx, id, revId);
-    // An outline approved before keeps its approval, whatever it was approved with.
-    const open = rev.approvedAt ? 0 : sectionsToSettle(ctx, id, rev.outline);
-    if (open) throw badInput(open === 1 ? 'One section has no source material.' : `${open} sections have no source material.`, 'For each one, add sources, allow outside material or remove it. Then approve the outline.');
+    const hold = approvalHold(ctx, id, rev);
+    if (hold) throw badInput(hold.message, hold.action);
     const approved = approveOutline(ctx, id, revId);
     onOutlineApproved(ctx, id);
     return approved;
