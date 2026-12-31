@@ -9,7 +9,8 @@ import { qk } from '../../lib/queries';
 import { ChangedByAi } from '../../components/Path';
 import { useToast } from '../../components/Toast';
 import { useModelLabel } from '../sources/data';
-import { DiffToggle, RenderedDiff, type DiffMode } from './Passage';
+import { DiffToggle, Passage, RenderedDiff, type DiffMode } from './Passage';
+import type { ChangeRow } from './changeRows';
 import { useRefresh } from './useRefresh';
 import { when } from './words';
 
@@ -43,25 +44,37 @@ export function AllChanges({ pid, changes }: { pid: string; changes: AiChange[] 
   );
 }
 
-/** A passage the AI changed. The new text is in the book already: Undo puts the old one back, Keep takes the mark away. */
-export function ChangeCard({ pid, change }: { pid: string; change: AiChange }) {
+/** What one passage shows of a change. `start` is the first passage of the change and `passages` how many it covers. */
+export interface ChangePart { change: AiChange; rows: ChangeRow[]; at: number; start: number; passages: number }
+
+/**
+ * A passage the AI changed. The new text is in the book already: Undo puts the old one back, Keep takes the mark away. A change
+ * over several passages has one card at each, and its first card has the Undo and Keep of all of it.
+ */
+export function ChangeCard({ pid, change, part }: { pid: string; change: AiChange; part?: ChangePart }) {
   const [mode, setMode] = useState<DiffMode>('marked');
   const model = useModelLabel(change.model);
   const why = change.reason === 'fix' ? (change.issueIds.length > 1 ? `fix for ${change.issueIds.length} findings` : 'fix for a finding') : 'rewrite you asked for';
   const decide = useDecide(pid, [change]);
+  const first = !part || part.at === part.start;
+  const several = !!part && part.passages > 1;
   return (
     <section className="df-card" aria-label="Changed by AI" onClick={(e) => e.stopPropagation()}>
       <div className="df-head">
         <ChangedByAi />
-        <span className="df-what">{[when(change.createdAt), model, why].filter(Boolean).join(', ')}</span>
+        <span className="df-what">{first ? [when(change.createdAt), model, why].filter(Boolean).join(', ') : `Part of the change that starts at passage ${part.start + 1}`}</span>
         <DiffToggle mode={mode} onChange={setMode} />
       </div>
-      <div className="df-passage"><RenderedDiff before={change.before} after={change.after} mode={mode} /></div>
-      <div className="df-foot">
+      {(part?.rows ?? [change]).map((r, i) => (
+        <div key={i} className="df-passage">
+          {r.before === r.after ? <><p className="df-label">This passage is as it was.</p><Passage source={r.after} /></> : <RenderedDiff before={r.before} after={r.after} mode={mode} />}
+        </div>
+      ))}
+      {first && <div className="df-foot">
         <button type="button" className="ui-btn ui-btn--sm" onClick={() => decide.mutate('undo')} disabled={decide.isPending}>Undo</button>
         <button type="button" className="ui-btn ui-btn--sm" onClick={() => decide.mutate('keep')} disabled={decide.isPending}>Keep</button>
-        <span className="ui-muted">The change is already in the book. Keep only takes this mark away.</span>
-      </div>
+        <span className="ui-muted">{several && `This change covers ${part.passages} passages, and Undo and Keep act on all of them. `}The change is already in the book. Keep only takes this mark away.</span>
+      </div>}
     </section>
   );
 }
@@ -78,17 +91,20 @@ export function rewriteRows(section: Pick<SectionView, 'current' | 'proposal'>) 
 
 export function useRewrite(pid: string, section: SectionView | undefined, onDone: (sv: SectionView) => void) {
   const toast = useToast();
-  const [stale, setStale] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ id: string; reason: string } | null>(null);
   const proposal = section?.proposal ?? null;
+  // The page stays when the author goes to another section, so a refusal counts only for the rewrite it was given for.
+  const stale = refused && refused.id === proposal?.id ? refused.reason : null;
   // The text the rewrite is compared with. It goes with the decision, so the service can refuse to apply the rewrite over
   // text that changed after the author looked at it.
   const headRevId = section?.current?.id ?? null;
   const decide = useMutation({
-    mutationFn: (action: 'accept' | 'reject') => api('POST /api/projects/:id/sections/:nodeId/proposal', { params: { id: pid, nodeId: section!.sectionId }, body: { action, revId: proposal!.id, headRevId } }),
-    onSuccess: (sv, action) => { setStale(null); toast(action === 'accept' ? 'Rewrite applied' : 'Rewrite discarded'); onDone(sv); },
-    onError: (e) => { if (isConflict(e)) setStale(errorText(e)); else toast(errorText(e), { tone: 'danger' }); },
+    mutationFn: ({ action, revId }: { action: 'accept' | 'reject'; revId: string }) => api('POST /api/projects/:id/sections/:nodeId/proposal', { params: { id: pid, nodeId: section!.sectionId }, body: { action, revId, headRevId } }),
+    onSuccess: (sv, { action }) => { setRefused(null); toast(action === 'accept' ? 'Rewrite applied' : 'Rewrite discarded'); onDone(sv); },
+    onError: (e, { revId }) => { if (isConflict(e)) setRefused({ id: revId, reason: errorText(e) }); else toast(errorText(e), { tone: 'danger' }); },
   });
-  return { stale, clearStale: () => setStale(null), pending: decide.isPending, apply: () => decide.mutate('accept'), discard: () => decide.mutate('reject') };
+  const send = (action: 'accept' | 'reject') => decide.mutate({ action, revId: proposal!.id });
+  return { stale, clearStale: () => setRefused(null), pending: decide.isPending, apply: () => send('accept'), discard: () => send('reject') };
 }
 
 /** A rewrite the service did not apply by itself: why it waits, what it would change, Apply and Discard. */

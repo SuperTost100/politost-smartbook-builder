@@ -18,7 +18,8 @@ import { useToast } from '../../components/Toast';
 import { useModelLabel, useRouteLabel } from '../sources/data';
 import { modelsPhrase } from '../sources/model';
 import { BlockView, type BlockEdit, type FigureInfo, type PanelName } from './BlockView';
-import { AllChanges, ChangeCard, RewriteCard, rewriteRows, useRewrite } from './ChangeCard';
+import { AllChanges, ChangeCard, RewriteCard, rewriteRows, useRewrite, type ChangePart } from './ChangeCard';
+import { changeRows } from './changeRows';
 import { ChapterList } from './ChapterList';
 import { DiffList } from './DiffList';
 import { DrawGhost } from './DrawGhost';
@@ -237,9 +238,18 @@ export default function ManuscriptPage() {
   });
   const { changesAt, changesElsewhere, changes } = useMemo(() => {
     const mine = (changesQ.data?.items ?? []).filter((c) => c.nodeId === nodeId && !c.questionId && c.state === 'new');
-    const changesAt = new Map<number, AiChange[]>();
+    const changesAt = new Map<number, ChangePart[]>();
     const changesElsewhere: AiChange[] = [];
-    for (const c of mine) if (c.block !== null && c.after.trim() && blocks[c.block]) changesAt.set(c.block, [...(changesAt.get(c.block) ?? []), c]); else changesElsewhere.push(c);
+    // The service gives the first passage of a change. The others follow it, one for each passage of its text. While one of the
+    // two answers is older than the other, the text can differ, and the change then waits below instead of hiding a passage.
+    const plain = (s: string) => s.replace(/[ \t]+$/gm, '').trim();
+    for (const c of mine) {
+      const own = c.block === null ? [] : splitBlocks(c.after);
+      const start = c.block ?? 0;
+      if (!own.length || !own.every((b, k) => blocks[start + k] && plain(blocks[start + k].source) === plain(b.text))) { changesElsewhere.push(c); continue; }
+      const rows = own.length > 1 ? changeRows(c.before, c.after) : [[{ before: c.before, after: c.after }]];
+      rows.forEach((r, k) => changesAt.set(start + k, [...(changesAt.get(start + k) ?? []), { change: c, rows: r, at: start + k, start, passages: own.length }]));
+    }
     return { changesAt, changesElsewhere, changes: mine };
   }, [changesQ.data, nodeId, blocks]);
 
@@ -296,9 +306,11 @@ export default function ManuscriptPage() {
     }
   }, [issueParam, section?.sectionId, blocks.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const startEdit = useCallback((i: number) => { deselect(); setFocusIdx(i); setAddFigureAt(null); beginEdit(i); }, [beginEdit, deselect]);
+  // Every way to open a passage goes through here, so none opens one that a job holds.
+  const startEdit = useCallback((i: number) => { if (locks.has(i)) return; deselect(); setFocusIdx(i); setAddFigureAt(null); beginEdit(i); }, [beginEdit, deselect, locks]);
   const askRewrite = useCallback((i: number) => setRewriteAsk({ nodeId: nodeId!, selection: blocks[i]?.source }), [nodeId, blocks]);
-  const addFigure = () => { const at = sel ?? Math.min(focusIdx, blocks.length - 1); startEdit(at); setAddFigureAt(at); };
+  const figureAfter = sel ?? Math.min(focusIdx, blocks.length - 1);
+  const addFigure = () => { startEdit(figureAfter); setAddFigureAt(figureAfter); };
 
   // Leaving a passage whose section changed elsewhere does nothing but point the author at the notice's choices.
   const compareRef = useRef<HTMLButtonElement>(null);
@@ -423,7 +435,8 @@ export default function ManuscriptPage() {
                     <Menu label="More tools" button="More" buttonClass="ui-btn ui-btn--sm" align="right">
                       {(close) => (
                         <>
-                          {blocks.length > 0 && <button type="button" role="menuitem" className="ui-menu__item" onClick={() => { close(); addFigure(); }}>Add a figure after {sel === null ? `passage ${Math.min(focusIdx, blocks.length - 1) + 1}` : 'the selected passage'}</button>}
+                          {/* aria-disabled, not disabled: the menu puts the focus on its first item, and the arrow keys go on from there. */}
+                          {blocks.length > 0 && <button type="button" role="menuitem" className="ui-menu__item" aria-disabled={locks.has(figureAfter) || undefined} onClick={() => { if (locks.has(figureAfter)) return; close(); addFigure(); }}>Add a figure after {sel === null ? `passage ${figureAfter + 1}` : 'the selected passage'}{locks.has(figureAfter) && ' (locked by a job)'}</button>}
                           {project?.options.outsideMaterial && rev && <button type="button" role="menuitem" className="ui-menu__item" disabled={research.isPending} onClick={() => { close(); research.mutate(); }}>Find outside sources with AI</button>}
                           {([['figures', 'Figures of the book'], ['ide', 'Code examples'], ['graphs', 'Graphs']] as const).map(([tab, label]) => <Link key={tab} role="menuitem" className="ui-menu__item" to={`/books/${pid}/extras?tab=${tab}`}>{label}</Link>)}
                         </>

@@ -23,6 +23,8 @@ test.beforeAll(async ({ request }) => {
   expect((await request.post(`/api/projects/${book}/outline/approve`, { headers: H, data: { revId: (await o.json()).id } })).ok()).toBeTruthy();
 });
 test.beforeEach(async ({ request }) => { await save(request, S1.join('\n\n')); });
+// The page reads its data again while a test ends. Errors of the routes that are still answering then are left out, those before are not.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
 const read = async (request: APIRequestContext) => (await request.get(`/api/projects/${book}/sections/s1`)).json();
 async function save(request: APIRequestContext, markdown: string) {
@@ -99,6 +101,15 @@ test('a passage a job is fixing is locked with the name of the job, and the rest
   await page.keyboard.press('Space');
   await expect(page.locator('.ms-edit, .ms-actions')).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Next action' })).toContainText('2 passages of this section are locked until the job is done with them.');
+  // Adding a figure opens the passage it goes after, so a locked one cannot be chosen.
+  await page.getByRole('button', { name: 'More tools' }).click();
+  const add = page.getByRole('menuitem', { name: /^Add a figure after/ });
+  await expect(add).toHaveText('Add a figure after the selected passage (locked by a job)');
+  await expect(add).toBeDisabled();
+  await expect(add).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.ms-edit')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await passage(page, 2).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('textbox', { name: 'Source of passage 2' })).toBeVisible();
@@ -141,6 +152,49 @@ test('a change of the AI is marked by whole words at its passage, with Undo and 
   expect(sent).toEqual([{ action: 'undo', ids: ['ch1'] }, { action: 'keep', ids: ['ch1', 'ch2'] }]);
 });
 
+test('a change over several passages shows each of them once, here, in Review and in History, and is answered as one', async ({ page, request }) => {
+  const old = [S1[1].replace('entrambi', 'tutti e due'), S1[2].replace('comuni', 'in comune')];
+  await save(request, [S1[0], ...old].join('\n\n'));
+  await save(request, S1.join('\n\n'));
+  await alter(page, '/sections/s1', (s) => ({ ...s, issues: [finding('i2', 'Può essere vuota.', 'Manca il simbolo.')] }));
+  await page.route(`**/api/projects/${book}/changes?*`, (route) => route.fulfill({ json: { total: 1, items: [aiChange('ch1', 1, old.join('\n\n'), S1.slice(1).join('\n\n'))] } }));
+  const sent: unknown[] = [];
+  await page.route(`**/api/projects/${book}/changes/decide`, (route) => { sent.push(route.request().postDataJSON()); return route.fulfill({ json: { done: ['ch1'], refused: [] } }); });
+  /** How many times the page shows the words. */
+  const times = async (words: string) => (await page.locator('main').innerText()).split(words).length - 1;
+  await open(page);
+  const [first, second] = [2, 3].map((n) => passage(page, n).getByRole('region', { name: 'Changed by AI' }));
+  await expect(first.locator('del')).toHaveText(['tutti e due.']);
+  await expect(first.locator('ins')).toHaveText(['entrambi.']);
+  await expect(second.locator('del')).toHaveText(['in comune.']);
+  await expect(second.locator('ins')).toHaveText(['comuni.']);
+  await expect(page.locator('.ms-block')).toHaveCount(3);
+  expect(await times('Può essere vuota.')).toBe(2); // the passage and the quote of its finding
+  await expect(second).toContainText('Part of the change that starts at passage 2');
+  await expect(second.getByRole('button', { name: /^(Undo|Keep)$/ })).toHaveCount(0);
+  await expect(first).toContainText('This change covers 2 passages');
+  // The second passage is still a passage: it has its finding and its actions.
+  await passage(page, 3).focus();
+  await page.keyboard.press('Space');
+  await expect(passage(page, 3).locator('.ms-actions').getByRole('button', { name: 'Edit' })).toBeVisible();
+  await first.getByRole('button', { name: 'Undo' }).click();
+  await first.getByRole('button', { name: 'Keep' }).click();
+  await expect.poll(() => sent).toEqual([{ action: 'undo', ids: ['ch1'] }, { action: 'keep', ids: ['ch1'] }]);
+
+  await page.goto(`/books/${book}/review`);
+  const row = page.locator('[data-change="ch1"]');
+  await expect(row.locator('del')).toHaveText(['tutti e due.', 'in comune.']);
+  await expect(row.locator('ins')).toHaveText(['entrambi.', 'comuni.']);
+  await expect(row.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(1);
+
+  await open(page, '?view=history');
+  const latest = page.locator('.hi-item').first();
+  await expect(latest).toContainText('2 passages changed');
+  await latest.getByRole('button', { name: 'See what changed' }).click();
+  await expect(latest.locator('.df-passage')).toHaveCount(2);
+  await expect(latest.locator('ins')).toHaveText(['entrambi.', 'comuni.']);
+});
+
 test('a rewrite that waits stands at its passage, says why, and is applied against the text that was compared', async ({ page, request }) => {
   const head = (await read(request)).current;
   await alter(page, '/sections/s1', (s) => ({ ...s, proposal: { ...s.current, id: 'pr1', origin: 'repair', model: 'claude/x', status: 'proposal', waitReason: 'You edited this section while the AI was writing.', markdown: s.current.markdown.replace('comuni', 'comuni ad $A$ e $B$') } }));
@@ -152,6 +206,28 @@ test('a rewrite that waits stands at its passage, says why, and is applied again
   await expect(card).toContainText('1 passage differs and 2 stay the same.');
   await card.getByRole('button', { name: 'Apply' }).click();
   await expect.poll(() => sent).toEqual({ action: 'accept', revId: 'pr1', headRevId: head.id });
+});
+
+test('a rewrite that could not be applied does not hold up the rewrite of another section', async ({ page, request }) => {
+  const head = (await read(request)).current;
+  const waits = (id: string) => (s: Record<string, unknown>) => ({ ...s, current: head, proposal: { ...head, id, origin: 'repair', model: 'claude/x', status: 'proposal', waitReason: 'Read it first.', markdown: head.markdown.replace('comuni', 'in comune') } });
+  await alter(page, '/sections/s1', waits('pr1'));
+  await alter(page, '/sections/s2', waits('pr2'));
+  await page.route(`**/api/projects/${book}/sections/s1/proposal`, (route) => route.fulfill({ status: 409, json: { error: 'conflict', message: 'The text is newer than the comparison.' } }));
+  await open(page);
+  const card = page.getByRole('region', { name: 'Rewrite by AI' });
+  const chapters = page.getByRole('navigation', { name: 'Chapters and sections' });
+  await card.getByRole('button', { name: 'Apply' }).click();
+  await expect(card.getByRole('alert')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  await chapters.getByRole('link', { name: /Intervalli/ }).click();
+  await expect(page.getByRole('heading', { name: /Intervalli/ })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Apply' })).toBeEnabled();
+  await expect(card.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Next action' }).getByRole('button', { name: 'Apply the rewrite' })).toBeEnabled();
+  // The first one still needs its reload.
+  await chapters.getByRole('link', { name: /Operazioni/ }).click();
+  await expect(card.getByRole('alert')).toBeVisible();
 });
 
 test('a rewrite that ended with no new text says why at its passage, with the request to put in other words', async ({ page }) => {
@@ -189,6 +265,27 @@ test('a draft follows the text when the AI changed another passage, and is saved
   await expect(page.getByText('The section changed while you were editing')).toHaveCount(0);
   await expect.poll(async () => (await read(request)).current.markdown, { timeout: 12_000 }).toBe([S1[0], 'Paragrafo aggiunto.', `${S1[1]} Corretto dalla macchina.`, `${S1[2]} MIO`].join('\n\n'));
   await expect(page.locator('.ms-edit .cm-content')).toContainText('MIO');
+});
+
+test('a draft in a passage the AI changed is never saved over another passage with the same text', async ({ page, request }) => {
+  const [p, t] = ['Vale la proprietà commutativa.', 'La dimostrazione è immediata.'];
+  await save(request, [p, t, p, t].join('\n\n'));
+  await open(page);
+  await passage(page, 1).focus();
+  await page.keyboard.press('Enter');
+  await page.locator('.ms-edit .cm-content').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' MIO');
+  await alter(page, '/sections/s1', (s) => ({ ...s, current: { ...s.current, origin: 'repair', model: 'claude/x' } }));
+  const fixed = [`${p} Corretto dalla macchina.`, t, p, t];
+  await save(request, fixed.join('\n\n'));
+  await expect(page.locator('.ui-banner__title')).toHaveText('The section changed while you were editing');
+  // Longer than the pause after which a draft is saved on its own.
+  await page.waitForTimeout(4_500);
+  expect((await read(request)).current.markdown).toBe(fixed.join('\n\n'));
+  await expect(page.getByRole('textbox', { name: 'Source of passage 1' })).toContainText('MIO');
+  await page.getByRole('button', { name: 'Keep my version' }).click();
+  await expect.poll(async () => (await read(request)).current.markdown).toBe([`${p} MIO`, t, p, t].join('\n\n'));
 });
 
 test('chapter 1 waits for the approval: approving resolves the gate, and changes can be asked for first', async ({ page }) => {

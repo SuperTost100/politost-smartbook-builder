@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from 'react';
-import type { AiChange, ReviewIssue, RunSummary } from '@smartbuilder/domain';
+import type { ReviewIssue, RunSummary } from '@smartbuilder/domain';
 import { fenceProblem } from '@smartbuilder/content/blocks';
 import { SourceEditor, LivePreview } from '../../components/SourceEditor';
 import { BLOCK_LABEL, type MappedBlock } from '../../lib/blocks';
@@ -7,7 +7,7 @@ import { plural } from '../../lib/format';
 import { useInlineConfirm } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { AddFigure, type FigureTarget } from './AddFigure';
-import { ChangeCard } from './ChangeCard';
+import { ChangeCard, type ChangePart } from './ChangeCard';
 import { FindingList, LockNote, type Lock } from './FindingList';
 import { Passage, useReading } from './Passage';
 import type { Cite } from './SourcesPanel';
@@ -45,7 +45,7 @@ interface Props {
   cites: Cite[];
   findings: ReviewIssue[];
   quoteNotes: Map<string, string>;
-  changes: AiChange[];
+  changes: ChangePart[];
   lock?: Lock;
   selected: boolean;
   tabbable: boolean;
@@ -116,7 +116,7 @@ export const BlockView = memo(function BlockView(p: Props) {
       {findings.length > 0 && <span className="ms-rule" aria-hidden="true" />}
       {edit ? <BlockEditor block={block} edit={edit} figureWords={!!figure?.ownWords} /> : (
         <>
-          {p.instead ?? (changes.length > 0 ? changes.map((c) => <ChangeCard key={c.id} pid={pid} change={c} />)
+          {p.instead ?? (changes.length > 0 ? changes.map((c) => <ChangeCard key={c.change.id} pid={pid} change={c.change} part={c} />)
             : <div className="ms-content"><Passage source={block.source} compiled={block.compiled} first={at === 0} /></div>)}
           {figure?.badge && <span className={`ui-badge${figure.badge.accent ? ' ui-badge--accent' : ''} ms-fig-badge`}>{figure.badge.label}</span>}
           {cites.length > 0 && (
