@@ -199,7 +199,7 @@ export async function figurePlot(ctx: AppContext, t: TaskContext) {
     writeFileSync(assetPath(ctx, { path: row.path, project_id: projectId }), renderPlotSvg(spec));
     ctx.db.update('assets', copy.id, { spec, caption, alt, checks: [{ method: 'independent', ok: true, detail: `Corrected and compared with the text again. It was wrong before: ${verdict.problems.join(' ')}` }] });
     // Null when the author changed or removed the figure meanwhile: their version stays.
-    rev = rewriteHead(ctx, projectId, nodeId, (md) => (showsFigure(md, old.filename) ? setBlockAttrs(swapSrc(md, old.filename, copy.filename), copy.filename, { caption, alt }) : md), { origin: 'ai', taskId: t.task.id });
+    rev = rewriteHead(ctx, projectId, nodeId, (md) => (showsFigure(md, old.filename) ? setBlockAttrs(swapSrc(md, old.filename, copy.filename), copy.filename, { caption, alt }) : md), { origin: 'ai', taskId: t.task.id, changes: { reason: 'fix', runId: t.task.runId, issues: [{ id: issueId }] } });
   } finally {
     if (!rev) discardAsset(ctx, copy);
   }

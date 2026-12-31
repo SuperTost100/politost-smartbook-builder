@@ -307,7 +307,9 @@ A finding from outside the builder, such as a review of the published book or a 
 
 Program issues (step 7) are the exception to the smallest-edit rule: a fix for a thin section or a missing proof may add the material it needs, and a fix for an off-program passage may delete whole subsections, formulas and boxes. When such a fix is applied directly, a formula it deletes becomes a plain name wherever other sections referred to it. Accepting the same fix as a proposal doesn't do this, so check those references yourself.
 
-An instruction you give in the Manuscript ("regenerate with instruction") always becomes a proposal. Proposals never replace your text until you accept them. Your own edits are never overwritten: AI output that arrives after you changed a section becomes a proposal too.
+An instruction you give in the Manuscript ("regenerate with instruction") passes the same guards and check as a fix. When it passes them, it is applied at once. When it doesn't, the whole rewrite waits as a proposal and says why. Proposals never replace your text until you accept them. Your own edits are never overwritten: AI output that arrives after you changed a section becomes a proposal too.
+
+Every passage that an applied fix or rewrite changed is recorded with its text before and after, and stays marked until you decide. **Keep** takes the mark away. **Undo** puts the old text back at that passage, opens its findings again and leaves the rest of the section alone. It is refused, with the reason, when you edited the passage since, when a later AI change lies over it, or while a job is rewriting the section. Editing a marked passage yourself also takes the mark away. The export doesn't wait for these decisions.
 
 ### Run review
 

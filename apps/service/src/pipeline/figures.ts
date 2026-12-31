@@ -99,6 +99,8 @@ async function figuresPass(ctx: AppContext, t: TaskContext) {
   const existing = existingAssetNames(ctx, projectId);
   const after = new Map<number, string[]>();
   const answered = new Set<number>();
+  /** The findings the figures answer, with the blocks they go after. */
+  const findings = new Map<string, number[]>();
   const issueCount = Array.isArray(t.task.input.issueIds) ? t.task.input.issueIds.length : 0;
   for (const f of kept) {
     const block = rewriteImageRefs(`:::image{src="assets/${f.key}.svg"}\n:::`, built, existing);
@@ -106,7 +108,11 @@ async function figuresPass(ctx: AppContext, t: TaskContext) {
     after.set(f.afterBlock, [...(after.get(f.afterBlock) ?? []), block.trim()]);
     // A figure without a valid number answers the only issue there is, and none of several.
     const n = f.issue ?? (issueCount === 1 ? 1 : 0);
-    if (Number.isInteger(n) && n >= 1 && n <= issueCount) answered.add(n);
+    if (Number.isInteger(n) && n >= 1 && n <= issueCount) {
+      answered.add(n);
+      const id = (t.task.input.issueIds as string[])[n - 1]!;
+      findings.set(id, [...(findings.get(id) ?? []), f.afterBlock - 1]);
+    }
   }
   const texts: string[] = [];
   const citations: Record<string, string[]> = {};
@@ -125,7 +131,8 @@ async function figuresPass(ctx: AppContext, t: TaskContext) {
       ({ markdown, stored } = commitFigures(ctx, { projectId, nodeId, built, markdown, replace: false, replaced: [] }));
       // Applied when nobody edited the section meanwhile, otherwise a proposal.
       // The text is the section as it stands plus figure blocks, so the formatter has nothing of the model's to fix and the author's text stays as it is.
-      committed = commitAiRevision(ctx, { projectId, nodeId, kind: 'section', markdown, baseRevId: head.id, model: route.model, citations, runId: t.task.runId, taskId: t.task.id, format: false });
+      committed = commitAiRevision(ctx, { projectId, nodeId, kind: 'section', markdown, baseRevId: head.id, model: route.model, citations, runId: t.task.runId, taskId: t.task.id, format: false,
+        changes: issueCount ? { reason: 'fix', runId: t.task.runId, issues: [...findings].map(([id, blocks]) => ({ id, blocks })) } : undefined });
     });
     saved = true;
   } finally {
