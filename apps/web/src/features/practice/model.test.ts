@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { QuestionTab } from '@smartbuilder/domain';
-import { countLine, filterOf, filterTitle, joinNames, questionLabel, tabLine, targetLine } from './model.ts';
+import { countLine, filterOf, filterTitle, keepTyped, questionLabel, tabLine, targetLine } from './model.ts';
 
 test('an address without a filter shows the folded list, and an unknown value is no filter', () => {
   assert.equal(filterOf(new URLSearchParams('tab=exam&q=q1')), null);
@@ -30,8 +30,9 @@ test('a question is called by its number in the book, then by the one of its fil
   assert.equal(questionLabel({ bookId: null, number: null, examGroup: null }), 'No number yet');
 });
 
-test('models are named once each', () => {
-  assert.equal(joinNames(['Codex', 'Claude', 'Codex']), 'Codex and Claude');
-  assert.equal(joinNames(['A', 'B', 'C']), 'A, B and C');
-  assert.equal(joinNames([null]), null);
+test('after a save the draft takes the saved text, except what was typed since it left', () => {
+  const sent = { statement: 'a', solution: 'b', topicIds: ['t1'] };
+  const saved = { statement: 'A', solution: 'B', topicIds: ['t1'] };
+  assert.deepEqual(keepTyped(sent, sent, saved), saved);
+  assert.deepEqual(keepTyped({ ...sent, solution: 'b, more', topicIds: ['t1', 't2'] }, sent, saved), { statement: 'A', solution: 'b, more', topicIds: ['t1', 't2'] });
 });

@@ -72,8 +72,9 @@ export function tabLine(t: QuestionTab): string {
   ].filter(Boolean).join(', ');
 }
 
-/** "Claude and Codex": the models a job sends something to, each named once. Null while the settings load. */
-export function joinNames(names: (string | null)[]): string | null {
-  const list = [...new Set(names.filter((n): n is string => !!n))];
-  return list.length ? list.join(list.length > 2 ? ', ' : ' and ').replace(/, ([^,]*)$/, ' and $1') : null;
+/** The draft after a save: the saved question, with the fields the author changed since `sent` left. */
+export function keepTyped<T extends object>(draft: T, sent: T, saved: T): T {
+  const out = { ...saved };
+  for (const k of Object.keys(draft) as (keyof T)[]) if (String(draft[k]) !== String(sent[k])) out[k] = draft[k];
+  return out;
 }
