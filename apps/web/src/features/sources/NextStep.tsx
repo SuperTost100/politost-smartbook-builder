@@ -24,6 +24,7 @@ export function NextStep({ pid, files, rows, state, project }: { pid: string; fi
   const vision = useRouteLabel('vision');
   const editor = useRouteLabel('editor');
   const bulk = useRouteLabel('bulk');
+  const planner = useRouteLabel('planner');
   const reading = useReading(pid);
   const map = useMutation({
     mutationFn: () => api('POST /api/projects/:id/runs', { params: { id: pid }, body: { kind: 'prepare' } }),
@@ -41,7 +42,7 @@ export function NextStep({ pid, files, rows, state, project }: { pid: string; fi
     : evidence === 'local'
       ? `It sends their text to ${models}. Evidence is searched on this computer, so nothing goes to NotebookLM.`
       : `It sends their text to ${models}, and the files to NotebookLM if evidence is read there.`)
-    + (programWaits(program) ? ' It also reads the course program you saved with the book.' : '');
+    + (programWaits(program) ? ` It also sends the course program you saved with the book to ${modelsPhrase([planner]) || 'the AI model'}.` : '');
   const line = readLine(t, files);
   const starting = <><span className="ui-spinner" />Starting…</>;
   const mapButton = (label: string, accent: boolean) => (

@@ -1,143 +1,139 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+// The course program of an existing book. Its state lives in the page (useProgramForm), so closing its line loses nothing,
+// and the list of items is mounted only while the line is open.
+import { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ExamFormat, ProgramItem } from '@smartbuilder/domain';
+import type { CourseProgram, ExamFormat, ProgramItem } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk, useProgram, useProject, useRun } from '../../lib/queries';
-import { newId, plural, runCounts, slugify, timeAgo } from '../../lib/format';
+import { newId, plural, runCounts, timeAgo } from '../../lib/format';
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
+import { useRouteLabel } from '../sources/data';
+import { modelsPhrase } from '../sources/model';
+import { EMPTY_PROGRAM, adoptProgram, programDraftOf, programEdits, validUrl, withKeys, type Problem, type ProgramDraft } from './form';
 
-/** An item in the editor. New rows have no key until they are saved. */
-type Row = ProgramItem & { rid: string };
-
-const DEFAULT_EXAM: ExamFormat = { written: true, oral: false, proofs: 'some', summary: '' };
 const PROOFS: { value: ExamFormat['proofs']; label: string }[] = [
   { value: 'required', label: 'Proofs are asked' },
   { value: 'some', label: 'Only the listed ones' },
   { value: 'none', label: 'No proofs' },
 ];
 
-const toRows = (items: ProgramItem[]): Row[] => items.map((i) => ({ ...i, rid: i.key }));
-
-const cleanProofs = (proofs: string[]) => proofs.map((l) => l.trim()).filter(Boolean);
-
-/**
- * The items as the service stores them: existing keys are kept, new rows get a kebab-case key from the title that no other
- * row uses and no saved item used, so a row added after removing an item never takes over the removed item's key.
- */
-function withKeys(rows: Row[], saved: ProgramItem[]): ProgramItem[] {
-  const taken = new Set([...rows.filter((r) => r.key).map((r) => r.key), ...saved.map((i) => i.key)]);
-  return rows.map(({ rid: _rid, ...item }) => {
-    const clean = { ...item, title: item.title.trim(), proofs: cleanProofs(item.proofs) };
-    if (clean.key) return clean;
-    const base = slugify(clean.title).slice(0, 70) || 'item';
-    let key = base;
-    for (let n = 2; taken.has(key); n++) key = `${base}-${n}`;
-    taken.add(key);
-    return { ...clean, key };
-  });
+interface State {
+  /** The program as the service last sent it, and the editor. */
+  saved: ProgramDraft;
+  draft: ProgramDraft;
+  adopted: boolean;
 }
 
-// Fixed field order, so the comparison does not depend on how the service orders its JSON.
-const norm = (i: ProgramItem) => ({ key: i.key, title: i.title.trim(), details: i.details, proofs: cleanProofs(i.proofs) });
-const normExam = (e: ExamFormat) => ({ written: e.written, oral: e.oral, proofs: e.proofs, summary: e.summary });
-
-const validUrl = (v: string) => { try { return /^https?:$/.test(new URL(v).protocol); } catch { return false; } };
-
-export function ProgramCard({ pid }: { pid: string }) {
+/** `carried` is what New book could not save: the text and address show up as unsaved. */
+export function useProgramForm(pid: string, carried?: { text: string; url: string }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const programQ = useProgram(pid);
+  const query = useProgram(pid);
   const project = useProject(pid);
-  const program = programQ.data ?? null;
+  const program = query.data ?? null;
+  const [state, setState] = useState<State>(() => ({ saved: EMPTY_PROGRAM, draft: carried ? { ...EMPTY_PROGRAM, ...carried } : EMPTY_PROGRAM, adopted: false }));
 
-  const [text, setText] = useState('');
-  const [url, setUrl] = useState('');
-  const [rows, setRows] = useState<Row[]>([]);
-  const [exam, setExam] = useState<ExamFormat>(DEFAULT_EXAM);
-  const [synced, setSynced] = useState<string | null>(null);
-  const [force, setForce] = useState(false);
-  const [confirmRead, setConfirmRead] = useState(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
-
-  const parsing = program?.status === 'parsing';
-  // The fields wait for the saved program: it is copied into them when it arrives, which would replace what was typed before.
-  // They stay disabled until the copy has run too: the effect below runs after the render that ends the loading, and text
-  // typed in between was joined to the saved address.
-  const loading = programQ.isPending || (!!program && program.status !== 'parsing' && synced === null);
-  const showItems = !!program && !parsing && (program.status === 'ready' || program.items.length > 0);
-  const items = withKeys(rows, program?.items ?? []);
-  const dirty = !!program && (JSON.stringify(rows.map(norm)) !== JSON.stringify(program.items.map(norm)) || JSON.stringify(normExam(exam)) !== JSON.stringify(normExam(program.examFormat)));
-  const textDirty = !!program && (text !== program.text || (url.trim() || null) !== program.url);
-
-  // Adopt what the service saved, unless the author has unsaved edits (or just asked for a fresh reading).
   useEffect(() => {
-    if (!program || parsing) return;
-    if (synced === null) { setText(program.text); setUrl(program.url ?? ''); }
-    if (program.updatedAt === synced) return;
-    if (synced !== null && dirty && !force) return;
-    setRows(toRows(program.items));
-    setExam(program.examFormat);
-    setText(program.text);
-    setUrl(program.url ?? '');
-    setSynced(program.updatedAt);
-    setForce(false);
-  }, [program, parsing, synced, dirty, force]);
+    if (query.data === undefined) return;
+    const next = programDraftOf(query.data);
+    setState((s) => ({ saved: next, draft: adoptProgram(s.saved, s.draft, next), adopted: true }));
+  }, [query.data]);
+
+  const { draft, saved, adopted } = state;
+  const edits = programEdits(saved, draft);
+  const set = useCallback((patch: Partial<ProgramDraft>) => setState((s) => ({ ...s, draft: { ...s.draft, ...patch } })), []);
+  const setRow = (rid: string, patch: Partial<ProgramItem>) => setState((s) => ({ ...s, draft: { ...s.draft, rows: s.draft.rows.map((r) => (r.rid === rid ? { ...r, ...patch } : r)) } }));
+  /** Takes `p` as both the saved program and the editor. */
+  const reset = (p: CourseProgram | null) => { const next = programDraftOf(p); setState({ saved: next, draft: next, adopted: true }); };
 
   const run = project.data?.activeRun;
   const programRun = run && run.kind === 'program' && !['completed', 'failed', 'cancelled'].includes(run.status) ? run : null;
-  const runDetail = useRun(programRun?.id);
-  const taskNow = (runDetail.data?.tasks ?? []).find((t) => t.state === 'running')?.label;
-  const counts = programRun ? runCounts(programRun) : null;
+  const detail = useRun(programRun?.id);
 
   const refresh = () => { void qc.invalidateQueries({ queryKey: qk.program(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); };
 
+  const input = () => ({ text: draft.text, url: draft.url.trim() || null });
   const read = useMutation({
-    mutationFn: () => api('PUT /api/projects/:id/program', { params: { id: pid }, body: { text, url: url.trim() || null } }),
+    mutationFn: () => api('PUT /api/projects/:id/program', { params: { id: pid }, body: input() }),
     onSuccess: (r) => {
       qc.setQueryData(qk.program(pid), r.program);
-      setForce(true);
-      toast('Reading the course program', { action: { label: 'Open run', to: `/books/${pid}/run` } });
+      // The author confirmed that the reading replaces the list, so their edits of it go now.
+      reset(r.program);
+      toast('Reading the course program', { action: { label: 'Open job', to: `/books/${pid}/run` } });
       refresh();
     },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
-
-  const save = useMutation({
-    mutationFn: () => api('PUT /api/projects/:id/program/items', { params: { id: pid }, body: { items, examFormat: exam } }),
-    onSuccess: (p) => {
-      qc.setQueryData(qk.program(pid), p);
-      setRows(toRows(p.items)); setExam(p.examFormat); setSynced(p.updatedAt);
-      toast('Course program saved');
-      refresh();
-    },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
-
   const remove = useMutation({
     mutationFn: () => api('DELETE /api/projects/:id/program', { params: { id: pid } }),
     onSuccess: () => {
       qc.setQueryData(qk.program(pid), null);
-      setRows([]); setExam(DEFAULT_EXAM); setText(''); setUrl(''); setSynced(null); setForce(false); setConfirmRemove(false);
+      reset(null);
       toast('Course program removed');
       refresh();
     },
-    onError: (e) => { setConfirmRemove(false); toast(errorText(e), { tone: 'danger' }); },
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
 
-  const urlBad = url.trim() !== '' && !validUrl(url.trim());
-  const nothingToRead = !text.trim() && !url.trim();
-  const readDisabled = loading || nothingToRead || urlBad || read.isPending || parsing;
-  const startRead = () => { if (rows.length > 0) setConfirmRead(true); else read.mutate(); };
+  const loading = !adopted && !query.error;
+  const parsing = program?.status === 'parsing';
+  const dirty = edits.input || edits.items;
+  const urlBad = draft.url.trim() !== '' && !validUrl(draft.url.trim());
+  const nothing = !draft.text.trim() && !draft.url.trim();
+  const missingTitle = draft.rows.some((r) => !r.title.trim());
 
-  const missingTitle = rows.some((r) => !r.title.trim());
-  const saveDisabled = !dirty || missingTitle || save.isPending || parsing;
+  const problems: Problem[] = [];
+  const problem = (control: string, message: string) => problems.push({ line: 'program', control, message });
+  if (edits.input && urlBad) problem('pg-url', 'Fix the course guide address.');
+  else if (edits.input && nothing && program) problem('pg-text', 'The program has no text and no address. To take it away, open the line and press Remove program.');
+  if (edits.items && missingTitle) problem('pg-items', 'Every program item needs a title.');
 
-  const setRow = (rid: string, patch: Partial<ProgramItem>) => setRows((l) => l.map((r) => (r.rid === rid ? { ...r, ...patch } : r)));
+  /**
+   * Saves what was edited, without asking any model to read it. The text goes first, so the items saved after it keep the
+   * status of a read program.
+   */
+  const save = async () => {
+    if (!dirty) return;
+    const items = edits.items && program ? { items: withKeys(draft.rows, program.items), examFormat: draft.exam } : null;
+    if (edits.input && !nothing) {
+      const r = await api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(), read: false } });
+      qc.setQueryData(qk.program(pid), r.program);
+    }
+    if (items) {
+      const p = await api('PUT /api/projects/:id/program/items', { params: { id: pid }, body: items });
+      qc.setQueryData(qk.program(pid), p);
+      reset(p);
+    } else {
+      setState((s) => ({ ...s, saved: { ...s.saved, text: s.draft.text, url: s.draft.url } }));
+    }
+    refresh();
+  };
 
-  // The card sits inside the book form: Enter in a field must not submit the whole setup.
+  return {
+    pid, program, draft, loading, parsing, dirty, urlBad, nothing, missingTitle, problems, read, remove, save, set, setRow,
+    /** Back to the saved program. */
+    discard: () => setState((s) => ({ ...s, draft: s.saved })),
+    error: query.error,
+    taskNow: (detail.data?.tasks ?? []).find((t) => t.state === 'running')?.label,
+    counts: programRun ? runCounts(programRun) : null,
+  };
+}
+export type ProgramForm = ReturnType<typeof useProgramForm>;
+
+export function ProgramFields({ f }: { f: ProgramForm }) {
+  const { pid, program, draft, loading, parsing, urlBad } = f;
+  const model = modelsPhrase([useRouteLabel('planner')]) || 'the AI model';
+  const [confirmRead, setConfirmRead] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const { rows, exam } = draft;
+  const showItems = !!program && !parsing && (program.status === 'ready' || program.items.length > 0);
+  const locked = loading || parsing;
+  const readDisabled = locked || f.nothing || urlBad || f.read.isPending;
+  const startRead = () => { if (rows.length > 0) setConfirmRead(true); else f.read.mutate(); };
+  // Enter in a field must not save the whole page; in the address field it reads the program.
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
       e.preventDefault();
@@ -146,17 +142,8 @@ export function ProgramCard({ pid }: { pid: string }) {
   };
 
   return (
-    <section className="ui-card ui-card--pad su-section pg-card" aria-labelledby="su-program" onKeyDown={onKeyDown}>
-      <div className="pg-head">
-        <div>
-          <h2 id="su-program" className="ui-panel-title">Course program</h2>
-          <p className="ui-field__hint">Paste the program from the PoliTo course guide, or give its address. The builder reads it into the list of topics the exam can ask, and the outline follows that list.</p>
-        </div>
-        {program && (
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--danger" onClick={() => setConfirmRemove(true)} disabled={parsing}><Icon name="trash" />Remove program</button>
-        )}
-      </div>
-
+    <div className="pg-fields" onKeyDown={onKeyDown}>
+      <p className="ui-field__hint">Paste the program from the PoliTo course guide, or give its address. The builder reads it into the list of topics the exam can ask, and the outline follows that list.</p>
       {loading && (
         <div className="ui-banner ui-banner--info" role="status">
           <span className="ui-spinner pg-spin" aria-hidden="true" />
@@ -168,20 +155,23 @@ export function ProgramCard({ pid }: { pid: string }) {
       )}
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="pg-text">Program text</label>
-        <textarea id="pg-text" className="ui-textarea pg-text" rows={6} disabled={loading} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Programma\n1. Successioni e serie numeriche …\n\nModalità d’esame\nProva scritta di 2 ore, orale facoltativo …'} />
+        <textarea id="pg-text" className="ui-textarea pg-text" rows={6} disabled={locked} value={draft.text} onChange={(e) => f.set({ text: e.target.value })} placeholder={'Programma\n1. Successioni e serie numeriche …\n\nModalità d’esame\nProva scritta di 2 ore, orale facoltativo …'} />
         <span className="ui-field__hint">Include the exam rules ("Modalità d’esame") when the guide has them. They set how much weight proofs get.</span>
       </div>
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="pg-url">Course guide address</label>
-        <input id="pg-url" className="ui-input" type="url" inputMode="url" disabled={loading} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://didattica.polito.it/pls/portal30/gap.pkg_guide.viewGap?…" aria-invalid={urlBad} aria-describedby="pg-url-hint" />
+        <input id="pg-url" className="ui-input" type="url" inputMode="url" disabled={locked} value={draft.url} onChange={(e) => f.set({ url: e.target.value })} placeholder="https://didattica.polito.it/pls/portal30/gap.pkg_guide.viewGap?…" aria-invalid={urlBad} aria-describedby="pg-url-hint" />
         <span id="pg-url-hint" className={`ui-field__hint${urlBad ? ' su-bad' : ''}`}>{urlBad ? 'Use a full address that starts with https://.' : 'Optional. The page is read together with the text above.'}</span>
       </div>
 
       <div className="ui-row">
-        <button type="button" className="ui-btn ui-btn--accent" onClick={startRead} disabled={readDisabled}>
+        <button type="button" className="ui-btn" onClick={startRead} disabled={readDisabled}>
           {parsing ? <><span className="ui-spinner" />Reading…</> : program && program.items.length ? 'Read again' : 'Read program'}
         </button>
-        {program?.parsedAt && !parsing && <span className="ui-muted pg-when">Last read {timeAgo(program.parsedAt)}{textDirty ? ', before your changes to the text' : ''}</span>}
+        <span className="ui-muted pg-when">Sends the text and the page to {model}.{program?.parsedAt && !parsing ? ` Last read ${timeAgo(program.parsedAt)}.` : ''}</span>
+        {program && (
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--danger pg-remove" onClick={() => setConfirmRemove(true)} disabled={parsing}><Icon name="trash" />Remove program</button>
+        )}
       </div>
 
       {parsing && (
@@ -189,7 +179,7 @@ export function ProgramCard({ pid }: { pid: string }) {
           <span className="ui-spinner pg-spin" aria-hidden="true" />
           <div className="ui-banner__body">
             <span className="ui-banner__title">Reading the program</span>
-            <span>{taskNow ? `${taskNow}. ` : ''}{counts && counts.total ? `${counts.done} of ${plural(counts.total, 'step')} done. ` : ''}The list appears here when it is ready. <Link className="ui-btn ui-btn--link" to={`/books/${pid}/run`}>Open run</Link></span>
+            <span>{f.taskNow ? `${f.taskNow}. ` : ''}{f.counts && f.counts.total ? `${f.counts.done} of ${plural(f.counts.total, 'step')} done. ` : ''}The list appears here when it is ready. <Link className="ui-btn ui-btn--link" to={`/books/${pid}/run`}>Open job</Link></span>
           </div>
         </div>
       )}
@@ -202,35 +192,36 @@ export function ProgramCard({ pid }: { pid: string }) {
           </div>
         </div>
       )}
-      {programQ.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(programQ.error)}</div>}
+      {program?.status === 'idle' && program.items.length > 0 && <p className="ui-field__hint">The text was changed after the list was read from it. Press Read again to update the list.</p>}
+      {f.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(f.error)}</div>}
 
       {showItems && (
         <>
           <hr className="pg-rule" />
           <div className="pg-items-head">
-            <h3 className="pg-sub">Program items <span className="ui-muted">({rows.length})</span></h3>
+            <h4 className="pg-sub">Program items <span className="ui-muted">({rows.length})</span></h4>
             <p className="ui-field__hint">The outline gives every item a section, or leaves it out with a reason. Keep the program’s own wording in the details.</p>
           </div>
           {rows.length === 0 && <p className="ui-muted">No items were found. Add them by hand or change the text and read it again.</p>}
-          <ol className="pg-items">
+          <ol className="pg-items" id="pg-items" tabIndex={-1}>
             {rows.map((r, k) => (
               <li key={r.rid} className="pg-item">
                 <div className="pg-item__top">
                   <span className="pg-num ui-mono">{k + 1}</span>
-                  <input className="ui-input pg-item__title" aria-label={`Title of item ${k + 1}`} value={r.title} onChange={(e) => setRow(r.rid, { title: e.target.value })} aria-invalid={!r.title.trim()} placeholder="Title" />
-                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm ui-btn--danger" aria-label={`Remove item ${k + 1}`} onClick={() => setRows((l) => l.filter((x) => x.rid !== r.rid))}><Icon name="trash" /></button>
+                  <input className="ui-input pg-item__title" aria-label={`Title of item ${k + 1}`} value={r.title} onChange={(e) => f.setRow(r.rid, { title: e.target.value })} aria-invalid={!r.title.trim()} placeholder="Title" />
+                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm ui-btn--danger" aria-label={`Remove item ${k + 1}`} onClick={() => f.set({ rows: rows.filter((x) => x.rid !== r.rid) })}><Icon name="trash" /></button>
                 </div>
                 <div className="pg-item__body">
                   <div className="ui-field">
                     <label className="ui-field__label pg-small" htmlFor={`pg-d-${r.rid}`}>Details</label>
-                    <textarea id={`pg-d-${r.rid}`} className="ui-textarea pg-lines" rows={2} value={r.details} onChange={(e) => setRow(r.rid, { details: e.target.value })} />
+                    <textarea id={`pg-d-${r.rid}`} className="ui-textarea pg-lines" rows={2} value={r.details} onChange={(e) => f.setRow(r.rid, { details: e.target.value })} />
                   </div>
                   <div className="ui-field">
                     <label className="ui-field__label pg-small" htmlFor={`pg-p-${r.rid}`}>Proofs asked</label>
                     <textarea
                       id={`pg-p-${r.rid}`} className="ui-textarea pg-lines" rows={2} value={r.proofs.join('\n')}
-                      onChange={(e) => setRow(r.rid, { proofs: e.target.value.split('\n') })}
-                      onBlur={(e) => setRow(r.rid, { proofs: e.target.value.split('\n').map((l) => l.trim()).filter(Boolean) })}
+                      onChange={(e) => f.setRow(r.rid, { proofs: e.target.value.split('\n') })}
+                      onBlur={(e) => f.setRow(r.rid, { proofs: e.target.value.split('\n').map((l) => l.trim()).filter(Boolean) })}
                     />
                     <span className="ui-field__hint">One theorem per line. Leave empty when no proof is asked.</span>
                   </div>
@@ -238,45 +229,41 @@ export function ProgramCard({ pid }: { pid: string }) {
               </li>
             ))}
           </ol>
-          <button type="button" className="ui-btn ui-btn--sm pg-add" onClick={() => setRows((l) => [...l, { rid: newId('pi'), key: '', title: '', details: '', proofs: [] }])}><Icon name="plus" />Add item</button>
+          <button type="button" className="ui-btn ui-btn--sm pg-add" onClick={() => f.set({ rows: [...rows, { rid: newId('pi'), key: '', title: '', details: '', proofs: [] }] })}><Icon name="plus" />Add item</button>
 
           <hr className="pg-rule" />
-          <h3 className="pg-sub">Exam format</h3>
+          <h4 className="pg-sub">Exam format</h4>
           <fieldset className="su-fieldset">
             <legend className="ui-field__label">Parts</legend>
-            <div className="ui-row">
-              <label className="ui-check"><input type="checkbox" checked={exam.written} onChange={(e) => setExam({ ...exam, written: e.target.checked })} />Written</label>
-              <label className="ui-check"><input type="checkbox" checked={exam.oral} onChange={(e) => setExam({ ...exam, oral: e.target.checked })} />Oral</label>
+            <div className="ui-row su-choices">
+              <label className="ui-check"><input type="checkbox" checked={exam.written} onChange={(e) => f.set({ exam: { ...exam, written: e.target.checked } })} />Written</label>
+              <label className="ui-check"><input type="checkbox" checked={exam.oral} onChange={(e) => f.set({ exam: { ...exam, oral: e.target.checked } })} />Oral</label>
             </div>
           </fieldset>
           <fieldset className="su-fieldset">
             <legend className="ui-field__label">Proofs at the exam</legend>
-            <div className="ui-row" role="radiogroup" aria-label="Proofs at the exam">
+            <div className="ui-row su-choices" role="radiogroup" aria-label="Proofs at the exam">
               {PROOFS.map((p) => (
-                <label key={p.value} className="ui-check"><input type="radio" name="pg-proofs" checked={exam.proofs === p.value} onChange={() => setExam({ ...exam, proofs: p.value })} />{p.label}</label>
+                <label key={p.value} className="ui-check"><input type="radio" name="pg-proofs" checked={exam.proofs === p.value} onChange={() => f.set({ exam: { ...exam, proofs: p.value } })} />{p.label}</label>
               ))}
             </div>
             <p className="ui-field__hint">With proofs asked, sections give the complete proof and mark it. With none, the weight goes to methods and worked exercises.</p>
           </fieldset>
           <div className="ui-field">
             <label className="ui-field__label" htmlFor="pg-summary">Summary</label>
-            <textarea id="pg-summary" className="ui-textarea" rows={3} value={exam.summary} onChange={(e) => setExam({ ...exam, summary: e.target.value })} placeholder="Parts, length, what is allowed, how it is graded" />
+            <textarea id="pg-summary" className="ui-textarea" rows={3} value={exam.summary} onChange={(e) => f.set({ exam: { ...exam, summary: e.target.value } })} placeholder="Parts, length, what is allowed, how it is graded" />
           </div>
-
-          <div className="ui-row">
-            <button type="button" className="ui-btn ui-btn--accent" onClick={() => save.mutate()} disabled={saveDisabled}>Save program</button>
-            {missingTitle ? <span className="ui-muted pg-when">Every item needs a title.</span> : dirty ? <span className="ui-muted pg-when">Unsaved changes.</span> : <span className="ui-muted pg-when">Saved.</span>}
-          </div>
+          {f.missingTitle && <p className="ui-field__hint su-bad">Every item needs a title.</p>}
         </>
       )}
 
       <ConfirmDialog
         open={confirmRead}
         title="Read the program again"
-        message="The list and the exam format below are replaced by a fresh reading, including edits you saved. Items whose title stays the same keep their key, so sections that use them stay linked."
+        message="The list and the exam format below are replaced by a fresh reading, including your edits. Items whose title stays the same keep their key, so sections that use them stay linked."
         confirmLabel="Read again"
         onClose={() => setConfirmRead(false)}
-        onConfirm={() => { setConfirmRead(false); read.mutate(); }}
+        onConfirm={() => { setConfirmRead(false); f.read.mutate(); }}
       />
       <ConfirmDialog
         open={confirmRemove}
@@ -284,10 +271,10 @@ export function ProgramCard({ pid }: { pid: string }) {
         message="The book goes back to planning from the sources alone. Sections keep their text. The links between sections and program items are dropped the next time you save the outline."
         confirmLabel="Remove program"
         danger
-        busy={remove.isPending}
+        busy={f.remove.isPending}
         onClose={() => setConfirmRemove(false)}
-        onConfirm={() => remove.mutate()}
+        onConfirm={() => f.remove.mutate(undefined, { onSettled: () => setConfirmRemove(false) })}
       />
-    </section>
+    </div>
   );
 }

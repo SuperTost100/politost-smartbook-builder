@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { BookOptions } from '@smartbuilder/domain';
-import { changedFields, compareStored, splitAuthors, wholeNumberIn, withFields, withoutFields, type SetupValues } from './form.ts';
+import type { BookOptions, CourseProgram } from '@smartbuilder/domain';
+import {
+  EMPTY_PROGRAM, adoptProgram, changedFields, changedLines, compareStored, draftFrom, fillDraft, lineSummary, problemsOf, programDraftOf, programEdits, programSummary,
+  setupValues, shown, splitAuthors, valuesOf, wholeNumberIn, withFields, withKeys, withoutFields, type SetupValues,
+} from './form.ts';
 
 test('a number field takes whole numbers in its range and refuses the rest', () => {
   assert.equal(wholeNumberIn('3', 1, 5), 3);
@@ -81,4 +84,97 @@ test('an area cleared to Automatic in both tabs is settled', () => {
   const patch = changedFields(pinned, book);
   assert.deepEqual(compareStored(pinned, book, patch).settled, ['options.subjectArea']);
   assert.deepEqual(withoutFields(patch, ['options.subjectArea']), {});
+});
+
+// A book saved before the two exam questions existed: it has neither.
+const saved = setupValues({ ...book, options });
+
+test('the exam answers are sent only when changed, and ticking then unticking leaves nothing to send', () => {
+  assert.deepEqual(saved.options.examKinds, []);
+  assert.deepEqual(changedFields(saved, valuesOf(draftFrom(saved))), {});
+  const d = draftFrom(saved);
+  const ticked = { ...d, options: { ...d.options, examKinds: ['oral' as const], examNotes: 'Un caso di studio' } };
+  assert.deepEqual(changedFields(saved, valuesOf(ticked)), { options: { examKinds: ['oral'], examNotes: 'Un caso di studio' } });
+  assert.deepEqual(changedLines(saved, ticked), ['exam']);
+  // A stored list in another order is read in the order of the form, so it is not a change.
+  assert.deepEqual(setupValues({ ...book, options: { ...options, examKinds: ['oral', 'exercises'] } }).options.examKinds, ['exercises', 'oral']);
+});
+
+test('a line is marked changed by its own fields, and a number that is not a number counts', () => {
+  const d = draftFrom(saved);
+  assert.deepEqual(changedLines(saved, d), []);
+  assert.deepEqual(changedLines(saved, { ...d, title: ' Analisi 1 ' }), [], 'spaces around a title are not saved');
+  assert.deepEqual(changedLines(saved, { ...d, subject: 'Fisica', slug: 'x', options: { ...d.options, outlineGate: false } }), ['subject', 'about', 'approvals']);
+  assert.deepEqual(changedLines(saved, { ...d, numbers: { ...d.numbers, reviewSamples: '' } }), ['usage']);
+});
+
+test('what stops a save names the line and the control of each field', () => {
+  const d = draftFrom(saved);
+  assert.deepEqual(problemsOf(d), []);
+  const bad = { ...d, title: ' ', slug: 'No Good', lang: 'other' as const, otherLang: 'f', numbers: { ...d.numbers, exercisesPerHotTopic: '31' } };
+  assert.deepEqual(problemsOf(bad).map((p) => [p.line, p.control]), [['title', 'su-title'], ['language', 'su-lang-other'], ['about', 'su-slug'], ['practice', 'su-eph']]);
+});
+
+test('each line says its current values in plain words', () => {
+  assert.equal(lineSummary('language', saved), 'Italian');
+  assert.equal(lineSummary('area', { ...saved, subject: 'Elettronica', options: { ...saved.options, subjectArea: 'physics' } }), 'Physics');
+  assert.equal(lineSummary('area', { ...saved, subject: 'Elettronica' }), 'Electronics, chosen automatically');
+  assert.equal(lineSummary('exam', saved), 'Not filled in');
+  assert.equal(lineSummary('exam', { ...saved, options: { ...saved.options, examKinds: ['exercises', 'quiz'] } }), 'Written with exercises, multiple choice');
+  assert.equal(lineSummary('exam', { ...saved, options: { ...saved.options, examNotes: 'Solo orale' } }), 'Solo orale');
+  assert.equal(lineSummary('about', saved), 'Authors: A. File name: analisi-1');
+  assert.equal(lineSummary('readers', { ...saved, audience: '', goals: '' }), 'Not filled in');
+  assert.equal(lineSummary('content', { ...saved, options: { ...saved.options, ide: false, figures: false, graphs: false } }), 'Your material only, no figures, no graphs, no code examples');
+  assert.equal(lineSummary('practice', saved), '3 questions per topic, 6 per topic that exams ask often');
+  assert.equal(lineSummary('approvals', saved), 'The outline and chapter 1 wait for you');
+  assert.equal(lineSummary('approvals', { ...saved, options: { ...saved.options, outlineGate: false, firstChapterGate: false } }), 'Nothing waits for you');
+  assert.equal(lineSummary('usage', { ...saved, options: { ...saved.options, noClaudeFallback: true, reviewSamples: 1 } }), 'Pause when Claude usage runs out, 1 reviewer read per chapter');
+  assert.equal(shown('options.examKinds', ['oral', 'quiz']), 'Oral; Multiple choice');
+  assert.equal(shown('options.examKinds', []), 'None');
+});
+
+test('filling the draft keeps what was typed after the form was sent', () => {
+  const sent = valuesOf({ ...draftFrom(saved), title: 'Mio' });
+  const typed = { ...draftFrom(saved), title: 'Mio', goals: 'Scritto durante la lettura' };
+  const stored = { ...saved, audience: 'Altro tab', goals: 'Altro tab' };
+  const filled = fillDraft(typed, stored, ['audience', 'goals'], sent);
+  assert.equal(filled.audience, 'Altro tab');
+  assert.equal(filled.goals, 'Scritto durante la lettura');
+  assert.equal(fillDraft(typed, stored, ['goals']).goals, 'Altro tab', 'Reload takes the saved value');
+  assert.equal(fillDraft(typed, { ...saved, options: { ...saved.options, reviewSamples: 4 } }, ['options.reviewSamples'], sent).numbers.reviewSamples, '4');
+});
+
+const program: CourseProgram = {
+  projectId: 'p1', text: 'Programma', url: null, sourceText: '', status: 'ready', error: null, parsedAt: '2026-12-24T10:00:00Z', updatedAt: '2026-12-24T10:00:00Z',
+  items: [{ key: 'derivate', title: 'Derivate', details: '', proofs: [] }], examFormat: { written: true, oral: false, proofs: 'some', summary: '' },
+};
+
+test('the course program line says how many items it has and when it was read', () => {
+  const today = new Date('2026-12-31T10:00:00Z');
+  assert.equal(programSummary(null), 'Not added');
+  assert.equal(programSummary(program, today), '1 item, read on 24 Dec');
+  assert.equal(programSummary(program, new Date('2027-01-02T10:00:00Z')), '1 item, read on 24 Dec 2026');
+  assert.equal(programSummary({ ...program, status: 'idle' }, today), '1 item, text changed since they were read');
+  assert.equal(programSummary({ ...program, status: 'idle', items: [], parsedAt: null }), 'Saved, not read yet');
+  assert.equal(programSummary({ ...program, status: 'parsing' }), 'Being read');
+  assert.equal(programSummary({ ...program, status: 'failed', items: [] }), 'Could not be read');
+});
+
+test('the program editor takes what the service sends, except in a part the author edited', () => {
+  const first = programDraftOf(program);
+  assert.deepEqual(programEdits(first, first), { input: false, items: false });
+  const next = programDraftOf({ ...program, text: 'Nuovo programma', items: [] });
+  assert.deepEqual(adoptProgram(first, first, next), next);
+  const typed = { ...first, text: 'Il mio testo' };
+  assert.deepEqual(adoptProgram(first, typed, next), { ...next, text: 'Il mio testo', url: '' });
+  const edited = { ...first, rows: [{ ...first.rows[0], title: 'Derivate e differenziali' }] };
+  assert.deepEqual(programEdits(first, edited), { input: false, items: true });
+  assert.equal(adoptProgram(first, edited, next).rows[0].title, 'Derivate e differenziali');
+  // What New book could not save is typed before the empty program arrives, and stays.
+  assert.equal(adoptProgram(EMPTY_PROGRAM, { ...EMPTY_PROGRAM, text: 'Incollato' }, EMPTY_PROGRAM).text, 'Incollato');
+});
+
+test('a new program row gets a key no saved item used', () => {
+  const row = { rid: 'r', key: '', title: 'Derivate', details: '', proofs: [' x ', ''] };
+  assert.deepEqual(withKeys([row], program.items), [{ key: 'derivate-2', title: 'Derivate', details: '', proofs: ['x'] }]);
 });

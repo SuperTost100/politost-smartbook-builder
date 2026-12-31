@@ -63,9 +63,10 @@ test('create a book', async ({ page }) => {
   await page.getByRole('button', { name: 'New book' }).first().click();
   await expect(page).toHaveURL(/\/new$/);
   await page.getByLabel('Title', { exact: true }).fill('Analisi matematica 1');
-  await expect(page.getByLabel('Slug')).toHaveValue('analisi-matematica-1');
-  await page.getByLabel('Subject', { exact: true }).fill('Analisi matematica');
-  await page.getByLabel('Authors').fill('Tost');
+  await page.getByLabel('Course or module', { exact: true }).fill('Analisi matematica');
+  await page.getByRole('button', { name: /More options/ }).click();
+  await expect(page.getByLabel('File name')).toHaveValue('analisi-matematica-1');
+  await page.getByLabel('Authors', { exact: true }).fill('Tost');
   await page.getByRole('button', { name: 'Create book' }).click();
   await expect(page).toHaveURL(/\/books\/[^/]+\/sources/);
   bookId = new URL(page.url()).pathname.split('/')[2];
@@ -76,11 +77,12 @@ test('create a book', async ({ page }) => {
 test('upload fixtures/sample.md and see it in Sources', async ({ page }) => {
   await page.goto(`/books/${bookId}/sources`);
   await page.getByTestId('source-file-input').setInputFiles({ name: 'sample.md', mimeType: 'text/markdown', buffer: Buffer.from(readFileSync(FIXTURE)) });
-  const row = page.getByRole('list', { name: 'Sources' }).getByRole('listitem').filter({ hasText: 'sample.md' });
+  const row = page.getByRole('list', { name: 'Theory files' }).getByRole('listitem').filter({ hasText: 'sample.md' });
   await expect(row).toBeVisible();
+  await row.getByRole('button', { name: /^sample\.md/ }).click();
   await expect(row.getByText(/^Markdown, \d+ pages?, /)).toBeVisible({ timeout: 20_000 });
   // Adding a file reads it on this computer only: no run starts, and the next step waits for the Map topics button.
-  await expect(page.getByRole('region', { name: 'What happens next' })).toContainText('1 file read.');
+  await expect(page.getByRole('region', { name: 'Next action' })).toContainText(/(\d+) of \1 pages read\./);
   await expect(page.getByRole('button', { name: 'Map topics' })).toBeEnabled();
   await expect(page.getByRole('button', { name: /Idle/ })).toBeVisible();
   await row.getByText('Index of this file').click();
@@ -90,11 +92,16 @@ test('upload fixtures/sample.md and see it in Sources', async ({ page }) => {
 test('seed an outline through the API and approve it', async ({ page, request }) => {
   await seedOutline(request);
   await page.goto(`/books/${bookId}/outline`);
-  await expect(page.getByLabel('Title of chapter 1')).toHaveValue('Limiti');
-  await expect(page.getByLabel('Title of section 1.2')).toHaveValue('Limiti notevoli');
-  await page.getByRole('button', { name: 'Approve outline' }).click();
-  await expect(page.getByText('Outline approved')).toBeVisible();
-  await expect(page.getByText('Approved', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /1\s*Limiti/ }).click();
+  await expect(page.getByRole('heading', { name: 'Limiti notevoli' })).toBeVisible();
+  // No source covers the two sections, so the outline cannot be approved before the author says what to do with them.
+  const approve = page.getByRole('button', { name: 'Approve outline' });
+  await expect(approve).toBeDisabled();
+  await expect(page.getByText('2 sections still need a choice')).toBeVisible();
+  await page.getByRole('button', { name: 'Allow outside material for them' }).click();
+  await approve.click();
+  await expect(page.locator('.ui-toast')).toContainText('Outline approved');
+  await expect(page.getByText(/^Outline approved on .*: 1 chapter, 2 sections\.$/)).toBeVisible();
 });
 
 test('open the manuscript, edit and save a block', async ({ page }) => {
@@ -691,7 +698,7 @@ test('a new book takes the place of the New book form in the history, and a doub
   await page.getByRole('button', { name: 'New book' }).first().click();
   await expect(page).toHaveURL(/\/new$/);
   await page.getByLabel('Title', { exact: true }).fill('Libro creato una volta');
-  await page.getByLabel('Subject', { exact: true }).fill('Fisica');
+  await page.getByLabel('Course or module', { exact: true }).fill('Fisica');
   await page.getByRole('button', { name: 'Create book' }).dblclick();
   await expect(page).toHaveURL(/\/books\/[^/]+\/sources/);
   expect(await count('Libro creato una volta')).toBe(1);
@@ -706,7 +713,7 @@ test('a new book takes the place of the New book form in the history, and a doub
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('');
   // Enter pressed twice in a field also makes one book.
   await page.getByLabel('Title', { exact: true }).fill('Libro con Invio');
-  await page.getByLabel('Subject', { exact: true }).fill('Fisica');
+  await page.getByLabel('Course or module', { exact: true }).fill('Fisica');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/books\/[^/]+\/sources/);

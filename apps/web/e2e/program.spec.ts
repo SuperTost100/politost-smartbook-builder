@@ -1,20 +1,30 @@
 import { expect, test, type Page } from '@playwright/test';
-import { mockApi } from './mocks';
+import { mockApi, mockData } from './mocks';
 
 async function noOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 }
 
-test.describe('course program card', () => {
+/** Setup keeps the course program in one line: open it and return it. */
+async function openProgram(page: Page) {
+  const line = page.locator('#su-line-program');
+  await line.locator('> h3 > button').click();
+  return line;
+}
+
+test.describe('course program in Setup', () => {
   test.beforeEach(async ({ page }) => { await mockApi(page); });
 
   test('shows the parsed items, saves edits, and keeps keys of existing items', async ({ page }) => {
     await page.goto('/books/p1/settings');
-    const card = page.getByRole('region', { name: 'Course program' });
-    await expect(card.getByRole('heading', { name: 'Course program' })).toBeVisible();
+    const save = page.getByRole('button', { name: 'Save changes' });
+    // The closed line says what is there, and the list is not on the page until it opens.
+    await expect(page.locator('#su-line-program')).toContainText(/8 items, read on /);
+    await expect(page.getByLabel('Title of item 1')).toHaveCount(0);
+    const card = await openProgram(page);
     await expect(card.getByLabel('Title of item 1')).toHaveValue('Limiti di successioni');
     await expect(card.getByLabel('Program text')).toHaveValue(/Modalità d’esame/);
-    await expect(card.getByRole('button', { name: 'Save program' })).toBeDisabled();
+    await expect(save).toBeDisabled();
 
     await card.getByLabel('Title of item 1').fill('Limiti di successioni numeriche');
     await card.getByRole('button', { name: 'Add item' }).click();
@@ -22,29 +32,33 @@ test.describe('course program card', () => {
     await card.getByLabel('Proofs asked').last().fill('Teorema degli zeri');
     await card.getByLabel('Proofs are asked').check();
     await card.getByLabel('Summary').fill('Scritto di 2 ore.');
-    await expect(card.getByText('Unsaved changes.')).toBeVisible();
+    await expect(card.getByText('Unsaved changes')).toBeVisible();
 
-    // Enter inside the card must not submit the whole book form.
+    // Enter inside the program must not save the page.
+    let sent = 0;
+    page.on('request', (r) => { if (r.method() !== 'GET') sent++; });
     await card.getByLabel('Title of item 9').press('Enter');
-    await expect(page).toHaveURL(/\/books\/p1\/settings$/);
+    await expect(save).toBeEnabled();
+    expect(sent).toBe(0);
 
     const put = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/program/items'));
-    await card.getByRole('button', { name: 'Save program' }).click();
+    await save.click();
     const body = (await put).postDataJSON() as { items: { key: string; title: string; proofs: string[] }[]; examFormat: { proofs: string; summary: string } };
     expect(body.items).toHaveLength(9);
     expect(body.items[0]).toMatchObject({ key: 'limiti-successioni', title: 'Limiti di successioni numeriche' });
     expect(body.items[8]).toMatchObject({ key: 'teorema-dei-valori-intermedi', proofs: ['Teorema degli zeri'] });
     expect(body.examFormat).toMatchObject({ proofs: 'required', summary: 'Scritto di 2 ore.' });
-    await expect(page.getByText('Course program saved')).toBeVisible();
-    await expect(card.getByText('Saved.')).toBeVisible();
+    await expect(page.getByText('Setup saved')).toBeVisible();
+    await expect(card.getByText('Unsaved changes')).toHaveCount(0);
+    expect(sent).toBe(1); // the list only: the text was not edited
 
     await page.reload();
-    await expect(page.getByRole('region', { name: 'Course program' }).getByLabel('Title of item 9')).toHaveValue('Teorema dei valori intermedi');
+    await expect((await openProgram(page)).getByLabel('Title of item 9')).toHaveValue('Teorema dei valori intermedi');
   });
 
   test('reading again asks first, shows the run, then returns the new list', async ({ page }) => {
     await page.goto('/books/p1/settings');
-    const card = page.getByRole('region', { name: 'Course program' });
+    const card = await openProgram(page);
     await card.getByLabel('Course guide address').fill('not an address');
     await expect(card.getByText('Use a full address that starts with https://.')).toBeVisible();
     await expect(card.getByRole('button', { name: 'Read again' })).toBeDisabled();
@@ -68,7 +82,7 @@ test.describe('course program card', () => {
       await route.fallback();
     });
     await page.goto('/books/p1/settings');
-    const card = page.getByRole('region', { name: 'Course program' });
+    const card = await openProgram(page);
     // While it loads, the card says so above its disabled fields.
     await expect(card.getByRole('status').filter({ hasText: 'Loading the saved program' })).toBeVisible();
     await expect(card.getByLabel('Course guide address')).toBeDisabled();
@@ -80,51 +94,126 @@ test.describe('course program card', () => {
     await expect(card.getByText('Use a full address that starts with https://.')).toBeVisible();
   });
 
-  test('a new book has no program card yet and removes off-program sections by default', async ({ page }) => {
-    await page.goto('/new');
-    await expect(page.getByText('After you create the book, come back to Book setup')).toBeVisible();
-    await expect(page.getByLabel('Keep them with a note')).not.toBeChecked();
-    await expect(page.getByLabel('Remove off-program sections')).toBeChecked();
-  });
-
-  test('the book without a program shows the empty card', async ({ page }) => {
+  test('the book without a program shows the empty line, and Save changes keeps pasted text without reading it', async ({ page }) => {
     await page.unrouteAll();
     await mockApi(page, { program: false });
     await page.goto('/books/p1/settings');
-    const card = page.getByRole('region', { name: 'Course program' });
+    await expect(page.locator('#su-line-program')).toContainText('Not added');
+    const card = await openProgram(page);
     await expect(card.getByRole('button', { name: 'Read program' })).toBeDisabled();
     await card.getByLabel('Program text').fill('Programma\n1. Derivate');
     await expect(card.getByRole('button', { name: 'Read program' })).toBeEnabled();
     await expect(card.getByLabel('Title of item 1')).toHaveCount(0);
+    const put = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/program'));
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    expect((await put).postDataJSON()).toEqual({ text: 'Programma\n1. Derivate', url: null, read: false });
+    await expect(card).toContainText('Saved, not read yet');
+    await expect(card.getByText('Unsaved changes')).toHaveCount(0);
+  });
+});
+
+test.describe('New book', () => {
+  test.beforeEach(async ({ page }) => { await mockApi(page); });
+
+  /** Answers the create request with a book whose id the mock of the program accepts. */
+  async function createsBook(page: Page) {
+    const posted: Record<string, unknown>[] = [];
+    await page.route(/\/api\/projects$/, (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      posted.push(route.request().postDataJSON() as Record<string, unknown>);
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...mockData().projects[1], id: 'p9' }) });
+    });
+    return posted;
+  }
+
+  test('asks the six questions, keeps the rest in More options and saves the pasted program unread', async ({ page }) => {
+    const posted = await createsBook(page);
+    await page.goto('/new');
+    await expect(page.getByRole('heading', { name: 'New book', level: 1 })).toBeVisible();
+    await expect(page.getByLabel('Authors')).toHaveCount(0);
+    await page.getByRole('button', { name: /More options/ }).click();
+    await expect(page.getByLabel('Keep them with a note')).not.toBeChecked();
+    await expect(page.getByLabel('Remove off-program sections')).toBeChecked();
+
+    await page.getByLabel('Title', { exact: true }).fill('Economia dei media');
+    await page.getByLabel('Course or module', { exact: true }).fill('Economia dei media');
+    await page.getByLabel('Oral', { exact: true }).check();
+    await page.getByLabel('Course program (optional)').fill('Modulo 1. Industrie culturali');
+    const put = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/program'));
+    await page.getByRole('button', { name: 'Create book' }).click();
+    expect((await put).postDataJSON()).toEqual({ text: 'Modulo 1. Industrie culturali', url: null, read: false });
+    await expect(page).toHaveURL(/\/books\/p9\/sources$/);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ title: 'Economia dei media', slug: 'economia-dei-media', options: { examKinds: ['oral'] } });
+  });
+
+  test('names what is missing and opens More options for a problem inside it', async ({ page }) => {
+    const posted = await createsBook(page);
+    await page.goto('/new');
+    await page.getByRole('button', { name: 'Create book' }).click();
+    await expect(page.getByRole('region', { name: 'Next action' }).getByText('Add a title.')).toBeVisible();
+    await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
+    // A title with no Latin letters gives no file name, which only More options shows.
+    await page.getByLabel('Title', { exact: true }).fill('微积分');
+    await page.getByLabel('Course or module', { exact: true }).fill('Analisi');
+    await page.getByRole('button', { name: 'Create book' }).click();
+    await expect(page.getByLabel('File name')).toBeFocused();
+    expect(posted).toHaveLength(0);
+  });
+
+  test('a program that cannot be saved goes with the author to Setup, where it can be saved again', async ({ page }) => {
+    await createsBook(page);
+    let fail = true;
+    await page.route(/\/api\/projects\/p9\/program$/, (route) => {
+      if (route.request().method() === 'PUT' && fail) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'boom', message: 'The disk is full.' } }) });
+      if (route.request().method() === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: 'null' });
+      return route.fallback();
+    });
+    await page.goto('/new');
+    await page.getByLabel('Title', { exact: true }).fill('Economia dei media');
+    await page.getByLabel('Course or module', { exact: true }).fill('Economia');
+    await page.getByLabel('Course program (optional)').fill('Modulo 1. Industrie culturali');
+    await page.getByRole('button', { name: 'Create book' }).click();
+    await expect(page).toHaveURL(/\/books\/p9\/settings$/);
+    await expect(page.getByRole('alert')).toContainText('The disk is full.');
+    await expect(page.locator('#su-line-program').getByLabel('Program text')).toHaveValue('Modulo 1. Industrie culturali');
+    await expect(page.locator('#su-line-program')).toContainText('Unsaved changes');
+    fail = false;
+    const put = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/program'));
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    expect((await put).postDataJSON()).toEqual({ text: 'Modulo 1. Industrie culturali', url: null, read: false });
+    await expect(page.getByText('The book was created, but')).toHaveCount(0);
   });
 });
 
 test.describe('outline with a program', () => {
   test.beforeEach(async ({ page }) => { await mockApi(page); });
 
-  test('sections list their program items and the coverage names what is missing', async ({ page }) => {
+  test('the program coverage names what is missing, and an item can be left out with a reason', async ({ page }) => {
     await page.goto('/books/p1/outline');
-    const cov = page.getByRole('region', { name: 'Program coverage' });
-    await expect(cov.getByText('2 uncovered')).toBeVisible();
+    await expect(page.getByText(/Course program: \d+ of \d+ items have a section\./)).toBeVisible();
+    await page.getByRole('button', { name: /^Program coverage/ }).click();
+    const cov = page.locator('#ol-program');
+    await expect(cov.getByText('2 without a section')).toBeVisible();
     await expect(cov.getByText('Integrali impropri')).toBeVisible();
     await expect(cov.getByText('Il programma le rimanda al corso di Analisi 2.')).toBeVisible();
-    await expect(page.getByLabel('Program items of section 1.1').getByText('Limiti di successioni')).toBeVisible();
-    await expect(page.getByLabel('Program items of section 1.3').getByText('No program item')).toBeVisible();
-    await expect(page.getByText('Exam guide', { exact: true })).toBeVisible();
 
     await cov.getByRole('button', { name: 'Leave out' }).first().click();
     await cov.getByLabel(/Reason for leaving out/).fill('Fuori dal tempo del corso');
     await cov.locator('form').getByRole('button', { name: 'Leave out' }).click();
-    await expect(cov.getByText('1 uncovered')).toBeVisible();
+    await expect(cov.getByText('1 without a section')).toBeVisible();
     await expect(cov.getByText('Fuori dal tempo del corso')).toBeVisible();
   });
 
-  test('teaching a left-out item clears its exclusion', async ({ page }) => {
+  test('a section says when it teaches no item of the program, and teaching a left-out item clears its exclusion', async ({ page }) => {
     await page.goto('/books/p1/outline');
-    const cov = page.getByRole('region', { name: 'Program coverage' });
+    await page.getByRole('button', { name: /^Program coverage/ }).click();
+    const cov = page.locator('#ol-program');
     await expect(cov.getByText('Il programma le rimanda al corso di Analisi 2.')).toBeVisible();
-    const row = page.locator('.ol-section', { has: page.getByLabel('Title of section 1.3') });
-    await row.getByRole('button', { name: /topic/ }).click();
+    await page.getByRole('button', { name: /Limiti e continuità/ }).click();
+    const row = page.locator('.ol-section', { hasText: 'Continuità' });
+    await expect(row.getByText('No item of the course program.')).toBeVisible();
+    await row.getByRole('button', { name: 'Edit section 1.3' }).click();
     const picker = row.getByRole('group', { name: 'Program items' });
     await picker.getByLabel('Equazioni differenziali').check();
     await expect(cov.getByText('Il programma le rimanda al corso di Analisi 2.')).toHaveCount(0);
@@ -202,12 +291,17 @@ test.describe('alignment panel', () => {
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 } });
-  test('program card, outline and alignment fit the width', async ({ page }) => {
+  test('the program line, outline and alignment fit the width', async ({ page }) => {
     await mockApi(page);
-    for (const [path, name] of [['/books/p1/settings', 'Course program'], ['/books/p1/outline', 'Program coverage'], ['/books/p1/review', 'Course alignment']] as const) {
-      await page.goto(path);
-      await expect(page.getByRole('region', { name })).toBeVisible();
-      await noOverflow(page);
-    }
+    await page.goto('/books/p1/settings');
+    await expect((await openProgram(page)).getByLabel('Title of item 1')).toBeVisible();
+    await noOverflow(page);
+    await page.goto('/books/p1/outline');
+    await page.getByRole('button', { name: /^Program coverage/ }).click();
+    await expect(page.locator('#ol-program').getByText('Integrali impropri')).toBeVisible();
+    await noOverflow(page);
+    await page.goto('/books/p1/review');
+    await expect(page.getByRole('region', { name: 'Course alignment' })).toBeVisible();
+    await noOverflow(page);
   });
 });
