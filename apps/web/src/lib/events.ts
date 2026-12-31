@@ -5,7 +5,7 @@ import { apiUrl } from './api';
 
 const EVENT_TYPES: ServiceEvent['type'][] = [
   'task.state', 'task.progress', 'run.state', 'resource.state', 'link.state', 'content.saved', 'proposal.created', 'proposal.decided',
-  'issue.created', 'issue.updated', 'question.updated', 'asset.updated', 'enrichment.updated', 'outline.created', 'export.ready', 'log',
+  'issue.created', 'issue.updated', 'question.updated', 'change.decided', 'asset.updated', 'enrichment.updated', 'outline.created', 'export.ready', 'log',
 ];
 
 /**
@@ -30,6 +30,7 @@ const INVALIDATE: Record<string, string[]> = {
   'issue.created': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects'],
   'issue.updated': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects', 'changes'],
   'question.updated': ['questions', 'topics', 'changes', 'project', 'projects'],
+  'change.decided': ['changes'],
   'asset.updated': ['assets', 'preview'],
   'enrichment.updated': ['enrichments'],
   'resource.state': ['resources', 'pages', 'page', 'source-index', 'links', 'project', 'projects'],

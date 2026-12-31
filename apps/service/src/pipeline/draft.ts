@@ -9,6 +9,7 @@ import { bookFigureList, bookFigures, buildFigures, commitFigures, discardUnstor
 import { photosAvailable } from '../figures/stock.ts';
 import { gatherEvidence, transcribePage } from '../evidence/index.ts';
 import { FollowUpError, runRole, SessionEndedError, withRole, type RoleConversation } from '../llm/index.ts';
+import type { NewChanges } from '../repo/changeTracking.ts';
 import { carryCitations, currentHead, insertProposal } from '../repo/content.ts';
 import { TaskError, type TaskContext } from '../queue/queue.ts';
 import { readyProgram } from '../repo/program.ts';
@@ -128,7 +129,7 @@ export function evidenceText(ctx: AppContext, packet: EvidencePacket | null, max
  * model-written: the caller formats the model's part itself, so the author's own blocks are never rewritten. The result's
  * `markdown` is the text as stored, which is the text to lint.
  */
-export function commitAiRevision(ctx: AppContext, p: { projectId: string; nodeId: string; kind: 'section' | 'chapter-intro'; markdown: string; baseRevId: string | null; model: string; origin?: 'ai' | 'repair'; citations?: Record<string, string[]>; forceProposal?: boolean; runId?: string; taskId?: string; format?: boolean }) {
+export function commitAiRevision(ctx: AppContext, p: { projectId: string; nodeId: string; kind: 'section' | 'chapter-intro'; markdown: string; baseRevId: string | null; model: string; origin?: 'ai' | 'repair'; citations?: Record<string, string[]>; forceProposal?: boolean; waitReason?: string; changes?: NewChanges; runId?: string; taskId?: string; format?: boolean }) {
   return ctx.db.tx(() => {
     // A formula key another section already defines is unwrapped; the formatter fixes the layout of model text for good
     // (human saves are never touched). Block citations follow. A section out of the outline counts: Put back brings its keys back.
@@ -138,7 +139,7 @@ export function commitAiRevision(ctx: AppContext, p: { projectId: string; nodeId
     const linked = nodes.length ? repairSectionRefs(p.markdown, nodes) : p.markdown;
     const markdown = p.format === false ? unwrapFormulaKeys(linked, taken) : formatModelText(linked, { takenFormulaKeys: taken });
     const citations = markdown === p.markdown ? p.citations ?? {} : carryCitations(p.markdown, markdown, p.citations ?? {});
-    const { revision, applied } = insertProposal(ctx, p.projectId, p.nodeId, markdown, p.baseRevId, p.origin ?? 'ai', p.model, citations, { kind: p.kind, forceProposal: p.forceProposal, taskId: p.taskId });
+    const { revision, applied } = insertProposal(ctx, p.projectId, p.nodeId, markdown, p.baseRevId, p.origin ?? 'ai', p.model, citations, { kind: p.kind, forceProposal: p.forceProposal, waitReason: p.waitReason, changes: p.changes, taskId: p.taskId });
     ctx.events.emit(applied ? 'content.saved' : 'proposal.created', { nodeId: p.nodeId, revId: revision.id, origin: p.origin ?? 'ai', status: revision.status }, { projectId: p.projectId, runId: p.runId ?? null });
     return { revId: revision.id, status: applied ? 'current' as const : 'proposal' as const, markdown };
   });
@@ -363,7 +364,9 @@ export async function sectionDraft(ctx: AppContext, t: TaskContext) {
       // Text that becomes a proposal must not change the figures of the current text: its figures get names of their own.
       const applies = (currentHead(ctx, projectId, nodeId)?.id ?? null) === baseRevId;
       ({ markdown, stored } = commitFigures(ctx, { projectId, nodeId, built, markdown, replace: applies, replaced }));
-      committed = commitAiRevision(ctx, { projectId, nodeId, kind: 'section', markdown, baseRevId, model: route.model, citations, runId: t.task.runId, taskId: t.task.id });
+      committed = commitAiRevision(ctx, { projectId, nodeId, kind: 'section', markdown, baseRevId, model: route.model, citations, runId: t.task.runId, taskId: t.task.id,
+        // An exam guide written again replaces a text the author had: not a first draft.
+        changes: baseRevId && section.role === 'exam-guide' ? { reason: 'rewrite', runId: t.task.runId } : undefined });
       // The commit fixes the text (layout, formula keys, section links), so the issues come from the stored text and never from the writer's answer.
       findings = lintSection(committed.markdown, { sectionId: nodeId, language: project.language, knownFormulaKeys: knownKeys, role: section.role });
       // A proposal leaves the issues of the current text alone.

@@ -114,7 +114,7 @@ export async function sectionResearch(ctx: AppContext, t: TaskContext) {
     const webNotes = withIds.flatMap((k) => k.notes);
     if (packet) ctx.db.run('UPDATE evidence_packets SET notes = ? WHERE id = ?', JSON.stringify([...packet.notes, ...webNotes]), packet.id);
     else insertEvidence(ctx, { projectId, nodeId, provider: 'web', query: found.section.title, answer: '', notes: webNotes });
-    const committed = commitAiRevision(ctx, { projectId, nodeId, kind: 'section', markdown: texts.join('\n\n'), baseRevId: head.id, model: route.model, citations, forceProposal: true, runId: t.task.runId, taskId: t.task.id, format: false });
+    const committed = commitAiRevision(ctx, { projectId, nodeId, kind: 'section', markdown: texts.join('\n\n'), baseRevId: head.id, model: route.model, citations, forceProposal: true, waitReason: 'It adds material from outside your sources, so it waits for your approval.', runId: t.task.runId, taskId: t.task.id, format: false });
     return { revId: committed.revId, proposed: kept.length, sources: webNotes.length, dropped };
   });
 }

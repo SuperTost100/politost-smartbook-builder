@@ -1,6 +1,7 @@
 import type { Question } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
+import { type NewChanges, trackQuestion } from './changeTracking.ts';
 import { conflict, notFound } from './errors.ts';
 import { issuesChanged } from './issues.ts';
 import type { Rec } from './util.ts';
@@ -35,12 +36,14 @@ export function getQuestion(ctx: AppContext, id: string): Question {
 /** The text of a question that a revision records. */
 export type QuestionText = { statement: string; hint: string; solution: string };
 
-/** What wrote a question's text: the step, and the model when one did. See migration 8; `restored` is an AI fix undone because the check after it failed. */
-export interface QuestionWriter { origin: 'generated' | 'imported' | 'revised' | 'author' | 'backport' | 'format' | 'reference-dropped' | 'restored'; model?: string | null; taskId?: string | null }
+/** What wrote a question's text: the step, and the model when one did. See migration 8; `restored` is an AI change undone, by the check that failed after it or by the author. `changes` marks the fields it changed as changed by the AI. */
+export interface QuestionWriter { origin: 'generated' | 'imported' | 'revised' | 'author' | 'backport' | 'format' | 'reference-dropped' | 'restored'; model?: string | null; taskId?: string | null; changes?: NewChanges }
 
 /**
  * Records one write of a question's text in `question_revisions`, inside the caller's transaction. `before` is null for the
- * question's first text. A write that leaves the text as it was records nothing. Returns whether a row was written.
+ * question's first text. A write that leaves the text as it was records nothing. Returns whether a row was written. Every
+ * write of a question's text goes through here, so the fields the AI changed are followed to the new text; an undone change
+ * (`restored`) is followed by the code that undoes it.
  */
 export function recordQuestionRevision(ctx: AppContext, questionId: string, before: QuestionText | null, after: QuestionText, by: QuestionWriter): boolean {
   if (before && before.statement === after.statement && before.hint === after.hint && before.solution === after.solution) return false;
@@ -48,6 +51,7 @@ export function recordQuestionRevision(ctx: AppContext, questionId: string, befo
     id: newId(), question_id: questionId, old_statement: before?.statement ?? null, old_hint: before?.hint ?? null, old_solution: before?.solution ?? null,
     statement: after.statement, hint: after.hint, solution: after.solution, origin: by.origin, model: by.model ?? null, task_id: by.taskId ?? null, created_at: now(),
   });
+  if (before && by.origin !== 'restored') trackQuestion(ctx, questionId, before, after, by.changes ? 'ai' : by.origin === 'author' || by.origin === 'backport' ? 'author' : 'builder', { record: by.changes, model: by.model, taskId: by.taskId });
   return true;
 }
 
