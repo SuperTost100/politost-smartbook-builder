@@ -76,8 +76,8 @@ export interface QuestionRow {
   changedByAi: boolean;
 }
 
-/** What reading a set of questions again would send. */
-export interface ReadAgainScope { questions: number; pages: number; files: number }
+/** What reading a set of questions again would send. `inBook` of them are in the exported book, and those are also checked again. */
+export interface ReadAgainScope { questions: number; pages: number; files: number; inBook: number }
 
 export interface QuestionList { total: number; offset: number; items: QuestionRow[]; readAgain: ReadAgainScope }
 

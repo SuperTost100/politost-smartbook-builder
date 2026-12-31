@@ -84,7 +84,7 @@ function Body({ pid, d, chapters, onFilled, onDeleted }: { pid: string; d: Quest
   const toast = useToast();
   const refresh = useRefreshQuestions(pid);
   const topics = useTopics(pid).data ?? [];
-  const readers = useReaders();
+  const readers = useReaders(d.inBook);
   const checker = useRouteLabel('checker').primary;
   const changes = useQuestionChanges(pid, q.id).data?.items ?? [];
   const failed = (e: unknown) => toast(errorText(e), { tone: 'danger' });

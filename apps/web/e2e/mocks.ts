@@ -205,7 +205,7 @@ export function questionViews(all: MockQuestion[], path: string, query: URLSearc
     const offset = Number(query.get('offset') ?? 0);
     const read = list.filter((q) => q.resourceId);
     return {
-      total: list.length, offset, readAgain: { questions: read.length, pages: read.length, files: read.length ? 1 : 0 },
+      total: list.length, offset, readAgain: { questions: read.length, pages: read.length, files: read.length ? 1 : 0, inBook: 0 },
       items: list.slice(offset, offset + 25).map((q) => ({ id: q.id, kind: q.kind, bookId: bookId(q), number: q.number, examGroup: q.examGroup, statement: q.statement, status: q.status, origin: q.origin, difficulty: q.difficulty, hasChapter: !!q.chapterId, needs: needsOf(q), busy: null, changedByAi: false })),
     };
   }

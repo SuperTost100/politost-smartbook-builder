@@ -79,7 +79,7 @@ test('list: 25 at a time, by place, by need and by search without accents', asyn
   assert.equal(first.items[0]!.bookId, 'E1.1');
   const found = await list('search=VELOCITA');
   assert.deepEqual(found.items.map((i) => [i.id, i.bookId, i.needs]), [[bad, null, ['garbled', 'no-solution']]]);
-  assert.deepEqual((await list('need=no-solution')).readAgain, { questions: 1, pages: 1, files: 1 });
+  assert.deepEqual((await list('need=no-solution')).readAgain, { questions: 1, pages: 1, files: 1, inBook: 0 });
   assert.equal((await t.req('GET', `/api/projects/${P}/questions/list?need=wrong`)).status, 400);
 });
 
@@ -99,7 +99,7 @@ test('one question: its neighbours in the filter, also after it left the filter'
 test('read again: skips the text the author edited and the hint-only ones, shares a call per paper, and is not started twice', async () => {
   parkQueue();
   const a = fromFile({ statement: 'Vale x2.', imported_at: now() });
-  const b = fromFile({ statement: 'Vale x3.' });
+  const b = fromFile({ statement: 'Vale x3.', chapter_id: 'c1' });
   const alone = fromFile({ statement: 'Vale x4.', exam_group: 'Luglio' });
   fromFile({ statement: 'Vale x5.', edited_at: now() });
   fromFile({ hint: 'Usa x2.' });
@@ -110,7 +110,7 @@ test('read again: skips the text the author edited and the hint-only ones, share
   const tasks = t.ctx.db.all<{ kind: string; input: string }>('SELECT kind, input FROM tasks WHERE run_id = ? ORDER BY rowid', run.body.id).map((x) => ({ kind: x.kind, input: JSON.parse(x.input) }));
   assert.deepEqual(tasks.filter((x) => x.kind === 'question.session').map((x) => [x.input.questionIds, x.input.again]), [[[a, b], true]]);
   assert.deepEqual(tasks.filter((x) => x.kind === 'question.import').map((x) => [x.input.questionId, x.input.again]), [[a, true], [b, true], [alone, true]]);
-  assert.equal(tasks.filter((x) => x.kind === 'question.verify').length, 3);
+  assert.deepEqual(tasks.filter((x) => x.kind === 'question.verify').map((x) => x.input.questionId), [b], 'only the one in the book is checked');
   assert.equal((await readAgain({ questionIds: [a] })).body.id, run.body.id, 'a second click gets the job that reads it');
   assert.equal((await list('need=garbled')).readAgain.questions, 0);
   assert.equal((await overview()).exercise.busy.now + (await overview()).exercise.busy.queued, 3);

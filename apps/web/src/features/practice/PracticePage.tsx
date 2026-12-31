@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { QuestionChapter, QuestionFilter, QuestionKind, QuestionOverview, QuestionPlace, QuestionTab } from '@smartbuilder/domain';
+import type { QuestionChapter, QuestionFilter, QuestionKind, QuestionOverview, QuestionPlace, QuestionTab, ReadAgainScope } from '@smartbuilder/domain';
 import { QUESTION_NEEDS } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk, useTopics } from '../../lib/queries';
@@ -304,11 +304,11 @@ function OverviewNext({ pid, counts, kind, onNeed }: { pid: string; counts: Ques
 
 /** The next action under a filtered list. `own` is true when the list shows one reason and no other filter narrows it. */
 function FilteredNext({ pid, kind, filter, own, total, scope, live, all, onAll, onFirst }: {
-  pid: string; kind: QuestionKind; filter: QuestionFilter; own: boolean; total: number; scope: { questions: number; pages: number; files: number } | undefined; live: boolean; all: number; onAll: () => void; onFirst?: () => void;
+  pid: string; kind: QuestionKind; filter: QuestionFilter; own: boolean; total: number; scope: ReadAgainScope | undefined; live: boolean; all: number; onAll: () => void; onFirst?: () => void;
 }) {
   const toast = useToast();
   const read = useReadAgain(pid);
-  const readers = useReaders();
+  const readers = useReaders(!!scope?.inBook);
   const title = filterTitle(own ? { need: filter.need } : { search: 'x' }, kind, total);
   const showAll = <button type="button" className="ui-btn ui-btn--accent" onClick={onAll}>Show all {all}</button>;
   if (!total) return <NextBlock action={showAll}><strong>{filter.need && own ? `${title}.` : 'No question matches.'}</strong></NextBlock>;
@@ -322,7 +322,7 @@ function FilteredNext({ pid, kind, filter, own, total, scope, live, all, onAll, 
       return (
         <NextBlock action={<button type="button" className="ui-btn ui-btn--accent" disabled={read.isPending} onClick={start}><Icon name="sparkle" />{scope.questions === 1 ? 'Read this one again with AI' : `Read these ${scope.questions} again with AI`}</button>}>
           <strong>{title}.</strong>
-          <span>Reading {scope.questions === 1 ? 'it' : rest > 0 ? `${scope.questions} of them` : 'them'} again sends {plural(scope.pages, 'page')}, from {plural(scope.files, 'file')}, to {readers ?? 'the models in Connections'}{filter.need === 'no-solution' ? ', and the AI writes a solution where the page has none' : ''}. Each question then shows before and after, with Undo.</span>
+          <span>Reading {scope.questions === 1 ? 'it' : rest > 0 ? `${scope.questions} of them` : 'them'} again sends {plural(scope.pages, 'page')}, from {plural(scope.files, 'file')}, to {readers ?? 'the models in Connections'}{filter.need === 'no-solution' ? ', and the AI writes a solution where the page has none' : ''}. Each question then shows before and after, with Undo.{scope.inBook > 0 && ` For the ${plural(scope.inBook, 'question')} in the book, the AI also checks the solution.`}</span>
           {rest > 0 && <span className="ui-muted">{live ? 'The AI is already on the others, or they can only be corrected by hand.' : `The other ${rest === 1 ? 'one' : rest} can only be corrected by hand: ${filter.need === 'garbled' ? 'you edited the text, or only the hint is garbled' : 'you edited the text, or no page of your files holds it'}.`}</span>}
         </NextBlock>
       );

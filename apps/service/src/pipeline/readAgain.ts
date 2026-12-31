@@ -2,7 +2,6 @@
 import type { QuestionFilter, RunSummary } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import type { TaskSpec } from '../queue/queue.ts';
-import type { QuestionLight } from '../repo/questionNeeds.ts';
 import { questionPages, questionsInWork, questionsToReadAgain } from '../repo/questionViews.ts';
 import { HttpError } from '../server.ts';
 import { MAX_SESSION_PAGES, sessionImportKey } from './practice.ts';
@@ -10,8 +9,12 @@ import { MAX_SESSION_PAGES, sessionImportKey } from './practice.ts';
 /** Questions one call reads together. A file of exercises can hold thirty of them on a few pages, too many to copy in one answer. */
 const MAX_QUESTIONS_PER_CALL = 12;
 
+type Asked = ReturnType<typeof questionsToReadAgain>[number];
+
 /**
- * Starts a run that reads the questions again and then checks them, as after a first import. `again` in the input of a
+ * Starts a run that reads the questions again and then checks the ones that are in the book. The check files a finding for
+ * each mistake of the paper itself, and the final export waits for every finding, so a question the book does not hold is
+ * checked only when the author asks. `again` in the input of a
  * task tells it apart from a first import: the question is read although it was read before, a page that cannot be read
  * leaves the text as it was, and the new text is recorded as a change by the AI. Two or more questions of one paper are read
  * in one call, like the papers of a chapter.
@@ -25,7 +28,7 @@ export function startReadAgain(ctx: AppContext, projectId: string, what: { quest
     if (owner) return ctx.queue.runSummary(owner)!;
     throw new HttpError(409, 'nothing_to_read', 'None of these questions can be read again.', 'A question needs a page in a file that is in the book, and text you have not edited yourself.');
   }
-  const papers = new Map<string, QuestionLight[]>();
+  const papers = new Map<string, Asked[]>();
   for (const q of questions) {
     const key = sessionImportKey(q.resourceId!, q.examGroup);
     papers.set(key, [...(papers.get(key) ?? []), q]);
@@ -39,7 +42,7 @@ export function startReadAgain(ctx: AppContext, projectId: string, what: { quest
       for (const q of list) {
         const name = [q.examGroup, q.number && `no. ${q.number}`].filter(Boolean).join(', ') || 'the question';
         specs.push({ kind: 'question.import', key: `import:${q.id}`, label: `Read ${name} again`, input: { questionId: q.id, again: true }, deps: list.length > 1 ? [key] : [], pool: 'vision' });
-        specs.push({ kind: 'question.verify', key: `verify:${q.id}`, label: `Check the solution of ${name}`, input: { questionId: q.id }, deps: [`import:${q.id}`], pool: 'checker' });
+        if (q.inBook) specs.push({ kind: 'question.verify', key: `verify:${q.id}`, label: `Check the solution of ${name}`, input: { questionId: q.id }, deps: [`import:${q.id}`], pool: 'checker' });
       }
     }
   }
@@ -49,8 +52,8 @@ export function startReadAgain(ctx: AppContext, projectId: string, what: { quest
 }
 
 /** The questions of one paper in groups that one call can read: at most MAX_QUESTIONS_PER_CALL, on at most MAX_SESSION_PAGES pages. */
-function calls(paper: QuestionLight[]): QuestionLight[][] {
-  const out: QuestionLight[][] = [];
+function calls(paper: Asked[]): Asked[][] {
+  const out: Asked[][] = [];
   let pages = new Set<number>();
   for (const q of paper) {
     const next = new Set([...pages, ...questionPages(q)]);

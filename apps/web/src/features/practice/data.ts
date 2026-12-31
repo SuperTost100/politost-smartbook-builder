@@ -40,7 +40,8 @@ export function useReadAgain(pid: string) {
   return useMutation({ mutationFn: (what: { questionIds?: string[]; filter?: QuestionFilter }) => api('POST /api/projects/:id/questions/read-again', { params: { id: pid }, body: what }), onSuccess: refresh });
 }
 
-/** The models that get the pages, copy the questions out of them and check the result, or null while the settings load. */
-export function useReaders(): string | null {
-  return joinNames([useRouteLabel('vision').primary, useRouteLabel('bulk').primary, useRouteLabel('checker').primary]);
+/** The models that get the pages and copy the questions out of them, and with `check` the one that solves them again. Null while the settings load. */
+export function useReaders(check: boolean): string | null {
+  const checker = useRouteLabel('checker').primary;
+  return joinNames([useRouteLabel('vision').primary, useRouteLabel('bulk').primary, check ? checker : null]);
 }

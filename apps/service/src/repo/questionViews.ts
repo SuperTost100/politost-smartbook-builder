@@ -131,10 +131,11 @@ function readAgainBlock(q: QuestionLight, sources: Set<string>): QuestionDetail[
  * The questions of a filter, or of a list, that can be read again now. Under "Text looks garbled" a question whose hint is the
  * only garbled part is left out: the files print the hints on pages of their own, which the reading of a question does not see.
  */
-export function questionsToReadAgain(ctx: AppContext, projectId: string, what: { questionIds?: string[]; filter?: QuestionFilter }): QuestionLight[] {
+export function questionsToReadAgain(ctx: AppContext, projectId: string, what: { questionIds?: string[]; filter?: QuestionFilter }): (QuestionLight & { inBook: boolean })[] {
   const book = readBook(ctx, projectId);
   const asked = what.questionIds && new Set(what.questionIds);
-  return readable(ctx, projectId, asked ? book.lights.filter((q) => asked.has(q.id)) : matching(ctx, projectId, book, what.filter ?? {}), what.filter);
+  return readable(ctx, projectId, asked ? book.lights.filter((q) => asked.has(q.id)) : matching(ctx, projectId, book, what.filter ?? {}), what.filter)
+    .map((q) => ({ ...q, inBook: book.ids.has(q.id) }));
 }
 
 function readable(ctx: AppContext, projectId: string, list: QuestionLight[], filter?: QuestionFilter): QuestionLight[] {
@@ -143,8 +144,8 @@ function readable(ctx: AppContext, projectId: string, list: QuestionLight[], fil
   return list.filter((q) => !work.has(q.id) && readAgainBlock(q, sources) === null && (filter?.need !== 'garbled' || q.text.garbled.some((p) => p !== 'hint')));
 }
 
-function scopeOf(list: QuestionLight[]): ReadAgainScope {
-  return { questions: list.length, pages: new Set(list.flatMap((q) => questionPages(q).map((p) => `${q.resourceId}:${p}`))).size, files: new Set(list.map((q) => q.resourceId)).size };
+function scopeOf(list: QuestionLight[], book: Book): ReadAgainScope {
+  return { questions: list.length, pages: new Set(list.flatMap((q) => questionPages(q).map((p) => `${q.resourceId}:${p}`))).size, files: new Set(list.map((q) => q.resourceId)).size, inBook: list.filter((q) => book.ids.has(q.id)).length };
 }
 
 /** Enough of a statement for one line of the list: the screen cuts it at 150 characters without breaking a formula. */
@@ -167,7 +168,7 @@ export function questionList(ctx: AppContext, projectId: string, filter: Questio
       id: q.id, kind: q.kind, bookId: book.ids.get(q.id) ?? null, number: q.number, examGroup: q.examGroup, statement: text.get(q.id) ?? '', status: q.status, origin: q.origin,
       difficulty: q.difficulty, hasChapter: !!q.chapterId && inOutline.has(q.chapterId), needs: needsOf(q, book.home.get(q.id)!, !!book.topics.chapters), busy: work.get(q.id)?.state ?? null, changedByAi: changed.has(q.id),
     })),
-    readAgain: scopeOf(readable(ctx, projectId, list, filter)),
+    readAgain: scopeOf(readable(ctx, projectId, list, filter), book),
   };
 }
 
