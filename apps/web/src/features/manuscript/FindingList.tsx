@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { isGraphNote, type FindingAnswer, type IssueSeverity, type ReviewIssue } from '@smartbuilder/domain';
+import { isGraphNote, plainMessage, type FindingAnswer, type IssueSeverity, type ReviewIssue } from '@smartbuilder/domain';
 import { plural } from '../../lib/format';
 import { readable } from '../../lib/readable';
 import { InQueue, AiWorking } from '../../components/Path';
@@ -23,7 +23,7 @@ export function FindingList({ findings, quoteNotes, whole = false }: { findings:
       <ul>
         {[...findings].sort((a, b) => RANK[a.severity] - RANK[b.severity]).map((i) => (
           <li key={i.id}>
-            <p className="ms-finding__msg"><span className={`ui-badge ${SEVERITY[i.severity][1]}`}>{SEVERITY[i.severity][0]}</span> {/* A message of the checks quotes the source ($$, :::), so it is not maths. */}{i.source === 'lint' ? i.message : <MathText text={readable(i.message, numbers)} />}</p>
+            <p className="ms-finding__msg"><span className={`ui-badge ${SEVERITY[i.severity][1]}`}>{SEVERITY[i.severity][0]}</span> {/* A message of the checks quotes the source ($$, :::), so it is not maths. */}{i.source === 'lint' ? plainMessage(i.category, i.message) : <MathText text={readable(i.message, numbers)} />}</p>
             {i.quote && <blockquote className="ev-quote ev-quote--small"><MathText text={readable(i.quote, numbers)} /></blockquote>}
             {quoteNotes.has(i.id) && <p className="ms-finding__gone">{quoteNotes.get(i.id)}</p>}
             {i.suggestion && <p className="ui-muted"><strong>Suggestion:</strong> <MathText text={readable(i.suggestion, numbers)} /></p>}

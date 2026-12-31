@@ -1,5 +1,5 @@
 import {
-  SEVERITY_LABEL, findingKind, fixLine, type FindingGroup, type FindingGroupInfo, type FindingKind, type FindingRow, type FindingTab, type FindingsOverview,
+  SEVERITY_LABEL, findingKind, fixLine, plainMessage, type FindingGroup, type FindingGroupInfo, type FindingKind, type FindingRow, type FindingTab, type FindingsOverview,
   type IssueSeverity, type IssueStatus, type ReviewIssue, type ReviewScope,
 } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
@@ -148,10 +148,4 @@ export function cutText(source: string, max: number): string {
   // A single formula longer than the line stays whole: half of it would show as source.
   if (!safe) { const end = open ? body.indexOf(open, open.length) : -1; return end > 0 ? `${body.slice(0, end + open.length)}${end + open.length < body.length ? ' …' : ''}` : `${body.slice(0, max).replace(/\$/g, '')} …`; }
   return `${body.slice(0, safe).trimEnd()} …`;
-}
-
-/** A message in the author's words: a check writes which field it read, a line number or a command, and none of them is on screen. */
-export function plainMessage(category: string, message: string): string {
-  const m = message.replace(/\s*\(line \d+\)\s*$/, '').replace(/^\[(statement|hint|solution)\]\s*/, (_, field: string) => `In the ${field === 'statement' ? 'text of the exercise' : field}: `);
-  return category === 'compile:graph-stale' ? m.replace(/\s*Check it again with check-graphs.*$/s, '') : m;
 }

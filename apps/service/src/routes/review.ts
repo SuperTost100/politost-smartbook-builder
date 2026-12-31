@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { placeQuote, readValidatorMessage, sameQuote, splitBlocks, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
-import { GRAPH_NOTE_CATEGORIES, isGraphNote, type ExportRow, type ReportFile, type ValidationReport } from '@smartbuilder/domain';
+import { GRAPH_NOTE_CATEGORIES, isGraphNote, plainMessage, type ExportRow, type ReportFile, type ValidationReport } from '@smartbuilder/domain';
 import { effectiveOutline } from '../repo/outline.ts';
 import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  changeText, countUnanswered, currentHead, exportOverview, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, plainMessage, insertExport, setStage, updateIssue,
+  changeText, countUnanswered, currentHead, exportOverview, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
   type NewIssue,
 } from '../repo/index.ts';
 import { deps } from './deps.ts';

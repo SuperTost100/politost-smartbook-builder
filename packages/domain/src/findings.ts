@@ -262,3 +262,9 @@ export interface JobView {
   /** Findings of the book that wait for an answer in Review. */
   toAnswer: number;
 }
+
+/** A message in the author's words: a check writes which field it read, a line number or a command, and none of them is on screen. */
+export function plainMessage(category: string, message: string): string {
+  const m = message.replace(/\s*\(line \d+\)\s*$/, '').replace(/^\[(statement|hint|solution)\]\s*/, (_, field: string) => `In the ${field === 'statement' ? 'text of the exercise' : field}: `);
+  return category === 'compile:graph-stale' ? m.replace(/\s*Check it again with check-graphs.*$/s, '') : m;
+}

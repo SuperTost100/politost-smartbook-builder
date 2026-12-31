@@ -1194,6 +1194,15 @@ test.describe('Review: graph findings', () => {
     await expect(note.getByRole('button', { name: 'Fix', exact: true })).toHaveCount(0);
     await expect(note.getByRole('link', { name: 'Open the graph' })).toHaveAttribute('href', '/books/p1/extras?tab=graphs');
   });
+
+  test('a note about a graph checked against an older text names no command', async ({ page }) => {
+    await mockApi(page);
+    const s1 = mockData().chapters[0].sections[0];
+    const stale = { ...graph, category: 'compile:graph-stale', message: 'The graph "Rampa" was checked against an earlier text of its section. Check it again with check-graphs --stale, or redraw it.' };
+    await page.route(/\/api\/projects\/p1\/sections\/s1$/, (route) => answer(route, { ...s1, issues: [stale] }));
+    await page.goto('/books/p1/manuscript/s1');
+    await expect(page.locator('.ms-finding__msg')).toHaveText('Minor The graph "Rampa" was checked against an earlier text of its section.');
+  });
 });
 
 test.describe('Reader preview', () => {
