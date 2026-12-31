@@ -570,6 +570,9 @@ function routeIssues(ctx: AppContext, t: TaskContext, p: { nodeId: string; title
   return out.figures || out.graphs || out.plots ? out : undefined;
 }
 
+/** The model gives no reason when it changes nothing, for example because the request would make the text false. */
+const NOTHING_REWRITTEN = 'The AI changed nothing for this rewrite. It may have found the text fine as it is, or your request may have made it say something false. Ask again in other words, or edit the passage by hand.';
+
 export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<ReviseResult> {
   const { projectId } = t.task;
   const nodeId = t.task.input.nodeId as string;
@@ -824,7 +827,7 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
       settleClaims(head.id);
     });
     issuesChanged(ctx, projectId, issues.map((i) => i.id));
-    return { skipped: confirmed.size && !fixable.length ? 'the text already fixes the issues' : 'no change survived the checks', reverted: reasons, ...afterRefusal(true), ...(confirmed.size + settled.closed ? { resolved: confirmed.size + settled.closed } : {}), ...(routed ? { routed } : {}), ...(checked === undefined ? {} : { checked }), ...(figureNotes.length ? { figureProblems: figureNotes } : {}) };
+    return { skipped: confirmed.size && !fixable.length ? 'the text already fixes the issues' : 'no change survived the checks', reverted: reasons, ...(rewrite ? { warning: NOTHING_REWRITTEN } : {}), ...afterRefusal(true), ...(confirmed.size + settled.closed ? { resolved: confirmed.size + settled.closed } : {}), ...(routed ? { routed } : {}), ...(checked === undefined ? {} : { checked }), ...(figureNotes.length ? { figureProblems: figureNotes } : {}) };
   }
 
   const { markdown, citations } = extractCitations(working.filter((b) => b.trim()).join('\n\n'), splitBlocks);
