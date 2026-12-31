@@ -49,6 +49,11 @@ test('with nothing open in the section the block names what the book needs next'
   // The change stays marked, and the next action is still the book's.
   const changed = step({ section: { ...clear, changes: 1 }, points: { ...points, changedSinceExport: 1 } });
   assert.deepEqual([changed.kind, changed.more], ['changes', 'Next: step 6, Export. 1 section changed since the last export.']);
+  // A draft for proofreading is not the export of step 6, also when nothing counts as changed since.
+  const draft = { ...points.lastExport!, approved: false };
+  assert.equal(target({ points: { ...points, lastExport: draft, lastFinalExport: null } }), 'export');
+  assert.equal(target({ points: { ...points, lastExport: draft } }), 'export');
+  assert.equal(target({ points: { ...points, lastExport: draft, lastFinalExport: '2026-12-03T10:00:00Z' } }), undefined);
   // A service that does not send the points yet.
   assert.equal(target({ points: undefined, counts: { ...base.counts, openIssues: 4 } }), 'review');
 });

@@ -40,6 +40,7 @@ button.ms-source-n { position: relative; cursor: pointer; }
 button.ms-source-n:hover { border-color: var(--accent-text); color: var(--accent-text); }
 button.ms-source-n:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
 .ms-source-n.is-unverified { border-color: var(--warning); color: var(--warning); }
+.ms-tools .ui-menu__item[aria-disabled='true'] { color: var(--ink-muted); cursor: default; }
 .ms-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 
 /* What opens under a passage: the editor, its sources, a report. */

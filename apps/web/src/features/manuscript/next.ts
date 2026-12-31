@@ -49,7 +49,8 @@ function ofBook(p: NextInput): { text: string; action?: NextAction } {
   if (rewrite) return { text: `A rewrite by the AI waits for your choice in ${rewrite.name}.`, action: { label: `Go to ${rewrite.name}`, to: `manuscript/${rewrite.id}` } };
   const findings = points?.toAnswer ?? counts.openIssues;
   if (findings) return { text: `Next: step 5, Review. ${plural(findings, 'finding')} ${findings === 1 ? 'waits' : 'wait'} for your answer.`, action: { label: 'Go to Review', to: 'review' } };
-  if (!points || !points.lastExport) return { text: 'Next: step 6, Export.', action: { label: 'Go to Export', to: 'export' } };
+  // A draft for proofreading does not finish the step. Without a final export nothing counts as changed since it.
+  if (!points || !(points.lastFinalExport ?? points.lastExport?.approved)) return { text: 'Next: step 6, Export.', action: { label: 'Go to Export', to: 'export' } };
   if (points.changedSinceExport) return { text: `Next: step 6, Export. ${plural(points.changedSinceExport, 'section')} changed since the last export.`, action: { label: 'Go to Export', to: 'export' } };
   if (points.garbledQuestions) return { text: `All six steps are done. One point is still open in Write: ${plural(points.garbledQuestions, 'question')} from past exams ${points.garbledQuestions === 1 ? 'looks' : 'look'} garbled.`, action: { label: 'See the garbled questions', to: 'practice?need=garbled' } };
   return { text: 'All six steps are done.' };

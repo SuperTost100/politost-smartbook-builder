@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { joinBlocks, splitBlocks, type Block } from '@smartbuilder/content/blocks';
+import { splitBlocks, type Block } from '@smartbuilder/content/blocks';
 import type { SectionView } from '@smartbuilder/domain';
 import { api, errorText, isConflict } from '../../lib/api';
 import { qk } from '../../lib/queries';
 import { useToast } from '../../components/Toast';
+import { applyDraft, locateDraft, type Draft, type DraftPlace } from './draftPlace';
 
 /** How long the author must stop typing before the draft is saved on its own. */
 export const AUTOSAVE_MS = 3000;
@@ -17,70 +18,6 @@ export function useSection(pid: string, nodeId: string | undefined) {
     queryFn: () => api('GET /api/projects/:id/sections/:nodeId', { params: { id: pid, nodeId: nodeId! } }),
     enabled: !!nodeId,
   });
-}
-
-/**
- * The author's unsaved text for one block. It lives in the page (keyed by section), not in the block
- * component and not under the revision id, so a refetch never replaces it.
- * baseRevId / baseMarkdown / baseText record what the author started from (after an autosave: what was saved last).
- * span is how many blocks of the latest text baseText covers; it is above 1 once a saved draft contains blank lines.
- * below is the text under the draft's block. It is kept from when the block was opened, because an autosave can store a block
- * or a formula that is not closed yet: the text below then reads as part of it, and replacing the draft's blocks would drop it.
- */
-export interface Draft {
-  id: number;
-  index: number;
-  text: string;
-  baseText: string;
-  baseRevId: string | null;
-  baseMarkdown: string;
-  span: number;
-  below: Block[];
-  /** Saved at least once while the editor stayed open. */
-  saved?: boolean;
-}
-
-/**
- * Where a draft goes in the latest text: `above` it and `below` it is what the text keeps. index: the block the editor shows in.
- * fit: 'found', the block is as the draft knew it; 'replaces', it is the only thing that changed meanwhile, so the draft takes its
- * place; 'adds', more changed than the block, so the draft is added and nothing goes.
- */
-export interface DraftPlace { index: number; above: Block[]; below: Block[]; fit: 'found' | 'replaces' | 'adds' }
-
-export function locateDraft(draft: Draft, latest: Block[]): DraftPlace {
-  /** The block nearest to `index` that `is` true for, or -1. */
-  const nearest = (index: number, is: (i: number) => boolean) => latest.reduce((best, _, i) => (is(i) && (best < 0 || Math.abs(i - index) < Math.abs(best - index)) ? i : best), -1);
-  const want = joinBlocks(splitBlocks(draft.baseText));
-  const here = (i: number) => joinBlocks(latest.slice(i, i + draft.span));
-  const base = splitBlocks(draft.baseMarkdown);
-  // Longer than the draft: a block it left open took in the text below it.
-  const is = (i: number) => here(i) === want || here(i).startsWith(`${want}\n\n`);
-  // Of blocks with the same text, the draft's is the one with the most unchanged blocks right above and below it.
-  const run = (a: Block[], b: Block[]) => { let k = 0; while (k < a.length && a[k].text === b[k]?.text) k++; return k + (k === a.length && k === b.length ? 1 : 0); };
-  const around = latest.map((_, i) => (is(i) ? run(latest.slice(0, i).reverse(), base.slice(0, draft.index).reverse()) + run(latest.slice(i + draft.span), draft.below) : -1));
-  const most = Math.max(-1, ...around);
-  // Two that fit equally well, or a text that was there twice with nothing around it as it was, do not tell which one is the draft's.
-  const unclear = around.filter((k) => k === most).length > 1 || (most === 0 && base.filter((b) => b.text === draft.baseText).length > 1);
-  const at = most < 0 || unclear ? -1 : around.indexOf(most);
-  if (at >= 0) {
-    const rest = here(at).slice(want.length).trimStart();
-    return { index: at, above: latest.slice(0, at), below: [...(rest ? [{ kind: 'other' as const, text: rest }] : []), ...latest.slice(at + draft.span)], fit: 'found' };
-  }
-  // The block was changed or removed. With everything around it as it was, what stands in its place, if anything, is the changed block.
-  const [above, below] = [latest.slice(0, draft.index), latest.slice(draft.index + draft.span)];
-  if (draft.index < latest.length && joinBlocks(above) === joinBlocks(base.slice(0, draft.index)) && joinBlocks(below) === joinBlocks(draft.below)) return { index: draft.index, above, below, fit: 'replaces' };
-  // Otherwise the draft goes under the nearest block above it that is still there.
-  let from = 0;
-  for (let b = draft.index - 1; b >= 0; b--) {
-    const i = nearest(b, (k) => latest[k].text === base[b]?.text);
-    if (i >= 0) { from = i + 1; break; }
-  }
-  return { index: Math.min(from, latest.length - 1), above: latest.slice(0, from), below: latest.slice(from), fit: 'adds' };
-}
-
-/** The text with the draft in its place: what is above it, the draft (nothing when it is removed) and what is below. */
-export function applyDraft(above: Block[], text: string, below: Block[]): string {
-  return joinBlocks([...above, ...(text ? [{ kind: 'paragraph' as const, text }] : []), ...below]);
 }
 
 /** `place`: where the draft went when it was saved over a newer text, for a draft that stays open after it. */
