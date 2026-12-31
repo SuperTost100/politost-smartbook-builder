@@ -107,8 +107,8 @@ test('read again: skips the text the author edited and the hint-only ones, share
   const run = await readAgain({ filter: { need: 'garbled' } });
   assert.equal(run.status, 200);
   const tasks = t.ctx.db.all<{ kind: string; input: string }>('SELECT kind, input FROM tasks WHERE run_id = ? ORDER BY rowid', run.body.id).map((x) => ({ kind: x.kind, input: JSON.parse(x.input) }));
-  assert.deepEqual(tasks.filter((x) => x.kind === 'question.session').map((x) => [x.input.questionIds, x.input.readAgain]), [[[a, b], true]]);
-  assert.deepEqual(tasks.filter((x) => x.kind === 'question.import').map((x) => [x.input.questionId, x.input.readAgain]), [[a, true], [b, true], [alone, true]]);
+  assert.deepEqual(tasks.filter((x) => x.kind === 'question.session').map((x) => [x.input.questionIds, x.input.again]), [[[a, b], true]]);
+  assert.deepEqual(tasks.filter((x) => x.kind === 'question.import').map((x) => [x.input.questionId, x.input.again]), [[a, true], [b, true], [alone, true]]);
   assert.equal(tasks.filter((x) => x.kind === 'question.verify').length, 3);
   assert.equal((await readAgain({ questionIds: [a] })).body.id, run.body.id, 'a second click gets the job that reads it');
   assert.equal((await list('need=garbled')).readAgain.questions, 0);

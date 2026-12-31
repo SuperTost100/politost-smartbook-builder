@@ -11,7 +11,7 @@ import { MAX_SESSION_PAGES, sessionImportKey } from './practice.ts';
 const MAX_QUESTIONS_PER_CALL = 12;
 
 /**
- * Starts a run that reads the questions again and then checks them, as after a first import. `readAgain` in the input of a
+ * Starts a run that reads the questions again and then checks them, as after a first import. `again` in the input of a
  * task tells it apart from a first import: the question is read although it was read before, a page that cannot be read
  * leaves the text as it was, and the new text is recorded as a change by the AI. Two or more questions of one paper are read
  * in one call, like the papers of a chapter.
@@ -35,10 +35,10 @@ export function startReadAgain(ctx: AppContext, projectId: string, what: { quest
     for (const [i, list] of calls(all).entries()) {
       const first = list[0]!;
       const key = `${paper}:again-${i + 1}`;
-      if (list.length > 1) specs.push({ kind: 'question.session', key, label: `Read ${list.length} questions of ${first.examGroup ?? 'one file'} again`, input: { resourceId: first.resourceId, examGroup: first.examGroup, questionIds: list.map((q) => q.id), readAgain: true }, pool: 'vision' });
+      if (list.length > 1) specs.push({ kind: 'question.session', key, label: `Read ${list.length} questions of ${first.examGroup ?? 'one file'} again`, input: { resourceId: first.resourceId, examGroup: first.examGroup, questionIds: list.map((q) => q.id), again: true }, pool: 'vision' });
       for (const q of list) {
         const name = [q.examGroup, q.number && `no. ${q.number}`].filter(Boolean).join(', ') || 'the question';
-        specs.push({ kind: 'question.import', key: `import:${q.id}`, label: `Read ${name} again`, input: { questionId: q.id, readAgain: true }, deps: list.length > 1 ? [key] : [], pool: 'vision' });
+        specs.push({ kind: 'question.import', key: `import:${q.id}`, label: `Read ${name} again`, input: { questionId: q.id, again: true }, deps: list.length > 1 ? [key] : [], pool: 'vision' });
         specs.push({ kind: 'question.verify', key: `verify:${q.id}`, label: `Check the solution of ${name}`, input: { questionId: q.id }, deps: [`import:${q.id}`], pool: 'checker' });
       }
     }

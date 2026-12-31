@@ -249,7 +249,7 @@ function Changes({ pid, items, locked }: { pid: string; items: AiChange[]; locke
   const model = useModelLabel(items[0]!.model);
   const decide = useMutation({
     mutationFn: (action: 'undo' | 'keep') => api('POST /api/projects/:id/changes/decide', { params: { id: pid }, body: { action, ids: items.map((c) => c.id) } }),
-    onSuccess: (r, action) => { refresh(); if (r.refused.length) toast(r.refused[0]!.reason, { tone: 'danger' }); else toast(action === 'undo' ? 'The text is back as it was' : 'Change kept'); },
+    onSuccess: (r, action) => { refresh(); if (r.refused.length) toast([...new Set(r.refused.map((x) => x.reason))].join(' '), { tone: 'danger' }); else toast(action === 'undo' ? 'The text is back as it was' : 'Change kept'); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
   const button = (action: 'undo' | 'keep', label: string) => <button type="button" className="ui-btn ui-btn--sm" aria-disabled={decide.isPending || locked || undefined} title={locked ? 'Save first' : undefined} onClick={() => { if (!decide.isPending && !locked) decide.mutate(action); }}>{label}</button>;

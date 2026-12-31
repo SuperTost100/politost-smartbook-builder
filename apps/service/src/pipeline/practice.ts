@@ -15,10 +15,10 @@ import { isFormatIssue, settleQuestionFormatting } from './formatting.ts';
 import { compareValues, mismatchMessage, parseQuantity, printedValues, roundsOutput, readMismatches, recomputeFinalValues, runConsistency, type Comparison, type ConsistencyCheck, type NumericCheck, type StatedValue } from './numeric.ts';
 import { runPython, type PythonResult } from './python.ts';
 import { issuesChanged, stillOpen } from '../repo/issues.ts';
+import { withdrawChanges } from '../repo/changeTracking.ts';
 import { getQuestion, questionsChanged, recordQuestionRevision, type QuestionText } from '../repo/questions.ts';
 import { questionPages } from '../repo/questionViews.ts';
 import { placeholders } from '../repo/util.ts';
-import { formulasLost } from '../extract/garbled.ts';
 import { COUNTED_QUESTION_SQL, loadOutline, loadProject, loadTopics, truncate } from './util.ts';
 
 /** Authentic exam questions included per chapter, most recent sessions first. */
@@ -236,7 +236,7 @@ export const sessionGivesWay = (err: unknown, o: { aborted: boolean; lastAttempt
 export async function sessionImport(ctx: AppContext, t: TaskContext) {
   const resourceId = t.task.input.resourceId as string;
   const examGroup = (t.task.input.examGroup as string | null) ?? null;
-  const questions = t.task.input.readAgain ? questionsAskedAgain(ctx, t.task.input.questionIds as string[]) : questionsToRead(ctx, resourceId, examGroup);
+  const questions = t.task.input.again ? questionsAskedAgain(ctx, t.task.input.questionIds as string[]) : questionsToRead(ctx, resourceId, examGroup);
   if (questions.length < 2) return { fallback: 'fewer than two questions to read' };
   const numbers = questions.map((q) => (q.number ?? '').trim());
   if (numbers.some((n) => !n) || new Set(numbers.map((n) => n.toLowerCase())).size !== numbers.length) return { fallback: 'the questions of the session have no distinct numbers' };
@@ -273,9 +273,10 @@ function sessionRead(t: TaskContext, q: Question): { read: ImportRead; model: st
 }
 
 /**
- * Clean statement and official solution from vision transcripts of the question's pages: from its session's single reading, or
- * else one call of its own. With `readAgain` in its input the author asked for another reading of a question that already has
- * a text: it is read although it was read before, and a reading that fails leaves the question as it was.
+ * Clean statement and official solution from vision transcripts of the question's pages: from its session's single reading, or else one call of its own.
+ * With `again` in the input the author asked to read a question that was read before, or whose text looks garbled. The result is
+ * marked as a change by the AI. A solution the pages do not hold is written only when the question has none, and a page that
+ * cannot be read leaves the question as it is, in the book.
  */
 export async function questionImport(ctx: AppContext, t: TaskContext) {
   const q = ctx.db.get('SELECT * FROM questions WHERE id = ?', t.task.input.questionId as string);
@@ -283,7 +284,7 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
   const question = rowToQuestion(q);
   // The author's own text is never replaced by a re-read of the source pages.
   if (q.edited_at) return { skipped: 'edited by the author' };
-  const again = t.task.input.readAgain === true;
+  const again = t.task.input.again === true;
   // Already read from the pages (the marker survives later edits and check changes).
   if (!again && q.imported_at && question.solution.trim()) return { reused: true };
   if (question.resourceId === null || question.pageFrom === null) return { skipped: 'no page range' };
@@ -312,7 +313,9 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
     data = read ? read.data.exercises[0]! : { statement: '', solution: '', readable: false };
     if (read) models.push(read.route.model);
   }
-  if (!data.readable && again) return { readable: false, kept: true };
+  if (!data.readable && again) {
+    return { readable: false, warning: `Question ${question.number ?? ''} of ${question.examGroup ?? 'the exam'} could not be read from its pages, so its text was left as it was.` };
+  }
   if (!data.readable) {
     // Out of the book until the author types it in: its raw text-layer statement is garbled.
     const changed = ctx.db.run(`UPDATE questions SET status = 'issue', chapter_id = NULL, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?`, now(), question.id, rev).changes;
@@ -321,9 +324,9 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
     addIssue(ctx, question, 'major', 'unreadable', swapped ? 'The model read another exercise of the same pages in place of this exam question, so it was left out of the book.' : 'This exam question could not be read from its pages, so it was left out of the book.', 'Open the source pages, type the statement and solution in Practice, and assign it to a chapter.');
     return { readable: false };
   }
+  // The old checks say nothing about a text that is read again.
   const checks = [...(again ? [] : question.checks), { method: 'lint' as const, ok: true, detail: 'imported' }];
-  // The pages may print no solution while the question already has a good one, written by a model at its first import.
-  let solution = again && !data.solution.trim() && !formulasLost(question.solution) ? question.solution : data.solution;
+  let solution = again && !data.solution.trim() ? question.solution : data.solution;
   if (!solution.trim()) {
     // Some sessions are published without solutions; the book needs a worked one, which verification then checks.
     t.progress('Writing the missing solution');
@@ -349,7 +352,7 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
   const status = again ? 'draft' : question.status;
   const changed = ctx.db.tx(() => {
     const n = ctx.db.run('UPDATE questions SET statement = ?, solution = ?, status = ?, checks = ?, imported_at = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?', after.statement, after.solution, status, JSON.stringify(checks), at, at, question.id, rev).changes;
-    if (n) recordQuestionRevision(ctx, question.id, question, after, { origin: 'imported', model: models.join(', ') || null, taskId: t.task.id });
+    if (n) recordQuestionRevision(ctx, question.id, question, after, { origin: 'imported', model: models.join(', ') || null, taskId: t.task.id, ...(again ? { changes: { reason: 'read-again' as const, runId: t.task.runId } } : {}) });
     return n;
   });
   if (!changed) {
@@ -1052,7 +1055,7 @@ function undoFix(ctx: AppContext, t: TaskContext, q: Question, reason: string) {
   const fix = Object.entries(t.deps).find(([key]) => key.startsWith('qfix:'))?.[1] as Partial<FixResult> | null | undefined;
   if (!fix?.revised || !Array.isArray(fix.fixed) || typeof fix.origin !== 'string' || typeof fix.status !== 'string' || fix.rev !== q.rev) return null;
   const { fixed, origin, status } = fix;
-  const rev = ctx.db.get<{ old_statement: string | null; old_hint: string | null; old_solution: string | null; statement: string; hint: string; solution: string }>(
+  const rev = ctx.db.get<{ old_statement: string | null; old_hint: string | null; old_solution: string | null; statement: string; hint: string; solution: string; task_id: string }>(
     `SELECT r.* FROM question_revisions r JOIN task_deps d ON d.dep_id = r.task_id WHERE d.task_id = ? AND r.question_id = ? AND r.origin = 'revised' ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`,
     t.task.id, q.id);
   if (!rev || rev.old_statement === null || rev.statement !== q.statement || rev.hint !== q.hint || rev.solution !== q.solution) return null;
@@ -1062,6 +1065,7 @@ function undoFix(ctx: AppContext, t: TaskContext, q: Question, reason: string) {
       before.statement, before.hint, before.solution, origin, status, now(), q.id, q.rev).changes;
     if (!changed) return { stale: true };
     recordQuestionRevision(ctx, q.id, q, before, { origin: 'restored', taskId: t.task.id });
+    withdrawChanges(ctx, q.id, rev.task_id);
     const reopened = fixed.length ? ctx.db.all<{ id: string }>(`SELECT id FROM review_issues WHERE status = 'fixed' AND id IN (${fixed.map(() => '?').join(',')})`, ...fixed).map((r) => r.id) : [];
     if (reopened.length) ctx.db.run(`UPDATE review_issues SET status = 'open', resolution = ? WHERE id IN (${reopened.map(() => '?').join(',')})`, `${UNDONE_FIX}${reason}`, ...reopened);
     questionsChanged(ctx, q.projectId, [q.id]);
@@ -1209,7 +1213,7 @@ export async function questionRevise(ctx: AppContext, t: TaskContext) {
       keepStaleOutput(ctx, q, data.statement, data.solution, data.hint);
       return { stale: true };
     }
-    recordQuestionRevision(ctx, q.id, q, after, { origin: 'revised', model: route.model, taskId: t.task.id });
+    recordQuestionRevision(ctx, q.id, q, after, { origin: 'revised', model: route.model, taskId: t.task.id, changes: { reason: issues.length ? 'fix' : 'rewrite', runId: t.task.runId, issues: fixed.map((id) => ({ id })) } });
     if (fixed.length) ctx.db.run(`UPDATE review_issues SET status = 'fixed', resolution = ? WHERE id IN (${fixed.map(() => '?').join(',')})`, resolution, ...fixed);
     for (const id of open.filter((x) => notInText.has(x))) ctx.db.run('UPDATE review_issues SET resolution = ? WHERE id = ?', `The AI fix found the text already right on this point and changed nothing for it: ${notInText.get(id)}`, id);
     questionsChanged(ctx, q.projectId, [q.id]);

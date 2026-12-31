@@ -201,7 +201,7 @@ export function questionDetail(ctx: AppContext, id: string, filter: QuestionFilt
 /** The last "Read again with AI" of a question when it changed nothing. A new text written since makes it old news. */
 function lastReading(ctx: AppContext, projectId: string, id: string): QuestionDetail['lastReading'] {
   const t = ctx.db.get<{ state: string; result: string | null; error: string | null; finished_at: string | null }>(
-    `SELECT state, result, error, finished_at FROM tasks WHERE project_id = ? AND kind = 'question.import' AND json_extract(input, '$.questionId') = ? AND json_extract(input, '$.readAgain') = 1
+    `SELECT state, result, error, finished_at FROM tasks WHERE project_id = ? AND kind = 'question.import' AND json_extract(input, '$.questionId') = ? AND json_extract(input, '$.again') = 1
      ORDER BY rowid DESC LIMIT 1`, projectId, id);
   if (!t?.finished_at || ctx.db.get('SELECT 1 FROM question_revisions WHERE question_id = ? AND created_at > ?', id, t.finished_at)) return null;
   const result = json<{ readable?: boolean; unchanged?: boolean; stale?: boolean }>(t.result, {});
