@@ -48,6 +48,8 @@ export interface BookPoints {
   textChanged: { at: string; by: 'author' | 'ai' | 'builder' } | null;
   /** The latest export, and how many sections changed after the latest final one. */
   lastExport: { id: string; createdAt: string; approved: boolean } | null;
+  /** When the latest final export was made, also when a draft came after it. Null before the first. Optional so older fixtures still type. */
+  lastFinalExport?: string | null;
   changedSinceExport: number;
 }
 

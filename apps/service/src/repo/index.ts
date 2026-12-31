@@ -19,3 +19,4 @@ export * from './questionNeeds.ts';
 export * from './coverage.ts';
 export * from './sinceExport.ts';
 export * from './changes.ts';
+export * from './points.ts';

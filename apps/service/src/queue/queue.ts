@@ -10,6 +10,7 @@ import { hostname } from 'node:os';
 import type { RunStatus, RunSummary, TaskRow, TaskState } from '@smartbuilder/domain';
 import { type Db, json, newId, now } from '../db/db.ts';
 import type { Events } from '../events.ts';
+import { describeJob, type KindCount } from './job.ts';
 
 /**
  * 'later' is not a problem: the task is only waiting for other work (a barrier). It retries in a few seconds,
@@ -232,7 +233,12 @@ export class Queue {
     const r = this.db.get('SELECT * FROM runs WHERE id = ?', runId);
     if (!r) return null;
     const counts: Partial<Record<TaskState, number>> = {};
-    for (const c of this.db.all<{ state: TaskState; n: number }>('SELECT state, COUNT(*) AS n FROM tasks WHERE run_id = ? GROUP BY state', runId)) counts[c.state] = c.n;
+    const kinds = this.db.all<KindCount>('SELECT kind, state, COUNT(*) AS n FROM tasks WHERE run_id = ? GROUP BY kind, state', runId);
+    for (const c of kinds) counts[c.state] = (counts[c.state] ?? 0) + c.n;
+    const snapshot = json<{ nodeIds?: string[]; reviewScope?: NonNullable<RunSummary['reviewScope']> }>(r.snapshot as string, {});
+    // Read from the tasks, so runs started before this was recorded are named too: a fix task holds issue ids, a rewrite an instruction.
+    const fixesIssues = r.kind === 'regenerate' && !!this.db.get(
+      `SELECT 1 FROM tasks WHERE run_id = ? AND input LIKE '%"issueIds":%' AND NOT EXISTS (SELECT 1 FROM tasks WHERE run_id = ? AND input LIKE '%"instruction":%')`, runId, runId);
     // An author wait (gate, login) comes first; otherwise a provider limit that lifts by itself at retry_at.
     const w = this.db.get<{ id: string; state: TaskState; wait_reason: string; error: string | null; retry_at: number | null }>(
       `SELECT id, state, wait_reason, error, retry_at FROM tasks WHERE run_id = ? AND state IN ('waiting_for_user', 'retry_wait') AND wait_reason IS NOT NULL ORDER BY state DESC LIMIT 1`, runId);
@@ -243,10 +249,9 @@ export class Queue {
         taskId: w.id, reason: w.wait_reason, action: json<{ action?: string }>(w.error, {}).action ?? '',
         kind: w.state === 'waiting_for_user' ? 'author' : 'quota', retryAt: w.state === 'retry_wait' && w.retry_at ? new Date(w.retry_at).toISOString() : null,
       } : null,
-      reviewScope: json<{ reviewScope?: RunSummary['reviewScope'] }>(r.snapshot as string, {}).reviewScope ?? null,
-      // Read from the tasks, so runs started before this was recorded are named too: a fix task holds issue ids, a rewrite an instruction.
-      fixesIssues: r.kind === 'regenerate' && !!this.db.get(
-        `SELECT 1 FROM tasks WHERE run_id = ? AND input LIKE '%"issueIds":%' AND NOT EXISTS (SELECT 1 FROM tasks WHERE run_id = ? AND input LIKE '%"instruction":%')`, runId, runId),
+      reviewScope: snapshot.reviewScope ?? null,
+      fixesIssues,
+      ...describeJob(this.db, { id: runId, projectId: r.project_id as string, kind: r.kind as RunSummary['kind'], snapshot, fixesIssues }, kinds),
       // A task's own warning, and a task the author skipped while it waited (a gate skipped is a choice, not trouble), with the reason it waited.
       warnings: this.db.all<{ id: string; kind: string; label: string; state: TaskState; input: string; result: string | null; wait_reason: string | null }>(
         `SELECT id, kind, label, state, input, result, wait_reason FROM tasks WHERE run_id = ? AND ((state = 'succeeded' AND result LIKE '%"warning":%') OR (state = 'skipped' AND kind != 'gate' AND wait_reason IS NOT NULL)) ORDER BY created_at, rowid`, runId)
