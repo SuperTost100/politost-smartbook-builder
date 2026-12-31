@@ -289,7 +289,7 @@ export function proseLines(lines: string[]): boolean[] {
 }
 
 /** The attributes of an image block: quoted values are taken whole, so a brace inside an alt text or a caption does not end the block early. */
-const IMAGE_ATTRS = '(?:"[^"\\n]*"|[^}"\\n])*?';
+export const IMAGE_ATTRS = '(?:"[^"\\n]*"|[^}"\\n])*?';
 
 /** The file name an image block points at (`assets/<file>`), or null for any other block. */
 export const imageFilename = (source: string): string | null => new RegExp(`^:::image\\{${IMAGE_ATTRS}(?<=[{\\s])src="assets/([^"]+)"`).exec(source)?.[1] ?? null;

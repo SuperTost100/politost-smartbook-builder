@@ -1,5 +1,5 @@
 // Figures for sections that are already written: the text stays as it is, each figure goes in after the block it illustrates.
-import { splitBlocks } from '@smartbuilder/content';
+import { IMAGE_ATTRS, splitBlocks } from '@smartbuilder/content';
 import type { AppContext } from '../context.ts';
 import { bookFigureList, bookFigures, buildFigures, commitFigures, discardUnstored, existingAssetNames, rewriteImageRefs } from '../figures/materialize.ts';
 import { photosAvailable } from '../figures/stock.ts';
@@ -16,7 +16,7 @@ import { findSection, loadOutline, loadProject, revisionForTask, truncate } from
 /** Same limits as drafting: at most 3 figures in a section, at most 1 of them a photo. */
 const MAX_FIGURES = 3;
 
-const IMAGE_SRC = /^:::image\{[^}]*src="assets\/([^"]+)"/;
+const IMAGE_SRC = new RegExp(`^:::image\\{${IMAGE_ATTRS}src="assets/([^"]+)"`);
 
 /**
  * The figures pass for one section. When Auto Fix routed review issues here (`issueIds` and a numbered `brief` in the input), the

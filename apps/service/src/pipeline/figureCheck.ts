@@ -1,6 +1,6 @@
 // The checks of every figure a model proposes, wherever the figure is born (the figures pass, drafting, a fix), before any
 // photo is searched or file drawn: a cheap one drops decorative figures, and each function plot is compared with the text.
-import { validatePlotSpec } from '@smartbuilder/content';
+import { IMAGE_ATTRS, validatePlotSpec } from '@smartbuilder/content';
 import type { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { cleanKey, stem, type FigureRequest } from '../figures/materialize.ts';
@@ -12,7 +12,7 @@ import { figureCheckPrompt, figureCheckSchema, type FigureSetup } from './prompt
 import { truncate } from './util.ts';
 
 // Lint accepts an indented image block, so leading spaces are allowed here too.
-const IMAGE_SRC = /^\s*:::image\{[^}]*src="assets\/([^"]+)"/;
+const IMAGE_SRC = new RegExp(`^\\s*:::image\\{${IMAGE_ATTRS}src="assets/([^"]+)"`);
 
 /**
  * Where the figures a writer proposed sit in its text: the text without those image blocks, and for each figure the

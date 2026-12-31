@@ -14,7 +14,8 @@ import { assertSafeSvg, assetPath, getAsset, mapAsset, storeAsset } from '../rep
 import { badInput, conflict, notFound } from '../repo/errors.ts';
 import type { Rec } from '../repo/util.ts';
 import { relint } from '../routes/views.ts';
-import { IMAGE_ATTRS, removeImageBlock } from './materialize.ts';
+import { IMAGE_ATTRS } from '@smartbuilder/content';
+import { removeImageBlock } from './materialize.ts';
 import { drawingSpec } from './drawing/edit.ts';
 
 /** The most an uploaded figure may weigh. */

@@ -1,6 +1,6 @@
 // Turns the figures a model asked for into asset files: plots, structures and diagrams are drawn here, photos come from
 // Wikimedia Commons and the stock services. Used by drafting and by fixes, which can both add figures.
-import { renderPlotSvg, validatePlotSpec } from '@smartbuilder/content';
+import { IMAGE_ATTRS, renderPlotSvg, validatePlotSpec } from '@smartbuilder/content';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -84,7 +84,7 @@ export function bookFigures(ctx: AppContext, projectId: string, exclude?: string
   for (const h of heads) {
     const found = outline ? findSection(outline, h.node_id) : null;
     const where = found ? `"${found.section.title}"` : 'a chapter introduction';
-    for (const m of h.markdown.matchAll(/:::image\{[^}]*src="assets\/([^"]+)"/g)) {
+    for (const m of h.markdown.matchAll(IMAGE_SRC)) {
       const r = rows.get(m[1]);
       if (!r) continue;
       const spec = r.spec ? JSON.parse(r.spec) as Record<string, unknown> : {};
@@ -229,13 +229,13 @@ export async function buildFigures(ctx: AppContext, o: {
   return out;
 }
 
-/** The attributes of an image block: quoted values are taken whole, so a brace inside alt text does not end the block early. */
-export const IMAGE_ATTRS = '(?:"[^"\\n]*"|[^}"\\n])*';
+/** The file an image block points at. */
+const IMAGE_SRC = new RegExp(`:::image\\{${IMAGE_ATTRS}src="assets/([^"]+)"`, 'g');
 
 /** Removes an image block (and its closing :::) that points at assets/<filename>. */
 export function removeImageBlock(markdown: string, filename: string) {
   const esc = filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const open = `:::image\\{${IMAGE_ATTRS}?src="assets/${esc}"${IMAGE_ATTRS}\\}`;
+  const open = `:::image\\{${IMAGE_ATTRS}src="assets/${esc}"${IMAGE_ATTRS}\\}`;
   return markdown.replace(new RegExp(`${open}\\s*\\n:::\\s*\\n?`, 'g'), '').replace(new RegExp(`${open}\\s*\\n?`, 'g'), '');
 }
 
@@ -245,11 +245,11 @@ export function removeImageBlock(markdown: string, filename: string) {
  */
 export function rewriteImageRefs(markdown: string, built: BuiltFigures, existing: Set<string>): string {
   let md = markdown;
-  for (const m of [...md.matchAll(/:::image\{[^}]*src="assets\/([^"]+)"/g)]) {
+  for (const m of [...md.matchAll(IMAGE_SRC)]) {
     if (!existing.has(m[1]) && !built.renames.has(stem(m[1]))) md = removeImageBlock(md, m[1]);
   }
   const meta = new Map(built.assets.map((a) => [a.row.filename as string, a.row]));
-  return md.replace(/:::image\{([^}]*)\}/g, (all, attrs: string) => {
+  return md.replace(new RegExp(`:::image\\{(${IMAGE_ATTRS})\\}`, 'g'), (all, attrs: string) => {
     const src = /src="assets\/([^"]+)"/.exec(attrs)?.[1];
     if (!src || existing.has(src)) return all;
     const stored = built.renames.get(stem(src));

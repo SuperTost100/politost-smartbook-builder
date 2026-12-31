@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanCaption, figureSchemaFor } from './materialize.ts';
+import { cleanCaption, figureSchemaFor, rewriteImageRefs, type BuiltFigures } from './materialize.ts';
 import { renderPlotSvg, validatePlotSpec } from '@smartbuilder/content';
 import { rasterizeDrawing } from './drawing/index.ts';
 
@@ -35,4 +35,14 @@ test('a low-pass plot on a log axis renders to a PNG, and a zero in the log rang
   assert.deepEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
   const bad = validatePlotSpec({ ...v.spec, xRange: [0, 1000] });
   assert.ok(!bad.ok && /xRange: must be positive on a log axis/.test(bad.errors[0]));
+});
+
+test('a caption with braces is replaced whole when the block gets its stored file name, whatever the order of the attributes', () => {
+  const caption = 'Con $\\bar{x}=2/3$ il punto $(\\bar{x},e^{\\bar{x}})$ sta sotto';
+  const built = { assets: [{ row: { filename: 's1-media.svg', alt: 'Grafico', caption } }], renames: new Map([['media', 's1-media.svg']]), notes: [] } as unknown as BuiltFigures;
+  const stored = `Prima.\n\n:::image{src="assets/s1-media.svg" alt="Grafico" caption="${caption}"}\n:::\n\nDopo.`;
+  assert.equal(rewriteImageRefs(`Prima.\n\n:::image{src="assets/media.svg" alt="Grafico" caption="${caption}"}\n:::\n\nDopo.`, built, new Set()), stored);
+  assert.equal(rewriteImageRefs(`Prima.\n\n:::image{alt="Curva e^{x}" caption="${caption}" src="assets/media.svg"}\n:::\n\nDopo.`, built, new Set()), stored);
+  // A figure that was never built leaves no broken block behind.
+  assert.equal(rewriteImageRefs(`Prima.\n\n:::image{alt="Curva e^{x}" src="assets/altra.svg" caption="${caption}"}\n:::\n\nDopo.`, built, new Set()).includes(':::image'), false);
 });

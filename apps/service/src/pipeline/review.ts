@@ -1,5 +1,5 @@
 // Review: independent model pass over a chapter, and targeted revisions requested by the author.
-import { applyGuardedChanges, compileChapter, dropReferences, formatModelText, lintSection, MIN_KEPT_SHARE, quoteInBlock, sameQuote, splitBlocks } from '@smartbuilder/content';
+import { applyGuardedChanges, compileChapter, dropReferences, formatModelText, IMAGE_ATTRS, lintSection, MIN_KEPT_SHARE, quoteInBlock, sameQuote, splitBlocks } from '@smartbuilder/content';
 import { GRAPH_NOTE_CATEGORIES, outlineSchema, subjectProfileOf, type EvidenceNote } from '@smartbuilder/domain';
 import { currentHeads, repairHead } from '../repo/content.ts';
 import { countOpenSerious, issuesChanged, setIssuesStatus, stillOpen, sweepDue } from '../repo/issues.ts';
@@ -805,7 +805,7 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   const { markdown, citations } = extractCitations(working.filter((b) => b.trim()).join('\n\n'), splitBlocks);
   // Losing more than a fifth of the text is the author's call, unless the fix was about repetition.
   // Image blocks are not text: removing a useless figure does not shrink the section.
-  const prose = (md: string) => md.replace(/:::image\{[^}]*\}\s*\n\s*:::/g, '').length;
+  const prose = (md: string) => md.replace(new RegExp(`:::image\\{${IMAGE_ATTRS}\\}\\s*\\n\\s*:::`, 'g'), '').length;
   const shrunk = !!issues.length && prose(markdown) < prose(head.markdown) * MIN_KEPT_SHARE && !issues.some((i) => i.category === 'repetition' || i.category === 'program-off');
   const answered = fixable.filter((i) => !dropped(i) && !unresolved.has(fixable.indexOf(i)));
   let committed!: ReturnType<typeof commitAiRevision>;

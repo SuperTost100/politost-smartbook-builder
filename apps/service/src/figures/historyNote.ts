@@ -1,12 +1,13 @@
 // What a figure action did, in a few words, for the History list. A revision does not store it: the note is read from what differs
 // between the revision and its parent, so it also describes revisions made before it existed. A redraw's instruction is the one
 // thing that is not in the text or the assets, so it is read from the task that made the revision.
+import { IMAGE_ATTRS } from '@smartbuilder/content';
 import type { Asset, ContentRevision } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { listAssets } from '../repo/assets.ts';
 import { drawingSpec } from './drawing/edit.ts';
 
-const SRC = /:::image\{[^}]*src="assets\/([^"]+)"/g;
+const SRC = new RegExp(`:::image\\{${IMAGE_ATTRS}src="assets/([^"]+)"`, 'g');
 const filesOf = (markdown: string): string[] => [...markdown.matchAll(SRC)].map((m) => m[1]);
 const quote = (s: string, max: number) => `"${s.length > max ? `${s.slice(0, max - 1)}…` : s}"`;
 
