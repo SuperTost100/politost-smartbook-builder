@@ -85,7 +85,13 @@ export function registerMaterialRoutes(app: FastifyInstance, ctx: AppContext) {
     return questionList(ctx, projectOf(ctx, req), filter, { offset, limit });
   });
 
-  app.get('/api/questions/:qid', async (req) => questionDetail(ctx, idParam(req, 'qid'), parse(questionFilter, req.query)));
+  // `project` is the book the page shows. A question of another book is not one of its questions.
+  app.get('/api/questions/:qid', async (req) => {
+    const { project, ...filter } = parse(questionFilter.extend({ project: z.string().max(200).optional() }), req.query);
+    const id = idParam(req, 'qid');
+    if (project && getQuestion(ctx, id).projectId !== project) throw new HttpError(404, 'not_found', 'This question is not in this book.');
+    return questionDetail(ctx, id, filter);
+  });
 
   app.post('/api/projects/:id/questions/read-again', async (req) => {
     const what = parse(z.object({ questionIds: z.array(z.string()).min(1).max(5000).optional(), filter: questionFilter.optional() })
