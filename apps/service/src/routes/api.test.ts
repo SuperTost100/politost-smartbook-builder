@@ -885,7 +885,7 @@ describe('exports', () => {
         // The finding is accepted in Extras: the next Validate closes the note.
         await t.req('PATCH', `/api/enrichments/${eid}`, { payload, acceptLint: true });
         await t.req('POST', `/api/projects/${projectId}/validate`);
-        assert.deepEqual(notes().map((x) => [x.status, x.resolution]), [['fixed', 'Validate no longer finds this, so it was closed.']]);
+        assert.deepEqual(notes().map((x) => [x.status, x.resolution]), [['fixed', 'The package check no longer finds this, so it was closed.']]);
       } finally {
         fake.restore();
         fakes = installFakes();
@@ -944,7 +944,7 @@ describe('exports', () => {
         const after = (await t.req('POST', `/api/projects/${projectId}/validate`)).body;
         assert.equal(after.errors.filter((e: { file: string }) => e.file === `question:${qid}`).length, 0);
 
-        assert.deepEqual([status('n-block').status, status('n-block').resolution], ['fixed', 'Validate no longer finds this, so it was closed.']);
+        assert.deepEqual([status('n-block').status, status('n-block').resolution], ['fixed', 'The package check no longer finds this, so it was closed.']);
         assert.equal(status('n-math').status, 'fixed', 'a note whose rule finds nothing on the question closes');
         assert.equal(status('n-section').status, 'fixed', 'a section note closes the same way');
         for (const id of ['n-bare', 'n-review', 'n-unread']) assert.equal(status(id).status, 'open', id);

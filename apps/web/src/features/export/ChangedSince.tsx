@@ -11,6 +11,8 @@ import { day, dayAt } from './dates';
 import '../manuscript/manuscript.css';
 
 export const PAGE = 25;
+/** The words of the button under a list shown a page at a time. */
+export const showMore = (left: number) => (left > PAGE ? `Show ${PAGE} more of ${left}` : `Show ${left} more`);
 
 const REASON: Record<NonNullable<ExportChange['reason']>, string> = { report: 'fix for your report', fix: 'fix for a finding', rewrite: 'rewrite you asked for', 'read-again': 'read again from the exam page' };
 const FIELD = { statement: 'Text of the question', hint: 'Hint', solution: 'Solution' };
@@ -94,7 +96,7 @@ export function ChangedSince({ pid, changes, since }: { pid: string; changes: Ex
       )}
       {changes.length > shown && (
         <div className="ex2-card__note">
-          <button type="button" className="ui-btn" onClick={() => setShown((n) => n + PAGE)}>Show {Math.min(PAGE, changes.length - shown)} more of {changes.length - shown}</button>
+          <button type="button" className="ui-btn" onClick={() => setShown((n) => n + PAGE)}>{showMore(changes.length - shown)}</button>
         </div>
       )}
     </section>

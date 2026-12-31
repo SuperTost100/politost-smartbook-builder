@@ -60,7 +60,7 @@ function withFiles(ctx: AppContext, projectId: string, report: ValidationReport)
   return { ...report, files: locateFiles(ctx, projectId, [...report.errors, ...report.warnings, ...report.lint].map((f) => f.file)) };
 }
 
-const GONE = 'Validate no longer finds this, so it was closed.';
+const GONE = 'The package check no longer finds this, so it was closed.';
 
 /** How to fix validator findings whose message only names the rule. */
 const FIX_HINTS: Record<string, string> = {
@@ -402,7 +402,7 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
         issueIds.push(insertIssue(ctx, compileNote(projectId, placed)).id);
       }
     });
-    if (!issueIds.length) throw new HttpError(409, 'nothing_to_fix', 'Validation found nothing the AI can fix.', 'The remaining findings are in generated files; fix the section or question they come from.');
+    if (!issueIds.length) throw new HttpError(409, 'nothing_to_fix', 'The package check found nothing the AI can fix.', 'The remaining findings are in generated files; fix the section or question they come from.');
     return deps.startRun(ctx, projectId, 'regenerate', { issueIds });
   });
 

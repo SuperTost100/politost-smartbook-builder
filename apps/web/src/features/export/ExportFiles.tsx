@@ -7,7 +7,7 @@ import { reportRows } from '../../lib/report';
 import { Fold } from '../../components/Path';
 import { Icon } from '../../components/Icon';
 import { dayAt } from './dates';
-import { PAGE } from './ChangedSince';
+import { PAGE, showMore } from './ChangedSince';
 import { ReportView } from './ReportView';
 
 export const downloadUrl = (exportId: string) => apiUrl('GET /api/exports/:exportId/download', { params: { exportId } });
@@ -49,7 +49,7 @@ function List({ pid, skip }: { pid: string; skip: string | null }) {
           </li>
         ))}
       </ul>
-      {rows.length > shown && <div><button type="button" className="ui-btn" onClick={() => setShown((n) => n + PAGE)}>Show {Math.min(PAGE, rows.length - shown)} more of {rows.length - shown}</button></div>}
+      {rows.length > shown && <div><button type="button" className="ui-btn" onClick={() => setShown((n) => n + PAGE)}>{showMore(rows.length - shown)}</button></div>}
     </>
   );
 }

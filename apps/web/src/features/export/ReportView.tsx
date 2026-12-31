@@ -21,7 +21,7 @@ export function ReportView({ report }: { report: ValidationReport }) {
       <p className={`ex2-verdict ${report.ok ? 'is-ok' : 'is-bad'}`}>
         <Icon name={report.ok ? 'check' : 'alert'} />
         {report.ok ? 'No errors. The package is valid.' : `${plural(report.errors.length, 'error')} to fix before the book is valid.`}
-        <span className="ui-muted"> {plural(rows.warnings.length, 'warning')}{rows.lint.length > 0 && `, ${plural(rows.lint.length, 'lint finding')}`}.</span>
+        <span className="ui-muted"> {plural(rows.warnings.length, 'warning')}{rows.lint.length > 0 && `, ${plural(rows.lint.length, 'note')}`}.</span>
       </p>
       {errors.length > 0 && (
         <section aria-label="Errors"><h3 className="ui-meta ex2-h ex2-h--danger">Errors</h3>
@@ -32,7 +32,7 @@ export function ReportView({ report }: { report: ValidationReport }) {
           {warnings.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list} tone="warning" />)}</section>
       )}
       {lint.length > 0 && (
-        <section aria-label="Lint"><h3 className="ui-meta ex2-h">Lint</h3>
+        <section aria-label="Notes"><h3 className="ui-meta ex2-h">Notes</h3>
           {lint.map(([file, list]) => <FileGroup key={file} file={file} info={report.files?.[file]} rows={list} tone="" />)}</section>
       )}
     </div>

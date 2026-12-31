@@ -10,7 +10,7 @@ import { revealClear } from '../../lib/reveal';
 import { Fold, NextBlock, StepHead } from '../../components/Path';
 import { MathText } from '../../components/MathText';
 import { useToast } from '../../components/Toast';
-import { ChangedSince, PAGE } from './ChangedSince';
+import { ChangedSince, PAGE, showMore } from './ChangedSince';
 import { EarlierExports, ExportedFile, downloadUrl } from './ExportFiles';
 import { PackageCheck, usePackageCheck } from './PackageCheck';
 import { day } from './dates';
@@ -194,7 +194,7 @@ function AcceptedList({ pid }: { pid: string }) {
           </li>
         ))}
       </ul>
-      {rows.length > shown && <div><button type="button" className="ui-btn" onClick={() => setShown((n) => n + PAGE)}>Show {Math.min(PAGE, rows.length - shown)} more of {rows.length - shown}</button></div>}
+      {rows.length > shown && <div><button type="button" className="ui-btn" onClick={() => setShown((n) => n + PAGE)}>{showMore(rows.length - shown)}</button></div>}
     </>
   );
 }
