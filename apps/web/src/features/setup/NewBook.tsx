@@ -92,7 +92,7 @@ export default function NewBook() {
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="su-program-text">Course program (optional)</label>
         <textarea id="su-program-text" className="ui-textarea su-program-text" rows={6} value={program.text} onChange={(e) => setProgram((p) => ({ ...p, text: e.target.value }))} aria-describedby="su-program-hint" />
-        <p id="su-program-hint" className="ui-field__hint">Paste the syllabus or the list of exam topics. The outline follows it, and the finished book is checked against it. It is sent to {model} when you click Map topics, and you can add it later in Setup.</p>
+        <p id="su-program-hint" className="ui-field__hint">Paste the syllabus or the list of exam topics. The outline follows it, and the finished book is checked against it. When you click Map topics, it is sent to {model}. You can also add it later in Setup.</p>
       </div>
 
       <div className="su-more">
