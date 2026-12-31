@@ -244,7 +244,7 @@ test('on a phone the chapters are one line that opens, and no state makes the pa
   await passage(page, 3).locator('.ms-content').click();
   await page.getByRole('button', { name: 'Report a problem' }).click();
   expect(await wide()).toBeLessThanOrEqual(1);
-  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('button', { name: 'More tools' }).click();
   const menu = (await page.getByRole('menu').boundingBox())!;
   expect(menu.x).toBeGreaterThanOrEqual(0);
   expect(menu.x + menu.width).toBeLessThanOrEqual(390);
