@@ -99,7 +99,7 @@ test('seed an outline through the API and approve it', async ({ page, request })
   await expect(page.getByText('Approved', { exact: true })).toBeVisible();
 });
 
-test('open the manuscript, edit and save a block', async ({ page }) => {
+test('open the manuscript, edit and save a passage', async ({ page }) => {
   await page.goto(`/books/${bookId}/manuscript`);
   await expect(page).toHaveURL(/\/manuscript\/s1/);
   const blocks = page.getByRole('listitem').filter({ has: page.locator('.content-flow') });
@@ -107,7 +107,7 @@ test('open the manuscript, edit and save a block', async ({ page }) => {
   const last = page.locator('.ms-block').last();
   await last.focus();
   await page.keyboard.press('Enter');
-  const editor = page.getByRole('textbox', { name: /Source of block 3/ });
+  const editor = page.getByRole('textbox', { name: /Source of passage 3/ });
   await expect(editor).toBeVisible();
   await editor.click();
   await page.keyboard.press('Control+End');
@@ -116,17 +116,20 @@ test('open the manuscript, edit and save a block', async ({ page }) => {
   await page.keyboard.press('Control+Enter');
   await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
   await expect(page.locator('.ms-block').last()).toContainText('disuguaglianza triangolare');
-  // The edit is a new revision and shows up in History.
-  await page.getByRole('button', { name: 'History' }).click();
-  await expect(page.getByRole('dialog', { name: 'History' }).getByText('You').first()).toBeVisible();
-  await page.keyboard.press('Escape');
+  // The edit is a new revision and shows up in History, which takes the place of the text.
+  await page.getByRole('link', { name: /^History/ }).click();
+  await expect(page).toHaveURL(/\/manuscript\/s1\?view=history$/);
+  await expect(page.getByRole('heading', { name: /History of this section/ })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Versions' }).getByText('Edited by you').first()).toBeVisible();
+  await page.getByRole('link', { name: '‹ Back to the text' }).click();
+  await expect(page.locator('.ms-block').last()).toContainText('disuguaglianza triangolare');
 });
 
 test('a stale save shows the server message and never overwrites', async ({ page, request }) => {
   await page.goto(`/books/${bookId}/manuscript/s1`);
   await page.locator('.ms-block').first().focus();
   await page.keyboard.press('Enter');
-  const editor = page.getByRole('textbox', { name: /Source of block 1/ });
+  const editor = page.getByRole('textbox', { name: /Source of passage 1/ });
   await editor.click();
   await page.keyboard.press('Control+End');
   await page.keyboard.type(' (bozza)');
@@ -178,16 +181,28 @@ test('keyboard focus is always visible', async ({ page }) => {
   expect(seen.size).toBeGreaterThan(5);
 });
 
-test('blocks move with the arrow keys and Space opens evidence', async ({ page }) => {
+test('passages move with the arrow keys, and Space shows the actions and the sources of one', async ({ page }) => {
   await page.goto(`/books/${bookId}/manuscript/s1`);
   const first = page.locator('.ms-block').first();
   await first.focus();
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('.ms-block').nth(1)).toBeFocused();
   await page.keyboard.press('Space');
-  await expect(page.getByRole('complementary', { name: /Evidence for block 2/ })).toBeVisible();
+  const second = page.locator('.ms-block').nth(1);
+  const actions = page.getByRole('group', { name: 'Actions for passage 2' });
+  await expect(actions).toBeVisible();
+  await expect(second).toHaveAttribute('aria-current', 'true');
+  await actions.getByRole('button', { name: /^Sources \(\d+\)$/ }).click();
+  const sources = page.getByRole('region', { name: 'Sources of this passage' });
+  await expect(sources).toBeVisible();
+  // Escape closes what is open under the passage, and a second one takes the selection away.
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('complementary', { name: /Evidence for block/ })).toHaveCount(0);
+  await expect(sources).toHaveCount(0);
+  await expect(second).toBeFocused();
+  await expect(actions).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.ms-actions')).toHaveCount(0);
+  await expect(second).toBeFocused();
 });
 
 test.describe('mobile layout at 390px', () => {
@@ -208,7 +223,8 @@ test('every screen loads without console errors', async ({ page }) => {
   const paths = ['/', '/connections', '/new', 'settings', 'sources', 'outline', 'manuscript/s1', 'preview/c1', 'practice', 'practice?tab=exam', 'extras', 'extras?tab=ide', 'extras?tab=graphs', 'review', 'export', 'run'];
   for (const path of paths) {
     await page.goto(path.startsWith('/') ? path : `/books/${bookId}/${path}`);
-    await expect(page.locator('main h1, main .ms-title').first()).toBeVisible();
+    // The Write screen has its h1 before the section has loaded, so there the wait is for the section's own title.
+    await expect(page.locator(path.startsWith('manuscript') ? 'main .ms-title' : 'main h1, main .ms-title').first()).toBeVisible();
   }
   expect(errors).toEqual([]);
 });
@@ -230,16 +246,23 @@ test('a book opens at the step where it stands', async ({ page }) => {
   await expect(page.getByText('This book is at step 4 of 6, Write:')).toBeVisible();
 });
 
-test('outline rail moves with the arrow keys', async ({ page }) => {
+test('the chapter list moves with the arrow keys', async ({ page }) => {
   await page.goto(`/books/${bookId}/manuscript/s1`);
-  const rail = page.getByRole('navigation', { name: 'Manuscript outline' });
-  await rail.getByRole('link', { name: /Definizione di limite/ }).focus();
+  const list = page.getByRole('navigation', { name: 'Chapters and sections' });
+  const chapter = list.locator('.cl-chapter');
+  const first = list.getByRole('link', { name: /Definizione di limite/ });
+  const second = list.getByRole('link', { name: /Limiti notevoli/ });
+  await first.focus();
   await page.keyboard.press('ArrowDown');
-  await expect(rail.getByRole('link', { name: /Limiti notevoli/ })).toBeFocused();
-  await page.keyboard.press('ArrowLeft');
-  await expect(rail.getByRole('button', { name: /Limiti/ })).toBeFocused();
-  await page.keyboard.press('ArrowLeft');
-  await expect(rail.getByRole('link', { name: /Limiti notevoli/ })).toBeHidden();
+  await expect(second).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(first).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(chapter).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(second).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(chapter).toBeFocused();
 });
 
 test('new sources appear without reloading', async ({ page, request }) => {
@@ -253,13 +276,13 @@ test('new sources appear without reloading', async ({ page, request }) => {
 async function openBlockEditor(page: Page, n: number) {
   await page.locator('.ms-block').nth(n - 1).focus();
   await page.keyboard.press('Enter');
-  const editor = page.getByRole('textbox', { name: new RegExp(`Source of block ${n}$`) });
+  const editor = page.getByRole('textbox', { name: new RegExp(`Source of passage ${n}$`) });
   await expect(editor).toBeVisible();
   await editor.click();
   await page.keyboard.press('Control+End');
 }
 
-test('an update to another block keeps the unsaved draft, and nothing is saved until the author chooses', async ({ page, request }) => {
+test('an update to another passage keeps the unsaved draft, and nothing is saved until the author chooses', async ({ page, request }) => {
   await page.goto(`/books/${bookId}/manuscript/s1`);
   await openBlockEditor(page, 1);
   await page.keyboard.type(' DRAFT-KEEP');
@@ -274,16 +297,22 @@ test('an update to another block keeps the unsaved draft, and nothing is saved u
 
   const banner = page.getByRole('alert').filter({ hasText: 'The section changed while you were editing' });
   await expect(banner).toBeVisible();
-  // The draft follows its block (now block 2) in the same editor instance.
+  // The draft follows its passage (now passage 2) in the same editor instance.
   const cm = page.locator('.ms-edit .cm-content');
   await expect(cm).toContainText('DRAFT-KEEP');
   await expect(cm).toHaveAttribute('data-mark', 'same-editor');
-  await expect(page.getByRole('textbox', { name: /Source of block 2$/ })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: /Source of passage 2$/ })).toBeVisible();
   await expect(page.locator('.ms-block').first()).toContainText('Paragrafo inserito sopra');
-  // Saving is off until the author chooses.
-  await expect(page.getByRole('button', { name: 'Save block' })).toBeDisabled();
+  // Saving is off until the author chooses: the editor says so, and neither Ctrl+Enter nor Done saves or closes.
+  await expect(page.getByText('Saving is paused: the section changed while you were editing.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete passage' })).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Control+Enter');
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(banner.getByRole('button', { name: 'Compare' })).toBeFocused();
+  await expect(cm).toContainText('DRAFT-KEEP');
+  const theirs = (await put.json()).current.id as string;
   const unchanged = await (await request.get(`/api/projects/${bookId}/sections/s1`)).json();
+  expect(unchanged.current.id).toBe(theirs);
   expect(unchanged.current.markdown).not.toContain('DRAFT-KEEP');
 
   await banner.getByRole('button', { name: 'Compare' }).click();
@@ -334,7 +363,8 @@ test('text typed while a save is on its way stays in the editor as a new draft',
   release();
   await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
   await expect(page.locator('.ms-edit .cm-content')).toContainText('PRIMA DOPO');
-  await expect(page.getByRole('button', { name: 'Save block' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
+  await expect(page.getByText('Saving is paused')).toHaveCount(0);
   const after = await (await request.get(`/api/projects/${bookId}/sections/s1`)).json();
   expect(after.current.markdown).toContain('PRIMA');
   expect(after.current.markdown).not.toContain('DOPO');
@@ -387,13 +417,15 @@ test('a proposal is accepted against the head that was shown; a 409 shows the me
     await route.fulfill({ status: 409, contentType: 'application/json', json: { error: { code: 'stale_head', message: 'The text changed after you opened this proposal.', action: 'Reload to compare again.' } } });
   });
   await page.goto(`/books/${bookId}/manuscript/s1`);
-  const banner = page.getByRole('region', { name: 'AI proposal' });
+  const banner = page.getByRole('region', { name: 'Rewrite by AI' });
   await expect(banner).toBeVisible();
-  await banner.getByRole('button', { name: 'Accept' }).click();
+  await banner.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'The text changed after you opened this proposal.' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible();
   expect(sent).toMatchObject({ action: 'accept', revId: 'prop-e2e', headRevId: head.current.id });
-  await expect(banner.getByRole('button', { name: 'Accept' })).toBeDisabled();
+  await expect(banner.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  // The block that ends the screen offers the same Apply, which waits for Reload too.
+  await expect(page.getByRole('button', { name: 'Apply the rewrite' })).toBeDisabled();
 });
 
 test('a quota wait shows when it resumes and offers no Continue or Skip', async ({ page }) => {
@@ -465,7 +497,7 @@ test('a figure block shows its picture in the editor preview', async ({ page, re
   const count = await blocks.count();
   await blocks.last().click();
   await page.locator('.ms-actions').getByRole('button', { name: 'Edit markup' }).click();
-  await expect(page.getByRole('textbox', { name: new RegExp(`Source of block ${count}$`) })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: new RegExp(`Source of passage ${count}$`) })).toBeVisible();
   await expect(page.locator('.se-preview img[alt="Figura nel blocco"]')).toBeVisible();
   await expect(page.locator('.se-preview')).not.toContainText('non disponibile');
   await page.unroute(`**/api/projects/${bookId}/chapters/c1/preview`);
@@ -513,7 +545,8 @@ test('autosave stores the text after a pause and keeps the editor open', async (
   await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible({ timeout: 10_000 });
   expect((await s2(request)).current.markdown).toContain('Primo paragrafo. AUTO-UNO');
   await expect(page.locator('.ms-edit .cm-content')).toContainText('AUTO-UNO');
-  await expect(page.getByRole('button', { name: 'Save block' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
+  await expect(page.getByText('Saving is paused')).toHaveCount(0);
   expect(await s2Revisions(request)).toBe(before + 1);
 
   // The draft now rests on the saved revision, so the next pause saves on top of it without a conflict.
@@ -522,7 +555,7 @@ test('autosave stores the text after a pause and keeps the editor open', async (
   await expect(page.getByRole('alert').filter({ hasText: 'The section changed' })).toHaveCount(0);
   expect(await s2Revisions(request)).toBe(before + 2);
 
-  // Save block still closes the editor, and nothing new is stored because nothing changed.
+  // Ctrl+Enter (Done) still closes the editor, and nothing new is stored because nothing changed.
   await page.keyboard.press('Control+Enter');
   await expect(page.locator('.ms-edit')).toHaveCount(0);
   expect(await s2Revisions(request)).toBe(before + 2);
@@ -542,7 +575,7 @@ test('leaving a block saves it at once: Escape, then opening another block', asy
   await page.keyboard.type(' MOVE-SAVE');
   await page.locator('.ms-block').nth(2).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('textbox', { name: /Source of block 3$/ })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: /Source of passage 3$/ })).toBeVisible();
   await expect(page.locator('.ms-edit')).toHaveCount(1);
   await expect.poll(async () => (await s2(request)).current.markdown, { timeout: 2_000 }).toContain('Secondo paragrafo. MOVE-SAVE');
 
@@ -621,7 +654,7 @@ test('Escape keeps the draft while the section changed elsewhere and moves focus
   await expect(banner).toBeVisible();
   await expect(banner.getByRole('button', { name: 'Compare' })).toBeFocused();
   expect((await s2(request)).current.markdown).not.toContain('BOZZA-TENUTA');
-  // The long reason in the save status takes its own row instead of squeezing the section title into a narrow column.
+  // The long reason in the save status does not squeeze the section title into a narrow column.
   expect((await page.locator('#ms-title').boundingBox())!.width).toBeGreaterThan(400);
   // The author still decides: discarding closes the editor.
   await banner.getByRole('button', { name: 'Discard my draft' }).click();
@@ -653,16 +686,16 @@ test('switching section and coming back keeps the draft while the section change
 
 test('History folds consecutive edits by the author into one row', async ({ page }) => {
   await page.goto(`/books/${bookId}/manuscript/s2`);
-  await page.getByRole('button', { name: 'History' }).click();
-  const dialog = page.getByRole('dialog', { name: 'History' });
-  const toggle = dialog.getByRole('button', { name: /earlier edits by you/ });
+  await page.getByRole('link', { name: /^History/ }).click();
+  const versions = page.getByRole('list', { name: 'Versions' });
+  const toggle = versions.getByRole('button', { name: /earlier edits by you/ });
   await expect(toggle).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  const folded = await dialog.locator('.hi-item').count();
+  const folded = await versions.locator('.hi-item').count();
   expect(folded).toBe(1);
   await toggle.click();
-  await expect(dialog.getByRole('button', { name: 'Hide earlier edits' })).toHaveAttribute('aria-expanded', 'true');
-  expect(await dialog.locator('.hi-item').count()).toBeGreaterThan(folded);
+  await expect(versions.getByRole('button', { name: 'Hide earlier edits' })).toHaveAttribute('aria-expanded', 'true');
+  expect(await versions.locator('.hi-item').count()).toBeGreaterThan(folded);
 });
 
 test('an unclosed $$ in a hand edit is reported on its block and does not swallow the blocks after it', async ({ page, request }) => {
@@ -679,8 +712,8 @@ test('an unclosed $$ in a hand edit is reported on its block and does not swallo
   await expect(page.locator('.ms-block')).toHaveCount(4);
   await expect(page.locator('.ms-block').last()).toContainText('Quarto paragrafo');
   await expect(page.locator('.ms-block').nth(1)).toHaveClass(/ms-block--issue/);
-  await page.locator('.ms-block').nth(1).click();
-  await expect(page.getByText(/Unclosed "\$\$"/).first()).toBeVisible();
+  // The finding shows under its passage without selecting it.
+  await expect(page.locator('.ms-block').nth(1).getByRole('region', { name: 'Findings of this passage' })).toContainText(/Unclosed "\$\$"/);
 });
 
 test('a new book takes the place of the New book form in the history, and a double Create makes one book', async ({ page, request }) => {

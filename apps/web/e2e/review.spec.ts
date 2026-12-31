@@ -266,10 +266,10 @@ test.describe('what the AI changed', () => {
     const sent = await open(page, { issues: [issue('i1', 'minor', { status: 'fixed', category: 'missing-hypothesis' })], changes: [change('ch1')] });
     const block = page.getByRole('region', { name: 'Fixed just now (1)' });
     await expect(block).toContainText('Claude Sonnet 5.6, fix for "Missing hypothesis"');
-    await expect(block.locator('del')).toHaveText(['Taken out: La', 'Taken out: positiva, quindi']);
+    await expect(block.locator('del')).toHaveText(['La', 'positiva, quindi']);
     await expect(block.locator('ins .katex')).toHaveCount(1);
-    await block.getByRole('tab', { name: 'Before and after' }).click();
-    await expect(block.locator('.rv-sides .katex')).toHaveCount(3);
+    await block.getByRole('button', { name: 'Before and after' }).click();
+    await expect(block.locator('.df-sides .katex')).toHaveCount(3);
     await block.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect(toast(page, '1 change undone. The passage is as before, and the findings wait for your answer again.')).toBeVisible();
     expect(sent.decisions).toEqual([{ action: 'undo', ids: ['ch1'] }]);

@@ -52,9 +52,9 @@ test('before the export it lists what changed, opens one change, and ends with t
   await expect(line).toContainText('1 passage, fixed by AI today for your report');
   await line.click();
   await expect(page.getByText(/claude-sonnet-5, fix for your report/)).toBeVisible();
-  await expect(page.locator('.pp-add')).toHaveText('come segue.');
+  await expect(page.locator('.df-add')).toHaveText('come segue.');
   await page.getByRole('button', { name: 'Before and after' }).click();
-  await expect(page.getByText('At the last export')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Before', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Export the book' }).click();
   await expect(page.getByRole('heading', { name: /^Exported today at/ })).toBeVisible();

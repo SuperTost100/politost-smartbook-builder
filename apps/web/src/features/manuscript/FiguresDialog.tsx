@@ -26,7 +26,7 @@ export function FiguresDialog({ open, onClose, pid, nodeId, sectionTitle, chapte
       : api('POST /api/projects/:id/runs', { params: { id: pid }, body: { kind: 'figures', scope: { ...(scope === 'chapter' ? { chapterIds: [chapter!.chapterId] } : {}), missingOnly } } }),
     onSuccess: (run) => {
       const n = run.counts ? Object.values(run.counts).reduce((a, b) => a + (b ?? 0), 0) : 0;
-      toast(scope === 'section' ? 'Adding figures to this section' : `Adding figures to ${n} section${n === 1 ? '' : 's'}`, { action: { label: 'Open run', to: `/books/${pid}/run` } });
+      toast(scope === 'section' ? 'Adding figures to this section' : `Adding figures to ${n} section${n === 1 ? '' : 's'}`, { action: { label: 'See the job', to: `/books/${pid}/run/${run.id}` } });
       setError(null);
       void qc.invalidateQueries({ queryKey: qk.project(pid) });
       onClose();

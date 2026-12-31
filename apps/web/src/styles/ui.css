@@ -184,9 +184,6 @@
 .ui-menu__item[aria-current='true'] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .ui-menu__sep { height: 1px; background: var(--border); margin: var(--space-1) 0; }
 
-.cite-mark { display: inline-flex; font-family: var(--font-mono); font-size: 12px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; }
-.cite-mark > span { position: relative; top: -0.32em; }
-.cite-mark > span:nth-child(odd) { opacity: 0.6; font-weight: 400; }
 
 .ui-logo { display: inline-flex; flex-shrink: 0; }
 .ui-logo .ui-logo__light { display: block; }

@@ -114,10 +114,10 @@ for (const size of [{ name: '1440', width: 1440, height: 900 }, { name: '390', w
       await page.screenshot({ path: `e2e/screenshots/boxes-preview-${size.name}-dark.png`, fullPage: true });
     });
 
-    test('the manuscript shows a box as one block with its number, and the editor preview without one', async ({ page }) => {
+    test('the manuscript shows a box as one passage with its number, and the editor preview without one', async ({ page }) => {
       await page.goto(`/books/${book}/manuscript/s1`);
       const block = page.locator('.ms-block').filter({ has: page.locator('.sb-box[data-box="theorem"]') }).first();
-      await expect(block).toHaveAttribute('aria-label', /^Block 3 of \d+, box\./);
+      await expect(block).toHaveAttribute('aria-label', /^Passage 3 of \d+, box\./);
       await expect(block.getByRole('group', { name: 'Teorema 1.1 di Weierstrass' })).toBeVisible();
       expect(await overflow(page)).toBeLessThanOrEqual(1);
       await page.screenshot({ path: `e2e/screenshots/boxes-manuscript-${size.name}-light.png` });
@@ -131,17 +131,21 @@ for (const size of [{ name: '1440', width: 1440, height: 900 }, { name: '390', w
       await page.screenshot({ path: `e2e/screenshots/boxes-editing-${size.name}-light.png` });
     });
 
-    test('in the manuscript, the label row of a proof or a solution opens the fold and not the evidence', async ({ page }) => {
+    test('in the manuscript, the label row of a proof or a solution opens the fold and does not select the passage', async ({ page }) => {
       await page.goto(`/books/${book}/manuscript/s1`);
       for (const fold of ['proof', 'solution']) {
         const details = page.locator(`.ms-block details.sb-box-fold[data-fold="${fold}"]`).first();
         await details.locator('summary').click();
         await expect(details).toHaveAttribute('open', '');
-        await expect(page.locator('.ev-drawer')).toHaveCount(0);
+        await expect(page.locator('.ms-actions')).toHaveCount(0);
+        await expect(page.locator('.ms-block.is-selected')).toHaveCount(0);
       }
-      // A click on the box's text still opens the evidence.
-      await page.locator('.ms-block').filter({ has: page.locator('.sb-box[data-box="theorem"]') }).first().locator('.sb-box-body').first().click();
-      await expect(page.locator('.ev-drawer')).toBeVisible();
+      // A click on the box's text still selects the passage, and its sources are one button away.
+      const theorem = page.locator('.ms-block').filter({ has: page.locator('.sb-box[data-box="theorem"]') }).first();
+      await theorem.locator('.sb-box-body').first().click();
+      await expect(theorem).toHaveAttribute('aria-current', 'true');
+      await theorem.getByRole('button', { name: /^Sources/ }).click();
+      await expect(theorem.getByRole('region', { name: /^Sources of/ })).toBeVisible();
     });
   });
 }
@@ -185,8 +189,9 @@ $$\\frac{a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8}{b_1 + b_2 + b_3 + b_4 + 
     await expect(page.locator('.reader-preview')).toContainText(':::remark');
     await expect(page.locator('.reader-preview .sb-box[data-box="remark"]')).toHaveCount(0);
     await page.goto(`/books/${mixed}/manuscript/s1`);
-    const block = page.locator('.ms-block').filter({ hasText: 'Corpo di prova.' });
-    await expect(block).toContainText(':::remark');
+    // Its text, not the finding under it, which quotes the same line.
+    const block = page.locator('.ms-block').filter({ has: page.locator('.ms-content', { hasText: 'Corpo di prova.' }) });
+    await expect(block.locator('.ms-content')).toContainText(':::remark');
     await expect(block.locator('.sb-box')).toHaveCount(0);
     await page.goto(`/books/${mixed}/review`);
     // The only group is open from the start.
@@ -228,14 +233,18 @@ $$\\frac{a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8}{b_1 + b_2 + b_3 + b_4 + 
       expect(await overflow(page)).toBeLessThanOrEqual(1);
     });
 
-    test('Enter on a block opens the editor without the evidence sheet over it', async ({ page }) => {
+    test('Enter on a passage with its sources open opens the editor alone', async ({ page }) => {
       await page.goto(`/books/${mixed}/manuscript/s1`);
       const block = page.locator('.ms-block').filter({ hasText: 'Il limite è unico.' });
       await block.click();
-      await expect(page.locator('.ev-drawer')).toBeVisible();
+      await block.getByRole('button', { name: /^Sources/ }).click();
+      const sources = page.getByRole('region', { name: /^Sources of/ });
+      await expect(sources).toBeVisible();
+      await block.focus();
       await page.keyboard.press('Enter');
       await expect(page.locator('.cm-editor')).toBeVisible();
-      await expect(page.locator('.ev-drawer')).toHaveCount(0);
+      await expect(sources).toHaveCount(0);
+      await expect(page.locator('.ms-actions')).toHaveCount(0);
       await expect(page.locator('.cm-content')).toBeFocused();
     });
   });

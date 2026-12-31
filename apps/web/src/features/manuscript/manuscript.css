@@ -1,149 +1,117 @@
-:root { --rail-w: 260px; --ev-w: 420px; }
-.ms-root {
-  display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr) 0; min-height: calc(100vh - var(--bar-h)); align-items: start;
-}
-.ms-root.rail-closed { grid-template-columns: 44px minmax(0, 1fr) 0; }
-.ms-root.has-evidence { grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--ev-w); }
-.ms-root.has-evidence.rail-closed { grid-template-columns: 44px minmax(0, 1fr) var(--ev-w); }
+/* The Chapters view of Write: the chapter list beside one section. */
+.ms-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.ms-main { display: flex; flex-direction: column; gap: var(--space-3); max-width: 800px; min-width: 0; }
+.ms-sheet { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; padding: var(--space-6) 40px var(--space-8); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); }
+.ms-head { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.ms-title { font: 600 26px/32px var(--font-sans); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.ms-title:focus { outline: 0; }
+.ms-title__id { margin-right: 12px; font: 400 16px/32px var(--font-mono); letter-spacing: 0; color: var(--ink-muted); }
+.ms-meta { font-size: 14px; line-height: 20px; color: var(--ink-muted); }
+.ms-meta:empty { display: none; }
+.ms-error { color: var(--danger); font-size: 14px; line-height: 20px; }
+.ms-tools { display: flex; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-3) 0 var(--space-4); border-bottom: 1px solid var(--border); }
+.ms-aside { font-size: 14px; }
+.ms-unwritten { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); max-width: 62ch; }
 
-.ms-rail { position: sticky; top: var(--bar-h); height: calc(100vh - var(--bar-h)); display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--border); min-width: 0; }
-.ms-rail__head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--border); min-height: 44px; }
-.rail-closed .ms-rail__head { justify-content: center; padding: 8px 4px; }
-.ms-rail__scroll { overflow-y: auto; flex: 1; min-height: 0; }
-
-.ms-center { min-width: 0; padding: 0 24px 80px; }
-.ms-toolbar { position: sticky; top: var(--bar-h); z-index: 20; display: flex; align-items: center; gap: 8px; padding: 10px 0; margin-bottom: 8px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px); flex-wrap: wrap; }
-.ms-crumb { font-size: 13px; }
-
-.ms-ev { position: sticky; top: var(--bar-h); height: calc(100vh - var(--bar-h)); min-width: 0; }
-
-.ms-sheet {
-  max-width: 800px; margin: 0 auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card);
-  padding: 40px 64px 48px; display: flex; flex-direction: column; gap: 18px;
-}
-.ms-sheet__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.ms-sheet__titles { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
-.ms-title { font-family: var(--font-sans); font-size: 26px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.ms-title__id { font-family: var(--font-mono); font-size: 15px; font-weight: 400; color: var(--ink-subtle); margin-right: 12px; letter-spacing: 0; vertical-align: 6px; }
-.ms-meta { font-size: 13px; }
-.ms-save { font-size: 13px; color: var(--ink-muted); min-height: 20px; text-align: right; }
-.ms-save.is-error { color: var(--danger); flex: 1 1 100%; text-align: left; } /* a long reason takes its own row instead of squeezing the title */
-.ms-keys { font-size: 12.5px; margin-top: -6px; }
-.ms-banner { margin: 0; }
-.ms-unloc { border: 0; border-radius: var(--radius-md); padding: 10px 14px; background: var(--danger-soft); }
-.ms-unloc > summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--danger); margin-bottom: 8px; }
-.ms-nodraft { align-items: flex-start; }
-
-/* Blocks and the proofreader's margin */
-.ms-blocks { position: relative; display: flex; flex-direction: column; gap: 4px; max-width: 68ch; width: 100%; margin: 0 auto; }
-/* "Report a problem" for a selection: in the margin beside its last line, or at the bottom of the window (over the evidence sheet) when the margin has no room. */
-.ms-report { position: absolute; z-index: 5; width: max-content; max-width: 100%; transform: translateY(-50%); }
-.ms-report.is-docked { position: fixed; z-index: 160; top: auto !important; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; max-width: calc(100vw - 32px); transform: translateX(-50%); }
-.ms-report.is-docked.is-high { top: var(--ms-report-top) !important; bottom: auto; }
-.ms-report .ui-btn { background: var(--surface); box-shadow: var(--shadow-overlay); }
-.ms-report__note { margin: 0; max-width: min(360px, 100%); padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-overlay); font-size: 13px; line-height: 18px; color: var(--ink-muted); }
-/* The highlight of a block has the same space on both sides of the text: --ms-pad is taken back by the margin, so the text stays on its column. */
-.ms-block { --ms-pad: 10px; position: relative; margin-left: calc(-1 * var(--ms-pad)); padding: 6px var(--ms-pad); border-radius: 4px; cursor: default; transition: background 0.12s var(--ease); min-width: 0; }
-.ms-block:hover { background: var(--accent-soft); }
+/* The passages. Their text stands on the column of the title: --ms-pad is the room of the highlight on both sides,
+   as wide as a box of the book (--box-bleed) so that the highlight reaches its edges. */
+.ms-blocks { position: relative; display: flex; flex-direction: column; gap: 4px; }
+.ms-block { --ms-pad: 20px; position: relative; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; margin: 0 calc(-1 * var(--ms-pad)); padding: 6px var(--ms-pad); border-radius: var(--radius-sm); transition: background 0.12s var(--ease); }
+.ms-block:not(.is-editing) .ms-content { cursor: pointer; }
+.ms-block:hover:not(.is-selected, .is-editing, .is-locked, :has(.df-card)) { background: var(--surface-raised); }
 .ms-block.is-selected { background: var(--accent-soft); }
-.ms-block.is-editing { background: transparent; padding-right: 0; }
-.ms-block:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 3px; }
+.ms-block.is-selected { padding-bottom: var(--space-3); }
+.ms-block:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
 /* The space above a box stays outside the highlight, which used to show as an empty strip over the box. */
-.ms-block:not(.is-editing):has(.sb-box) { margin-top: 26px; }
+.ms-block:not(.is-editing):has(> .ms-content .sb-box) { margin-top: 26px; padding-top: 0; border-radius: var(--radius-md); }
 .ms-block:not(.is-editing) .sb-box { margin-top: 0; }
-.ms-content { min-width: 0; padding-left: 0; }
+.ms-content { min-width: 0; }
+.ms-block.is-locked .ms-content { opacity: 0.6; cursor: default; }
 .ms-block .content-flow p.content-paragraph:last-child { margin-bottom: 0; }
 .ms-block .content-flow h3.content-subheading { margin-top: 0.4em; font-size: 1.15rem; }
 .ms-block .numbered-formula { margin: 0.4rem 0; }
+/* Where something is open in the text, seen while scrolling past it. */
+.ms-rule { position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--danger); }
 
-.ms-rule { position: absolute; left: calc(var(--ms-pad) - 22px); top: 4px; bottom: 4px; width: 3px; border-radius: 2px; background: var(--ink-muted); opacity: 0.45; }
-.ms-block--cited .ms-rule { background: var(--accent); opacity: 1; }
-.ms-block--unverified .ms-rule { background: repeating-linear-gradient(to bottom, var(--accent) 0 8px, transparent 8px 12px); opacity: 1; }
-.ms-block--uncited .ms-rule { background: repeating-linear-gradient(to bottom, var(--ink-muted) 0 5px, transparent 5px 10px); opacity: 0.8; }
-.ms-block--plain .ms-rule { opacity: 0; }
-.ms-block--issue .ms-rule { background: var(--danger); opacity: 1; }
-.ms-tick { position: absolute; left: calc(var(--ms-pad) - 26px); top: 4px; width: 12px; height: 3px; background: var(--danger); border-radius: 1px; }
-.ms-block.is-selected .ms-rule { width: 4px; left: calc(var(--ms-pad) - 22.5px); }
+.ms-sources { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 14px; color: var(--ink-muted); }
+.ms-sources > span { margin-right: 4px; }
+.ms-source-n { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 5px; border: 1px solid var(--border-control); border-radius: var(--radius-pill); background: var(--surface); color: var(--ink); font: 500 12px/1 var(--font-mono); }
+button.ms-source-n { position: relative; cursor: pointer; }
+button.ms-source-n:hover { border-color: var(--accent-text); color: var(--accent-text); }
+button.ms-source-n:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
+.ms-source-n.is-unverified { border-color: var(--warning); color: var(--warning); }
+.ms-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 
-.ms-chips { position: absolute; left: calc(100% + 6px); top: 8px; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
-.ms-chip {
-  line-height: 1; padding: 4px 5px; border-radius: 4px; border: 1px solid transparent; background: transparent; color: var(--accent-text); cursor: pointer; white-space: nowrap;
-}
-.ms-chip:hover { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
-.ms-chip.is-unverified { color: var(--warning); }
-.ms-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
-
-.ms-edit { display: flex; flex-direction: column; gap: 10px; padding: 8px 0 6px; }
-.ms-edit__fence { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--warning-soft); font-size: 14px; line-height: 20px; }
+/* What opens under a passage: the editor, its sources, a report. */
+.ms-panel { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-4); border: 1px solid var(--border-control); border-radius: var(--radius-md); background: var(--surface); font-size: 14px; line-height: 20px; }
+.ms-panel__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.ms-panel__head h3 { font: 600 16px/22px var(--font-sans); min-width: 0; overflow-wrap: anywhere; }
+.ms-panel__select { max-width: 320px; }
+.ms-quote { margin: 0; padding: 10px 12px; background: var(--marker); border-radius: var(--radius-sm); font: 400 15px/23px var(--font-serif); overflow-wrap: anywhere; }
+.ms-edit { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.ms-edit__fence { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--warning-soft); }
 .ms-edit__fence svg { flex: none; margin-top: 2px; color: var(--warning); }
-.ms-edit__actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.ms-edit__keys { font-size: 12.5px; }
 
-.ms-empty { padding: 48px 24px; display: flex; justify-content: center; }
-.ms-empty .ui-empty { max-width: 560px; }
+/* Findings at their passage, and a passage a job holds. */
+.ms-findings { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--danger-soft); font-size: 14px; line-height: 20px; }
+.ms-findings__n { font-weight: 600; color: var(--danger); }
+.ms-findings ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.ms-findings li { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.ms-findings li + li { padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.ms-findings .ui-badge--danger { background: var(--surface); }
+.ms-finding__msg { font-size: 15px; line-height: 22px; }
+.ms-finding__gone { color: var(--warning); }
+.ms-finding__link { margin-left: var(--space-1); }
+.ms-lock { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); font-size: 14px; line-height: 20px; }
 
-.pp-banner { border: 0; border-radius: var(--radius-md); background: var(--info-soft); padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
-.pp-head { display: flex; align-items: flex-start; gap: 10px 16px; flex-wrap: wrap; }
-.pp-head > .ui-grow { flex: 1 1 100%; }
-.pp-title { font-weight: 650; color: var(--info); }
-.pp-sub { font-size: 13px; }
-.pp-mode { border-bottom: 0; }
-.pp-sources ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
-.pp-sources li { display: flex; flex-direction: column; gap: 8px; font-size: 14px; overflow-wrap: anywhere; }
-.pp-sources li > p { margin: 0; font-weight: 550; }
-.pp-source blockquote { margin: 4px 0 0; padding: 6px 10px; background: var(--surface); border-radius: var(--radius-sm); font-family: var(--font-serif); font-size: 15px; }
-.pp-diff { display: flex; flex-direction: column; gap: 8px; font-family: var(--font-serif); font-size: 16px; line-height: 1.6; max-height: 420px; overflow: auto; background: var(--surface); border-radius: var(--radius-sm); padding: 12px; border: 1px solid var(--border); }
-.pp-row { white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px 8px; border-radius: 4px; }
-.pp-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.pp-cols > div { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
-.pp-cols--head { padding: 0 8px; }
-.pp-del { background: var(--danger-soft); color: var(--danger); text-decoration: line-through; text-decoration-thickness: 1px; }
-.pp-add { background: var(--success-soft); color: var(--success); text-decoration: none; }
-.pp-skip { font-family: var(--font-sans); font-size: 12px; text-align: center; padding: 2px; border-top: 1px dashed var(--border); border-bottom: 1px dashed var(--border); }
+.ms-all { font-size: 14px; line-height: 20px; }
 
-.hi-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.hi-item { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); }
-.hi-time { font-size: 13px; margin-left: auto; }
-.hi-note { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.hi-snippet { font-family: var(--font-serif); font-size: 14.5px; color: var(--ink); overflow-wrap: anywhere; }
+.ms-near { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); padding-top: var(--space-5); border-top: 1px solid var(--border); }
+.ms-near .ui-btn { height: auto; min-height: 40px; padding-block: 8px; white-space: normal; justify-content: flex-start; text-align: left; overflow-wrap: anywhere; }
+.ms-near .ms-near__next { grid-column: 2; justify-content: flex-end; text-align: right; }
+
+/* The source of a draft compared with the latest text. */
+.dl-list { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); font: 400 16px/1.6 var(--font-serif); }
+.dl-row { white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px 8px; }
+.dl-skip { padding: 2px; border-block: 1px dashed var(--border); font: 400 12px/18px var(--font-sans); text-align: center; color: var(--ink-muted); }
+
+.hi-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.hi-list:empty { display: none; }
+.hi-item { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); padding: var(--space-4); min-width: 0; font-size: 14px; line-height: 20px; }
+.hi-item + .hi-item { border-top: 1px solid var(--border); }
+.hi-time { font-size: 15px; }
+.hi-what { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
+.hi-snippet { font: 400 15px/23px var(--font-serif); color: var(--ink-muted); overflow-wrap: anywhere; }
+.hi-more { align-self: flex-start; }
+
 .fg-scope { border: 0; margin: 0; padding: 0; display: grid; gap: 10px; min-width: 0; }
 .fg-scope legend { padding: 0; margin-bottom: 4px; }
 .fg-radio { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-size: 14px; min-width: 0; }
 .fg-radio input { margin-top: 4px; accent-color: var(--accent); }
 .fg-radio.is-disabled { cursor: default; opacity: 0.55; }
-.rg-sel { margin: 0; padding: 8px 12px; background: var(--accent-soft); border-radius: var(--radius-sm); font-size: 15px; overflow-wrap: anywhere; }
-.ms-rail-dialog .ui-dialog__body { padding: 8px 8px 20px; }
+.rg-sel { max-height: 240px; overflow: auto; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.rg-sel .sb-box { margin-top: 0; }
 
-/* Medium: rail is a drawer, evidence overlays. */
-@media (max-width: 1099px) {
-  .ms-root, .ms-root.rail-closed, .ms-root.has-evidence, .ms-root.has-evidence.rail-closed { grid-template-columns: minmax(0, 1fr); }
-  .ms-ev { position: fixed; top: var(--bar-h); right: 0; bottom: 0; width: min(var(--ev-w), 100vw); height: auto; z-index: 150; box-shadow: var(--shadow-overlay); }
-  .ms-center { padding: 0 16px 80px; }
-  .ms-sheet { padding: 32px 48px 40px; }
+@media (max-width: 860px) {
+  .ms-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 }
 @media (max-width: 720px) {
-  .ms-center { padding: 0 8px 80px; }
-  .ms-sheet { padding: 20px 14px 28px 26px; border-radius: var(--radius-md); }
-  .ms-title { font-size: 24px; }
-  .ms-block { --ms-pad: 8px; }
-  .ms-rule { left: calc(var(--ms-pad) - 14px); }
-  .ms-tick { left: calc(var(--ms-pad) - 18px); }
-  .ms-block.is-selected .ms-rule { left: calc(var(--ms-pad) - 14.5px); }
-  .ms-chips { position: static; flex-direction: row; flex-wrap: wrap; margin-top: 4px; }
-  .ms-ev { top: auto; left: 0; right: 0; bottom: 0; width: 100%; height: 72vh; border-radius: var(--radius-lg) var(--radius-lg) 0 0; overflow: hidden; }
-  .ms-ev .ev-drawer { border-left: 0; border-top: 1px solid var(--border); }
-  .pp-cols { grid-template-columns: 1fr; }
+  .ms-sheet { padding: var(--space-4); }
+  .ms-title { font-size: 24px; line-height: 30px; }
+  .ms-title__id { display: block; line-height: 22px; }
+  .ms-tools { display: grid; grid-template-columns: 1fr 1fr; }
+  .ms-tools .ui-btn { width: 100%; height: auto; min-height: 44px; padding-block: 6px; line-height: 18px; white-space: normal; justify-content: center; text-align: center; }
+  .ms-tools .ui-menu { display: block; }
+  .ms-tools > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .ms-tools .ui-menu__panel { left: 0; right: 0; max-width: none; }
+  .ms-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .ms-actions .ui-btn, .ms-panel .ui-btn, .ms-findings .ui-btn, .df-card .ui-btn, .hi-item .ui-btn { min-height: 44px; }
+  .ms-actions .ui-btn { height: auto; white-space: normal; }
+  .ms-source-n { min-width: 30px; height: 30px; }
+  .ms-panel, .ms-findings { padding: var(--space-3); }
+  .ms-near { grid-template-columns: 1fr; }
+  .ms-near .ms-near__next { grid-column: 1; }
 }
-@media (max-width: 1100px) and (min-width: 721px) { .ms-chips { left: calc(100% + 2px); } }
-
-@media (max-width: 720px) {
-  .ms-tb-label { display: none; }
-  .ms-toolbar { flex-wrap: nowrap; }
-  .ms-toolbar .ui-btn { padding: 0 9px; flex: none; }
-  .ms-crumb { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (max-width: 768px) {
+  .ms-block { --ms-pad: 12px; }
 }
-/* In a window as low as a phone on its side the two bars would take half of it. */
-@media (max-height: 480px) { .ms-toolbar { position: static; } }
-/* Keyboard hints are for a keyboard: not on a touch screen, nor where the window is as narrow as a phone. */
-@media (max-width: 720px), (hover: none) and (pointer: coarse) { .ms-kbd { display: none; } }
-.ms-edit__confirm { display: contents; }

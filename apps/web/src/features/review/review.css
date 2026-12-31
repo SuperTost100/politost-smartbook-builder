@@ -72,12 +72,6 @@
 /* What the AI changed. */
 .rv-change { display: flex; flex-direction: column; gap: var(--space-3); font-size: 14px; min-width: 0; }
 .rv-change__head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
-.rv-marked { font: 400 16px/27px var(--font-serif); white-space: pre-line; overflow-wrap: anywhere; min-width: 0; }
-.rv-marked .katex-display { overflow-x: auto; overflow-y: hidden; }
-.rv-marked del { background: var(--danger-soft); color: var(--danger); text-decoration: line-through; text-decoration-thickness: 1px; border-radius: 3px; }
-.rv-marked ins { background: var(--success-soft); color: var(--success); text-decoration: none; border-radius: 3px; }
-.rv-sides { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
-.rv-sides > div { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .rv-refused { padding: var(--space-3) var(--rv-pad); border-top: 1px solid var(--border); background: var(--warning-soft); font-size: 14px; }
 .rv-refused ul { margin: var(--space-1) 0 0; padding-left: 20px; }
 
@@ -102,8 +96,7 @@
   .rv-filters label, .rv-filters .ui-select { flex: 1 1 100%; min-width: 0; width: 100%; }
   .rv-row { align-items: flex-start; }
   .rv-row__text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
-  .rv-sides { grid-template-columns: 1fr; }
-  .rv-check { flex-direction: column; align-items: stretch; }
+    .rv-check { flex-direction: column; align-items: stretch; }
   .rv-check > .ui-btn { width: 100%; }
   .rv-three > div { grid-template-columns: 1fr; }
 }

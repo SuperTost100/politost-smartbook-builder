@@ -3,12 +3,14 @@ import { useQuery } from '@tanstack/react-query';
 import { splitBlocks } from '@smartbuilder/content/blocks';
 import type { ExportChange } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
+import { diffBlocks } from '../../lib/diff';
 import { plural } from '../../lib/format';
+import { useContents } from '../../lib/queries';
 import { Fold, ChangedByAi } from '../../components/Path';
 import { MathText } from '../../components/MathText';
-import { DiffList } from '../manuscript/DiffList';
+import { DiffToggle, type DiffMode } from '../manuscript/Passage';
+import { ChangedText } from '../review/Passage';
 import { day, dayAt } from './dates';
-import '../manuscript/manuscript.css';
 
 export const PAGE = 25;
 /** The words of the button under a list shown a page at a time. */
@@ -33,11 +35,12 @@ export function summary(c: ExportChange): string {
 
 /** Before and after of one item, asked for when its line is opened. */
 function Change({ pid, change }: { pid: string; change: ExportChange }) {
-  const [mode, setMode] = useState<'inline' | 'side'>('inline');
+  const [mode, setMode] = useState<DiffMode>('marked');
   const text = useQuery({
     queryKey: ['export-change', pid, change.id, change.at],
     queryFn: () => api('GET /api/projects/:id/export-overview/:itemId', { params: { id: pid, itemId: change.id } }),
   });
+  const numbers = useContents(pid).data?.formulaNumbers;
   const blocks = (md: string) => splitBlocks(md).map((b) => b.text);
   return (
     <>
@@ -49,17 +52,16 @@ function Change({ pid, change }: { pid: string; change: ExportChange }) {
               : `${change.by === 'author' ? 'Edited by you' : 'Tidied by the builder'} ${dayAt(change.at)}`}
           </span>
         </div>
-        <div className="ui-tabs ex2-mode" role="group" aria-label="How to show the change">
-          <button type="button" className="ui-tab" aria-pressed={mode === 'inline'} onClick={() => setMode('inline')}>Marked changes</button>
-          <button type="button" className="ui-tab" aria-pressed={mode === 'side'} onClick={() => setMode('side')}>Before and after</button>
-        </div>
+        <DiffToggle mode={mode} onChange={setMode} />
       </div>
       {text.isLoading && <div className="ui-skeleton" style={{ height: 96 }} />}
       {text.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(text.error)}</div>}
       {text.data?.parts.map((p) => (
         <div key={p.field ?? 'text'} className="ex2-part">
           {p.field && <h4 className="ui-meta">{FIELD[p.field]}</h4>}
-          <DiffList before={blocks(p.before)} after={blocks(p.after)} mode={mode} headLabels={['At the last export', 'Now']} />
+          {diffBlocks(blocks(p.before), blocks(p.after)).filter((r) => r.kind !== 'same').map((r, i) => (
+            <ChangedText key={i} before={r.before ?? ''} after={r.after ?? ''} mode={mode} numbers={numbers} />
+          ))}
         </div>
       ))}
     </>
