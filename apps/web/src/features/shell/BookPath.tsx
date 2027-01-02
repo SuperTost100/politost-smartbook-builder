@@ -29,11 +29,12 @@ export function BookPathNav({ bookId, summary }: { bookId: string; summary: Proj
   const { pathname } = useLocation();
   const open = stepOfPath(pathname);
   const path = summary && bookPath(summary);
+  const connect = summary?.points?.gate?.connect;
   const line = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!path || !line.current) return;
     try { localStorage.setItem(lineKey(bookId), `${window.innerWidth} ${line.current.offsetHeight}`); } catch { /* storage unavailable */ }
-  }, [bookId, path?.line.text]);
+  }, [bookId, path?.line.text, connect]);
 
   return (
     <div className="sh-path">
@@ -63,12 +64,19 @@ export function BookPathNav({ bookId, summary }: { bookId: string; summary: Proj
         : path.waits ? (
           <div ref={line} className="sh-line sh-line--waits">
             <WaitsForYou />
-            <p><strong>{path.line.lead}</strong> {path.line.text}</p>
+            <p><strong>{path.line.lead}</strong> {path.line.text}{connect && <> <ToConnections action={connect} /></>}</p>
             <Link className="ui-btn ui-btn--sm" to={path.waits.action.to}>{path.waits.approval ? 'Go to the approval' : 'See the job'}</Link>
           </div>
         ) : <div ref={line} className="sh-line"><p><strong>{path.line.lead}</strong> {path.line.text}</p></div>}
     </div>
   );
+}
+
+/** What to do about a program that is missing or signed out, with the way to Connections. A sign-in text does not name that screen. */
+function ToConnections({ action }: { action: string }) {
+  const [before, after] = action.split('Connections');
+  const link = <Link to="/connections">{after === undefined ? 'Open Connections' : 'Connections'}</Link>;
+  return <>{before}{after === undefined && ' '}{link}{after}</>;
 }
 
 export function PageLoading() {

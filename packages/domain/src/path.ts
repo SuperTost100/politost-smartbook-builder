@@ -30,6 +30,8 @@ export interface FindingGroup {
 export interface BookPoints {
   /** The book stopped until the author approves something. `since` is when it stopped. */
   gate: { kind: 'chapter' | 'outline' | 'other'; runId: string; taskId: string; chapterId: string | null; chapterNumber: number | null; reason: string; since: string;
+    /** What to do, set when a model's program is missing or signed out. The screen Connections is where that is seen and changed. */
+    connect?: string;
     /** The job that waits, which is not always the newest one of the book. */
     job?: Pick<RunSummary, 'kind' | 'title' | 'fixesIssues' | 'reviewScope'>;
   } | null;

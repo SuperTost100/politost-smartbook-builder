@@ -135,7 +135,10 @@ test('the points of a book: the approval it waits for, the findings nobody holds
   ]);
   set(run, 'login', 'waiting_for_user', { wait_reason: 'Sign in to Claude.' });
   const other = getProjectSummary(t.ctx, pid).points!.gate!;
-  assert.deepEqual([other.kind, other.reason, other.chapterNumber], ['other', 'Sign in to Claude.', null]);
+  assert.deepEqual([other.kind, other.reason, other.chapterNumber, other.connect], ['other', 'Sign in to Claude.', null, undefined]);
+  // A missing or signed-out program is said with what to do, which the banner links to Connections.
+  set(run, 'login', 'waiting_for_user', { error: JSON.stringify({ message: 'Codex CLI is not installed.', action: 'Install the CLI or pick another model in Connections, then press Continue.', kind: 'auth' }) });
+  assert.equal(getProjectSummary(t.ctx, pid).points!.gate!.connect, 'Install the CLI or pick another model in Connections, then press Continue.');
   const gateId = set(run, 'gate:first-chapter', 'waiting_for_user', { wait_reason: '"Due" is ready.', started_at: '2026-12-30T22:40:00.000Z' });
   assert.deepEqual(getProjectSummary(t.ctx, pid).points!.gate, {
     kind: 'chapter', runId: run, taskId: gateId, chapterId: 'c2', chapterNumber: 2, reason: '"Due" is ready.', since: '2026-12-30T22:40:00.000Z',

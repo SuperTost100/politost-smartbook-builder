@@ -123,6 +123,24 @@ test('a book that stopped says so on every step, with the way to the approval', 
   await expect(page).toHaveURL(/\/books\/gate\/manuscript\/c1$/);
 });
 
+test('the line of a job that waits for a missing or signed-out program leads to Connections', async ({ page }) => {
+  const list = books();
+  const b = list.find((x) => x.id === 'gate')!;
+  const stopped = { ...b.points!.gate!, kind: 'other' as const, reason: 'Codex CLI is not installed.' };
+  b.points!.gate = { ...stopped, connect: 'Install the CLI or pick another model in Connections, then press Continue.' };
+  await open(page, '/books/gate/sources', list);
+  const line = page.locator('.sh-line');
+  await expect(line).toContainText('Codex CLI is not installed. Install the CLI or pick another model in Connections, then press Continue.');
+  await expect(line.getByRole('link', { name: 'Connections', exact: true })).toHaveAttribute('href', '/connections');
+
+  // A sign-in text does not name the screen, so the link stands after it.
+  b.points!.gate = { ...stopped, reason: 'Claude Code is not signed in.', connect: 'Sign in to Claude Code: run "claude auth login" in a terminal, then press Continue.' };
+  await page.reload();
+  await expect(line).toContainText('then press Continue. Open Connections');
+  await line.getByRole('link', { name: 'Open Connections' }).click();
+  await expect(page).toHaveURL(/\/connections$/);
+});
+
 test('the page of a book that stopped does not move when its summary arrives', async ({ page }) => {
   const top = () => page.locator('main').evaluate((el) => el.getBoundingClientRect().top);
   const loading = page.locator('.sh-line[aria-busy]');
