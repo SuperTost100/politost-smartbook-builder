@@ -6,6 +6,7 @@ import type { AppContext } from '../context.ts';
 import { json, now } from '../db/db.ts';
 import { notFound } from './errors.ts';
 import { cutText } from './findings.ts';
+import { countUnanswered } from './issues.ts';
 import { effectiveOutline, mapOutlineRevision } from './outline.ts';
 import { bool, type Rec } from './util.ts';
 
@@ -268,9 +269,9 @@ export function exportOverview(ctx: AppContext, projectId: string): ExportOvervi
   const questions = all.filter((r) => r.chapter_id && inBook.has(r.chapter_id));
   const sum = (rows: typeof all) => rows.reduce((a, r) => a + Number(r.n), 0);
   const count = (kind: string) => sum(questions.filter((r) => r.kind === kind));
-  const findings = { fixed: 0, dismissed: 0, accepted: 0, unanswered: 0 };
+  const findings = { fixed: 0, dismissed: 0, accepted: 0, unanswered: countUnanswered(ctx, projectId) };
   for (const r of ctx.db.all<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM review_issues WHERE project_id = ? GROUP BY status', projectId)) {
-    findings[r.status === 'open' || r.status === 'proposed' ? 'unanswered' : r.status as 'fixed' | 'dismissed' | 'accepted'] += Number(r.n);
+    if (r.status !== 'open' && r.status !== 'proposed') findings[r.status as 'fixed' | 'dismissed' | 'accepted'] += Number(r.n);
   }
   const latest = ctx.db.get<Rec>('SELECT id, created_at, filename, size, approved FROM exports WHERE project_id = ? ORDER BY rowid DESC LIMIT 1', projectId);
   const final = lastFinal(ctx, projectId);

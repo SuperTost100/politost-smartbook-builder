@@ -44,6 +44,25 @@ describe('the final export gate', () => {
     assert.equal((await exportBook(projectId, true)).status, 200);
   });
 
+  it('does not wait for the findings of a section that left the approved outline, and waits again when it is back', async () => {
+    compiles([]);
+    const { projectId, outlineRevId } = await projectWithOutline(t, 'gate-left-out');
+    finding(projectId, { node_id: 's2' });
+    const graph = finding(projectId, { node_id: 's2', source: 'lint', category: 'compile:graph-lint' });
+    const approve = async (sections: unknown[], baseRevId: string) => {
+      const rev = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline: { chapters: [{ ...sampleOutline.chapters[0], sections }] }, baseRevId })).body;
+      assert.equal((await t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: rev.id })).status, 200);
+      return rev.id as string;
+    };
+    const { sections } = sampleOutline.chapters[0];
+    const without = await approve([sections[0]], outlineRevId);
+    assert.equal((await exportBook(projectId, true)).status, 200);
+    assert.equal(t.ctx.db.get<{ status: string }>('SELECT status FROM review_issues WHERE id = ?', graph)!.status, 'open', 'the package check leaves it alone');
+    // With the section back, the check no longer finds the problem of the graph, so only the other finding holds the export.
+    await approve(sections, without);
+    assert.equal((await exportBook(projectId, true)).body.error.message, 'The final export waits for 1 finding without an answer.');
+  });
+
   it('files what the package check finds in Review, once, and keeps an answered warning answered', async () => {
     const { projectId } = await projectWithOutline(t, 'gate-files');
     compiles([

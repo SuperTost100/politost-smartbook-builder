@@ -4,21 +4,17 @@ import {
 } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
-import { currentFixJob, issuesBeingFixed, reviewState } from './issues.ts';
+import { currentFixJob, findingsLeftOut, issuesBeingFixed, LIGHT_ISSUE, reviewState, unansweredIssues, type LightIssue as Light } from './issues.ts';
 import { bookPlaces, type BookPlaces } from './places.ts';
 import { getProject } from './projects.ts';
-
-/** The columns that say what a finding is and where, without its texts. A book has hundreds of findings. */
-interface Light { id: string; node_id: string | null; question_id: string | null; source: ReviewIssue['source']; category: string; severity: IssueSeverity; status: IssueStatus; seq: number }
-const LIGHT = 'id, node_id, question_id, source, category, severity, status, rowid AS seq';
 
 const RANK: Record<IssueSeverity, number> = { blocker: 0, major: 1, minor: 2 };
 const SEVERITIES = Object.keys(SEVERITY_LABEL) as IssueSeverity[];
 
 /** The open findings no job holds. */
-function toAnswer(ctx: AppContext, projectId: string): Light[] {
+function toAnswer(ctx: AppContext, projectId: string, unanswered = unansweredIssues(ctx, projectId)): Light[] {
   const held = issuesBeingFixed(ctx, projectId);
-  return ctx.db.all<Light>(`SELECT ${LIGHT} FROM review_issues WHERE project_id = ? AND status = 'open'`, projectId).filter((r) => !held.has(r.id));
+  return unanswered.filter((r) => r.status === 'open' && !held.has(r.id));
 }
 
 function byKind(rows: Light[]): { kind: FindingKind; severity: IssueSeverity; rows: Light[] }[] {
@@ -46,10 +42,12 @@ const inOrder = (places: BookPlaces, rows: Light[]): Light[] => {
 /** What the Review screen shows before any list is open. */
 export function findingsOverview(ctx: AppContext, projectId: string): FindingsOverview {
   const project = getProject(ctx, projectId);
-  const waiting = toAnswer(ctx, projectId);
+  const unanswered = unansweredIssues(ctx, projectId);
+  const waiting = toAnswer(ctx, projectId, unanswered);
+  const open = unanswered.filter((r) => r.status === 'open').length;
   const status = new Map(ctx.db.all<{ status: IssueStatus; n: number }>('SELECT status, COUNT(*) AS n FROM review_issues WHERE project_id = ? GROUP BY status', projectId).map((r) => [r.status, r.n]));
   const n = (s: IssueStatus) => status.get(s) ?? 0;
-  const answers = { fixed: n('fixed'), accepted: n('accepted'), dismissed: n('dismissed'), proposed: n('proposed') };
+  const answers = { fixed: n('fixed'), accepted: n('accepted'), dismissed: n('dismissed'), proposed: unanswered.length - open };
   const answered = answers.fixed + answers.accepted + answers.dismissed + answers.proposed;
   const places = bookPlaces(ctx, projectId);
   const groups = byKind(waiting).map(({ kind, severity, rows }): FindingGroupInfo => {
@@ -67,7 +65,7 @@ export function findingsOverview(ctx: AppContext, projectId: string): FindingsOv
   const program = ctx.db.get<{ n: number }>(`SELECT json_array_length(items) AS n FROM course_programs WHERE project_id = ? AND status = 'ready'`, projectId);
   const report = program?.n ? ctx.db.get<{ created_at: string; applied_at: string | null; n: number }>('SELECT created_at, applied_at, json_array_length(findings) AS n FROM alignment_reports WHERE project_id = ? ORDER BY rowid DESC LIMIT 1', projectId) : undefined;
   return {
-    counts: { answer: waiting.length, fixing: n('open') - waiting.length, answered, all: n('open') + answered },
+    counts: { answer: waiting.length, fixing: open - waiting.length, answered, all: open + answered },
     answers,
     severities: Object.fromEntries(SEVERITIES.map((s) => [s, waiting.filter((r) => r.severity === s).length])) as Record<IssueSeverity, number>,
     groups,
@@ -97,9 +95,10 @@ export interface FindingFilter { tab?: FindingTab; kind?: string; severity?: Iss
 /** Findings of a tab in the order of the book, one line each. */
 export function findingList(ctx: AppContext, projectId: string, f: FindingFilter): { total: number; items: FindingRow[] } {
   const held = issuesBeingFixed(ctx, projectId);
+  const out = findingsLeftOut(ctx, projectId);
   const tab = f.tab ?? 'answer';
-  const rows = ctx.db.all<Light>(`SELECT ${LIGHT} FROM review_issues WHERE project_id = ?${tab === 'answered' ? ` AND status != 'open'` : tab === 'all' ? '' : ` AND status = 'open'`}`, projectId)
-    .filter((r) => (tab === 'answer' ? !held.has(r.id) : tab === 'fixing' ? held.has(r.id) : true)
+  const rows = ctx.db.all<Light>(`SELECT ${LIGHT_ISSUE} FROM review_issues WHERE project_id = ?${tab === 'answered' ? ` AND status != 'open'` : tab === 'all' ? '' : ` AND status = 'open'`}`, projectId)
+    .filter((r) => !out.has(r.id) && (tab === 'answer' ? !held.has(r.id) : tab === 'fixing' ? held.has(r.id) : true)
       && (!f.severity || r.severity === f.severity) && (!f.source || r.source === f.source) && (!f.status || r.status === f.status) && (!f.kind || findingKind(r).key === f.kind));
   const places = bookPlaces(ctx, projectId);
   const offset = f.offset ?? 0;

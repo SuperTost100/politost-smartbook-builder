@@ -33,6 +33,8 @@ export interface BookPoints {
     /** The job that waits, which is not always the newest one of the book. */
     job?: Pick<RunSummary, 'kind' | 'title' | 'fixesIssues' | 'reviewScope'>;
   } | null;
+  /** The newest outline is not the approved one: the author changed it, or it was planned again, and the book keeps the approved one until they approve it. */
+  outlineChanged?: boolean;
   /** Open findings that no job holds, so they wait for the author's answer. */
   toAnswer: number;
   /** Open findings that an unfinished job still has to fix. */
