@@ -39,6 +39,16 @@ export function useLatest<T>(value: T) {
   return ref;
 }
 
+/** While `unsaved`, closing or reloading the tab asks first: typed text would be lost. */
+export function useUnsavedWarning(unsaved: boolean) {
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
+}
+
 /**
  * A button that turns into a question in place ("Remove this block? Remove / Keep"). While it asks, focus is on the safe
  * answer, and when the question goes away without the action, focus is back on the button, because the control that had it
