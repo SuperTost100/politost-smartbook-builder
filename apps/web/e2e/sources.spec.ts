@@ -88,3 +88,44 @@ test('the search field stays while it filters, also when a deletion leaves few f
   await find.fill('');
   await expect(group(page)).toBeVisible();
 });
+
+test('a double click on Delete source deletes the file once', async ({ page }) => {
+  await keep(page, many(2));
+  let sent = 0;
+  page.on('request', (r) => { if (r.method() === 'DELETE') sent++; });
+  await page.goto('/books/p1/sources/f1');
+  await page.getByRole('button', { name: 'Delete f1.pdf' }).click();
+  await page.getByRole('dialog', { name: 'Delete source' }).getByRole('button', { name: 'Delete source' }).dblclick();
+  await expect(page.getByText('Source deleted')).toBeVisible();
+  expect(sent).toBe(1);
+});
+
+test('sources that did not load can be asked for again, and a file of the wrong kind is named', async ({ page }) => {
+  let down = true;
+  await keep(page, many(2));
+  await page.route(/\/api\/projects\/p1\/resources$/, (route) => (down ? route.fulfill({ status: 500, json: { error: { code: 'down', message: 'The service is down.' } } }) : route.fallback()));
+  await page.goto('/books/p1/sources');
+  const alert = page.getByRole('alert').filter({ hasText: 'The sources could not be loaded. The service is down.' });
+  await expect(alert).toBeVisible({ timeout: 15_000 });
+  down = false;
+  await alert.getByRole('button', { name: 'Try again' }).click();
+  await expect(line(page, 'f1')).toBeVisible();
+  await expect(alert).toHaveCount(0);
+  await page.getByTestId('source-file-input').setInputFiles({ name: 'vuoto.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await expect(page.locator('.ui-toast')).toContainText('Skipped 1 file: vuoto.txt. Only PDF, DOCX, PPTX and Markdown are read.');
+});
+
+test('reading the pages of a file leaves focus on that file', async ({ page }) => {
+  await keep(page, [file('f1'), file('bad')]);
+  let reading = false;
+  await page.route(/\/api\/resources\/bad\/pages\/read$/, (route) => { reading = true; return answer(route, []); });
+  await page.route(/\/api\/projects\/p1\/sources\/state$/, (route) => (reading
+    ? answer(route, sourcesStateOf([file('f1'), file('bad')], (rid) => [{ id: `${rid}-p`, idx: 0, label: '1', quality: rid === 'bad' ? 'garbled' : 'good', transcribed: false, reading: rid === 'bad' ? { state: 'queued' } : null }], [], { topics: null }))
+    : route.fallback()));
+  await page.goto('/books/p1/sources');
+  const card = page.getByRole('list', { name: 'Files that need you' }).getByRole('listitem');
+  await card.getByRole('button', { name: 'Read 1 page with AI' }).press('Enter');
+  await expect(card.getByText('Reading 1 page with AI.')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Read 1 page with AI' })).toHaveCount(0);
+  await expect(card.getByRole('heading', { name: /^bad\.pdf/ })).toBeFocused();
+});

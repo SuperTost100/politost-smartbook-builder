@@ -20,8 +20,11 @@ export function useSection(pid: string, nodeId: string | undefined) {
   });
 }
 
+/** A passage that was deleted: the version that had it, and the text of the section with what was typed in it and never saved. */
+interface Deleted { revId: string; typed: string | null }
+
 /** `place`: where the draft went when it was saved over a newer text, for a draft that stays open after it. */
-interface SaveVars { nodeId: string; markdown: string; baseRevId: string | null; draftId?: number; text?: string; auto?: boolean; place?: Pick<Draft, 'index' | 'below'> }
+interface SaveVars { nodeId: string; markdown: string; baseRevId: string | null; draftId?: number; text?: string; auto?: boolean; place?: Pick<Draft, 'index' | 'below'>; deleted?: Deleted }
 
 /**
  * Block-level editing on top of "PUT the whole section".
@@ -42,6 +45,8 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const failedText = useRef<string | null>(null);
   // The save that is on its way, so a second write for the same draft waits for it instead of racing it.
   const inflight = useRef<{ vars: SaveVars; done: Promise<SectionView> } | null>(null);
+  // The version an Undo of a delete wrote: the author's own doing, so a draft goes on from it without a question.
+  const undone = useRef<string | null>(null);
   const live = useRef({ nodeId, draft: null as Draft | null, savable: false, latestBlocks: [] as Block[], saving: false });
 
   // Drafts are kept per section; only the transient save feedback resets when moving to another one.
@@ -83,7 +88,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   // The AI changed other passages (a fix of a finding, say) while the author types in this one. The passage is as the draft
   // knew it, so the draft goes on from the new text by itself and both changes stay. After a change by hand elsewhere, or one
   // of this passage, the author chooses in the notice.
-  const followsAi = changedElsewhere && located?.fit === 'found' && section?.current?.origin !== 'human';
+  const followsAi = changedElsewhere && located?.fit === 'found' && (section?.current?.origin !== 'human' || currentId === undone.current);
   useEffect(() => {
     if (!followsAi || !located || !draft) return;
     setDrafts((all) => (all[nodeId] === draft ? { ...all, [nodeId]: { ...draft, index: located.index, below: located.below, baseRevId: currentId, baseMarkdown: latestMarkdown } } : all));
@@ -100,6 +105,34 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     });
   }, [nodeId]);
 
+  /** Shows the section the service sent back, and reads again what a new version of it changes. */
+  const stored = useCallback((nid: string, sv: SectionView) => {
+    qc.setQueryData(qk.section(pid, nid), sv);
+    for (const queryKey of [qk.contents(pid), qk.history(pid, nid), qk.preview(pid, sv.chapterId), qk.issues(pid)]) void qc.invalidateQueries({ queryKey });
+  }, [qc, pid]);
+
+  /** Puts a deleted passage back, unless the section changed since (`headRevId` is the version the delete wrote). */
+  const undoDelete = useCallback(async (nid: string, headRevId: string, { revId, typed }: Deleted) => {
+    const params = { id: pid, nodeId: nid };
+    const show = (sv: SectionView) => { undone.current = sv.current!.id; stored(nid, sv); };
+    try {
+      const back = await api('POST /api/projects/:id/sections/:nodeId/restore', { params, body: { revId, headRevId } });
+      show(back);
+      const withTyped = async () => {
+        try {
+          if (typed !== null) show(await api('PUT /api/projects/:id/sections/:nodeId', { params, body: { markdown: typed, baseRevId: back.current!.id } }));
+          toast('The passage is back');
+        } catch (e) {
+          toast(`The passage is back as it was last saved. What you typed after that was not saved. ${errorText(e)}`, { tone: 'danger', ms: 60_000, action: { label: 'Try again', onClick: () => void withTyped() } });
+        }
+      };
+      await withTyped();
+    } catch (e) {
+      if (isConflict(e)) toast('The section changed after you deleted the passage, so Undo did nothing. History has the version with the passage.', { tone: 'danger', action: { label: 'Open History', to: `/books/${pid}/manuscript/${nid}?view=history` } });
+      else toast(errorText(e), { tone: 'danger' });
+    }
+  }, [pid, stored, toast]);
+
   // `draftId`, `text` and `auto` describe the draft text being saved; they are not sent. An autosave keeps the editor open.
   // The section is named in the variables because a flush can run while the page moves to another one.
   const write = useMutation({
@@ -113,11 +146,9 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     },
     onMutate: (v) => { if (v.nodeId === live.current.nodeId) setState({ kind: 'saving' }); },
     onSuccess: (sv, saved) => {
-      qc.setQueryData(qk.section(pid, saved.nodeId), sv);
-      void qc.invalidateQueries({ queryKey: qk.contents(pid) });
-      void qc.invalidateQueries({ queryKey: qk.history(pid, saved.nodeId) });
-      void qc.invalidateQueries({ queryKey: qk.preview(pid, sv.chapterId) });
-      void qc.invalidateQueries({ queryKey: qk.issues(pid) });
+      stored(saved.nodeId, sv);
+      const { deleted } = saved;
+      if (deleted) toast('Passage deleted', { ms: 8000, action: { label: 'Undo', onClick: () => void undoDelete(saved.nodeId, sv.current!.id, deleted) } });
       failedText.current = null;
       const here = saved.nodeId === live.current.nodeId;
       // An autosave, or text typed while the save was on its way, stays as a draft on top of the saved revision.
@@ -247,7 +278,9 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const removeDraftBlock = useCallback(() => {
     if (!draft) return;
     if (changedElsewhere) { blocked(); return; }
-    mutate({ nodeId, markdown: applyDraft(latestBlocks.slice(0, draft.index), '', draft.below), baseRevId: draft.baseRevId });
+    const withText = (text: string) => applyDraft(latestBlocks.slice(0, draft.index), text, draft.below);
+    const typed = draft.text !== draft.baseText && draft.text.trim() ? withText(draft.text) : null;
+    mutate({ nodeId, markdown: withText(''), baseRevId: draft.baseRevId, deleted: draft.baseRevId ? { revId: draft.baseRevId, typed } : undefined });
   }, [draft, changedElsewhere, latestBlocks, mutate, blocked, nodeId]);
 
   /** What "Keep my version" would save: the latest text with the draft in place of its block. */

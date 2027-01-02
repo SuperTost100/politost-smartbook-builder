@@ -3,7 +3,7 @@
 // Mutations require the header `x-smartbuilder: 1` (CSRF guard).
 import type {
   AlignmentReport, DrawingFamily, CourseProgram, ExamFormat, ProgramInput, ProgramItem,
-  Asset, BookOptions, BookOptionsPatch, ContentRevision, Enrichment, EvidencePacket, Outline, OutlineRevision, Page, PageLight, Project,
+  Asset, BookOptions, BookOptionsPatch, ContentRevision, Enrichment, EvidencePacket, Outline, OutlineRevision, Page, PageLight, Project, RemovedOutlineNode,
   IssueSeverity, ProjectInput, ProjectSummary, Question, Resource, ResourceLink, ResourceRole, ReviewIssue, RunSummary, Settings,
   SourceIndex, TaskRow, Topic, UsageRow, UsageSummary, Role,
 } from './index.ts';
@@ -146,8 +146,8 @@ export interface ValidationReport {
   warnings: { file: string; message: string }[];
   lint: { file: string; rule: string; message: string; line?: number }[];
   files?: Record<string, ReportFile>;
-  /** What the check left in Review: its findings that wait there for an answer, how many of them must be fixed, and how many are in a generated file, where no section or question can be fixed. Set by Validate. */
-  review?: { toAnswer: number; mustFix: number; noPlace: number };
+  /** What the check left in Review: its findings that wait there for an answer, how many of them must be fixed, how many are in a generated file, where no section or question can be fixed, and how many already have the author's answer. Set by Validate. */
+  review?: { toAnswer: number; mustFix: number; noPlace: number; answered?: number };
   /** The version of the book format the exported file is written in, such as "1.5". Missing in a Validate report and in exports made before it was recorded. */
   format?: string;
 }
@@ -158,9 +158,9 @@ export interface ExportRow { id: string; createdAt: string; approved: boolean; s
 
 /** A section, chapter introduction or question that is not in the book as the latest final export had it. */
 export interface ExportChange {
-  /** The node id of the section or introduction, or the question id. */
+  /** The node id of the section or introduction, the question id, or 'outline' for the titles and order of the outline. */
   id: string;
-  kind: 'section' | 'intro' | 'question';
+  kind: 'section' | 'intro' | 'question' | 'outline';
   /** "1.2" for a section, "1" for an introduction, the question's own number or ''. */
   number: string;
   title: string;
@@ -192,6 +192,8 @@ export interface ExportOverview {
   sections: number;
   exercises: number;
   examQuestions: number;
+  /** Questions listed in Write that the book leaves out, because they belong to none of its chapters. */
+  questionsLeftOut?: number;
   findings: { fixed: number; dismissed: number; accepted: number; unanswered: number };
   outlineApproved: boolean;
   exports: number;
@@ -301,7 +303,13 @@ export interface Api {
   'GET /api/projects/:id/outline': { res: { current: OutlineRevision | null; history: Pick<OutlineRevision, 'id' | 'createdAt' | 'origin' | 'approvedAt'>[]; examSessions?: number } };
   /** typing: a save made while the author types. It takes the place of the one before it, so the history keeps one version per sitting. */
   'PUT /api/projects/:id/outline': { body: { outline: Outline; baseRevId: string | null; typing?: boolean }; res: OutlineRevision };
-  'POST /api/projects/:id/outline/approve': { body: { revId: string }; res: OutlineRevision };
+  /**
+   * confirmed: ids the author agreed to, of written sections and chapters the outline leaves out and of its chapters without
+   * sections. While one is missing the answer is 409 `confirm_approval`, with an OutlineLoss in `details`.
+   */
+  'POST /api/projects/:id/outline/approve': { body: { revId: string; confirmed?: string[] }; res: OutlineRevision };
+  /** What has content and is not in the latest outline, in the order of the book it was in. */
+  'GET /api/projects/:id/outline/removed': { res: RemovedOutlineNode[] };
 
   /** Starts a run. kind=prepare: extract+map; plan: outline; generate: draft everything in scope. */
   'POST /api/projects/:id/runs': { body: { kind: RunSummary['kind']; scope?: { chapterIds?: string[]; nodeIds?: string[]; questionIds?: string[]; generatedQuestions?: boolean; reviewMode?: 'full' | 'recheck'; sweep?: boolean; missingOnly?: boolean } }; res: RunSummary };
@@ -320,7 +328,8 @@ export interface Api {
   /** Saves a human edit. 409 when baseRevId is not the current revision. */
   'PUT /api/projects/:id/sections/:nodeId': { body: { markdown: string; baseRevId: string | null }; res: SectionView };
   'GET /api/projects/:id/sections/:nodeId/history': { res: HistoryRevision[] };
-  'POST /api/projects/:id/sections/:nodeId/restore': { body: { revId: string }; res: SectionView };
+  /** `headRevId`: the text the author wants to replace. With it the restore is refused when the section has another one by now. */
+  'POST /api/projects/:id/sections/:nodeId/restore': { body: { revId: string; headRevId?: string }; res: SectionView };
   'POST /api/projects/:id/sections/:nodeId/regenerate': { body: { instruction?: string; selection?: string }; res: RunSummary };
   'POST /api/projects/:id/sections/:nodeId/research': { res: RunSummary };
   'POST /api/projects/:id/sections/:nodeId/figures': { res: RunSummary };
@@ -377,9 +386,9 @@ export interface Api {
   /** The course program; null fields until the author saves one. */
   'GET /api/projects/:id/program': { res: CourseProgram | null };
   /** Save pasted text and/or a course guide URL and start a `program` run that reads it into items. With `read: false` nothing is sent and no run starts: Map topics reads the program with the sources. With `existing: true`, here and on the items, the save edits the program the author sees: it is refused (`program_removed`) when that program was removed, instead of creating it again. */
-  'PUT /api/projects/:id/program': { body: ProgramInput & { read?: boolean; existing?: boolean }; res: { program: CourseProgram; run: RunSummary | null } };
+  'PUT /api/projects/:id/program': { body: ProgramInput & { read?: boolean; existing?: boolean; base?: ProgramInput }; res: { program: CourseProgram; run: RunSummary | null } };
   /** Replace the parsed items and exam format after the author edited them. Keys must stay unique. */
-  'PUT /api/projects/:id/program/items': { body: { items: ProgramItem[]; examFormat: ExamFormat; existing?: boolean }; res: CourseProgram };
+  'PUT /api/projects/:id/program/items': { body: { items: ProgramItem[]; examFormat: ExamFormat; existing?: boolean; base?: { items: ProgramItem[]; examFormat: ExamFormat } }; res: CourseProgram };
   'DELETE /api/projects/:id/program': { res: { ok: true } };
   /** Latest alignment report, or null when the book was never checked. */
   'GET /api/projects/:id/alignment': { res: AlignmentReport | null };

@@ -2,7 +2,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AiChange, Asset, ReviewIssue, RunSummary } from '@smartbuilder/domain';
 import { mockApi, mockData } from './mocks';
-import { jobRoutes, jobView, runOf } from './jobMock';
+import { jobRoutes, jobView, pieceOf, runOf } from './jobMock';
 import { overviewOf, reviewRoutes, type ReviewState } from './reviewMocks';
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -446,10 +446,38 @@ test.describe('the other tabs, the checks and the next action', () => {
     await expect(page.getByText('Go to Export')).toHaveCount(0);
   });
 
+  test('a check that waits can be continued on Review, every chapter that waits for that reason at once', async ({ page }) => {
+    const reason = 'Codex CLI is not installed.';
+    const action = 'Install the CLI or pick another model in Connections, then press Continue.';
+    const run = runOf({ id: 'r7', kind: 'review', title: 'Checking what changed', status: 'waiting', waiting: { taskId: 'c1', reason, action, kind: 'author', retryAt: null } });
+    const step = (id: string, why = reason) => pieceOf(id, null, { state: 'waiting', title: id, reason: why, action, waitingTaskId: id });
+    await open(page, { issues: [], overview: { job: run } });
+    await jobRoutes(page, jobView(run, { waiting: [step('c1'), step('c2'), step('x', 'Claude Code CLI is not installed.')] }));
+    const asked: string[] = [];
+    await page.route(/\/api\/tasks\/\w+\/resolve$/, (route) => { asked.push(/tasks\/(\w+)\//.exec(route.request().url())![1]!); return route.fulfill({ json: {} }); });
+    await page.reload();
+    await page.getByRole('region', { name: 'Check the book' }).getByRole('button', { name: 'Continue' }).click();
+    await expect(toast(page, 'Continuing 2 steps')).toBeVisible();
+    expect(asked).toEqual(['c1', 'c2']);
+  });
+
   test('a book that was never checked offers the first check', async ({ page }) => {
     await open(page, { issues: [], overview: { checks: { ...overviewOf([]).checks, last: null, review: null } } });
     await expect(next(page)).toContainText('No check has read the book yet.');
     await expect(next(page).getByRole('button', { name: 'Check the book' })).toBeVisible();
+  });
+
+  test('on a phone the row of tabs fades where it goes on, and the selected tab is in view', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await open(page, { issues: Array.from({ length: 668 }, (_, i) => label(i + 1)) });
+    const tabs = page.getByRole('tablist', { name: 'Findings' });
+    await expect(tabs).toHaveAttribute('data-more', 'end');
+    await tabs.getByRole('tab', { name: 'All (668)' }).click();
+    await expect(tabs).toHaveAttribute('data-more', 'start');
+    await expect(tabs.getByRole('tab', { name: 'All (668)' })).toBeInViewport({ ratio: 1 });
+    await page.reload();
+    await expect(tabs.getByRole('tab', { name: 'All (668)', selected: true })).toBeInViewport({ ratio: 1 });
+    await noSideways(page);
   });
 
   test('the three answers are explained in a fold, and the screen fits a phone', async ({ page }) => {
@@ -459,5 +487,41 @@ test.describe('the other tabs, the checks and the next action', () => {
     await expect(page.getByText('The final export waits until every finding has one of these answers.', { exact: false })).toBeVisible();
     await expect(page.locator('[data-finding="h1"]').getByText('What is wrong.')).toBeVisible();
     await noSideways(page);
+  });
+});
+
+test.describe('messages', () => {
+  const dismissed = async (page: Page) => {
+    await page.clock.install();
+    await open(page, { issues: [label(1), label(2), issue('h1', 'minor')] }, '/books/p1/review?kind=difficulty-label');
+    await group(page, 'Difficulty label').getByRole('button', { name: 'Dismiss all' }).click();
+    const message = toast(page, '2 findings dismissed.');
+    await expect(message).toBeVisible();
+    return message;
+  };
+
+  test('a message stays under the pointer, and its time starts again afterwards', async ({ page }) => {
+    const message = await dismissed(page);
+    await message.hover();
+    await page.clock.runFor(30_000);
+    await expect(message).toBeVisible();
+    await page.mouse.move(5, 5);
+    await page.clock.runFor(3_000);
+    await expect(message).toBeVisible();
+    await page.clock.runFor(10_000);
+    await expect(message).toHaveCount(0);
+  });
+
+  test('a message stays while focus is in it, and closing it gives focus back', async ({ page }) => {
+    const message = await dismissed(page);
+    const before = page.getByRole('tab', { name: /^All/ });
+    await before.focus();
+    await message.getByRole('button', { name: 'Take it back' }).focus();
+    await page.clock.runFor(30_000);
+    await expect(message).toBeVisible();
+    await message.getByRole('button', { name: 'Dismiss' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(message).toHaveCount(0);
+    await expect(before).toBeFocused();
   });
 });

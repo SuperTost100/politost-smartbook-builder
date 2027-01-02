@@ -9,7 +9,7 @@ import { registerHandlers } from '../pipeline/index.ts';
 import { pagesToRead } from '../pipeline/pageReading.ts';
 import { startRun } from '../pipeline/runs.ts';
 import { draftPrompt } from '../pipeline/prompts.ts';
-import { readyProgram, saveProgramItems, sectionsWithoutSource, sourcesThatNeedAuthor } from '../repo/index.ts';
+import { readyProgram, saveHuman, saveProgramItems, sectionsWithoutSource, sourcesThatNeedAuthor } from '../repo/index.ts';
 import { installFakes, projectBody, startApp, type TestApp } from './testkit.ts';
 
 let t: TestApp;
@@ -155,6 +155,14 @@ describe('sections without source material', () => {
     const ok = (await t.req('PUT', `/api/projects/${q}/outline`, { outline: all, baseRevId: null })).body;
     await approveAfterPlan(q, ok.id);
     assert.deepEqual([(await summary(q)).outlineRevId, writing(q)], [ok.id, 1]);
+
+    // A new plan of a written book has none of its sections: the job leaves the approval to the author instead of dropping them.
+    saveHuman(t.ctx, q, 's1', 'Testo.', null);
+    const again = { chapters: all.chapters.map((c) => ({ ...c, id: 'n1', sections: c.sections.map((s) => ({ ...s, id: `n-${s.id}`, topicIds: ['T-d'] })) })) };
+    const next = (await t.req('PUT', `/api/projects/${q}/outline`, { outline: again, baseRevId: ok.id })).body;
+    const waits = await approveAfterPlan(q, next.id);
+    assert.deepEqual([(await summary(q)).outlineRevId, writing(q)], [ok.id, 1], 'the written outline stays, and no second writing starts');
+    assert.match(jobView(t.ctx, waits).run.warnings[0].message, /^This outline leaves out 1 section with text\./);
   });
 
   it('can be researched only when the outline allows outside material for them', async () => {

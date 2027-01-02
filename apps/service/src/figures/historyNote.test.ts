@@ -32,4 +32,11 @@ describe('figureNote', () => {
     const note = figureNote(block('a.png'), block('b.png'), new Map([['a.png', image('a.png', before)], ['b.png', image('b.png', after)]]), { origin: 'human' })!;
     assert.match(note, /caption changed to "…[^"]*decrescente/);
   });
+
+  it('ends the name of a figure before a formula it would cut in half, because History draws the formulas', () => {
+    const image = (filename: string, caption: string) => ({ filename, origin: 'upload', caption, alt: 'Grafico' }) as unknown as Asset;
+    const note = (caption: string) => figureNote(block('a.png'), block('b.png'), new Map([['a.png', image('a.png', caption)], ['b.png', image('b.png', caption)]]), { origin: 'repair' });
+    assert.equal(note('Quota $z(t)$ di un grave lanciato verso l’alto'), 'Figure "Quota $z(t)$ di un grave lanciato verso…": the image was replaced');
+    assert.equal(note('Quota di un grave lanciato verso $z(t) = z_0 + v_0 t$'), 'Figure "Quota di un grave lanciato verso…": the image was replaced');
+  });
 });

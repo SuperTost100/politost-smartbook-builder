@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Resource, ResourceLink, RunSummary, SourceState } from '@smartbuilder/domain';
-import { causeOf, goesWithFile, hasText, linkPlace, linkView, modelsPhrase, numberRuns, inBrackets, pagesPhrase, pageState, readingStarted, runState, isMail, pageNumber, fileLine, failedReasons, groupFiles, groupLine, leftToSettle, linkCounts, nextStep, onward, programWaits, readLine, rowsOf, totals, unreadSentences } from './model.ts';
+import { causeOf, goesWithFile, hasText, linkPlace, linkView, modelsPhrase, numberRuns, inBrackets, pagesPhrase, pageState, readingStarted, runState, isMail, pageNumber, fileLine, failedReasons, groupFiles, groupLine, leftToSettle, linkCounts, nextStep, onward, programWaits, readLine, rowsOf, skippedText, totals, unreadSentences } from './model.ts';
 
 test('a page shows what happened to it, a reading first', () => {
   assert.equal(pageState({ quality: 'good', transcribed: false, reading: null }), 'read');
@@ -70,8 +70,8 @@ test('the models a button sends to include the fallback that answers when the fi
 test('Sources says what an unfinished Map topics run is doing, and why it waits', () => {
   const run = (status: RunSummary['status'], waiting: RunSummary['waiting'] = null) => ({ status, waiting }) as RunSummary;
   assert.deepEqual(runState('Map topics', run('running')), { title: 'Map topics is running.', moving: true });
-  const author = { taskId: 't', kind: 'author', reason: 'Antigravity CLI is not installed.', action: 'Install the CLI or pick another model in Settings, then press Continue.', retryAt: null } as const;
-  assert.deepEqual(runState('Map topics', run('waiting', author)), { title: 'Map topics is waiting for you.', detail: 'Antigravity CLI is not installed. Install the CLI or pick another model in Settings, then press Continue.', moving: false });
+  const author = { taskId: 't', kind: 'author', reason: 'Antigravity CLI is not installed.', action: 'Install the CLI or pick another model in Connections, then press Continue.', retryAt: null } as const;
+  assert.deepEqual(runState('Map topics', run('waiting', author)), { title: 'Map topics is waiting for you.', detail: 'Antigravity CLI is not installed. Install the CLI or pick another model in Connections, then press Continue.', moving: false });
   assert.deepEqual(runState('Map topics', run('paused')), { title: 'Map topics is paused.', moving: false });
   assert.deepEqual(runState('Map topics', run('pausing')), { title: 'Map topics is pausing.', detail: 'The tasks under way finish first.', moving: true });
   assert.deepEqual(runState('Map topics', run('cancelling')), { title: 'Map topics is stopping.', moving: false });
@@ -205,4 +205,9 @@ test('a program saved with the new book and never read is read by Map topics', (
   assert.equal(programWaits({ ...p, parsedAt: '2026-01-01T00:00:00Z' }), false);
   assert.equal(programWaits({ ...p, text: '' }), false);
   assert.equal(programWaits(null), false);
+});
+
+test('files of a kind that is not read are named, up to five', () => {
+  assert.equal(skippedText(['foto.png']), 'Skipped 1 file: foto.png. Only PDF, DOCX, PPTX and Markdown are read.');
+  assert.equal(skippedText(['a', 'b', 'c', 'd', 'e', 'f', 'g']), 'Skipped 7 files: a, b, c, d, e and 2 more. Only PDF, DOCX, PPTX and Markdown are read.');
 });

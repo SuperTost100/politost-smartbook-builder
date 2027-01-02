@@ -51,7 +51,8 @@ function ofBook(p: NextInput): { text: string; action?: NextAction } {
   if (findings) return { text: `Next: step 5, Review. ${plural(findings, 'finding')} ${findings === 1 ? 'waits' : 'wait'} for your answer.`, action: { label: 'Go to Review', to: 'review' } };
   // A draft for proofreading does not finish the step. Without a final export nothing counts as changed since it.
   if (!points || !(points.lastFinalExport ?? points.lastExport?.approved)) return { text: 'Next: step 6, Export.', action: { label: 'Go to Export', to: 'export' } };
-  if (points.changedSinceExport) return { text: `Next: step 6, Export. ${plural(points.changedSinceExport, 'section')} changed since the last export.`, action: { label: 'Go to Export', to: 'export' } };
+  if (points.changedSinceExport) return { text: `Next: step 6, Export. The book changed in ${plural(points.changedSinceExport, 'place')} since the last export.`, action: { label: 'Go to Export', to: 'export' } };
+  if (points.outlineChanged) return { text: 'The outline has changes that wait for your approval.', action: { label: 'Go to Outline', to: 'outline' } };
   if (points.garbledQuestions) return { text: `All six steps are done. One point is still open in Write: ${plural(points.garbledQuestions, 'question')} from past exams ${points.garbledQuestions === 1 ? 'looks' : 'look'} garbled.`, action: { label: 'See the garbled questions', to: 'practice?need=garbled' } };
   return { text: 'All six steps are done.' };
 }
@@ -72,7 +73,7 @@ export function nextStep(p: NextInput): NextStep {
   if (s?.rewrite) return { kind: 'rewrite', lead: '1 rewrite by the AI waits for your choice in this section.', text: 'The book keeps the current text until you apply it.', action: { label: 'Apply the rewrite', do: 'apply' } };
   if (p.job) {
     const locked = s?.locked ?? 0;
-    const text = s?.job && !s.written ? (s.job === 'now' ? 'This section is being written now.' : 'This section is in the queue.')
+    const text = s?.job && !s.written ? (s.job === 'now' ? 'This section is being written now.' : p.job.moving ? 'This section is in the queue.' : 'This section waits with the job.')
       : locked ? `${plural(locked, 'passage')} of this section ${locked === 1 ? 'is' : 'are'} locked until the job is done with ${locked === 1 ? 'it' : 'them'}. You can read and edit the rest.`
       : 'You can go on reading and editing.';
     return { kind: 'job', lead: p.job.moving ? `The AI is working: ${lower(p.job.title)}.` : `A job has stopped: ${lower(p.job.title)}.`, text, action: { label: 'See the job', to: `run/${p.job.runId}` } };

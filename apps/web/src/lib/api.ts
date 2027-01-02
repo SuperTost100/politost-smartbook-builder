@@ -32,13 +32,15 @@ export class ApiRequestError extends Error {
   readonly code: string;
   readonly action?: string;
   readonly item?: string;
-  constructor(status: number, code: string, message: string, action?: string, item?: string) {
+  readonly details?: unknown;
+  constructor(status: number, code: string, message: string, action?: string, item?: string, details?: unknown) {
     super(message);
     this.name = 'ApiRequestError';
     this.status = status;
     this.code = code;
     this.action = action;
     this.item = item;
+    this.details = details;
   }
 }
 
@@ -101,6 +103,7 @@ export async function api<K extends keyof Api & string>(route: K, ...args: Needs
       err?.message ?? `The service answered with status ${res.status}.`,
       err?.action,
       err?.item,
+      err?.details,
     );
   }
   if (res.status === 204) return undefined as unknown as ResOf<K>;

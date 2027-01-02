@@ -12,8 +12,11 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 export function describeJob(db: Db, run: JobRun, kinds: KindCount[]): { title: string; progress: JobProgress } {
   if (run.fixesIssues) return fixJob(db, run);
-  return { title: titleOf(db, run, kinds), progress: run.kind === 'prepare' ? filesRead(db, run.id) ?? countUp('step', kinds) : progressOf(db, run, kinds) };
+  return { title: titleOf(db, run, kinds), progress: run.kind === 'prepare' ? filesLeft(filesRead(db, run.id)) ?? countUp('step', kinds) : progressOf(db, run, kinds) };
 }
+
+/** The count of files while one is left to read. After that the topics are mapped, and the job counts its steps, so the bar is not full before the work is done. */
+export const filesLeft = (files: JobProgress | null): JobProgress | null => (files && files.now + files.queued > 0 ? files : null);
 
 // ---------- progress ----------
 

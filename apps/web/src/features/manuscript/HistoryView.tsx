@@ -6,29 +6,15 @@ import type { HistoryRevision, SectionView } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { diffBlocks } from '../../lib/diff';
 import { plural } from '../../lib/format';
-import { changeSnippet, restoredNote } from '../../lib/history';
+import { changeSnippet, groupVersions, restoredNote } from '../../lib/history';
 import { qk } from '../../lib/queries';
 import { readable } from '../../lib/readable';
 import { MathText } from '../../components/MathText';
 import { useToast } from '../../components/Toast';
 import { useModelLabel } from '../sources/data';
+import { LoadError } from './LoadError';
 import { DiffToggle, Passage, RenderedDiff, useReading, type DiffMode } from './Passage';
 import { madeBy, when } from './words';
-
-/** Versions are newest first. Edits by the author within this long of the previous one count as one sitting. */
-const SITTING_MS = 10 * 60 * 1000;
-
-/** Newest first; each group is a run of consecutive edits by hand, the latest first. Everything else stands alone. */
-export function groupVersions(revs: HistoryRevision[]): HistoryRevision[][] {
-  const groups: HistoryRevision[][] = [];
-  const mine = (r: HistoryRevision) => r.origin === 'human' && !r.restoredFromId && (r.status === 'current' || r.status === 'superseded');
-  for (const r of revs) {
-    const prev = groups.at(-1)?.at(-1);
-    if (prev && mine(prev) && mine(r) && Date.parse(prev.createdAt) - Date.parse(r.createdAt) <= SITTING_MS) groups.at(-1)!.push(r);
-    else groups.push([r]);
-  }
-  return groups;
-}
 
 /** Every version of a section, in the place of its text: who made it, how many passages changed, before and after, and Restore. */
 export function HistoryView({ number, back, currentId, onRestored }: { number: string; back: string; currentId: string | null; onRestored: (sv: SectionView) => void }) {
@@ -40,7 +26,7 @@ export function HistoryView({ number, back, currentId, onRestored }: { number: s
   const history = useQuery({ queryKey: qk.history(pid, nodeId), queryFn: () => api('GET /api/projects/:id/sections/:nodeId/history', { params: { id: pid, nodeId } }) });
   const restore = useMutation({
     mutationFn: (revId: string) => api('POST /api/projects/:id/sections/:nodeId/restore', { params: { id: pid, nodeId }, body: { revId } }),
-    onSuccess: (sv) => { toast('Version restored. It is the text in the book now.'); void qc.invalidateQueries({ queryKey: qk.history(pid, nodeId) }); onRestored(sv); },
+    onSuccess: (sv) => { title.current?.focus(); toast('Version restored. It is the text in the book now.'); void qc.invalidateQueries({ queryKey: qk.history(pid, nodeId) }); onRestored(sv); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
   const revs = useMemo(() => [...(history.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [history.data]);
@@ -49,7 +35,7 @@ export function HistoryView({ number, back, currentId, onRestored }: { number: s
   const toggle = (id: string) => setShown((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; });
   const row = (r: HistoryRevision, earlier: HistoryRevision[] = []) => (
     <li key={r.id} className="hi-item">
-      <Version rev={r} revs={revs} current={r.id === currentId} restoring={restore.isPending} onRestore={() => restore.mutate(r.id)} />
+      <Version rev={r} revs={revs} current={r.id === currentId} restoring={restore.isPending} onRestore={() => { if (!restore.isPending) restore.mutate(r.id); }} />
       {earlier.length > 0 && (
         <button type="button" className="ui-btn ui-btn--link hi-more" aria-expanded={shown.has(r.id)} onClick={() => toggle(r.id)}>
           {shown.has(r.id) ? 'Hide earlier edits' : `${plural(earlier.length, 'earlier edit')} by you`}
@@ -66,7 +52,7 @@ export function HistoryView({ number, back, currentId, onRestored }: { number: s
         {revs.length > 0 && <p className="ms-meta">{plural(revs.length, 'version')}, newest first. Each one says who made it and what changed.</p>}
       </header>
       {history.isLoading && <div className="ui-skeleton" style={{ height: 160 }} />}
-      {history.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(history.error)}</div>}
+      {history.error && <LoadError error={history.error} />}
       <ol className="hi-list" aria-label="Versions">{groups.map(([latest, ...earlier]) => row(latest, earlier))}</ol>
       {!history.isLoading && !history.error && revs.length === 0 && <p className="ui-muted">This section has no versions yet. The first one appears when its text is written.</p>}
     </>
@@ -98,11 +84,11 @@ function Version({ rev, revs, current, restoring, onRestore }: { rev: HistoryRev
         {rev.status === 'proposal' && <span className="ui-badge ui-badge--warning">Rewrite waits, not applied</span>}
         {rev.status === 'rejected' && <span className="ui-badge">Discarded</span>}
       </div>
-      <p className="hi-what">{what}{note ? `. ${note}` : ''}</p>
+      <p className="hi-what">{what}{note && <>. <MathText text={note} /></>}</p>
       {!open && <p className="hi-snippet"><MathText text={readable(changeSnippet(rev, revs), numbers)} /></p>}
       <div className="ui-row">
         {(!parent || changed.length > 0) && <button type="button" className="ui-btn ui-btn--sm" aria-expanded={open} onClick={() => setOpen(!open)}>{parent ? (open ? 'Hide what changed' : 'See what changed') : open ? 'Hide the text' : 'See the text'}</button>}
-        {!current && <button type="button" className="ui-btn ui-btn--sm" disabled={restoring} onClick={onRestore}>Restore this version</button>}
+        {!current && <button type="button" className="ui-btn ui-btn--sm" aria-disabled={restoring || undefined} onClick={onRestore}>Restore this version</button>}
       </div>
       {open && parent && (
         <section className="df-card" aria-label="What changed">

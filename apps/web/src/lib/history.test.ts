@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { HistoryRevision } from '@smartbuilder/domain';
-import { changeSnippet, restoredNote } from './history.ts';
+import { changeSnippet, groupVersions, restoredNote } from './history.ts';
 
 const rev = (id: string, markdown: string, o: Partial<HistoryRevision> = {}): HistoryRevision => ({
   id, projectId: 'p1', nodeId: 's1', kind: 'section', markdown, origin: 'human', model: null, parentRevId: null, restoredFromId: null,
@@ -65,9 +65,25 @@ test('two Restores of versions written in the same minute name them with the sec
   const second = restoredNote('b', revs);
   assert.notEqual(first, second);
   // The expected times are written in the machine's time zone, as the note writes them.
-  const local = (iso: string, second: boolean) => new Date(iso).toLocaleString('en', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...(second ? { second: '2-digit' } : {}) });
+  const local = (iso: string, second: boolean) => new Date(iso).toLocaleString('en-GB', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...(second ? { second: '2-digit' } : {}) });
   assert.equal(first, `Restored the version of ${local(a.createdAt, true)}`);
   assert.equal(second, `Restored the version of ${local(b.createdAt, true)}`);
   assert.equal(restoredNote('c', revs), `Restored the version of ${local(c.createdAt, false)}`, 'a version alone in its minute keeps the short time');
   assert.equal(restoredNote('gone', revs), 'Restored an earlier version');
+});
+
+test('a figure in a snippet reads as its caption, and no ::: line shows as written', () => {
+  const figure = (caption: string) => `:::image{src="assets/a.svg" alt="x"${caption}}\n:::`;
+  assert.equal(changeSnippet(rev('i', figure(' caption="Il circuito di prova"')), []), 'Il circuito di prova');
+  assert.equal(changeSnippet(rev('j', figure('')), []), 'Picture');
+  assert.equal(changeSnippet(rev('f', ':::formula{key="v" label="Velocità"}\n$$v = s/t$$\n:::'), []), '$$v = s/t$$');
+});
+
+test('edits by hand in one sitting fold together, but never the version before the text in the book', () => {
+  const at = (minute: number) => `2027-01-02T14:${String(minute).padStart(2, '0')}:00.000Z`;
+  const ids = (revs: HistoryRevision[]) => groupVersions(revs).map((g) => g.map((r) => r.id));
+  const old = [rev('c', 'c', { createdAt: at(16) }), rev('b', 'b', { createdAt: at(15) }), rev('a', 'a', { createdAt: at(1) }), rev('ai', 'x', { origin: 'ai', createdAt: at(0) })];
+  // A delete is the text in the book now: the first Restore on screen is the version just before it.
+  assert.deepEqual(ids([rev('deleted', 'd', { status: 'current', createdAt: at(17) }), ...old]), [['deleted'], ['c', 'b'], ['a'], ['ai']]);
+  assert.deepEqual(ids([rev('back', 'c', { status: 'current', restoredFromId: 'c', createdAt: at(18) }), rev('deleted', 'd', { createdAt: at(17) }), ...old]), [['back'], ['deleted', 'c', 'b'], ['a'], ['ai']]);
 });

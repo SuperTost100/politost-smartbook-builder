@@ -14,9 +14,9 @@ import { FileDetail, type DetailProps } from './FileDetail';
 import { SplitFound } from './ExamSplit';
 import { NeedCard } from './NeedCard';
 import { NextStep } from './NextStep';
-import { ROLES, useReading, useRouteLabel, useSourceActions } from './data';
+import { focusAfter, ROLES, useReading, useRouteLabel, useSourceActions } from './data';
 import {
-  count, fileLine, goesWithFile, groupFiles, groupLine, inBook, isBusy, isExtracting, linkCounts, listAnd, modelsPhrase, ownedByLink, pagesCount, rowsOf, totals, unitOf, unreadOf, type Row,
+  count, fileLine, goesWithFile, groupFiles, groupLine, inBook, isBusy, isExtracting, linkCounts, listAnd, modelsPhrase, ownedByLink, pagesCount, rowsOf, skippedText, totals, unitOf, unreadOf, type Row,
 } from './model';
 import './sources.css';
 
@@ -117,7 +117,7 @@ export default function SourcesPage() {
     const all = [...(picked ?? [])];
     if (!all.length) return;
     const ok = all.filter((f) => /\.(pdf|docx|pptx|md|markdown)$/i.test(f.name));
-    if (ok.length !== all.length) toast(`Skipped ${plural(all.length - ok.length, 'file')}: only PDF, DOCX, PPTX and Markdown are read.`);
+    if (ok.length !== all.length) toast(skippedText(all.filter((f) => !ok.includes(f)).map((f) => f.name)), { ms: 9000 });
     if (ok.length) upload.mutate({ picked: ok, as });
   };
   /** Opens the file chooser. A better copy of a file takes that file's role. */
@@ -156,7 +156,14 @@ export default function SourcesPage() {
       <input ref={fileInput} type="file" multiple accept={ACCEPT} className="ui-sr" tabIndex={-1} aria-label="Choose source files" data-testid="source-file-input" onChange={(e) => { addFiles(e.target.files, uploadRole.current ?? role); uploadRole.current = null; e.target.value = ''; }} />
 
       {!ready && !resources.error && !state.error && <div className="ui-skeleton so-skeleton" aria-label="Loading the sources" />}
-      {(resources.error || state.error) && <div className="ui-banner ui-banner--danger" role="alert">The sources could not be loaded. {errorText(resources.error ?? state.error)}</div>}
+      {(resources.error || state.error) && (
+        <div className="ui-banner ui-banner--danger" role="alert">
+          <div className="ui-banner__body">
+            <span>The sources could not be loaded. {errorText(resources.error ?? state.error)}</span>
+            <div className="ui-banner__actions"><button type="button" className="ui-btn ui-btn--sm" onClick={() => { void resources.refetch(); void state.refetch(); }}>Try again</button></div>
+          </div>
+        </div>
+      )}
 
       {first && (
         <section className="so-first" aria-labelledby="so-first-title">
@@ -188,7 +195,7 @@ export default function SourcesPage() {
               {need.length > 0 && (
                 <section className="so-block so-needs ui-card" aria-labelledby="so-needs-title">
                   <div className="so-needs__head">
-                    <h2 id="so-needs-title" className="so-h2">Need you ({needCount})</h2>
+                    <h2 id="so-needs-title" tabIndex={-1} className="so-h2">Need you ({needCount})</h2>
                     <ReadAll pid={pid} rows={need} mapped={!!state.data!.topics} />
                   </div>
                   <ul className="so-needs__list" aria-label="Files that need you">
@@ -268,7 +275,7 @@ function ReadAll({ pid, rows, mapped }: { pid: string; rows: Row[]; mapped: bool
   const pages = unread.reduce((n, x) => n + unreadOf(x.s).length, 0);
   return (
     <div className="so-actions">
-      <button type="button" className="ui-btn ui-btn--sm" disabled={reading.isPending} onClick={() => reading.mutate({ pages: unread.map((x) => ({ rid: x.r.id, idx: unreadOf(x.s) })), linksOf: [] })}>Read all {pagesCount(pages, unread)} with AI</button>
+      <button type="button" className="ui-btn ui-btn--sm" disabled={reading.isPending} onClick={(e) => reading.mutate({ pages: unread.map((x) => ({ rid: x.r.id, idx: unreadOf(x.s) })), linksOf: [] }, { onSuccess: focusAfter(e.currentTarget, document.getElementById('so-needs-title')) })}>Read all {pagesCount(pages, unread)} with AI</button>
       <span className="ui-muted">Sends the images of {pagesCount(pages, unread)} from {count(unread.length, 'file')} to {modelsPhrase([vision]) || 'the vision model'}.</span>
     </div>
   );

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { examFormatSchema, programInputSchema, programItemSchema } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { applyBlocker, checkBlocker, examGuideRun, restoreRemoved } from '../pipeline/align.ts';
-import { referencedProgramKeys, reserveNewKeys } from '../pipeline/program.ts';
+import { programFingerprint, referencedProgramKeys, reserveNewKeys } from '../pipeline/program.ts';
 import { activeRun } from '../pipeline/runs.ts';
 import { deleteProgram, getProgram, getReport, latestReport, saveProgramInput, saveProgramItems, setProgramStatus } from '../repo/index.ts';
 import { HttpError } from '../server.ts';
@@ -32,15 +32,27 @@ const removedBlocker = (ctx: AppContext, id: string, existing?: boolean) => (exi
   ? new HttpError(409, 'program_removed', 'The course program was removed, so this was not saved.', 'To add the program again, save its text once more.')
   : null);
 
+/**
+ * A save carries what its edit was typed over (`base`). When the stored program is no longer that, another window saved it
+ * meanwhile, and writing would replace text the author never saw. Reading the program (a job) leaves the pasted text and
+ * address alone, so it never refuses a save of them.
+ */
+const changedError = () => new HttpError(409, 'program_changed', 'The course program was saved somewhere else, so this was not saved.', 'Load the other version, or save yours over it.');
+
+const itemsBody = z.object({ items: z.array(programItemSchema).max(MAX_ITEMS), examFormat: examFormatSchema });
+
 export function registerProgramRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/projects/:id/program', async (req) => getProgram(ctx, projectOf(ctx, req)));
 
   app.put('/api/projects/:id/program', async (req) => {
     const id = projectOf(ctx, req);
-    const { read, existing, ...input } = parse(programInputSchema.extend({ read: z.boolean().default(true), existing: z.boolean().optional() }), req.body);
+    const { read, existing, base, ...input } = parse(programInputSchema.extend({ read: z.boolean().default(true), existing: z.boolean().optional(), base: programInputSchema.optional() }), req.body);
     if (!input.text.trim() && !input.url) throw new HttpError(400, 'invalid', 'There is no program to read.', 'Paste the program text or give the address of the course guide.');
     const blocked = readingBlocker(ctx, id) ?? removedBlocker(ctx, id, existing);
     if (blocked) throw blocked;
+    const stored = getProgram(ctx, id);
+    const holds = (v: typeof input) => !!stored && stored.text === v.text && stored.url === v.url;
+    if (stored && base && !holds(base) && !holds(input)) throw changedError();
     saveProgramInput(ctx, id, { text: input.text, url: input.url }, read);
     if (!read) return { program: getProgram(ctx, id)!, run: null };
     try {
@@ -54,12 +66,14 @@ export function registerProgramRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.put('/api/projects/:id/program/items', async (req) => {
     const id = projectOf(ctx, req);
-    const { existing, ...body } = parse(z.object({ items: z.array(programItemSchema).max(MAX_ITEMS), examFormat: examFormatSchema, existing: z.boolean().optional() }), req.body);
+    const { existing, base, ...body } = parse(itemsBody.extend({ existing: z.boolean().optional(), base: itemsBody.optional() }), req.body);
     const blocked = readingBlocker(ctx, id) ?? removedBlocker(ctx, id, existing);
     if (blocked) throw blocked;
     const twice = body.items.find((it, i) => body.items.findIndex((x) => x.key === it.key) !== i);
     if (twice) throw new HttpError(400, 'invalid', `Two program items use the key "${twice.key}".`, 'Give every item its own key.', twice.key);
-    return saveProgramItems(ctx, id, { ...body, items: reserveNewKeys(body.items, getProgram(ctx, id)?.items ?? [], referencedProgramKeys(ctx, id)) });
+    const stored = getProgram(ctx, id);
+    if (stored && base && programFingerprint(base) !== programFingerprint(stored) && programFingerprint(body) !== programFingerprint(stored)) throw changedError();
+    return saveProgramItems(ctx, id, { ...body, items: reserveNewKeys(body.items, stored?.items ?? [], referencedProgramKeys(ctx, id)) });
   });
 
   app.delete('/api/projects/:id/program', async (req) => {

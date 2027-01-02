@@ -10,7 +10,7 @@ import { Fold, NextBlock, StepHead } from '../../components/Path';
 import { useRouteLabel } from '../sources/data';
 import { modelsPhrase } from '../sources/model';
 import { NEW_DRAFT, problemsOf, validUrl, valuesOf, type Draft } from './form';
-import { AboutFields, ApprovalFields, AreaField, ContentFields, ExamFields, LanguageField, PracticeFields, ReaderFields, SubjectField, TitleField, UsageFields, formOf } from './fields';
+import { AboutFields, ApprovalFields, AreaField, ContentFields, ExamFields, LanguageField, PracticeFields, ReaderFields, Full, SubjectField, TitleField, UsageFields, formOf } from './fields';
 import './setup.css';
 
 /** What New book hands to Setup when the book was created and its course program was not saved. */
@@ -91,7 +91,8 @@ export default function NewBook() {
       <ExamFields f={f} />
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="su-program-text">Course program (optional)</label>
-        <textarea id="su-program-text" className="ui-textarea su-program-text" rows={6} value={program.text} onChange={(e) => setProgram((p) => ({ ...p, text: e.target.value }))} aria-describedby="su-program-hint" />
+        <textarea id="su-program-text" className="ui-textarea su-program-text" rows={6} value={program.text} onChange={(e) => setProgram((p) => ({ ...p, text: e.target.value }))} aria-describedby="su-program-hint" maxLength={60_000} />
+        <Full value={program.text} max={60_000} />
         <p id="su-program-hint" className="ui-field__hint">Paste the syllabus or the list of exam topics. The outline follows it, and the finished book is checked against it. When you click Map topics, it is sent to {model}. You can also add it later in Setup.</p>
       </div>
 
@@ -101,7 +102,8 @@ export default function NewBook() {
           <AboutFields f={f} />
           <div className="ui-field">
             <label className="ui-field__label" htmlFor="su-program-url">Course guide address</label>
-            <input id="su-program-url" className="ui-input" type="url" inputMode="url" value={program.url} onChange={(e) => setProgram((p) => ({ ...p, url: e.target.value }))} aria-invalid={urlBad} aria-describedby="su-program-url-hint" />
+            <input id="su-program-url" className="ui-input" type="url" inputMode="url" value={program.url} onChange={(e) => setProgram((p) => ({ ...p, url: e.target.value }))} aria-invalid={urlBad} aria-describedby="su-program-url-hint" maxLength={2000} />
+            <Full value={program.url} max={2000} />
             <span id="su-program-url-hint" className={`ui-field__hint${urlBad ? ' su-bad' : ''}`}>{urlBad ? 'Use a full address that starts with https://.' : 'Optional. The page of the course guide, read together with the course program.'}</span>
           </div>
           <h3 className="su-subhead">Readers</h3>

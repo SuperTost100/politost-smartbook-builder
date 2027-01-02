@@ -91,7 +91,7 @@ test.describe('History, a Restore', () => {
     const history = page.getByRole('list', { name: 'Versions' });
     // The time is read from the version the list was given: a second look at the clock could fall in the next minute.
     const restoredAt = ((await listed.json()) as { id: string; createdAt: string }[]).find((r) => r.id === 'rvf0')!.createdAt;
-    const when = await page.evaluate((iso) => new Date(iso).toLocaleString('en', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }), restoredAt);
+    const when = await page.evaluate((iso) => new Date(iso).toLocaleString('en-GB', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }), restoredAt);
     await expect(history.getByText(`Restored the version of ${when}`)).toBeVisible();
     // The version that was restored keeps its own note, and the restore stands in the list on its own, not inside a group of earlier edits.
     await expect(history.getByText('Figure "Amplificatore invertente": source rendered')).toHaveCount(1);

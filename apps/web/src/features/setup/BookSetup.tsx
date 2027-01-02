@@ -102,8 +102,8 @@ function Setup({ pid }: { pid: string }) {
     onError: (e) => setError(errorText(e)),
   });
   const busy = check.isPending || save.isPending;
-  // The error of a save stopped by a removed program goes once the author has chosen what to do with the edits.
-  useEffect(() => { if (!program.removed) setError(null); }, [program.removed]);
+  // The error of a save stopped by a program removed or saved elsewhere goes once the author has chosen what to do.
+  useEffect(() => { if (!program.removed && !program.changed) setError(null); }, [program.removed, program.changed]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();

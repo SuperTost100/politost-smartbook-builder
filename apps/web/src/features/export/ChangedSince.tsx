@@ -21,6 +21,7 @@ const FIELD = { statement: 'Text of the question', hint: 'Hint', solution: 'Solu
 
 /** One line on what happened to an item: how much of it, who did it, when and why. */
 export function summary(c: ExportChange): string {
+  if (c.kind === 'outline') return 'Titles or order changed, or sections were added or removed';
   if (c.removed) return 'No longer in the book';
   const when = c.at ? day(c.at) : '';
   const what = c.moved ? 'moved from another chapter' : c.kind === 'question' ? (c.added ? 'new question' : '') : c.added ? 'new section' : plural(c.passages, 'passage');

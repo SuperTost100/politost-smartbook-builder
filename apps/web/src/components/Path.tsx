@@ -1,5 +1,8 @@
 import { useId, useState, type ReactNode } from 'react';
 import { STEPS, STEP_LABEL, type StepId } from '@smartbuilder/domain';
+import { useBookId } from '../lib/hooks';
+import { useProject } from '../lib/queries';
+import { waitsForAuthor } from '../lib/stage';
 import { Icon } from './Icon';
 import './path.css';
 
@@ -65,7 +68,11 @@ export function Fold({ title, meta, badge, children, defaultOpen = false, openFo
 export function AiWorking({ children }: { children?: ReactNode }) {
   return <span className="ui-badge ui-badge--accent"><span className="ui-spinner" aria-hidden="true" />{children ?? 'AI working'}</span>;
 }
-export const InQueue = () => <span className="ui-badge pt-queued">in the queue</span>;
+/** What a job has not started yet. While the job waits for the author, so does everything left in it. */
+export function InQueue() {
+  const run = useProject(useBookId()).data?.activeRun;
+  return run && waitsForAuthor(run) ? <WaitsForYou /> : <span className="ui-badge pt-queued">in the queue</span>;
+}
 export const WaitsForYou = ({ children }: { children?: ReactNode }) => <span className="ui-badge ui-badge--warning">{children ?? 'Waits for you'}</span>;
 export const ChangedByAi = () => <span className="ui-badge ui-badge--info">Changed by AI</span>;
 

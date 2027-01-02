@@ -1,6 +1,7 @@
 // The words and the choices of the page of a job, with no React in them.
-import { STEP_LABEL, type BookPlace, type JobFinding, type JobPiece, type JobProgress, type JobView, type RunSummary } from '@smartbuilder/domain';
+import { STEP_LABEL, type BookPlace, type JobFinding, type JobPiece, type JobProgress, type JobView, type PieceKinds, type RunSummary } from '@smartbuilder/domain';
 import { plural, runTitle, TERMINAL_RUN } from '../../lib/format';
+import { waitsForAuthor } from '../../lib/stage';
 
 /** The job a book shows when the address names none: the one that has not ended, else the latest one. */
 export function whichRun(runs: Pick<RunSummary, 'id' | 'status' | 'createdAt'>[]): string | undefined {
@@ -46,7 +47,8 @@ export function countsLine(job: Pick<JobView, 'progress' | 'run'>): string {
   if (!ended) {
     const doing = unit === 'finding' ? 'being fixed now' : unit === 'section' && job.run.kind === 'generate' ? 'being written now' : 'in work now';
     if (now) parts.push(`${now} ${doing}`);
-    if (queued) parts.push(`${queued} in the queue`);
+    // A job that waits for the author has nothing else it can do, so what is left waits with it.
+    if (queued) parts.push(waitsForAuthor(job.run) ? `${queued} ${queued === 1 ? 'waits' : 'wait'} for you` : `${queued} in the queue`);
   }
   if (failed) parts.push(unit === 'finding' ? `${failed} could not be fixed` : `${failed} did not work`);
   const left = total - done - failed;
@@ -123,6 +125,30 @@ export function pieceName(piece: Pick<JobPiece, 'place' | 'title'>): { name: str
   return { name: p.number ? `${what} ${p.number}` : piece.title || what, where: p.title ? `In ${p.title}.` : '' };
 }
 
+/** The steps that wait. Those with the same reason and the same thing to do come together, in the order of the first. */
+export function waitingGroups(pieces: JobPiece[]): JobPiece[][] {
+  const groups = new Map<string, JobPiece[]>();
+  for (const p of pieces) {
+    const key = p.waitingTaskId && (p.reason || p.action) ? JSON.stringify([p.reason, p.action]) : p.id;
+    const group = groups.get(key);
+    if (group) group.push(p);
+    else groups.set(key, [p]);
+  }
+  return [...groups.values()];
+}
+
+/** What to say after Continue or Skip was sent for several steps, one by one. `why`: the error of one that was refused. */
+export function resolvedText(decision: 'continue' | 'skip', sent: number, refused: number, why = ''): string {
+  const done = sent - refused;
+  if (!refused) {
+    const word = decision === 'continue' ? 'Continuing' : 'Skipped';
+    return sent === 1 ? word : `${word} ${done} steps`;
+  }
+  if (sent === 1) return why;
+  const what = done ? `${plural(done, 'step')} ${decision === 'continue' ? (done === 1 ? 'continues' : 'continue') : (done === 1 ? 'is skipped' : 'are skipped')}. ` : '';
+  return `${what}${refused} of ${sent} did not: ${why}`;
+}
+
 /** Where "Open in the text" goes. Null when the piece has no place to open. */
 export function textLink(projectId: string, piece: Pick<JobPiece, 'place' | 'findings'>): string | null {
   const p = piece.place;
@@ -137,15 +163,19 @@ export function textLink(projectId: string, piece: Pick<JobPiece, 'place' | 'fin
 }
 
 /** The count at the right of the "Next" and "Done" lines. */
-export function partLine(job: Pick<JobView, 'progress' | 'run'>, part: 'next' | 'done', { total, findings }: { total: number; findings: number }): string {
+export function partLine(job: Pick<JobView, 'progress' | 'run'>, part: 'next' | 'done', { total, findings, kinds }: { total: number; findings: number; kinds?: PieceKinds }): string {
   const { unit } = job.progress;
   if (unit === 'finding') {
     const places = total === 1 ? '1 section or exercise' : `${total} sections and exercises`;
     if (!findings) return places;
     return `${plural(findings, 'finding')}${part === 'done' ? ' fixed' : ''} in ${places}`;
   }
-  // Outside a fix, the pieces are sections, exercises, chapters and other steps together, so no one of those nouns counts them.
-  return plural(total, 'step');
+  // Outside a fix, the pieces are sections, exercises, chapters, files and other steps together, and one piece can take several steps of the job.
+  if (!kinds) return plural(total, 'step');
+  const { step = 0, ...rest } = kinds;
+  const parts = (['file', 'chapter', 'section', 'question'] as const).filter((k) => rest[k]).map((k) => plural(rest[k]!, k));
+  if (step) parts.push(parts.length ? plural(step, 'other step') : plural(step, 'step'));
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
 /** Texts of the service and of a model come with or without their full stop. */
@@ -223,5 +253,5 @@ export function nextStep(job: Pick<JobView, 'run' | 'progress' | 'toAnswer'>, ma
   return { title, text, more: '', go: fix ? go.review : RESULT[run.kind] };
 }
 
-const PROVIDER: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', cursor: 'Cursor' };
+const PROVIDER: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', agent: 'Cursor Agent' };
 export const providerName = (id: string): string => PROVIDER[id] ?? id;

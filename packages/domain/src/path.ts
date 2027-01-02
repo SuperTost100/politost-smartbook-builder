@@ -30,9 +30,13 @@ export interface FindingGroup {
 export interface BookPoints {
   /** The book stopped until the author approves something. `since` is when it stopped. */
   gate: { kind: 'chapter' | 'outline' | 'other'; runId: string; taskId: string; chapterId: string | null; chapterNumber: number | null; reason: string; since: string;
+    /** What to do, set when a model's program is missing or signed out. The screen Connections is where that is seen and changed. */
+    connect?: string;
     /** The job that waits, which is not always the newest one of the book. */
     job?: Pick<RunSummary, 'kind' | 'title' | 'fixesIssues' | 'reviewScope'>;
   } | null;
+  /** The newest outline is not the approved one: the author changed it, or it was planned again, and the book keeps the approved one until they approve it. */
+  outlineChanged?: boolean;
   /** Open findings that no job holds, so they wait for the author's answer. */
   toAnswer: number;
   /** Open findings that an unfinished job still has to fix. */
@@ -53,7 +57,7 @@ export interface BookPoints {
   garbledQuestions: number;
   /** When the text of a section or a question last changed, and who changed it. Null while nothing is written. */
   textChanged: { at: string; by: 'author' | 'ai' | 'builder'; /** The job that made the change, when one did. */ runId?: string } | null;
-  /** The latest export, and how many sections changed after the latest final one. */
+  /** The latest export, and how many sections, introductions and questions changed after the latest final one, with the outline as one more. */
   lastExport: { id: string; createdAt: string; approved: boolean } | null;
   /** When the latest final export was made, also when a draft came after it. Null before the first. Optional so older fixtures still type. */
   lastFinalExport?: string | null;

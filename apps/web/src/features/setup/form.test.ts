@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookOptions, CourseProgram } from '@smartbuilder/domain';
 import {
-  EMPTY_PROGRAM, adoptProgram, changedFields, changedLines, compareStored, draftFrom, fillDraft, lineSummary, problemsOf, programDraftOf, programEdits, programSummary,
+  EMPTY_PROGRAM, adoptProgram, changedFields, changedLines, compareStored, draftFrom, fillDraft, lineSummary, problemsOf, programAsText, programClash, programDraftOf, programEdits, programSummary, takeParts,
   setupValues, shown, splitAuthors, valuesOf, wholeNumberIn, withFields, withKeys, withoutFields, type SetupValues,
 } from './form.ts';
 
@@ -172,6 +172,27 @@ test('the program editor takes what the service sends, except in a part the auth
   assert.equal(adoptProgram(first, edited, next).rows[0].title, 'Derivate e differenziali');
   // What New book could not save is typed before the empty program arrives, and stays.
   assert.equal(adoptProgram(EMPTY_PROGRAM, { ...EMPTY_PROGRAM, text: 'Incollato' }, EMPTY_PROGRAM).text, 'Incollato');
+});
+
+test('a part edited here and saved elsewhere is a clash, and its base stays the version it was typed over', () => {
+  const opened = { ...EMPTY_PROGRAM, text: 'Prima', rows: [{ rid: 'a', key: 'a', title: 'Limiti', details: '', proofs: [] }] };
+  const typed = { ...opened, text: 'La mia' };
+  const theirs = { ...opened, text: 'La loro', rows: [{ rid: 'b', key: 'b', title: 'Serie', details: '', proofs: ['Cauchy'] }] };
+  // Before the other save arrives there is nothing to compare, and the base is what the tab opened.
+  assert.deepEqual(programClash(opened, opened, typed), { input: false, items: false });
+  const draft = adoptProgram(opened, typed, theirs);
+  const base = adoptProgram(opened, typed, theirs, opened);
+  assert.deepEqual([draft.text, base.text], ['La mia', 'Prima']);
+  // The list was left alone, so it follows what is stored and raises nothing.
+  assert.deepEqual([draft.rows, base.rows], [theirs.rows, theirs.rows]);
+  assert.deepEqual(programClash(base, theirs, draft), { input: true, items: false });
+  // Both wrote the same text: nothing to ask.
+  assert.deepEqual(programClash(base, theirs, { ...draft, text: 'La loro' }), { input: false, items: false });
+  // The other version taken, what was typed can be put back over it.
+  const taken = takeParts(draft, theirs, { input: true, items: false });
+  assert.deepEqual([taken.text, takeParts(taken, draft, { input: true, items: false }).text], ['La loro', 'La mia']);
+  assert.equal(programAsText(theirs, { input: true, items: false }), 'Program text:\nLa loro\n\nCourse guide address: (none)');
+  assert.match(programAsText(theirs, { input: false, items: true }), /1\. Serie\nProof asked: Cauchy\n\nExam: written\. Only the listed ones\./);
 });
 
 test('a new program row gets a key no saved item used', () => {

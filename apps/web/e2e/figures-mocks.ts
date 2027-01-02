@@ -127,7 +127,7 @@ export async function mockFigureApi(page: Page, o: { stock?: boolean; assetsFail
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     const body = (): any => { try { return request.postDataJSON() ?? {}; } catch { return {}; } };
     const write = (b: unknown = null) => { fm.writes.push({ call: `${method} ${path}`, body: b }); };
-    const stale = () => json({ error: { code: 'conflict', message: 'This text changed since you opened it.', action: 'Reload to see the latest version, then reapply your edit.' } }, 409);
+    const stale = () => json({ error: { code: 'conflict', message: 'This text changed since you opened it.', action: 'Try again once the latest version has loaded.' } }, 409);
 
     if (method === 'GET' && path === '/api/events') {
       const sent = told;

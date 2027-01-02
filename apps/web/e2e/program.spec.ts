@@ -180,7 +180,7 @@ test.describe('course program in Setup', () => {
     await expect(card.getByLabel('Title of item 1')).toHaveCount(0);
     const put = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/program'));
     await page.getByRole('button', { name: 'Save changes' }).click();
-    expect((await put).postDataJSON()).toEqual({ text: 'Programma\n1. Derivate', url: null, read: false });
+    expect((await put).postDataJSON()).toEqual({ text: 'Programma\n1. Derivate', url: null, read: false, base: { text: '', url: null } });
     await expect(card).toContainText('Saved, not read yet');
     await expect(card.getByText('Unsaved changes')).toHaveCount(0);
   });
@@ -236,6 +236,9 @@ test.describe('New book', () => {
   });
 
   test('a program that cannot be saved goes with the author to Setup, where it can be saved again', async ({ page }) => {
+    // The new book has no program, for the reads and for the writes of the mock alike.
+    await page.unrouteAll();
+    await mockApi(page, { program: false });
     await createsBook(page);
     let fail = true;
     await page.route(/\/api\/projects\/p9\/program$/, (route) => {
@@ -255,8 +258,60 @@ test.describe('New book', () => {
     fail = false;
     const put = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/program'));
     await page.getByRole('button', { name: 'Save changes' }).click();
-    expect((await put).postDataJSON()).toEqual({ text: 'Modulo 1. Industrie culturali', url: null, read: false });
+    expect((await put).postDataJSON()).toEqual({ text: 'Modulo 1. Industrie culturali', url: null, read: false, base: { text: '', url: null } });
     await expect(page.getByText('The book was created, but')).toHaveCount(0);
+  });
+});
+
+test.describe('course program saved in two windows', () => {
+  test.beforeEach(async ({ page }) => { await mockApi(page); });
+  const stored = (page: Page) => page.evaluate(async () => ((await (await fetch('/api/projects/p1/program')).json()) as { text: string }).text);
+  /** What another tab does: a save this screen has not seen. */
+  const saveElsewhere = (page: Page, text: string) => page.evaluate((t) => fetch('/api/projects/p1/program', { method: 'PUT', body: JSON.stringify({ text: t, url: null, read: false }) }).then((r) => r.status), text);
+
+  test('the older window is asked, and what was typed is there in either choice', async ({ page }) => {
+    await page.goto('/books/p1/settings');
+    const card = await openProgram(page);
+    const text = card.getByLabel('Program text');
+    const save = page.getByRole('button', { name: 'Save changes' });
+    await text.fill('Bozza della seconda finestra');
+    expect(await saveElsewhere(page, 'Testo della prima finestra')).toBe(200);
+    await save.click();
+
+    await expect(card.getByText('The course program was saved somewhere else')).toBeVisible();
+    await expect(page.getByText('Open the Course program line and choose which version to keep.')).toBeVisible();
+    // A second Enter must not choose a version, so focus is on the notice and not on one of its buttons.
+    await save.click();
+    await expect(page.locator('#pg-clash')).toBeFocused();
+    await expect(text).toHaveValue('Bozza della seconda finestra');
+    await expect(card.getByLabel('The other version')).toHaveValue(/Testo della prima finestra/);
+    await expect(card.getByRole('button', { name: 'Read again' })).toBeDisabled();
+    expect(await stored(page)).toBe('Testo della prima finestra');
+
+    await card.getByRole('button', { name: 'Load the other version' }).click();
+    await expect(text).toHaveValue('Testo della prima finestra');
+    await expect(card.getByLabel('The version you did not keep')).toHaveValue(/Bozza della seconda finestra/);
+    await expect(page.getByText('Setup was not saved')).toHaveCount(0);
+    await card.getByRole('button', { name: 'Put it back in the fields' }).click();
+    await expect(text).toHaveValue('Bozza della seconda finestra');
+    await save.click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
+    expect(await stored(page)).toBe('Bozza della seconda finestra');
+  });
+
+  test('saving mine over it keeps the other version on screen', async ({ page }) => {
+    await page.goto('/books/p1/settings');
+    const card = await openProgram(page);
+    await card.getByLabel('Program text').fill('La mia versione');
+    await saveElsewhere(page, 'L’altra versione');
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await card.getByRole('button', { name: 'Save my version over it' }).click();
+    await expect(page.getByText('Course program saved')).toBeVisible();
+    await expect(card.getByText('The course program was saved somewhere else')).toHaveCount(0);
+    await expect(card.getByText('Unsaved changes')).toHaveCount(0);
+    await expect(card.getByLabel('Program text')).toHaveValue('La mia versione');
+    await expect(card.getByLabel('The version you did not keep')).toHaveValue(/L’altra versione/);
+    expect(await stored(page)).toBe('La mia versione');
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import type { IssueSeverity } from '@smartbuilder/domain';
 import { ApiRequestError, api, errorText } from '../../lib/api';
@@ -14,22 +14,27 @@ import { useRefresh } from './useRefresh';
 
 const SEVERITIES: [IssueSeverity, string][] = [['blocker', 'Must fix: must not be published'], ['major', 'Major: wrong or misleading'], ['minor', 'Minor: wording or style']];
 
-/** What the author typed in the form. The page keeps it, so a tap on another passage does not lose it. */
-export interface ReportText { message: string; suggestion: string; severity: IssueSeverity }
-export const NO_REPORT: ReportText = { message: '', suggestion: '', severity: 'major' };
+interface ReportText { message: string; suggestion: string; severity: IssueSeverity }
+const NO_REPORT: ReportText = { message: '', suggestion: '', severity: 'major' };
+/** What the author typed and has not filed, by book and section. It lives outside the page, so no move inside the app loses it. */
+const typed = new Map<string, ReportText>();
+// Closing or reloading the tab would lose it, also while the form is closed, so the browser asks first.
+window.addEventListener('beforeunload', (e) => { if ([...typed.values()].some((t) => t.message.trim() || t.suggestion.trim())) e.preventDefault(); });
 
 /** "Report a problem" under a passage: files a finding on one sentence of it and, with "Add and fix now", sends it to the AI. */
-export function ReportPanel({ block, pick, onPick, onClose, kept }: { block: MappedBlock; pick: Pick; onPick: (p: Pick) => void; onClose: () => void; kept: RefObject<ReportText> }) {
+export function ReportPanel({ block, pick, onPick, onClose }: { block: MappedBlock; pick: Pick; onPick: (p: Pick) => void; onClose: () => void }) {
   const { pid, nodeId, numbers } = useReading();
   const toast = useToast();
   const refresh = useRefresh(pid);
   const id = useId();
   const editor = modelsPhrase([useRouteLabel('editor')]) || 'the AI';
   const writer = modelsPhrase([useRouteLabel('writer')]) || 'the AI';
-  const [message, setMessage] = useState(kept.current.message);
-  const [suggestion, setSuggestion] = useState(kept.current.suggestion);
-  const [severity, setSeverity] = useState(kept.current.severity);
-  useEffect(() => { kept.current = { message, suggestion, severity }; }, [kept, message, suggestion, severity]);
+  const key = `${pid}/${nodeId}`;
+  const [kept] = useState(() => typed.get(key) ?? NO_REPORT);
+  const [message, setMessage] = useState(kept.message);
+  const [suggestion, setSuggestion] = useState(kept.suggestion);
+  const [severity, setSeverity] = useState(kept.severity);
+  useEffect(() => { typed.set(key, { message, suggestion, severity }); }, [key, message, suggestion, severity]);
   const [errors, setErrors] = useState<{ quote?: string; message?: string; form?: string }>({});
   const messageRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { messageRef.current?.focus({ preventScroll: true }); messageRef.current?.closest('.ms-panel')?.scrollIntoView({ block: 'nearest' }); }, []);
@@ -49,7 +54,7 @@ export function ReportPanel({ block, pick, onPick, onClose, kept }: { block: Map
       if (run) toast(joined ? 'Added to Review and to the fix job.' : 'Added to Review. The AI is fixing it.', { action: { label: 'See the job', to: `/books/${pid}/run/${run.id}` } });
       else toast(why ? `Added to Review. The fix did not start: ${why}` : 'Added to Review', { tone: why ? 'danger' : undefined, action: { label: 'See it in Review', to: `/books/${pid}/review?finding=${issue.id}` } });
       refresh();
-      kept.current = NO_REPORT;
+      typed.delete(key);
       onClose();
     },
     onError: (e) => {

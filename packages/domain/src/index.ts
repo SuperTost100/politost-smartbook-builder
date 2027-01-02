@@ -464,6 +464,37 @@ export interface OutlineRevision {
   note: string;
 }
 
+/** A section, or a chapter with its introduction and questions, that has content and is not in an outline. Its text and history are kept. */
+export interface OutlineGoneNode {
+  /** Id of the section or of the chapter. */
+  nodeId: string;
+  kind: ContentNodeKind;
+  title: string;
+  /** Where it stood: "1.2", or "1" for a chapter. */
+  number: string;
+  /** Versions of its text. 0 for a chapter with questions and no introduction. */
+  versions: number;
+  /** Questions placed in the chapter. 0 for a section. */
+  questions: number;
+}
+
+/** What the author confirms before an outline takes the place of the approved one. Both lists empty: nothing to confirm. */
+export interface OutlineLoss {
+  leavesOut: OutlineGoneNode[];
+  emptyChapters: { id: string; number: string; title: string }[];
+}
+
+/** A node that left the outline, with what puts it back where it was. */
+export interface RemovedOutlineNode extends OutlineGoneNode {
+  /** Null for a chapter. */
+  section: OutlineSection | null;
+  /** Its chapter without the sections, and the place of that chapter in the book. */
+  chapter: OutlineChapter;
+  chapterIndex: number;
+  /** The sections that came before it in the chapter, the nearest first. */
+  earlier: string[];
+}
+
 // ---------- Course program ----------
 
 /** One entry of the official course program, e.g. "Serie numeriche: criteri di convergenza". */
@@ -799,5 +830,6 @@ export interface ServiceEvent {
 
 /** Every API error body has this shape. */
 export interface ApiError {
-  error: { code: string; message: string; action?: string; item?: string };
+  /** details: what a screen needs to show the error, such as OutlineLoss for `confirm_approval`. */
+  error: { code: string; message: string; action?: string; item?: string; details?: unknown };
 }

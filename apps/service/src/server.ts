@@ -14,7 +14,7 @@ import { MCP_PATH, registerMcp } from './mcp/index.ts';
 import { registerRoutes } from './routes/index.ts';
 
 export class HttpError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly action?: string, readonly item?: string) {
+  constructor(readonly status: number, readonly code: string, message: string, readonly action?: string, readonly item?: string, readonly details?: unknown) {
     super(message);
   }
 }
@@ -85,7 +85,7 @@ export async function buildServer(ctx: AppContext): Promise<FastifyInstance> {
 
   app.setErrorHandler((err: unknown, _req: FastifyRequest, reply: FastifyReply) => {
     if (err instanceof HttpError) {
-      return reply.status(err.status).send({ error: { code: err.code, message: err.message, action: err.action, item: err.item } });
+      return reply.status(err.status).send({ error: { code: err.code, message: err.message, action: err.action, item: err.item, details: err.details } });
     }
     // A source problem the extractor described for the author (no page images, a page that does not exist) keeps its own status.
     if (err instanceof ExtractError) {

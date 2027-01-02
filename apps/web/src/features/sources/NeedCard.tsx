@@ -1,7 +1,8 @@
+import { useRef, type MouseEvent } from 'react';
 import { Fold, useOpenFor } from '../../components/Path';
 import { ExamSplit } from './ExamSplit';
 import { FailedFile, FileDetail, type DetailProps } from './FileDetail';
-import { ROLES, useLeaveOut, useReading } from './data';
+import { focusAfter, ROLES, useLeaveOut, useReading } from './data';
 import { count, failedReasons, inBook, isExtracting, leftToSettle, listAnd, nextRetry, retryTime, unitOf, unreadOf, unreadSentences } from './model';
 
 /**
@@ -26,10 +27,12 @@ export function NeedCard({ context, openFor, onShut, visionModel, onBetterCopy, 
   const out = leftToSettle(s);
   const retry = nextRetry(s);
   const sends = (n: number) => <p className="ui-muted">Sends the image{n === 1 ? '' : 's'} of {count(n, unit)} to {visionModel}.</p>;
-  const read = (idx: number[]) => reading.mutate({ pages: [{ rid: r.id, idx }], linksOf: [] });
+  const name = useRef<HTMLHeadingElement>(null);
+  const then = (e: MouseEvent<HTMLButtonElement>) => ({ onSuccess: focusAfter(e.currentTarget, name.current) });
+  const read = (e: MouseEvent<HTMLButtonElement>, idx: number[]) => reading.mutate({ pages: [{ rid: r.id, idx }], linksOf: [] }, then(e));
   // After the last group of pages it leaves out. What it does is said by the toast, which also takes it back.
   const leave = (
-    <button type="button" className="ui-btn ui-btn--sm" disabled={leaveOut.isPending} onClick={() => leaveOut.mutate({ rid: r.id, pages: out, out: true, unit })}>Leave {out.length === 1 ? `this ${unit}` : `these ${out.length} ${unit}s`} out</button>
+    <button type="button" className="ui-btn ui-btn--sm" disabled={leaveOut.isPending} onClick={(e) => leaveOut.mutate({ rid: r.id, pages: out, out: true, unit }, then(e))}>Leave {out.length === 1 ? `this ${unit}` : `these ${out.length} ${unit}s`} out</button>
   );
   const what = listAnd([s.pages ? count(s.pages, unit) : '', s.links.total ? count(s.links.total, 'link') : '']);
   const role = ROLES.find((x) => x.value === r.role)?.label;
@@ -38,7 +41,7 @@ export function NeedCard({ context, openFor, onShut, visionModel, onBetterCopy, 
   const settled = used && !s.needsYou && !isExtracting(r) && !s.reading && !s.links.reading;
   return (
     <li className="so-file so-need" id={`file-${r.id}`}>
-      <h3 className="so-need__name"><span className="ui-wrap">{r.filename}</span> <span className="ui-muted so-need__meta">{context ?? [role, s.pages ? count(s.pages, unit) : ''].filter(Boolean).join(', ')}</span></h3>
+      <h3 ref={name} tabIndex={-1} className="so-need__name"><span className="ui-wrap">{r.filename}</span> <span className="ui-muted so-need__meta">{context ?? [role, s.pages ? count(s.pages, unit) : ''].filter(Boolean).join(', ')}</span></h3>
 
       {r.status === 'failed' && (
         <>
@@ -51,7 +54,7 @@ export function NeedCard({ context, openFor, onShut, visionModel, onBetterCopy, 
         <>
           <p>{unreadSentences(row).join(' ')}</p>
           <div className="so-actions">
-            <button type="button" className="ui-btn ui-btn--sm" disabled={reading.isPending} onClick={() => read(unread)}>Read {count(unread.length, unit)} with AI</button>
+            <button type="button" className="ui-btn ui-btn--sm" disabled={reading.isPending} onClick={(e) => read(e, unread)}>Read {count(unread.length, unit)} with AI</button>
             {!failed.length && leave}
           </div>
           {sends(unread.length)}
@@ -62,7 +65,7 @@ export function NeedCard({ context, openFor, onShut, visionModel, onBetterCopy, 
         <>
           <p><b>The AI could not read {count(failed.length, unit)}.</b> {failedReasons(s, unit).join(' ')}{retry ? ` The builder retries by itself at ${retryTime(retry)}.` : ''}</p>
           <div className="so-actions">
-            <button type="button" className="ui-btn ui-btn--sm" disabled={reading.isPending} onClick={() => read(failed)}>Read {failed.length === 1 ? `the ${unit}` : `the ${failed.length} ${unit}s`} again</button>
+            <button type="button" className="ui-btn ui-btn--sm" disabled={reading.isPending} onClick={(e) => read(e, failed)}>Read {failed.length === 1 ? `the ${unit}` : `the ${failed.length} ${unit}s`} again</button>
             <button type="button" className="ui-btn ui-btn--sm" onClick={onBetterCopy}>Add a better copy</button>
             {leave}
           </div>
@@ -74,7 +77,7 @@ export function NeedCard({ context, openFor, onShut, visionModel, onBetterCopy, 
         <>
           <p>{count(s.links.toOpen, 'ticked link is', 'ticked links are')} not opened yet.</p>
           <div className="so-actions">
-            <button type="button" className="ui-btn ui-btn--sm" disabled={reading.isPending} onClick={() => reading.mutate({ pages: [], linksOf: [r.id] })}>Open {count(s.links.toOpen, 'link')}</button>
+            <button type="button" className="ui-btn ui-btn--sm" disabled={reading.isPending} onClick={(e) => reading.mutate({ pages: [], linksOf: [r.id] }, then(e))}>Open {count(s.links.toOpen, 'link')}</button>
             <span className="ui-muted">An address that is garbled in the PDF is read from its {unit} image, which goes to {visionModel}.</span>
           </div>
         </>

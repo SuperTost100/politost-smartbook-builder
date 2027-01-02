@@ -28,21 +28,24 @@ export interface OutlineContext {
   /** True while an approved outline is only shown. */
   readOnly: boolean;
   allowOutside: (ids: string[], allow?: boolean) => void;
-  remove: (ids: string[]) => void;
+  /** `from` is the card the button is in, which decides where focus goes. */
+  remove: (ids: string[], from?: 'standing') => void;
+  /** Moves focus on when a choice was made and its buttons are gone. */
+  chosen: (ids: string[], from?: 'standing') => void;
 }
 
 const DEPTH: Record<OutlineSection['depth'], string> = { brief: 'Brief', standard: 'Standard', deep: 'Deep' };
 const num = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 /** The three choices for sections no source covers. `all` names them when the buttons stand for more than one. */
-export function SourceChoice({ ctx, ids, removeLabel, small, them }: { ctx: OutlineContext; ids: string[]; removeLabel: string; small?: boolean; them?: boolean }) {
+export function SourceChoice({ ctx, ids, removeLabel, small, them, from }: { ctx: OutlineContext; ids: string[]; removeLabel: string; small?: boolean; them?: boolean; from?: 'standing' }) {
   const cls = `ui-btn${small ? ' ui-btn--sm' : ''}`;
   const more = them ? ' for them' : '';
   return (
     <div className="ui-row">
       <Link className={cls} to={`/books/${ctx.pid}/sources`}>Add sources{more}</Link>
-      <button type="button" className={cls} onClick={() => ctx.allowOutside(ids)}>Allow outside material{more}</button>
-      <button type="button" className={cls} onClick={() => ctx.remove(ids)}>{removeLabel}</button>
+      <button type="button" className={cls} onClick={() => { ctx.allowOutside(ids); ctx.chosen(ids, from); }}>Allow outside material{more}</button>
+      <button type="button" className={cls} onClick={() => ctx.remove(ids, from)}>{removeLabel}</button>
     </div>
   );
 }
@@ -153,7 +156,7 @@ function SectionRow({ ctx, section, label, index, count, onChange, onMove, onMer
             <select className="ui-select ui-select--sm ol-depth" aria-label={`Depth of section ${label}`} value={section.depth} onChange={(e) => onChange({ ...section, depth: e.target.value as OutlineSection['depth'] })}>
               {Object.entries(DEPTH).map(([v, name]) => <option key={v} value={v}>{name}</option>)}
             </select>
-            <button type="button" className="ui-btn ui-btn--sm ol-edit-btn" aria-expanded={editing} aria-label={editing ? `Close section ${label}` : `Edit section ${label}`} onClick={() => { ctx.setEditing(editing ? null : section.id); if (!editing) focusLater(`ol-sec-${section.id}`); }}>{editing ? 'Done' : 'Edit'}</button>
+            <button type="button" id={`ol-edit-${section.id}`} className="ui-btn ui-btn--sm ol-edit-btn" aria-expanded={editing} aria-label={editing ? `Close section ${label}` : `Edit section ${label}`} onClick={() => { ctx.setEditing(editing ? null : section.id); if (!editing) focusLater(`ol-sec-${section.id}`); }}>{editing ? 'Done' : 'Edit'}</button>
           </div>
         )}
       </div>

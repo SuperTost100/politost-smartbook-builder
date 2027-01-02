@@ -2,13 +2,14 @@ import { approvalHold } from '../pipeline/plan.ts';
 import { onOutlineApproved } from '../pipeline/runs.ts';
 import { examSessionTotal } from '../pipeline/exam.ts';
 import { badInput } from '../repo/errors.ts';
+import { HttpError } from '../server.ts';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { bookOptionsSchema, outlineSchema, projectInputSchema, type BookOptionsPatch } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import {
-  approveOutline, archiveProject, unarchiveProject, createProject, deleteProject, getProjectSummary, getTopic, latestOutlineRevision,
-  getOutlineRevision, listOutlineHistory, listProjects, listTopics, saveOutline, updateProject, updateTopic,
+  approvalLoss, approveOutline, archiveProject, unarchiveProject, createProject, deleteProject, getProjectSummary, getTopic, latestOutlineRevision,
+  getOutlineRevision, listOutlineHistory, listProjects, listTopics, lossText, removedNodes, saveOutline, updateProject, updateTopic,
 } from '../repo/index.ts';
 import { idParam, parse, projectOf } from './util.ts';
 
@@ -76,13 +77,20 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.post('/api/projects/:id/outline/approve', async (req) => {
     const id = projectOf(ctx, req);
-    const { revId } = parse(z.object({ revId: z.string().min(1) }), req.body);
+    const { revId, confirmed } = parse(z.object({ revId: z.string().min(1), confirmed: z.array(z.string()).default([]) }), req.body);
     const rev = getOutlineRevision(ctx, id, revId);
     const hold = approvalHold(ctx, id, rev);
     if (hold) throw badInput(hold.message, hold.action);
+    const loss = approvalLoss(ctx, id, rev);
+    const text = lossText(loss);
+    // By id, so a section written since the author read the list is asked about too.
+    if (text && [...loss.leavesOut.map((n) => n.nodeId), ...loss.emptyChapters.map((c) => c.id)].some((x) => !confirmed.includes(x))) {
+      throw new HttpError(409, 'confirm_approval', text.message, text.action, undefined, loss);
+    }
     const approved = approveOutline(ctx, id, revId);
     onOutlineApproved(ctx, id);
     return approved;
   });
 
+  app.get('/api/projects/:id/outline/removed', async (req) => removedNodes(ctx, projectOf(ctx, req)));
 }

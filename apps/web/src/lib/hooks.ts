@@ -39,6 +39,16 @@ export function useLatest<T>(value: T) {
   return ref;
 }
 
+/** While `unsaved`, closing or reloading the tab asks first: typed text would be lost. */
+export function useUnsavedWarning(unsaved: boolean) {
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
+}
+
 /**
  * A button that turns into a question in place ("Remove this block? Remove / Keep"). While it asks, focus is on the safe
  * answer, and when the question goes away without the action, focus is back on the button, because the control that had it
@@ -74,6 +84,21 @@ export function useScrollMore(ref: RefObject<HTMLElement | null>, key: unknown) 
     ro.observe(el);
     return () => { el.removeEventListener('scroll', mark); ro.disconnect(); };
   }, [ref, key]);
+}
+
+/** For a row of tabs (`.ui-tabs.ui-more`) that can be wider than a phone: the selected tab is in view, and the side with more tabs fades. */
+export function useTabRow(tab: string, key?: unknown) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = row.current;
+    const on = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!el || !on) return;
+    // Only sideways: `scrollIntoView` could also move the page.
+    const a = el.getBoundingClientRect(), b = on.getBoundingClientRect();
+    el.scrollLeft += (b.left + b.width / 2) - (a.left + a.width / 2);
+  }, [tab, key]);
+  useScrollMore(row, key);
+  return row;
 }
 
 /**

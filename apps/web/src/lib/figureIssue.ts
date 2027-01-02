@@ -1,4 +1,4 @@
-import type { Asset, ReviewIssue } from '@smartbuilder/domain';
+import type { Asset, Enrichment, ReviewIssue } from '@smartbuilder/domain';
 
 /**
  * The figure a review issue is about. An issue about a plot names its file. A reviewer's issue does not: it carries the section and a quote, and for a
@@ -22,4 +22,18 @@ export function figureOfIssue(issue: Pick<ReviewIssue, 'category' | 'nodeId' | '
   const hits = own.filter(mentioned);
   if (hits.length === 1) return hits[0];
   return hits.length === 0 && own.length === 1 ? own[0] : null;
+}
+
+/**
+ * Where a note about a graph leads: the graphs of Extras, at the card of its graph. The note keeps the section of the graph
+ * and names it by title, as `The graph "…"`. When that fits no graph, the link goes to the list.
+ */
+export function graphHref(pid: string, note: Pick<ReviewIssue, 'nodeId' | 'message'>, enrichments: Enrichment[]): string {
+  const list = `/books/${pid}/extras?tab=graphs`;
+  const graph = enrichments.find((e) => {
+    if (e.kind !== 'graph' || e.nodeId !== note.nodeId) return false;
+    const name = `The graph "${typeof e.payload.title === 'string' ? e.payload.title : e.id}"`;
+    return note.message.startsWith(`${name}:`) || note.message.startsWith(`${name} was `);
+  });
+  return graph ? `${list}&graph=${encodeURIComponent(graph.id)}` : list;
 }

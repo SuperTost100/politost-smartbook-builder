@@ -2,7 +2,7 @@ import type { Question } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { type NewChanges, trackQuestion } from './changeTracking.ts';
-import { conflict, notFound } from './errors.ts';
+import { badInput, conflict, notFound } from './errors.ts';
 import { issuesChanged } from './issues.ts';
 import type { Rec } from './util.ts';
 
@@ -69,7 +69,11 @@ function toColumns(fields: QuestionFields): Record<string, unknown> {
   return out;
 }
 
+/** A question without a statement is not a question yet: it is neither verified nor put in a chapter. */
+const noStatement = () => badInput('This question has no statement, so it cannot be marked as verified or put in the book.', 'Write the statement and save it first.');
+
 export function createQuestion(ctx: AppContext, projectId: string, fields: QuestionFields): Question {
+  if (!fields.statement?.trim() && (fields.status === 'verified' || fields.chapterId)) throw noStatement();
   const id = newId();
   const t = now();
   const created = ctx.db.tx(() => {
@@ -95,9 +99,11 @@ export function createQuestion(ctx: AppContext, projectId: string, fields: Quest
 export function updateQuestion(ctx: AppContext, id: string, rev: number, patch: QuestionFields, by: QuestionWriter = { origin: 'author' }): Question {
   return ctx.db.tx(() => {
     const cur = getQuestion(ctx, id);
-    if (cur.rev !== rev) throw conflict('This question was changed somewhere else since you opened it.', 'Reload to see the latest version, then reapply your edit.', id);
+    if (cur.rev !== rev) throw conflict('This question was changed somewhere else since you opened it.', undefined, id);
     const values = toColumns(patch);
     const marked = ctx.db.get<{ edited_at: string | null }>('SELECT edited_at FROM questions WHERE id = ?', id)!.edited_at;
+    // A chapter the question is in already is not a move into it: the form sends it with every save.
+    if (!(patch.statement ?? cur.statement).trim() && (patch.status === 'verified' || (patch.chapterId && patch.chapterId !== cur.chapterId))) throw noStatement();
     const textChanged = ['statement', 'hint', 'solution'].some((k) => k in values && values[k] !== cur[k as 'statement']);
     if (textChanged && !('status' in values) && cur.status !== 'draft') {
       values.status = 'draft';

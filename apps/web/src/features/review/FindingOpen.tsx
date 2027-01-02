@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { textWithMathToPlain } from '@politost/content-core';
 import { SEVERITY_LABEL, type Asset, type FindingDetail, type FindingsOverview, type IssueSeverity } from '@smartbuilder/domain';
 import { apiUrl, errorText } from '../../lib/api';
-import { useAssets, useFinding } from '../../lib/queries';
-import { figureOfIssue } from '../../lib/figureIssue';
+import { useAssets, useEnrichments, useFinding } from '../../lib/queries';
+import { figureOfIssue, graphHref } from '../../lib/figureIssue';
 import { QUOTE_NOTE } from '../../lib/blocks';
 import { MathText } from '../../components/MathText';
 import { TextWithMath } from '../../reader/TextWithMath';
@@ -46,6 +46,8 @@ function Detail({ pid, f, fixJob, numbers, busy, onAnswer }: Omit<Props, 'id'> &
   const waits = f.status === 'open' && !f.fixing;
   const stopping = fixJob?.status === 'cancelling';
   const drawn = f.kind === 'figure' || f.kind === 'plot';
+  const graphs = useEnrichments(pid, f.kind === 'graph-note').data ?? [];
+  const graph = graphHref(pid, f.issue, graphs);
   return (
     <div className="rv-open">
       <div className="rv-open__head">
@@ -53,7 +55,7 @@ function Detail({ pid, f, fixJob, numbers, busy, onAnswer }: Omit<Props, 'id'> &
         <SeverityBadge severity={f.severity} />
         <span className="ui-muted">Found by {f.foundBy} {whenText(f.createdAt)}</span>
         {link && <Link className="rv-link" to={link}>Open in the text</Link>}
-        {f.kind === 'graph-note' && <Link className="rv-link" to={`/books/${pid}/extras?tab=graphs`}>Open the graphs in Extras</Link>}
+        {f.kind === 'graph-note' && <Link className="rv-link" to={graph}>{graph.includes('&graph=') ? 'Open the graph in Extras' : 'Open the graphs in Extras'}</Link>}
       </div>
       <div className="rv-body">
         <div className="rv-body__text">

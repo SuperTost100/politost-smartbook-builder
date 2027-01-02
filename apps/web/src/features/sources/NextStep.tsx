@@ -1,8 +1,10 @@
+import { useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import type { ProjectSummary, SourcesState } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk, useProgram } from '../../lib/queries';
+import { useFocusWhenLost } from '../../lib/hooks';
 import { NextBlock, ProgressBar } from '../../components/Path';
 import { useToast } from '../../components/Toast';
 import { useEvidenceMode, useReading, useRouteLabel } from './data';
@@ -18,6 +20,9 @@ export function NextStep({ pid, files, rows, state, project }: { pid: string; fi
     files: files.length, included: t.files, extracting: t.extracting, reading: t.reading + t.links.reading,
     unread: t.unread.pages + t.links.toOpen, topics: !!state.topics, outdated: project?.topicsOutdated === true, mapRun: run?.status ?? null,
   });
+  // Read and Map topics give way to what they started.
+  const started = useRef<HTMLParagraphElement>(null);
+  useFocusWhenLost(started, step);
   const offersMap = step === 'unread' || step === 'map' || step === 'mapped' || step === 'outdated' || step === 'failed';
   const program = useProgram(offersMap ? pid : undefined).data;
   const evidence = useEvidenceMode();
@@ -63,7 +68,7 @@ export function NextStep({ pid, files, rows, state, project }: { pid: string; fi
       const what = listAnd([t.reading ? pagesPhrase(rows.filter((x) => x.s.reading).map((x) => ({ slides: x.r.slides, n: x.s.reading }))) : '', t.links.reading ? count(t.links.reading, 'link') : '']);
       return (
         <NextBlock action={<button type="button" className="ui-btn ui-btn--accent" disabled>Reading</button>}>
-          <p role="status"><strong>Reading {what}.</strong> You can leave this page, and the reading goes on.</p>
+          <p role="status" ref={started} tabIndex={-1}><strong>Reading {what}.</strong> You can leave this page, and the reading goes on.</p>
         </NextBlock>
       );
     }
@@ -113,7 +118,7 @@ export function NextStep({ pid, files, rows, state, project }: { pid: string; fi
           <button type="button" className="ui-btn ui-btn--accent" disabled>{s.title.slice(0, -1)}</button>
           {openJob}
         </>}>
-          <p role="status"><strong>{s.title}</strong> {s.detail ?? `It reads ${sent}.`}</p>
+          <p role="status" ref={started} tabIndex={-1}><strong>{s.title}</strong> {s.detail ?? `It reads ${sent}.`}</p>
           {s.moving && progress && progress.total > 0 && <ProgressBar done={progress.done} total={progress.total} label={name} />}
         </NextBlock>
       );

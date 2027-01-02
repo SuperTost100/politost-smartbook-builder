@@ -72,6 +72,30 @@ test('Find a book filters, and an archived book can be found, restored and delet
   await expect(page.getByText('No book has “vecchio” in its title or subject. 1 archived book does.')).toBeVisible();
 });
 
+test('archiving or deleting a book moves focus to the book beside it, and a long title stays inside the dialog', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const long = 'Elettromagnetismo'.repeat(8);
+  const list = books().map((b) => (b.id === 'old' ? { ...b, title: long } : b));
+  await open(page, '/?archived=1', list);
+  await page.route(/\/api\/projects\/fix\/archive$/, (route) => { list[1] = { ...list[1], archivedAt: ago(0) }; return answer(route, list[1]); });
+  await page.route(/\/api\/projects\/old$/, (route) => { if (route.request().method() === 'DELETE') list.splice(3, 1); return answer(route, { ok: true, remoteNotebookKept: false }); });
+  const more = async (name: string, item: string) => {
+    await page.getByRole('button', { name: `More for ${name}` }).press('Enter');
+    await page.getByRole('menuitem', { name: item, exact: true }).press('Enter');
+  };
+  await more('Tecnologie Digitali', 'Archive');
+  await expect(page.getByRole('button', { name: 'Hide archived books' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Chimica di base', exact: true })).toBeFocused();
+
+  await more(long, 'Delete');
+  const dialog = page.getByRole('dialog', { name: 'Delete this book' });
+  await expect(dialog).toBeVisible();
+  expect(await dialog.locator('.ui-dialog__body').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await dialog.getByRole('button', { name: 'Delete book' }).press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Tecnologie Digitali', exact: true })).toBeFocused();
+});
+
 test('with every book archived, a search still says what it found', async ({ page }) => {
   await open(page, '/', books().map((b) => ({ ...b, archivedAt: ago(9000) })));
   const find = page.getByRole('searchbox', { name: 'Find a book' });
@@ -97,6 +121,24 @@ test('a book that stopped says so on every step, with the way to the approval', 
   await expect(page.locator('.sh-job')).toHaveCount(0);
   await line.getByRole('link', { name: 'Go to the approval' }).click();
   await expect(page).toHaveURL(/\/books\/gate\/manuscript\/c1$/);
+});
+
+test('the line of a job that waits for a missing or signed-out program leads to Connections', async ({ page }) => {
+  const list = books();
+  const b = list.find((x) => x.id === 'gate')!;
+  const stopped = { ...b.points!.gate!, kind: 'other' as const, reason: 'Codex CLI is not installed.' };
+  b.points!.gate = { ...stopped, connect: 'Install the CLI or pick another model in Connections, then press Continue.' };
+  await open(page, '/books/gate/sources', list);
+  const line = page.locator('.sh-line');
+  await expect(line).toContainText('Codex CLI is not installed. Install the CLI or pick another model in Connections, then press Continue.');
+  await expect(line.getByRole('link', { name: 'Connections', exact: true })).toHaveAttribute('href', '/connections');
+
+  // A sign-in text does not name the screen, so the link stands after it.
+  b.points!.gate = { ...stopped, reason: 'Claude Code is not signed in.', connect: 'Sign in to Claude Code: run "claude auth login" in a terminal, then press Continue.' };
+  await page.reload();
+  await expect(line).toContainText('then press Continue. Open Connections');
+  await line.getByRole('link', { name: 'Open Connections' }).click();
+  await expect(page).toHaveURL(/\/connections$/);
 });
 
 test('the page of a book that stopped does not move when its summary arrives', async ({ page }) => {

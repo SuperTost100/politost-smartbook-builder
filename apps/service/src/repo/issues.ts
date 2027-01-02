@@ -1,4 +1,4 @@
-import { GRAPH_NOTE_CATEGORIES, type IssueSeverity, type ReviewIssue, type ReviewState, type RunStatus } from '@smartbuilder/domain';
+import { GRAPH_NOTE_CATEGORIES, type IssueSeverity, type IssueStatus, type ReviewIssue, type ReviewState, type RunStatus } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { notFound } from './errors.ts';
@@ -36,12 +36,42 @@ const mapIssues = (ctx: AppContext, projectId: string, rows: Rec[]): ReviewIssue
   return rows.map((r) => (fixing.has(r.id) ? { ...mapIssue(r), fixing: true } : mapIssue(r)));
 };
 
+/** The columns that say what a finding is and where, without its texts. A book has hundreds of findings. */
+export interface LightIssue { id: string; node_id: string | null; question_id: string | null; source: ReviewIssue['source']; category: string; severity: IssueSeverity; status: IssueStatus; seq: number }
+export const LIGHT_ISSUE = 'id, node_id, question_id, source, category, severity, status, rowid AS seq';
+
+/** The chapters of the approved outline. Empty while none is approved. */
+function approvedChapters(ctx: AppContext, projectId: string): { id: string; sections?: { id: string }[] }[] {
+  const row = ctx.db.get<Rec>('SELECT o.outline FROM outline_revisions o JOIN projects p ON p.outline_rev_id = o.id WHERE p.id = ?', projectId);
+  return json<{ chapters?: { id: string; sections?: { id: string }[] }[] }>(row?.outline, {}).chapters ?? [];
+}
+
+/**
+ * The findings without an answer whose section or chapter is not in the approved outline. A question goes with its chapter.
+ * They stay stored as they are and count nowhere, so they are back as soon as an outline with their section is approved.
+ * A finding about the whole book names no place and is never one of them.
+ */
+export function findingsLeftOut(ctx: AppContext, projectId: string): Set<string> {
+  const nodes = approvedChapters(ctx, projectId).flatMap((c) => [c.id, ...(c.sections ?? []).map((s) => s.id)]);
+  if (!nodes.length) return new Set();
+  return new Set(ctx.db.all<{ id: string }>(
+    `SELECT i.id FROM review_issues i LEFT JOIN questions q ON q.id = i.question_id WHERE i.project_id = ? AND i.status IN ('open', 'proposed')
+       AND CASE WHEN i.question_id IS NULL THEN i.node_id ELSE q.chapter_id END NOT IN (SELECT value FROM json_each(?))`, projectId, JSON.stringify(nodes)).map((r) => r.id));
+}
+
+/** The findings of the book without an answer: open, or waiting on a proposed fix. Every count, list and gate of open findings starts here. */
+export function unansweredIssues(ctx: AppContext, projectId: string): LightIssue[] {
+  const out = findingsLeftOut(ctx, projectId);
+  return ctx.db.all<LightIssue>(`SELECT ${LIGHT_ISSUE} FROM review_issues WHERE project_id = ? AND status IN ('open', 'proposed')`, projectId).filter((r) => !out.has(r.id));
+}
+
 export function listIssues(ctx: AppContext, projectId: string, filter: { status?: ReviewIssue['status']; nodeId?: string } = {}): ReviewIssue[] {
   const where = ['project_id = ?'];
   const params: string[] = [projectId];
   if (filter.status) { where.push('status = ?'); params.push(filter.status); }
   if (filter.nodeId) { where.push('node_id = ?'); params.push(filter.nodeId); }
-  return mapIssues(ctx, projectId, ctx.db.all<Rec>(`SELECT * FROM review_issues WHERE ${where.join(' AND ')} ORDER BY rowid`, ...params));
+  const out = findingsLeftOut(ctx, projectId);
+  return mapIssues(ctx, projectId, ctx.db.all<Rec>(`SELECT * FROM review_issues WHERE ${where.join(' AND ')} ORDER BY rowid`, ...params).filter((r) => !out.has(r.id)));
 }
 
 /** Open and proposed issues grouped by node, for the manuscript view. */
@@ -188,18 +218,17 @@ export function replaceLintIssues(
 
 /** Issues that block an approved export: blockers still open or waiting on a proposed fix. */
 export function countUnresolvedBlockers(ctx: AppContext, projectId: string): number {
-  return Number(ctx.db.get<Rec>(`SELECT COUNT(*) AS n FROM review_issues WHERE project_id = ? AND severity = 'blocker' AND status IN ('open', 'proposed')`, projectId)?.n ?? 0);
+  return unansweredIssues(ctx, projectId).filter((i) => i.severity === 'blocker').length;
 }
 
-/** The findings without an answer: open, or waiting on a proposed fix. A final export waits until there are none. */
+/** A final export waits until this is 0. */
 export function countUnanswered(ctx: AppContext, projectId: string): number {
-  return Number(ctx.db.get<Rec>(`SELECT COUNT(*) AS n FROM review_issues WHERE project_id = ? AND status IN ('open', 'proposed')`, projectId)?.n ?? 0);
+  return unansweredIssues(ctx, projectId).length;
 }
 
 /** Blockers and majors still open or waiting as a proposal, in the given nodes or in the whole book. */
 export function countOpenSerious(ctx: AppContext, projectId: string, nodeIds?: string[]): number {
-  const scope = nodeIds ? ` AND node_id IN (${nodeIds.map(() => '?').join(',')})` : '';
-  return Number(ctx.db.get<Rec>(`SELECT COUNT(*) AS n FROM review_issues WHERE project_id = ? AND severity IN ('blocker', 'major') AND status IN ('open', 'proposed')${scope}`, projectId, ...(nodeIds ?? []))?.n ?? 0);
+  return unansweredIssues(ctx, projectId).filter((i) => i.severity !== 'minor' && (!nodeIds || (i.node_id !== null && nodeIds.includes(i.node_id)))).length;
 }
 
 /**
@@ -232,8 +261,7 @@ export function reviewState(ctx: AppContext, projectId: string): ReviewState | n
     if (!latest.has(t.chapter)) latest.set(t.chapter, { reviewed: t.reviewed, plots: json(t.plots, null), finishedAt: t.finished_at });
   }
   if (!latest.size) return null;
-  const outlineRow = ctx.db.get<Rec>('SELECT o.outline FROM outline_revisions o JOIN projects p ON p.outline_rev_id = o.id WHERE p.id = ?', projectId);
-  const chapters = json<{ chapters?: { id: string; sections?: { id: string }[] }[] }>(outlineRow?.outline, {}).chapters ?? [];
+  const chapters = approvedChapters(ctx, projectId);
   const heads = new Map(ctx.db.all<Rec>(`SELECT node_id, id FROM content_revisions WHERE project_id = ? AND status = 'current' AND kind = 'section'`, projectId).map((r) => [r.node_id as string, r.id as string]));
   const current = (c: (typeof chapters)[number]) => (c.sections ?? []).map((s) => heads.get(s.id)).filter((id): id is string => !!id).sort().join(',');
   const showsPlot = (ids: string[]) => !!ctx.db.get(`SELECT 1 FROM assets a JOIN content_revisions c ON c.node_id = a.node_id AND c.project_id = a.project_id AND c.status = 'current' AND c.kind = 'section'

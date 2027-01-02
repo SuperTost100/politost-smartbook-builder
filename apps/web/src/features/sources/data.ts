@@ -134,6 +134,12 @@ export function useReading(pid: string) {
   });
 }
 
+/** For a button that goes away once what it asked for has started: focus moves to `to`, unless the author moved it meanwhile. */
+export const focusAfter = (button: HTMLElement, to: HTMLElement | null) => () => {
+  const at = document.activeElement;
+  if (!at || at === document.body || at === button) to?.focus();
+};
+
 /** Leaves pages out, so the builder stops asking about them, or takes them back. The toast offers the way back. */
 export function useLeaveOut(pid: string) {
   const toast = useToast();

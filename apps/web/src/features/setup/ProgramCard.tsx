@@ -11,25 +11,27 @@ import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { useRouteLabel } from '../sources/data';
+import { Full } from './fields';
 import { modelsPhrase } from '../sources/model';
-import { EMPTY_PROGRAM, adoptProgram, keyedRows, programDraftOf, programEdits, validUrl, withKeys, type Problem, type ProgramDraft } from './form';
+import { EMPTY_PROGRAM, PROOFS_LABEL, adoptProgram, keyedRows, programAsText, programClash, programDraftOf, programEdits, takeParts, validUrl, withKeys, type Problem, type ProgramDraft, type ProgramParts } from './form';
 
-const PROOFS: { value: ExamFormat['proofs']; label: string }[] = [
-  { value: 'required', label: 'Proofs are asked' },
-  { value: 'some', label: 'Only the listed ones' },
-  { value: 'none', label: 'No proofs' },
-];
+const PROOFS = Object.entries(PROOFS_LABEL) as [ExamFormat['proofs'], string][];
 
 interface State {
   /** The program as the service last sent it, and the editor. */
   saved: ProgramDraft;
   draft: ProgramDraft;
+  /** What the edits were typed over: a save says so, and is refused when something else was saved since. */
+  base: ProgramDraft;
   adopted: boolean;
+  /** The version the author did not keep after two windows saved the program. It stays until Setup is left. */
+  aside?: { program: ProgramDraft; parts: ProgramParts };
   /** The program was removed elsewhere while its list had edits here. They stay until the author chooses. */
   removed?: boolean;
 }
 
 const REMOVED = 'It was removed somewhere else. Open the Course program line and choose what to do with your edits.';
+const CHANGED = 'It was saved somewhere else. Open the Course program line and choose which version to keep.';
 
 /** `carried` is what New book could not save: the text and address show up as unsaved. */
 export function useProgramForm(pid: string, carried?: { text: string; url: string }) {
@@ -38,7 +40,7 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
   const query = useProgram(pid);
   const project = useProject(pid);
   const program = query.data ?? null;
-  const [state, setState] = useState<State>(() => ({ saved: EMPTY_PROGRAM, draft: carried ? { ...EMPTY_PROGRAM, ...carried } : EMPTY_PROGRAM, adopted: false }));
+  const [state, setState] = useState<State>(() => ({ saved: EMPTY_PROGRAM, draft: carried ? { ...EMPTY_PROGRAM, ...carried } : EMPTY_PROGRAM, base: EMPTY_PROGRAM, adopted: false }));
 
   useEffect(() => {
     if (query.data === undefined) return;
@@ -46,18 +48,24 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
     setState((s) => {
       // A removed program takes its text with it only when the list was left alone: edits of the list stay with their text.
       const removed = !query.data && programEdits(s.saved, s.draft).items;
-      return { saved: next, draft: removed ? s.draft : adoptProgram(s.saved, s.draft, next), adopted: true, removed };
+      return { ...s, saved: next, draft: removed ? s.draft : adoptProgram(s.saved, s.draft, next), base: adoptProgram(s.saved, s.draft, next, s.base), adopted: true, removed };
     });
   }, [query.data]);
 
-  const { draft, saved, adopted, removed = false } = state;
+  const { draft, saved, base, adopted, removed = false, aside } = state;
   const edits = programEdits(saved, draft);
+  // A removed program is asked about on its own.
+  const clash = program && !removed ? programClash(base, saved, draft) : { input: false, items: false };
+  const changed = clash.input || clash.items;
   const set = useCallback((patch: Partial<ProgramDraft>) => setState((s) => ({ ...s, draft: { ...s.draft, ...patch } })), []);
   const setRow = (rid: string, patch: Partial<ProgramItem>) => setState((s) => ({ ...s, draft: { ...s.draft, rows: s.draft.rows.map((r) => (r.rid === rid ? { ...r, ...patch } : r)) } }));
-  /** Takes `p` as the saved program. The editor keeps what differs from `sent`, which is what the author changed after the request left. */
-  const settle = (p: CourseProgram | null, sent: (s: State) => ProgramDraft) => {
+  /**
+   * Takes `p` as the saved program. The editor keeps what differs from `sent`, which is what the author changed after the
+   * request left. `wrote` are the parts the request stored, so later edits of them are typed over `p`.
+   */
+  const settle = (p: CourseProgram | null, sent: (s: State) => ProgramDraft, wrote: ProgramParts) => {
     const next = programDraftOf(p);
-    setState((s) => ({ saved: next, draft: adoptProgram(sent(s), s.draft, next), adopted: true }));
+    setState((s) => ({ ...s, saved: next, draft: adoptProgram(sent(s), s.draft, next), base: takeParts(adoptProgram(sent(s), s.draft, next, s.base), next, wrote), adopted: true, removed: false }));
   };
 
   const run = project.data?.activeRun;
@@ -67,25 +75,32 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
   const refresh = () => { void qc.invalidateQueries({ queryKey: qk.program(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); };
 
   const input = (d: ProgramDraft) => ({ text: d.text, url: d.url.trim() || null });
+  const list = (d: ProgramDraft) => ({ items: d.rows.map(({ rid: _rid, ...item }) => item), examFormat: d.exam });
   // A save that edits the program on screen says so, and the service refuses it when that program was removed meanwhile.
   const existing = !!program || undefined;
   const gone = (e: unknown) => { const yes = describeError(e).code === 'program_removed'; if (yes) qc.setQueryData(qk.program(pid), null); return yes; };
+  /** The service refused a save because another one came first: that version is fetched, so the author can see it. */
+  const moved = async (e: unknown) => {
+    const yes = describeError(e).code === 'program_changed';
+    if (yes) qc.setQueryData(qk.program(pid), await api('GET /api/projects/:id/program', { params: { id: pid } }));
+    return yes;
+  };
   const read = useMutation({
-    mutationFn: (sent: ProgramDraft) => api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(sent), existing } }),
+    mutationFn: (sent: ProgramDraft) => api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(sent), existing, base: input(base) } }),
     onSuccess: (r, sent) => {
       qc.setQueryData(qk.program(pid), r.program);
       // The author confirmed that the reading replaces the list, so their edits of it go now.
-      settle(r.program, (s) => ({ ...s.draft, text: sent.text, url: sent.url }));
+      settle(r.program, (s) => ({ ...s.draft, text: sent.text, url: sent.url }), { input: true, items: false });
       toast('Reading the course program', { action: { label: 'Open job', to: `/books/${pid}/run` } });
       refresh();
     },
-    onError: (e) => { gone(e); toast(errorText(e), { tone: 'danger' }); },
+    onError: async (e) => { gone(e); toast(errorText(e), { tone: 'danger' }); await moved(e); },
   });
   const remove = useMutation({
     mutationFn: (_sent: ProgramDraft) => api('DELETE /api/projects/:id/program', { params: { id: pid } }),
     onSuccess: (_, sent) => {
       qc.setQueryData(qk.program(pid), null);
-      settle(null, (s) => ({ ...s.draft, text: sent.text, url: sent.url }));
+      settle(null, (s) => ({ ...s.draft, text: sent.text, url: sent.url }), { input: true, items: false });
       toast('Course program removed');
       refresh();
     },
@@ -105,31 +120,42 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
   if (edits.input && urlBad) problem('pg-url', 'Fix the course guide address.');
   else if (edits.input && nothing && program) problem('pg-text', 'The program has no text and no address. To take it away, open the line and press Remove program.');
   if (edits.items && missingTitle) problem('pg-items', 'Every program item needs a title.');
+  const long = edits.items ? draft.rows.findIndex((r) => r.proofs.some((l) => l.trim().length > 300)) : -1;
+  if (long >= 0) problem(`pg-p-${draft.rows[long]!.rid}`, `A proof of item ${long + 1} is over 300 characters. Shorten that line.`);
+  // What keeps the edits from being written over another version.
+  const invalid = problems.length > 0;
+  if (changed) problem('pg-clash', 'Choose which version of the course program to keep.');
 
   /**
    * Saves what was edited, without asking any model to read it. The text goes first, so the items saved after it keep the
    * status of a read program. The fields stay open during the save, so each answer replaces only what was sent.
    */
-  const save = async (bringBack = false) => {
+  const save = async (bringBack = false, over?: ProgramDraft) => {
     if (!dirty && !bringBack) return;
     if (removed && !bringBack) throw new Error(REMOVED);
+    if (changed && !over) throw new Error(CHANGED);
     const sent = draft;
-    const refused = (e: unknown): never => { throw gone(e) && edits.items ? new Error(REMOVED) : e; };
+    const from = over ?? base;
+    const refused = async (e: unknown): Promise<never> => {
+      if (gone(e) && edits.items) throw new Error(REMOVED);
+      throw await moved(e) ? new Error(CHANGED) : e;
+    };
     let stored = program;
-    if (edits.input && nothing) setState((s) => ({ ...s, saved: { ...s.saved, text: sent.text, url: sent.url } }));
+    if (edits.input && nothing) setState((s) => ({ ...s, saved: { ...s.saved, text: sent.text, url: sent.url }, base: { ...s.base, text: sent.text, url: sent.url } }));
     else if (edits.input) {
-      const r = await api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(sent), read: false, existing } }).catch(refused);
+      const r = await api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(sent), read: false, existing, base: input(from) } }).catch(refused);
       qc.setQueryData(qk.program(pid), r.program);
       stored = r.program;
-      settle(r.program, (s) => ({ ...s.saved, text: sent.text, url: sent.url }));
+      // A program brought back is this request's own: its empty list is not a change made elsewhere.
+      settle(r.program, (s) => ({ ...s.saved, text: sent.text, url: sent.url }), { input: true, items: bringBack });
     }
     const items = edits.items && (stored || bringBack) ? { items: withKeys(sent.rows, stored?.items ?? []), examFormat: sent.exam } : null;
     if (items) {
-      const p = await api('PUT /api/projects/:id/program/items', { params: { id: pid }, body: { ...items, existing: !!stored || undefined } }).catch(refused);
+      const p = await api('PUT /api/projects/:id/program/items', { params: { id: pid }, body: { ...items, existing: !!stored || undefined, base: bringBack ? undefined : list(from) } }).catch(refused);
       qc.setQueryData(qk.program(pid), p);
       const keyed = (rows: ProgramDraft['rows']) => keyedRows(rows, sent.rows, items.items);
       setState((s) => ({ ...s, draft: { ...s.draft, rows: keyed(s.draft.rows) } }));
-      settle(p, () => ({ ...sent, rows: keyed(sent.rows) }));
+      settle(p, () => ({ ...sent, rows: keyed(sent.rows) }), { input: false, items: true });
     }
     refresh();
   };
@@ -138,13 +164,27 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
     onSuccess: () => toast('Course program saved'),
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
+  const over = useMutation({
+    mutationFn: () => {
+      const seen = takeParts(base, saved, clash);
+      setState((s) => ({ ...s, base: seen, aside: { program: saved, parts: clash } }));
+      return save(false, seen);
+    },
+    onSuccess: () => toast('Course program saved'),
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+  });
+  /** The other version goes into the fields, and what was typed there is set aside. */
+  const takeTheirs = () => setState((s) => ({ ...s, draft: takeParts(s.draft, s.saved, clash), base: takeParts(s.base, s.saved, clash), aside: { program: s.draft, parts: clash } }));
+  /** Swaps the fields with the version set aside, so neither is lost. */
+  const putBack = () => setState((s) => (s.aside ? { ...s, draft: takeParts(s.draft, s.aside.program, s.aside.parts), aside: { ...s.aside, program: s.draft } } : s));
 
   return {
-    pid, program, draft, loading, parsing, dirty, urlBad, nothing, missingTitle, problems, read, remove, save, set, setRow, removed, restore,
-    /** A removal or a return of the program is on its way: a save of the page waits for it. */
-    writing: remove.isPending || restore.isPending,
+    pid, program, draft, saved, loading, parsing, dirty, urlBad, nothing, missingTitle, problems, read, remove, save, set, setRow, removed, restore,
+    changed, clash, invalid, over, takeTheirs, aside, putBack,
+    /** A removal, a return or a chosen version of the program is on its way: a save of the page waits for it. */
+    writing: remove.isPending || restore.isPending || over.isPending,
     /** Back to the saved program. */
-    discard: () => setState((s) => ({ ...s, draft: s.saved, removed: false })),
+    discard: () => setState((s) => ({ ...s, draft: s.saved, base: s.saved, removed: false })),
     error: query.error,
     taskNow: (detail.data?.tasks ?? []).find((t) => t.state === 'running')?.label,
     counts: programRun ? runCounts(programRun) : null,
@@ -162,7 +202,7 @@ export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
   // Rows with edits stay on screen also when the saved program has none yet, as after a return that failed halfway.
   const showItems = f.removed || (!!program && !parsing && (program.status === 'ready' || program.items.length > 0 || rows.length > 0));
   const locked = loading || parsing;
-  const readDisabled = locked || f.nothing || urlBad || f.read.isPending;
+  const readDisabled = locked || f.nothing || urlBad || f.read.isPending || f.changed;
   const startRead = () => { if (rows.length > 0) setConfirmRead(true); else f.read.mutate(draft); };
   // Enter in a field must not save the whole page; in the address field it reads the program.
   const onKeyDown = (e: KeyboardEvent) => {
@@ -186,12 +226,14 @@ export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
       )}
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="pg-text">Program text</label>
-        <textarea id="pg-text" className="ui-textarea pg-text" rows={6} disabled={locked} value={draft.text} onChange={(e) => f.set({ text: e.target.value })} placeholder={'Programma\n1. Successioni e serie numeriche …\n\nModalità d’esame\nProva scritta di 2 ore, orale facoltativo …'} />
+        <textarea id="pg-text" className="ui-textarea pg-text" rows={6} disabled={locked} value={draft.text} onChange={(e) => f.set({ text: e.target.value })} placeholder={'Programma\n1. Successioni e serie numeriche …\n\nModalità d’esame\nProva scritta di 2 ore, orale facoltativo …'} maxLength={60_000} />
+        <Full value={draft.text} max={60_000} />
         <span className="ui-field__hint">Include the exam rules ("Modalità d’esame") when the guide has them. They set how much weight proofs get.</span>
       </div>
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="pg-url">Course guide address</label>
-        <input id="pg-url" className="ui-input" type="url" inputMode="url" disabled={locked} value={draft.url} onChange={(e) => f.set({ url: e.target.value })} placeholder="https://didattica.polito.it/pls/portal30/gap.pkg_guide.viewGap?…" aria-invalid={urlBad} aria-describedby="pg-url-hint" />
+        <input id="pg-url" className="ui-input" type="url" inputMode="url" disabled={locked} value={draft.url} onChange={(e) => f.set({ url: e.target.value })} placeholder="https://didattica.polito.it/pls/portal30/gap.pkg_guide.viewGap?…" aria-invalid={urlBad} aria-describedby="pg-url-hint" maxLength={2000} />
+        <Full value={draft.url} max={2000} />
         <span id="pg-url-hint" className={`ui-field__hint${urlBad ? ' su-bad' : ''}`}>{urlBad ? 'Use a full address that starts with https://.' : 'Optional. The page is read together with the text above.'}</span>
       </div>
 
@@ -238,6 +280,32 @@ export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
         </div>
       )}
 
+      {f.changed && !busy && !f.writing && (
+        <div id="pg-clash" tabIndex={-1} className="ui-banner ui-banner--warning" role="alert">
+          <div className="ui-banner__body">
+            <span className="ui-banner__title">The course program was saved somewhere else</span>
+            <span>Your edits are still in the fields and are not saved. Load the other version, or save yours over it.</span>
+            <textarea className="ui-textarea" rows={6} readOnly aria-label="The other version" value={programAsText(f.saved, f.clash)} />
+            <div className="ui-banner__actions">
+              <button type="button" className="ui-btn ui-btn--sm" onClick={f.takeTheirs}>Load the other version</button>
+              <button type="button" className="ui-btn ui-btn--sm" disabled={f.invalid} onClick={() => f.over.mutate()}>Save my version over it</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {f.aside && (
+        <div className="ui-banner ui-banner--info">
+          <div className="ui-banner__body">
+            <span className="ui-banner__title">The version you did not keep</span>
+            <span>It stays here until you leave Setup.</span>
+            <textarea className="ui-textarea" rows={6} readOnly aria-label="The version you did not keep" value={programAsText(f.aside.program, f.aside.parts)} />
+            <div className="ui-banner__actions">
+              <button type="button" className="ui-btn ui-btn--sm" disabled={busy || f.writing} onClick={f.putBack}>Put it back in the fields</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showItems && (
         <>
           <hr className="pg-rule" />
@@ -251,13 +319,15 @@ export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
               <li key={r.rid} className="pg-item">
                 <div className="pg-item__top">
                   <span className="pg-num ui-mono">{k + 1}</span>
-                  <input className="ui-input pg-item__title" aria-label={`Title of item ${k + 1}`} value={r.title} onChange={(e) => f.setRow(r.rid, { title: e.target.value })} aria-invalid={!r.title.trim()} placeholder="Title" />
+                  <input className="ui-input pg-item__title" aria-label={`Title of item ${k + 1}`} value={r.title} onChange={(e) => f.setRow(r.rid, { title: e.target.value })} aria-invalid={!r.title.trim()} placeholder="Title" maxLength={300} />
                   <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm ui-btn--danger" aria-label={`Remove item ${k + 1}`} onClick={() => f.set({ rows: rows.filter((x) => x.rid !== r.rid) })}><Icon name="trash" /></button>
                 </div>
+                <Full value={r.title} max={300} />
                 <div className="pg-item__body">
                   <div className="ui-field">
                     <label className="ui-field__label pg-small" htmlFor={`pg-d-${r.rid}`}>Details</label>
-                    <textarea id={`pg-d-${r.rid}`} className="ui-textarea pg-lines" rows={2} value={r.details} onChange={(e) => f.setRow(r.rid, { details: e.target.value })} />
+                    <textarea id={`pg-d-${r.rid}`} className="ui-textarea pg-lines" rows={2} value={r.details} onChange={(e) => f.setRow(r.rid, { details: e.target.value })} maxLength={2000} />
+                    <Full value={r.details} max={2000} />
                   </div>
                   <div className="ui-field">
                     <label className="ui-field__label pg-small" htmlFor={`pg-p-${r.rid}`}>Proofs asked</label>
@@ -286,15 +356,16 @@ export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
           <fieldset className="su-fieldset">
             <legend className="ui-field__label">Proofs at the exam</legend>
             <div className="ui-row su-choices" role="radiogroup" aria-label="Proofs at the exam">
-              {PROOFS.map((p) => (
-                <label key={p.value} className="ui-check"><input type="radio" name="pg-proofs" checked={exam.proofs === p.value} onChange={() => f.set({ exam: { ...exam, proofs: p.value } })} />{p.label}</label>
+              {PROOFS.map(([value, label]) => (
+                <label key={value} className="ui-check"><input type="radio" name="pg-proofs" checked={exam.proofs === value} onChange={() => f.set({ exam: { ...exam, proofs: value } })} />{label}</label>
               ))}
             </div>
             <p className="ui-field__hint">With proofs asked, sections give the complete proof and mark it. With none, the weight goes to methods and worked exercises.</p>
           </fieldset>
           <div className="ui-field">
             <label className="ui-field__label" htmlFor="pg-summary">Summary</label>
-            <textarea id="pg-summary" className="ui-textarea" rows={3} value={exam.summary} onChange={(e) => f.set({ exam: { ...exam, summary: e.target.value } })} placeholder="Parts, length, what is allowed, how it is graded" />
+            <textarea id="pg-summary" className="ui-textarea" rows={3} value={exam.summary} onChange={(e) => f.set({ exam: { ...exam, summary: e.target.value } })} placeholder="Parts, length, what is allowed, how it is graded" maxLength={3000} />
+            <Full value={exam.summary} max={3000} />
           </div>
           {f.missingTitle && <p className="ui-field__hint su-bad">Every item needs a title.</p>}
         </>
