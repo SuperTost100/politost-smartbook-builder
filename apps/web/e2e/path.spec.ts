@@ -72,6 +72,30 @@ test('Find a book filters, and an archived book can be found, restored and delet
   await expect(page.getByText('No book has “vecchio” in its title or subject. 1 archived book does.')).toBeVisible();
 });
 
+test('archiving or deleting a book moves focus to the book beside it, and a long title stays inside the dialog', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const long = 'Elettromagnetismo'.repeat(8);
+  const list = books().map((b) => (b.id === 'old' ? { ...b, title: long } : b));
+  await open(page, '/?archived=1', list);
+  await page.route(/\/api\/projects\/fix\/archive$/, (route) => { list[1] = { ...list[1], archivedAt: ago(0) }; return answer(route, list[1]); });
+  await page.route(/\/api\/projects\/old$/, (route) => { if (route.request().method() === 'DELETE') list.splice(3, 1); return answer(route, { ok: true, remoteNotebookKept: false }); });
+  const more = async (name: string, item: string) => {
+    await page.getByRole('button', { name: `More for ${name}` }).press('Enter');
+    await page.getByRole('menuitem', { name: item, exact: true }).press('Enter');
+  };
+  await more('Tecnologie Digitali', 'Archive');
+  await expect(page.getByRole('button', { name: 'Hide archived books' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Chimica di base', exact: true })).toBeFocused();
+
+  await more(long, 'Delete');
+  const dialog = page.getByRole('dialog', { name: 'Delete this book' });
+  await expect(dialog).toBeVisible();
+  expect(await dialog.locator('.ui-dialog__body').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await dialog.getByRole('button', { name: 'Delete book' }).press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Tecnologie Digitali', exact: true })).toBeFocused();
+});
+
 test('with every book archived, a search still says what it found', async ({ page }) => {
   await open(page, '/', books().map((b) => ({ ...b, archivedAt: ago(9000) })));
   const find = page.getByRole('searchbox', { name: 'Find a book' });
