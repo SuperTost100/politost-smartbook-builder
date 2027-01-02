@@ -96,6 +96,31 @@ describe('course program', () => {
     assert.deepEqual((await t.req('DELETE', `/api/projects/${id}/program`)).body, { ok: true });
     assert.equal((await t.req('GET', `/api/projects/${id}/program`)).body, null);
   });
+
+  it('a save of a program that was removed meanwhile does not bring it back', async () => {
+    const id = await newProject('prog-removed');
+    const input = { text: 'Programma: limiti.', url: null, read: false };
+    await t.req('PUT', `/api/projects/${id}/program`, input);
+    assert.equal((await t.req('PUT', `/api/projects/${id}/program`, { ...input, existing: true })).status, 200);
+    assert.equal((await t.req('PUT', `/api/projects/${id}/program/items`, { items, examFormat: fmt, existing: true })).status, 200);
+
+    await t.req('DELETE', `/api/projects/${id}/program`);
+    const before = fakes.calls.startRun.length;
+    for (const late of [
+      await t.req('PUT', `/api/projects/${id}/program`, { ...input, existing: true }),
+      await t.req('PUT', `/api/projects/${id}/program`, { ...input, read: true, existing: true }),
+      await t.req('PUT', `/api/projects/${id}/program/items`, { items, examFormat: fmt, existing: true }),
+    ]) {
+      assert.equal(late.status, 409);
+      assert.equal(late.body.error.code, 'program_removed');
+    }
+    assert.equal((await t.req('GET', `/api/projects/${id}/program`)).body, null);
+    assert.equal(fakes.calls.startRun.length, before, 'nothing is sent to be read');
+
+    // Without the flag a save creates the program, as New book does.
+    assert.equal((await t.req('PUT', `/api/projects/${id}/program`, input)).status, 200);
+    assert.equal((await t.req('GET', `/api/projects/${id}/program`)).body.text, 'Programma: limiti.');
+  });
 });
 
 describe('alignment', () => {

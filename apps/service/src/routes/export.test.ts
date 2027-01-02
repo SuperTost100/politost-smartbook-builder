@@ -3,10 +3,10 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { LintFinding } from '@smartbuilder/content';
+import { compileBook, packPtsb, readBackPtsb, type CompiledBook, type LintFinding } from '@smartbuilder/content';
 import type { ExportOverview, ReviewIssue } from '@smartbuilder/domain';
 import { newId, now } from '../db/db.ts';
-import { acceptProposal, changedSinceExport, currentHead, deleteQuestion, excerpt, getQuestion, insertProposal, saveHuman, updateQuestion } from '../repo/index.ts';
+import { acceptProposal, changedSinceExport, currentHead, deleteQuestion, excerpt, getQuestion, insertProposal, saveHuman, storeAsset, updateQuestion } from '../repo/index.ts';
 import { cleanBook, installFakes, projectWithOutline, sampleOutline, startApp, type TestApp } from './testkit.ts';
 
 let t: TestApp;
@@ -105,6 +105,35 @@ describe('the final export gate', () => {
     await t.req('POST', `/api/projects/${projectId}/validate`);
     await t.req('POST', `/api/projects/${projectId}/validate`);
     assert.equal((await issues(projectId)).length, 1);
+  });
+});
+
+describe('the compile shared by the check and the export', () => {
+  it('is left as it was by packing and reading back the file', async () => {
+    const compiled: CompiledBook[] = [];
+    const packed: CompiledBook[] = [];
+    const readBack: CompiledBook[] = [];
+    fakes.restore();
+    fakes = installFakes({
+      compileBook: (input) => { const book = compileBook(input); compiled.push(book); return book; },
+      packPtsb: (book, opts) => { packed.push(book); return packPtsb(book, opts); },
+      readBackPtsb: (bytes, book) => { readBack.push(book); return readBackPtsb(bytes, book); },
+    });
+    const { projectId } = await projectWithOutline(t, 'shared-compile');
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>');
+    const figure = storeAsset(t.ctx, projectId, { filename: 'fig.svg', bytes: svg, origin: 'imported' });
+    saveHuman(t.ctx, projectId, 's1', `Un testo con $x^2$.\n\n:::image{src="assets/${figure.filename}" alt="Un quadrato" caption="Un quadrato"}\n:::`, null);
+    saveHuman(t.ctx, projectId, 's2', 'Un teorema con un $ solo.', null);
+
+    assert.equal((await t.req('POST', `/api/projects/${projectId}/validate`)).status, 200);
+    const book = compiled[0]!;
+    // Every finding, text file and byte of a figure.
+    const was = JSON.stringify(book);
+    assert.ok(book.files[`assets/${figure.filename}`] instanceof Uint8Array && book.findings.length, 'the book has bytes and findings to change');
+    assert.equal((await exportBook(projectId, false)).status, 200);
+    assert.equal(compiled.length, 1, 'the export takes the compile of the check');
+    assert.ok(packed[0] === book && readBack[0] === book, 'and packs and reads back that object itself');
+    assert.equal(JSON.stringify(book), was);
   });
 });
 

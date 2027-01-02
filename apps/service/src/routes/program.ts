@@ -24,15 +24,23 @@ const readingBlocker = (ctx: AppContext, id: string) => (activeRun(ctx, id, 'pro
   ? new HttpError(409, 'program_running', 'The program is being read right now.', 'Wait for the reading to finish, then try again.')
   : null;
 
+/**
+ * A save marked `existing` edits the program the author was looking at. It can arrive after that program was removed,
+ * from the same Setup screen or another window, and must not create it again.
+ */
+const removedBlocker = (ctx: AppContext, id: string, existing?: boolean) => (existing && !getProgram(ctx, id)
+  ? new HttpError(409, 'program_removed', 'The course program was removed, so this was not saved.', 'To add the program again, save its text once more.')
+  : null);
+
 export function registerProgramRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/projects/:id/program', async (req) => getProgram(ctx, projectOf(ctx, req)));
 
   app.put('/api/projects/:id/program', async (req) => {
     const id = projectOf(ctx, req);
-    const { read, ...input } = parse(programInputSchema.extend({ read: z.boolean().default(true) }), req.body);
+    const { read, existing, ...input } = parse(programInputSchema.extend({ read: z.boolean().default(true), existing: z.boolean().optional() }), req.body);
     if (!input.text.trim() && !input.url) throw new HttpError(400, 'invalid', 'There is no program to read.', 'Paste the program text or give the address of the course guide.');
-    const reading = readingBlocker(ctx, id);
-    if (reading) throw reading;
+    const blocked = readingBlocker(ctx, id) ?? removedBlocker(ctx, id, existing);
+    if (blocked) throw blocked;
     saveProgramInput(ctx, id, { text: input.text, url: input.url }, read);
     if (!read) return { program: getProgram(ctx, id)!, run: null };
     try {
@@ -46,9 +54,9 @@ export function registerProgramRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.put('/api/projects/:id/program/items', async (req) => {
     const id = projectOf(ctx, req);
-    const body = parse(z.object({ items: z.array(programItemSchema).max(MAX_ITEMS), examFormat: examFormatSchema }), req.body);
-    const reading = readingBlocker(ctx, id);
-    if (reading) throw reading;
+    const { existing, ...body } = parse(z.object({ items: z.array(programItemSchema).max(MAX_ITEMS), examFormat: examFormatSchema, existing: z.boolean().optional() }), req.body);
+    const blocked = readingBlocker(ctx, id) ?? removedBlocker(ctx, id, existing);
+    if (blocked) throw blocked;
     const twice = body.items.find((it, i) => body.items.findIndex((x) => x.key === it.key) !== i);
     if (twice) throw new HttpError(400, 'invalid', `Two program items use the key "${twice.key}".`, 'Give every item its own key.', twice.key);
     return saveProgramItems(ctx, id, { ...body, items: reserveNewKeys(body.items, getProgram(ctx, id)?.items ?? [], referencedProgramKeys(ctx, id)) });
