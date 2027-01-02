@@ -20,12 +20,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const giveBack = useRef(false);
 
   const dismiss = useCallback((id: number) => {
-    // A message that is removed sends no blur and no pointer event of its own.
+    // A message that is removed sends no blur of its own.
     if (box.current?.querySelector(`[data-toast="${id}"]`)?.contains(document.activeElement)) { giveBack.current = true; setFocused(false); }
-    setHovered(false);
     setItems((l) => l.filter((t) => t.id !== id));
   }, []);
   useLayoutEffect(() => {
+    // The last one takes the pointer with it and sends no event. While others are left, the pointer may be over one of them.
+    if (!items.length) setHovered(false);
     if (!giveBack.current) return;
     giveBack.current = false;
     (from.current?.isConnected ? from.current : document.getElementById('main'))?.focus({ preventScroll: true });

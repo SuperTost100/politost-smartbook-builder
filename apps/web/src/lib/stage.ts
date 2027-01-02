@@ -102,7 +102,7 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
         : written ? listed([plural(c.sections, 'section'), ...(c.questions ? [plural(c.questions, 'question')] : [])]).replace(' and ', ', ')
           : `${c.drafted} of ${plural(c.sections, 'section')} written`,
     review: unanswered && !written ? `${plural(unanswered, 'finding')} so far` : toAnswer ? waitFor(toAnswer, 'finding', 'your answer') : proposed ? waitFor(proposed, 'fix', 'your approval', 'fixes')
-      : !written ? 'After writing' : beingFixed ? (gate?.kind === 'other' ? 'The fix job waits for you' : `${plural(beingFixed, 'finding')} being fixed`) : p.review === null && !exported ? 'Not checked yet' : 'Every finding answered',
+      : !written ? 'After writing' : beingFixed ? (gate?.kind === 'other' && run?.kind === 'regenerate' && gate.runId === run.id ? 'The fix job waits for you' : `${plural(beingFixed, 'finding')} being fixed`) : p.review === null && !exported ? 'Not checked yet' : 'Every finding answered',
     export: at === 'export' && !exported ? 'Ready for the final export'
       : at === 'export' ? `Changed in ${plural(points.changedSinceExport, 'place')} since ${finalExport ? shortDay(finalExport, now) : 'the last export'}`
         : at === null ? (finalExport ? `Exported ${shortDay(finalExport, now)}` : 'Exported')

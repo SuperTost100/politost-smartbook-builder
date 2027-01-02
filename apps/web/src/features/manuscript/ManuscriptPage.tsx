@@ -515,7 +515,7 @@ export default function ManuscriptPage() {
                           tabbable={focusIdx === b.index}
                           panel={sel === b.index ? panel?.name : undefined}
                           panelNode={sel !== b.index || !panel || locks.has(b.index) ? undefined : panel.name === 'report'
-                            ? <ReportPanel block={b} pick={pick ?? firstPick(b.source)} onPick={setPick} onClose={closePanel} />
+                            ? <ReportPanel key={nodeId} block={b} pick={pick ?? firstPick(b.source)} onPick={setPick} onClose={closePanel} />
                             : <SourcesPanel name={nameOf(b)} quote={(pick ?? firstPick(b.source)).quote} cites={cites.get(b.index) ?? NONE} resources={resources.data} focusNote={panel.note} gathered={section.evidence?.notes.length ?? 0} onClose={closePanel} />}
                           note={noText.some((r) => r.at === b.index) ? noText.filter((r) => r.at === b.index).map(noTextNode) : undefined}
                           instead={rewriteAt === b.index ? rewriteCard : undefined}

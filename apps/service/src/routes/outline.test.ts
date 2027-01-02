@@ -33,6 +33,7 @@ describe('approving an outline that leaves out written sections', () => {
     p = (await t.req('POST', '/api/projects', projectBody('leaves-out'))).body.id;
     await save(chapters);
     assert.equal((await approve()).status, 200);
+    const inUse = head;
     const first = saveHuman(t.ctx, p, 's1', 'Prima stesura.', null);
     saveHuman(t.ctx, p, 's1', 'Seconda stesura.', first.id);
     saveHuman(t.ctx, p, 'c2', 'Introduzione.', null);
@@ -51,7 +52,7 @@ describe('approving an outline that leaves out written sections', () => {
       ],
       emptyChapters: [{ id: 'c3', number: '2', title: 'Tre' }],
     });
-    assert.notEqual((await t.req('GET', `/api/projects/${p}`)).body.outlineRevId, head, 'the approved outline stays');
+    assert.equal((await t.req('GET', `/api/projects/${p}`)).body.outlineRevId, inUse, 'the approved outline stays');
 
     // A section written after the author read the list is asked about too.
     assert.equal((await approve(['s1', 'c3'])).status, 409);

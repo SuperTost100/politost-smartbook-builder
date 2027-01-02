@@ -48,7 +48,8 @@ export function ProjectsPage() {
   const places = (data ?? []).map((p) => `${p.id}${p.archivedAt ? ' archived' : ''}`).sort().join();
   useEffect(() => {
     const at = document.activeElement;
-    if (!at || at === document.body) beside.current?.focus();
+    const to = beside.current;
+    if (to && (!at || at === document.body)) (to.isConnected ? to : heading.current)?.focus();
     beside.current = null;
   }, [places]);
 
