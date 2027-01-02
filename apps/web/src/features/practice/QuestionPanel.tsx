@@ -260,7 +260,7 @@ function Changes({ pid, items, locked }: { pid: string; items: AiChange[]; locke
   const order = [...items].sort((a, b) => TEXTS.indexOf(a.field ?? 'statement') - TEXTS.indexOf(b.field ?? 'statement'));
   return (
     <section className="pr-change" aria-label="Changed by AI">
-      <div className="pr-tags"><ChangedByAi /><span className="ui-muted">{[timeAgo(items[0]!.createdAt), model, items[0]!.reason === 'read-again' ? 'read again from its page' : items[0]!.reason === 'fix' ? 'fix for a finding' : 'rewritten'].filter(Boolean).join(', ')}</span></div>
+      <div className="pr-tags"><ChangedByAi /><span className="ui-muted">{[timeAgo(items[0]!.createdAt), model, items[0]!.reason === 'read-again' ? 'read again from its page' : items[0]!.reason === 'fix' ? 'fix for a finding' : items[0]!.reason === 'agent' ? 'edit by an agent' : 'rewritten'].filter(Boolean).join(', ')}</span></div>
       {order.map((c) => (
         <div key={c.id} className="pr-change__pair">
           <LivePreview source={c.before} label={`${PART_LABEL[c.field ?? 'statement']} before`} />

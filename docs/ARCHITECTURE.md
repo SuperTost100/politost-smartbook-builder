@@ -108,6 +108,10 @@ Four calls still return long text in a JSON string: the generated exercises, the
 
   A `FollowUpError` or an answer that does not hold up keeps the first draft, and an abort of the task propagates. The task result has `selfCheck: 'ok' | 'corrected' | 'kept' | 'skipped'` and, for a rejected correction, `selfCheckNote` with the reason. Its usage rows have the writer role and attempt 2 within the call.
 
+## Agents
+
+`apps/service/src/mcp`. The service is also an MCP server for the author's AI agents, at `/mcp` (see [Connect an AI agent](SETUP.md#connect-an-ai-agent-mcp)). It is stateless, and it has a key of its own because it must open less than the app does. Most tools call the app's own routes from inside the process, so an agent gets the same checks and refusals as the screens. Only the two edits have code of their own (`edits.ts`): each old passage must occur exactly once, all the edits of a call apply or none, and the result is a revision whose rows in `ai_changes` have the reason `agent`. Undo and Keep then work as for a fix.
+
 ## What a screen downloads
 
 The builder is often used from another computer over a slow link, so a screen asks only for what it shows.

@@ -54,7 +54,7 @@ export interface ChangePart { change: AiChange; rows: ChangeRow[]; at: number; s
 export function ChangeCard({ pid, change, part }: { pid: string; change: AiChange; part?: ChangePart }) {
   const [mode, setMode] = useState<DiffMode>('marked');
   const model = useModelLabel(change.model);
-  const why = change.reason === 'fix' ? (change.issueIds.length > 1 ? `fix for ${change.issueIds.length} findings` : 'fix for a finding') : 'rewrite you asked for';
+  const why = change.reason === 'fix' ? (change.issueIds.length > 1 ? `fix for ${change.issueIds.length} findings` : 'fix for a finding') : change.reason === 'agent' ? 'edit by an agent' : 'rewrite you asked for';
   const decide = useDecide(pid, [change]);
   const first = !part || part.at === part.start;
   const several = !!part && part.passages > 1;

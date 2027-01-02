@@ -55,11 +55,11 @@ const BUSY_SECTION = 'The AI is working on this section now. Undo the change whe
 const BUSY_QUESTION = 'The AI is working on this question now. Undo the change when it has finished.';
 
 /** A task that read this section and will write it, or a job that rewrites the book. A task still in the queue reads the text when it starts, so it is not in the way. */
-const sectionBusy = (ctx: AppContext, projectId: string, nodeId: string) => !!ctx.db.get(
+export const sectionBusy = (ctx: AppContext, projectId: string, nodeId: string) => !!ctx.db.get(
   `SELECT 1 FROM tasks WHERE project_id = ? AND state = 'running' AND (kind = 'program.apply'
      OR (kind IN ('section.revise', 'section.draft', 'section.research', 'section.figures') AND json_extract(input, '$.nodeId') = ?)
      OR (kind = 'chapter.intro' AND json_extract(input, '$.chapterId') = ?)) LIMIT 1`, projectId, nodeId, nodeId);
-const questionBusy = (ctx: AppContext, projectId: string, questionId: string) => !!ctx.db.get(
+export const questionBusy = (ctx: AppContext, projectId: string, questionId: string) => !!ctx.db.get(
   `SELECT 1 FROM tasks WHERE project_id = ? AND state = 'running' AND kind IN ('question.revise', 'question.import', 'question.verify') AND json_extract(input, '$.questionId') = ? LIMIT 1`, projectId, questionId);
 
 const rowById = (ctx: AppContext, id: string): ChangeRow => rowOf(ctx.db.get<Rec>('SELECT rowid AS seq, * FROM ai_changes WHERE id = ?', id)!);
@@ -69,8 +69,9 @@ const rowById = (ctx: AppContext, id: string): ChangeRow => rowOf(ctx.db.get<Rec
  * nothing for it. The newest changes are undone first, so changes made on top of each other come off in one request.
  * `runId` and `until` name many at once: those of a job, those recorded up to a date, or both. The date is the one of the
  * newest change the author saw, so a change a job records while they answer is not decided with the others.
+ * `agent`: the model that undoes its own edit. Without it the author does, and the old text counts as put back by their hand.
  */
-export function decideChanges(ctx: AppContext, projectId: string, what: { action: 'undo' | 'keep'; ids?: string[]; runId?: string; until?: string }): DecideChangesResult {
+export function decideChanges(ctx: AppContext, projectId: string, what: { action: 'undo' | 'keep'; ids?: string[]; runId?: string; until?: string; agent?: string }): DecideChangesResult {
   return ctx.db.tx(() => {
     const result: DecideChangesResult = { done: [], refused: [] };
     const found = new Map<string, { row: ChangeRow; state: AiChange['state'] }>();
@@ -100,8 +101,8 @@ export function decideChanges(ctx: AppContext, projectId: string, what: { action
       for (const row of open) keepChange(ctx, row.id);
       result.done.push(...open.map((r) => r.id));
     } else {
-      for (const nodeId of new Set(open.filter((r) => !r.questionId).map((r) => r.nodeId!))) undoInSection(ctx, projectId, nodeId, open.filter((r) => !r.questionId && r.nodeId === nodeId), result);
-      for (const questionId of new Set(open.flatMap((r) => r.questionId ?? []))) undoInQuestion(ctx, projectId, questionId, open.filter((r) => r.questionId === questionId), result);
+      for (const nodeId of new Set(open.filter((r) => !r.questionId).map((r) => r.nodeId!))) undoInSection(ctx, projectId, nodeId, open.filter((r) => !r.questionId && r.nodeId === nodeId), result, what.agent);
+      for (const questionId of new Set(open.flatMap((r) => r.questionId ?? []))) undoInQuestion(ctx, projectId, questionId, open.filter((r) => r.questionId === questionId), result, what.agent);
     }
     if (result.done.length) ctx.events.emit('change.decided', { changeIds: result.done, action: what.action }, { projectId });
     return result;
@@ -122,7 +123,7 @@ function* inUndoOrder(ctx: AppContext, rows: ChangeRow[], refuse: (id: string, r
   for (const id of left) refuse(id, rowById(ctx, id).covers.length ? COVERED : LOST);
 }
 
-function undoInSection(ctx: AppContext, projectId: string, nodeId: string, rows: ChangeRow[], result: DecideChangesResult): void {
+function undoInSection(ctx: AppContext, projectId: string, nodeId: string, rows: ChangeRow[], result: DecideChangesResult, agent?: string): void {
   const refuse = (id: string, reason: string) => result.refused.push({ id, reason });
   const head = currentHead(ctx, projectId, nodeId);
   if (!head || sectionBusy(ctx, projectId, nodeId)) { for (const r of rows) refuse(r.id, head ? BUSY_SECTION : EDITED); return; }
@@ -149,7 +150,7 @@ function undoInSection(ctx: AppContext, projectId: string, nodeId: string, rows:
   }
   if (!undone.length) return;
   result.done.push(...undone.map((r) => r.id));
-  const rev = rewriteHead(ctx, projectId, nodeId, () => markdown, { origin: 'human', expectedHeadId: head.id, citations: () => citations, changes: false });
+  const rev = rewriteHead(ctx, projectId, nodeId, () => markdown, { ...(agent ? { origin: 'ai', model: agent } : { origin: 'human' }), expectedHeadId: head.id, citations: () => citations, changes: false });
   // The lint makes its open notes again from the text, except those it is told to keep.
   const opened = reopenFindings(ctx, projectId, [...new Set(undone.flatMap((r) => r.issueIds))], UNDONE_BY_AUTHOR);
   if (rev) relint(ctx, projectId, nodeId, opened);
@@ -168,7 +169,7 @@ function revertedTo(ctx: AppContext, projectId: string, row: ChangeRow, text: st
   return revertAll(parent.markdown, rev.markdown) === text && sameKeys(blockKeys(parent.markdown), blockKeys(text)) ? parent : null;
 }
 
-function undoInQuestion(ctx: AppContext, projectId: string, questionId: string, rows: ChangeRow[], result: DecideChangesResult): void {
+function undoInQuestion(ctx: AppContext, projectId: string, questionId: string, rows: ChangeRow[], result: DecideChangesResult, agent?: string): void {
   const q = getQuestion(ctx, questionId);
   if (questionBusy(ctx, projectId, questionId)) { result.refused.push(...rows.map((r) => ({ id: r.id, reason: BUSY_QUESTION }))); return; }
   const text = { statement: q.statement, hint: q.hint, solution: q.solution };
@@ -189,7 +190,7 @@ function undoInQuestion(ctx: AppContext, projectId: string, questionId: string, 
   const n = ctx.db.run('UPDATE questions SET statement = ?, hint = ?, solution = ?, origin = ?, status = ?, checks = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?',
     text.statement, text.hint, text.solution, originBefore(ctx, questionId, undone, text) ?? q.origin, 'draft', JSON.stringify(checked ? [] : q.checks), now(), questionId, q.rev).changes;
   if (!n) throw new Error('The question changed inside the transaction that undoes a change.');
-  recordQuestionRevision(ctx, questionId, q, text, { origin: 'restored' });
+  recordQuestionRevision(ctx, questionId, q, text, { origin: 'restored', model: agent });
   reopenFindings(ctx, projectId, [...new Set(undone.flatMap((r) => r.issueIds))], UNDONE_BY_AUTHOR);
   questionsChanged(ctx, projectId, [questionId]);
 }

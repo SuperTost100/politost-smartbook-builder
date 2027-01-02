@@ -175,6 +175,7 @@ function FindingOf({ id }: { id: string }) {
 function Why({ c }: { c: AiChange }) {
   if (c.reason === 'rewrite') return <>, a rewrite you asked for</>;
   if (c.reason === 'read-again') return <>, read again from the exam page</>;
+  if (c.reason === 'agent' && !c.issueIds[0]) return <>, edit by an agent</>;
   return c.issueIds[0] ? <FixFor id={c.issueIds[0]} more={c.issueIds.length - 1} /> : null;
 }
 function FixFor({ id, more }: { id: string; more: number }) {

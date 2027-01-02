@@ -169,7 +169,7 @@ export interface ExportChange {
   at: string | null;
   model: string | null;
   /** Why the AI changed it, when the change was recorded. `report`: a finding filed from the published book. */
-  reason: 'report' | 'fix' | 'rewrite' | 'read-again' | null;
+  reason: 'report' | 'fix' | 'rewrite' | 'read-again' | 'agent' | null;
   /** Passages that differ. For a question, the parts (statement, hint, solution) that differ. */
   passages: number;
   /** The export did not have it, or had no text for it. */

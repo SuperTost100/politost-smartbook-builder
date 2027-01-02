@@ -123,11 +123,34 @@ npm run restore -- my-backup.tar.gz --data-dir /path/to/empty/folder
 
 The backup takes a consistent database snapshot, so it is safe while the service runs.
 
-Your sources are sent to the AI tools and, when evidence is set to NotebookLM, to NotebookLM. Exclude a source on the Sources screen to keep it out of the steps that follow. Adding a file reads it on this computer only. Its page images go to the AI tools when you click the button that reads them with AI, when a section is drafted from a garbled page that has no transcript yet, and when exam questions are imported from it. Its text goes to the AI tools, and the file to NotebookLM, at the steps that read the sources: Map topics, Split with AI on an exam file, and drafting a section whose evidence has not been gathered yet. Those steps send every file that is in the book when they run, including a file added after your last Map topics. A copy that was already uploaded to NotebookLM stays in the notebook until you delete it there, although Smart Builder no longer asks it questions about that source. The data folder also holds the two private CLI homes (see above) and the access token of LAN mode.
+Your sources are sent to the AI tools and, when evidence is set to NotebookLM, to NotebookLM. Exclude a source on the Sources screen to keep it out of the steps that follow. Adding a file reads it on this computer only. Its page images go to the AI tools when you click the button that reads them with AI, when a section is drafted from a garbled page that has no transcript yet, and when exam questions are imported from it. Its text goes to the AI tools, and the file to NotebookLM, at the steps that read the sources: Map topics, Split with AI on an exam file, and drafting a section whose evidence has not been gathered yet. Those steps send every file that is in the book when they run, including a file added after your last Map topics. A copy that was already uploaded to NotebookLM stays in the notebook until you delete it there, although Smart Builder no longer asks it questions about that source. The data folder also holds the two private CLI homes (see above), the access token of LAN mode and the key for [AI agents](#connect-an-ai-agent-mcp).
 
 ## Network
 
 By default the service only answers `localhost`. `npm start -- --lan` listens on every interface and requires the access token from the printed link (stored as a cookie). Changing requests also need a custom header, so other websites you visit cannot trigger actions.
+
+## Connect an AI agent (MCP)
+
+An agent such as Claude Code or Codex can read and correct your books through the service's MCP endpoint, `/mcp`. The agent sends the key in the file `mcp-key` of the [data folder](#data), which the service creates the first time it starts. The key opens `/mcp` and nothing else. Delete the file and restart the service to get a new one.
+
+For Claude Code on the computer that runs the service, with the default data folder on Linux:
+
+```bash
+claude mcp add --transport http smart-builder http://localhost:5300/mcp \
+  --header "Authorization: Bearer $(cat ~/.local/share/politost-smart-builder/mcp-key)"
+```
+
+That command writes the key into Claude Code's own settings file. An agent on another computer needs the service to run with `--lan`, and the same header with that computer's copy of the key.
+
+| The agent can | It has no tool to |
+|---|---|
+| Read sections, questions, findings and AI changes, and search the book | Accept or dismiss a finding without correcting it |
+| Edit passages of a section, an introduction or a question | Delete anything, or change the outline, the sources or the settings |
+| Undo its own edits, and report a finding for you to answer | Undo or keep the changes of the builder's own AI |
+| Start one small AI job: fix up to 20 findings, check a question again, rewrite a section or passage, redraw a figure | Start a job on a whole chapter or book |
+| Check the book and write a draft of the export | Make the final export |
+
+An edit is in the book at once. It shows among the AI changes of its section or question, where you can keep or undo it, and it is refused when the text changed since the agent read it, when a job is writing there, or when it would remove a heading, a formula, a figure or a box without saying so. The small jobs use your AI subscriptions, like the same buttons in the app.
 
 ## Start on login (macOS, optional)
 

@@ -10,6 +10,7 @@ import fastifyStatic from '@fastify/static';
 import { paths } from './config.ts';
 import type { AppContext } from './context.ts';
 import { ExtractError } from './extract/errors.ts';
+import { MCP_PATH, registerMcp } from './mcp/index.ts';
 import { registerRoutes } from './routes/index.ts';
 
 export class HttpError extends Error {
@@ -22,8 +23,10 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const COOKIE = 'smartbuilder_token';
 
-export function lanToken(ctx: AppContext): string {
-  const file = paths.lanToken(ctx.config);
+export const lanToken = (ctx: AppContext): string => storedKey(paths.lanToken(ctx.config));
+
+/** The key in `file`, made the first time it is asked for. */
+function storedKey(file: string): string {
   if (existsSync(file)) return readFileSync(file, 'utf8').trim();
   const token = randomBytes(24).toString('base64url');
   writeFileSync(file, token, { mode: 0o600 });
@@ -45,6 +48,7 @@ export async function buildServer(ctx: AppContext): Promise<FastifyInstance> {
   await app.register(compress, { encodings: ['br', 'gzip'], brotliOptions: { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } } });
   await app.register(multipart, { limits: { fileSize: 300 * 1024 * 1024, files: 20 } });
   const token = ctx.config.lan ? lanToken(ctx) : null;
+  const mcpKey = storedKey(paths.mcpKey(ctx.config));
 
   // Access control. Loopback mode: only loopback connections with loopback Host headers (blocks DNS rebinding,
   // and other devices when --host binds a public interface without --lan).
@@ -55,7 +59,13 @@ export async function buildServer(ctx: AppContext): Promise<FastifyInstance> {
       if (!LOOPBACK_HOSTS.has(host) || !LOOPBACK_ADDRS.has(req.socket.remoteAddress ?? '')) {
         return deny(reply, 403, 'host_not_allowed', `Requests for host "${host}" are refused. Start with --lan to allow other devices.`);
       }
-    } else {
+    }
+    // Agents have a key of their own, in both modes: it opens /mcp and nothing else, and the access cookie does not open /mcp.
+    if (req.routeOptions.url === MCP_PATH) {
+      if (sameToken(/^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1], mcpKey)) return;
+      return deny(reply, 401, 'key_required', 'This address needs the MCP key of the builder.');
+    }
+    if (token) {
       const q = (req.query as Record<string, string> | undefined)?.token;
       if (q && sameToken(q, token)) {
         reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'strict', maxAge: 60 * 60 * 24 * 365 });
@@ -89,6 +99,7 @@ export async function buildServer(ctx: AppContext): Promise<FastifyInstance> {
   });
 
   await registerRoutes(app, ctx);
+  registerMcp(app, ctx, token ? { cookie: `${COOKIE}=${token}` } : {});
 
   if (existsSync(ctx.config.webDist)) {
     await app.register(fastifyStatic, {

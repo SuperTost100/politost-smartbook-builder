@@ -16,7 +16,7 @@ export const PAGE = 25;
 /** The words of the button under a list shown a page at a time. */
 export const showMore = (left: number) => (left > PAGE ? `Show ${PAGE} more of ${left}` : `Show ${left} more`);
 
-const REASON: Record<NonNullable<ExportChange['reason']>, string> = { report: 'fix for your report', fix: 'fix for a finding', rewrite: 'rewrite you asked for', 'read-again': 'read again from the exam page' };
+const REASON: Record<NonNullable<ExportChange['reason']>, string> = { report: 'fix for your report', fix: 'fix for a finding', rewrite: 'rewrite you asked for', 'read-again': 'read again from the exam page', agent: 'edit by an agent' };
 const FIELD = { statement: 'Text of the question', hint: 'Hint', solution: 'Solution' };
 
 /** One line on what happened to an item: how much of it, who did it, when and why. */
@@ -31,6 +31,7 @@ export function summary(c: ExportChange): string {
         : c.reason === 'fix' ? `fixed by AI ${when} for a finding`
           : c.reason === 'rewrite' ? `rewritten by AI ${when}`
             : c.reason === 'read-again' ? `read again by AI ${when}`
+            : c.reason === 'agent' ? `edited by an agent ${when}`
               : c.added ? `written by AI ${when}` : `changed by AI ${when}`;
   return [what, who].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase());
 }
