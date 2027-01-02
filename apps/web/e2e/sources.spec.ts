@@ -89,6 +89,17 @@ test('the search field stays while it filters, also when a deletion leaves few f
   await expect(group(page)).toBeVisible();
 });
 
+test('a double click on Delete source deletes the file once', async ({ page }) => {
+  await keep(page, many(2));
+  let sent = 0;
+  page.on('request', (r) => { if (r.method() === 'DELETE') sent++; });
+  await page.goto('/books/p1/sources/f1');
+  await page.getByRole('button', { name: 'Delete f1.pdf' }).click();
+  await page.getByRole('dialog', { name: 'Delete source' }).getByRole('button', { name: 'Delete source' }).dblclick();
+  await expect(page.getByText('Source deleted')).toBeVisible();
+  expect(sent).toBe(1);
+});
+
 test('sources that did not load can be asked for again, and a file of the wrong kind is named', async ({ page }) => {
   let down = true;
   await keep(page, many(2));
