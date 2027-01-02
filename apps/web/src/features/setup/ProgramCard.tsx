@@ -124,7 +124,7 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
   if (long >= 0) problem(`pg-p-${draft.rows[long]!.rid}`, `A proof of item ${long + 1} is over 300 characters. Shorten that line.`);
   // What keeps the edits from being written over another version.
   const invalid = problems.length > 0;
-  if (changed) problem('pg-mine', 'Choose which version of the course program to keep.');
+  if (changed) problem('pg-clash', 'Choose which version of the course program to keep.');
 
   /**
    * Saves what was edited, without asking any model to read it. The text goes first, so the items saved after it keep the
@@ -281,14 +281,14 @@ export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
       )}
 
       {f.changed && !busy && !f.writing && (
-        <div className="ui-banner ui-banner--warning" role="alert">
+        <div id="pg-clash" tabIndex={-1} className="ui-banner ui-banner--warning" role="alert">
           <div className="ui-banner__body">
             <span className="ui-banner__title">The course program was saved somewhere else</span>
             <span>Your edits are still in the fields and are not saved. Load the other version, or save yours over it.</span>
             <textarea className="ui-textarea" rows={6} readOnly aria-label="The other version" value={programAsText(f.saved, f.clash)} />
             <div className="ui-banner__actions">
               <button type="button" className="ui-btn ui-btn--sm" onClick={f.takeTheirs}>Load the other version</button>
-              <button type="button" id="pg-mine" className="ui-btn ui-btn--sm" disabled={f.invalid} onClick={() => f.over.mutate()}>Save my version over it</button>
+              <button type="button" className="ui-btn ui-btn--sm" disabled={f.invalid} onClick={() => f.over.mutate()}>Save my version over it</button>
             </div>
           </div>
         </div>

@@ -280,6 +280,9 @@ test.describe('course program saved in two windows', () => {
 
     await expect(card.getByText('The course program was saved somewhere else')).toBeVisible();
     await expect(page.getByText('Open the Course program line and choose which version to keep.')).toBeVisible();
+    // A second Enter must not choose a version, so focus is on the notice and not on one of its buttons.
+    await save.click();
+    await expect(page.locator('#pg-clash')).toBeFocused();
     await expect(text).toHaveValue('Bozza della seconda finestra');
     await expect(card.getByLabel('The other version')).toHaveValue(/Testo della prima finestra/);
     await expect(card.getByRole('button', { name: 'Read again' })).toBeDisabled();

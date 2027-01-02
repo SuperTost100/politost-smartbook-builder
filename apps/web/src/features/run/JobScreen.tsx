@@ -293,7 +293,7 @@ function Job({ pid, job }: { pid: string; job: JobView }) {
           </Fold>
         )}
         {job.earlier > 0 && (
-          <Fold level={2} title="Earlier jobs of this book" meta={String(job.earlier)}>
+          <Fold level={2} title="Earlier jobs of this book" meta={plural(job.earlier, 'job')}>
             <JobList pid={pid} except={run.id} />
           </Fold>
         )}

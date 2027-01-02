@@ -33,5 +33,5 @@
   .df-sides { grid-template-columns: 1fr; }
   .df-head .df-toggle { margin-left: 0; }
   .df-toggle { width: 100%; }
-  .df-toggle .ui-tab { flex: 1; justify-content: center; height: 40px; padding: 0 4px; letter-spacing: 0; }
+  .df-toggle .ui-tab { flex: 1; justify-content: center; height: auto; min-height: 40px; padding: 2px 4px; letter-spacing: 0; white-space: normal; text-align: center; }
 }

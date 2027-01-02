@@ -218,7 +218,9 @@ test('a question saved in two windows: Save shows the choice, and no version is 
   // The other version comes in, and the typed one can come back.
   await notice.getByRole('button', { name: 'Load the other version' }).click();
   await expect(editor).toHaveText('Il testo della seconda finestra.');
-  await expect(page.getByText('The version you did not keep', { exact: true })).toBeVisible();
+  const aside = page.getByRole('group', { name: 'The version you did not keep' });
+  await expect(aside).toBeFocused();
+  await expect(aside.getByText('The version you did not keep', { exact: true })).toBeInViewport();
   await page.getByRole('button', { name: 'Put it back in the editor' }).click();
   await expect(editor).toHaveText('Il mio testo.');
 
@@ -235,6 +237,20 @@ test('a question saved in two windows: Save shows the choice, and no version is 
   await expect.poll(async () => (await read()).statement).toBe('Il mio testo.');
   await expect(notice).toHaveCount(0);
   await expect(page.locator('.ui-banner').filter({ hasText: 'The version you did not keep' })).toContainText('La quarta versione.');
+});
+
+test('on a phone a conflict with a long question opens at its title and its choices', async ({ page, request }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const made = await (await request.post(`/api/projects/${book}/questions`, { headers: H, data: { kind: 'exercise', statement: 'Testo di partenza.' } })).json();
+  await page.goto(`/books/${book}/practice?q=${made.id}`);
+  await page.locator('.pr-text .cm-content').click();
+  await page.keyboard.type('Mio. ');
+  const long = Array.from({ length: 40 }, (_, i) => `Paragrafo ${i} della seconda finestra, lungo abbastanza da andare a capo.`).join('\n\n');
+  expect((await request.patch(`/api/questions/${made.id}`, { headers: H, data: { rev: made.rev, statement: long } })).ok()).toBeTruthy();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('group', { name: 'Two versions of this question' })).toBeFocused();
+  await expect(page.getByText('This question was changed somewhere else', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: 'Save my version over it' })).toBeInViewport({ ratio: 1 });
 });
 
 test('Extras: Delete names its graph, and an edit asks before the tab or the page goes', async ({ page }) => {

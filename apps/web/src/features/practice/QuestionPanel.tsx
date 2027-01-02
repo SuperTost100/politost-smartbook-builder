@@ -113,7 +113,7 @@ function Body({ pid, d, chapters, onFilled, onDirty, onDeleted }: { pid: string;
     mutationFn: ({ fields, over }: { fields: Partial<Question>; done: string; over?: Question }) => api('PATCH /api/questions/:qid', { params: { qid: q.id }, body: { ...fields, rev: (over ?? base).rev } }),
     onMutate: () => draft,
     // The author can go on typing while the save is on its way: that stays in the draft, on top of the saved question.
-    onSuccess: (next, { done, over }, sent) => { setBase(next); setDraft((x) => keepTyped(x, sent, draftOf(next))); setOther(null); if (over) setAside(draftOf(over)); refresh(); toast(done); },
+    onSuccess: (next, { done, over }, sent) => { setBase(next); setDraft((x) => keepTyped(x, sent, draftOf(next))); setOther(null); if (over) { setAside(draftOf(over)); setAsks((n) => n + 1); } refresh(); toast(done); },
     onError: async (e, { over }) => {
       if (!isConflict(e)) { failed(e); return; }
       try {
@@ -139,15 +139,15 @@ function Body({ pid, d, chapters, onFilled, onDirty, onDeleted }: { pid: string;
   useEffect(() => {
     if (!patch.isPending) arrive(q);
   }, [q, patch.isPending]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Save while there are two versions brings the choice into view, and so does a save that is refused for it.
+  // Save while there are two versions brings the choice into view, and so does a save that is refused for it. After the choice, the version not kept is shown there.
   const [asks, setAsks] = useState(0);
   const notice = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (asks) { notice.current?.scrollIntoView({ block: 'center' }); notice.current?.focus({ preventScroll: true }); } }, [asks]);
+  useEffect(() => { if (asks) { notice.current?.scrollIntoView({ block: 'start' }); notice.current?.focus({ preventScroll: true }); } }, [asks]);
   const save = () => {
     if (!dirty || patch.isPending) return;
     if (other) setAsks((n) => n + 1); else patch.mutate({ fields: draft, done: 'Question saved' });
   };
-  const loadOther = () => { if (!other) return; if (dirty) setAside(draft); take(other); };
+  const loadOther = () => { if (!other) return; if (dirty) { setAside(draft); setAsks((n) => n + 1); } take(other); };
   const check = useMutation({
     mutationFn: () => api('POST /api/questions/:qid/verify', { params: { qid: q.id } }),
     onSuccess: () => { refresh(); toast('Checking the question', { action: { label: 'See the job', to: `/books/${pid}/run` } }); }, onError: failed,
@@ -192,19 +192,21 @@ function Body({ pid, d, chapters, onFilled, onDirty, onDeleted }: { pid: string;
       </div>
 
       {other && (
-        <div ref={notice} tabIndex={-1} className="ui-banner ui-banner--warning" role="group" aria-label="Two versions of this question"><div className="ui-banner__body">
+        <div ref={notice} tabIndex={-1} className="ui-banner ui-banner--warning pr-versions" role="group" aria-label="Two versions of this question"><div className="ui-banner__body">
           <div className="ui-banner__body" role="alert"><span className="ui-banner__title">This question was changed somewhere else</span><span>Your text is still in the editor and is not saved. Load the other version, or save yours over it.</span></div>
-          <Version name="the other version" v={draftOf(other)} than={draft} chapters={chapters} topics={topics} />
           <div className="ui-banner__actions">
             <button type="button" className="ui-btn ui-btn--sm" disabled={patch.isPending} onClick={loadOther}>Load the other version</button>
             <button type="button" className="ui-btn ui-btn--sm" disabled={patch.isPending} onClick={() => patch.mutate({ fields: draft, done: 'Question saved', over: other })}>Save my version over it</button>
-          </div></div></div>
+          </div>
+          <Version name="the other version" v={draftOf(other)} than={draft} chapters={chapters} topics={topics} />
+        </div></div>
       )}
       {aside && !other && !same(aside, draft) && (
-        <div className="ui-banner ui-banner--info"><div className="ui-banner__body"><span className="ui-banner__title">The version you did not keep</span>
+        <div ref={notice} tabIndex={-1} className="ui-banner ui-banner--info pr-versions" role="group" aria-label="The version you did not keep"><div className="ui-banner__body"><span className="ui-banner__title">The version you did not keep</span>
           <span>It stays here until you leave this question.</span>
+          <div className="ui-banner__actions"><button type="button" className="ui-btn ui-btn--sm" disabled={patch.isPending || locked} onClick={() => { setDraft(aside); setAside(draft); }}>Put it back in the editor</button></div>
           <Version name="the version you did not keep" v={aside} than={draft} chapters={chapters} topics={topics} />
-          <div className="ui-banner__actions"><button type="button" className="ui-btn ui-btn--sm" disabled={patch.isPending || locked} onClick={() => { setDraft(aside); setAside(draft); }}>Put it back in the editor</button></div></div></div>
+        </div></div>
       )}
       {d.busy && (
         <div className="ui-banner ui-banner--info" role="status"><div className="ui-banner__body"><span className="pr-tags">{d.busy.state === 'now' ? <AiWorking /> : <InQueue />}<span>{d.busy.state === 'now' ? `The AI is ${DOING[d.busy.doing]}.` : `This question is still ${{ read: 'to be read again', check: 'to be checked', fix: 'to be fixed' }[d.busy.doing]}.`}{locked ? ' The text can be edited again after that.' : ''}</span></span>

@@ -107,3 +107,4 @@
   .pr-page .ui-btn--sm, .pr-page .ui-tab { min-height: 40px; }
   .pr-panel__nav { margin-left: 0; }
 }
+.pr-versions { scroll-margin-top: calc(var(--bar-h) + var(--space-3)); }
