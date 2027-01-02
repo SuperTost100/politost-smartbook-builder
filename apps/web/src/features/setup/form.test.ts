@@ -178,3 +178,18 @@ test('a new program row gets a key no saved item used', () => {
   const row = { rid: 'r', key: '', title: 'Derivate', details: '', proofs: [' x ', ''] };
   assert.deepEqual(withKeys([row], program.items), [{ key: 'derivate-2', title: 'Derivate', details: '', proofs: ['x'] }]);
 });
+
+test('a language saved elsewhere replaces the two language controls together, and only while they show what was sent', () => {
+  const sent = (language: string) => ({ ...book, language });
+  const typed = (lang: 'it' | 'en' | 'other', otherLang: string) => ({ ...draftFrom(book), lang, otherLang });
+  const language = (d: ReturnType<typeof typed>) => valuesOf(d).language;
+  // `de` was typed over the `fr` that was sent: both show as Other, and English saved elsewhere must not take its place.
+  assert.equal(language(fillDraft(typed('other', 'de'), sent('en'), ['language'], sent('fr'))), 'de');
+  // Other and `de` picked after `it` was sent: the text stays.
+  assert.equal(language(fillDraft(typed('other', 'de'), sent('fr'), ['language'], sent('it'))), 'de');
+  assert.equal(language(fillDraft(typed('other', 'fr'), sent('en'), ['language'], sent('fr'))), 'en');
+  assert.equal(language(fillDraft(typed('it', ''), sent('de'), ['language'], sent('it'))), 'de');
+  // Reload replaces whatever is there.
+  assert.equal(language(fillDraft(typed('other', 'de'), sent('fr'), ['language'])), 'fr');
+});
+

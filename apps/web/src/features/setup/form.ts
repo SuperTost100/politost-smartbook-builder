@@ -142,10 +142,8 @@ export function fillDraft(d: Draft, v: SetupValues, keys: readonly FieldKey[], s
     else if (k === 'slug') { if (!sent || d.slug === sent.slug) next.slug = v.slug; next.slugTouched = true; }
     else if (k === 'authors') { if (!sent || same(splitAuthors(d.authors), sent.authors)) next.authors = v.authors.join(', '); }
     else if (k === 'language') {
-      const choice = langChoice(v.language);
-      const sentChoice = sent && langChoice(sent.language);
-      if (!sent || d.lang === sentChoice) next.lang = choice;
-      if (choice === 'other' && (!sent || sentChoice !== 'other' || d.otherLang.trim() === sent.language)) next.otherLang = v.language;
+      // The choice and the text of "Other" make one value: they are compared and changed together.
+      if (!sent || valuesOf(d).language === sent.language) { next.lang = langChoice(v.language); if (next.lang === 'other') next.otherLang = v.language; }
     }
     else if (k === 'audience') { if (!sent || d.audience === sent.audience) next.audience = v.audience; }
     else if (k === 'goals') { if (!sent || d.goals === sent.goals) next.goals = v.goals; }
