@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,22 @@ import { Db, newId, now } from '../db/db.ts';
 import { Events } from '../events.ts';
 import { Queue, TaskError, WaitForUser } from './queue.ts';
 
+/** What a test started. A test that fails half-way never reaches its own stop(), and a timer left running keeps the whole test run alive. */
+const started: (() => void)[] = [];
+afterEach(() => { for (const stop of started.splice(0)) stop(); });
+
+function newQueue(...args: ConstructorParameters<typeof Queue>) {
+  const queue = new Queue(...args);
+  started.push(() => void queue.stop());
+  return queue;
+}
+
+function repeat(fn: () => void) {
+  const timer = setInterval(fn, 10);
+  started.push(() => clearInterval(timer));
+  return timer;
+}
+
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'sbq-'));
   const file = join(dir, 'db.sqlite');
@@ -14,7 +30,7 @@ function setup() {
   const projectId = newId();
   db.insert('projects', { id: projectId, slug: 'p', title: 'P', subject: 'S', created_at: now(), updated_at: now() });
   const events = new Events(db);
-  const queue = new Queue(db, events, () => 2);
+  const queue = newQueue(db, events, () => 2);
   return { db, events, queue, projectId, file };
 }
 
@@ -54,7 +70,7 @@ test('retries temporary failures, then fails; quota waits keep attempts', async 
     { kind: 'quota', key: 'q', label: 'q' },
   ]);
   // Make backoff immediate for the test.
-  const tick = setInterval(() => db.run(`UPDATE tasks SET retry_at = 0 WHERE key = 'f' AND state = 'retry_wait'`), 10);
+  const tick = repeat(() => db.run(`UPDATE tasks SET retry_at = 0 WHERE key = 'f' AND state = 'retry_wait'`));
   queue.start();
   await until(() => queue.tasks(runId).find((t) => t.kind === 'flaky')!.state === 'failed');
   await until(() => queue.tasks(runId).find((t) => t.kind === 'quota')!.state === 'retry_wait');
@@ -97,7 +113,7 @@ test('a crash mid-task requeues the task on restart without repeating finished w
   // Simulate a crash: drop the queue object without stopping it cleanly.
   await queue.stop();
   db.run(`UPDATE tasks SET state = 'running' WHERE key = 'b'`);
-  const queue2 = new Queue(db, events, () => 2);
+  const queue2 = newQueue(db, events, () => 2);
   let resumed = false;
   queue2.register('first', async () => { firstRuns++; return 1; });
   queue2.register('slow', async () => { resumed = true; return 2; });
@@ -291,12 +307,13 @@ test("'later' retries without consuming attempts and shows no wait reason", asyn
   let calls = 0;
   queue.register('barrier', async () => { calls++; if (calls < 3) throw new TaskError('not yet', 'later'); return 'done'; });
   const runId = queue.createRun(projectId, 'generate', [{ kind: 'barrier', key: 'b', label: 'b', maxAttempts: 1 }]);
-  const tick = setInterval(() => db.run(`UPDATE tasks SET retry_at = 0 WHERE state = 'retry_wait'`), 10);
   queue.start();
   await until(() => calls === 1 && queue.tasks(runId)[0].state === 'retry_wait');
   assert.equal(queue.tasks(runId)[0].attempts, 0);
   assert.equal(queue.tasks(runId)[0].waitReason, null);
   assert.equal(queue.runSummary(runId)!.waiting, null);
+  // Only now: a retry made due before the checks above could start before they see the task waiting.
+  const tick = repeat(() => db.run(`UPDATE tasks SET retry_at = 0 WHERE state = 'retry_wait'`));
   await until(() => queue.runSummary(runId)!.status === 'completed');
   clearInterval(tick);
   await queue.stop();
@@ -325,7 +342,7 @@ test('runSummary tells an author wait from a quota wait and gives the retry time
 
 test('no more than 12 tasks run at once across pools', async () => {
   const { db, projectId } = setup();
-  const queue = new Queue(db, new Events(db), () => 10);
+  const queue = newQueue(db, new Events(db), () => 10);
   let running = 0;
   let peak = 0;
   let release!: () => void;
