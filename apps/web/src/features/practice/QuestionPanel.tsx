@@ -273,7 +273,7 @@ function Body({ pid, d, chapters, onFilled, onDirty, onDeleted }: { pid: string;
 }
 
 const WHY_NOT = {
-  edited: 'You edited this question, so the AI does not read it again. Correct the text below.',
+  edited: 'You or an agent edited this question, so the AI does not read it again. Correct the text below.',
   'no-page': 'No page of your files holds this question. Correct the text below.',
   'left-out': 'Its file is left out of the book in Sources, so its page cannot be read. Correct the text below.',
 };
@@ -309,7 +309,7 @@ function Changes({ pid, items, locked }: { pid: string; items: AiChange[]; locke
   const order = [...items].sort((a, b) => TEXTS.indexOf(a.field ?? 'statement') - TEXTS.indexOf(b.field ?? 'statement'));
   return (
     <section className="pr-change" aria-label="Changed by AI">
-      <div className="pr-tags"><ChangedByAi /><span className="ui-muted">{[timeAgo(items[0]!.createdAt), model, items[0]!.reason === 'read-again' ? 'read again from its page' : items[0]!.reason === 'fix' ? 'fix for a finding' : 'rewritten'].filter(Boolean).join(', ')}</span></div>
+      <div className="pr-tags"><ChangedByAi /><span className="ui-muted">{[timeAgo(items[0]!.createdAt), model, items[0]!.reason === 'read-again' ? 'read again from its page' : items[0]!.reason === 'fix' ? 'fix for a finding' : items[0]!.reason === 'agent' ? 'edit by an agent' : 'rewritten'].filter(Boolean).join(', ')}</span></div>
       {order.map((c) => (
         <div key={c.id} className="pr-change__pair">
           <LivePreview source={c.before} label={`${PART_LABEL[c.field ?? 'statement']} before`} />

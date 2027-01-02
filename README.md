@@ -45,6 +45,8 @@ It runs on your computer. The AI work goes through the command-line tools you al
 
 Your edits are never overwritten. AI output that arrives after you changed a section becomes a proposal you accept or reject.
 
+Your own AI agents can work on a book too. Claude Code, Codex and other MCP clients can [connect to the service](docs/SETUP.md#connect-an-ai-agent-mcp) to read a book, correct passages and report problems, and you can undo each of their edits.
+
 <table>
   <tr>
     <td width="50%">

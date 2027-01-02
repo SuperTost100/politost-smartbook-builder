@@ -77,8 +77,8 @@ export interface AiChange {
   /** The section, or the chapter for its introduction. For a question, the chapter it belongs to. */
   nodeId: string | null;
   questionId: string | null;
-  /** fix: for a finding. rewrite: asked with Regenerate or Rewrite with AI. read-again: a question read again from its exam page. */
-  reason: 'fix' | 'rewrite' | 'read-again';
+  /** fix: for a finding. rewrite: asked with Regenerate or Rewrite with AI. read-again: a question read again from its exam page. agent: an edit by an AI agent connected over MCP. */
+  reason: 'fix' | 'rewrite' | 'read-again' | 'agent';
   runId: string | null;
   /** The findings it answered. Undo opens them again. */
   issueIds: string[];

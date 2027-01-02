@@ -75,6 +75,8 @@ export const paths = {
   /** Same for Claude Code web calls. */
   claudeHome: (c: Config) => join(c.dataDir, 'claude-home'),
   lanToken: (c: Config) => join(c.dataDir, 'lan-token'),
+  /** The key of the MCP endpoint. Separate from the access token, because it opens less: see mcp/index.ts. */
+  mcpKey: (c: Config) => join(c.dataDir, 'mcp-key'),
   /** PID of the service using the data directory. */
   lock: (c: Pick<Config, 'dataDir'>) => join(c.dataDir, 'service.pid'),
 };
