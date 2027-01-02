@@ -2,7 +2,7 @@
 import type { JobProgress, ReviewScope, RunSummary, TaskState } from '@smartbuilder/domain';
 import { type Db, json } from '../db/db.ts';
 
-interface JobRun { id: string; projectId: string; kind: RunSummary['kind']; ended: boolean; snapshot: { nodeIds?: string[]; reviewScope?: ReviewScope; outcome?: JobProgress }; fixesIssues: boolean }
+interface JobRun { id: string; projectId: string; kind: RunSummary['kind']; ended: boolean; snapshot: { nodeIds?: string[]; reviewScope?: ReviewScope; readAgain?: number; outcome?: JobProgress }; fixesIssues: boolean }
 
 /** How many tasks of a kind are in a state. */
 export interface KindCount { kind: string; state: TaskState; n: number }
@@ -12,33 +12,39 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 export function describeJob(db: Db, run: JobRun, kinds: KindCount[]): { title: string; progress: JobProgress } {
   if (run.fixesIssues) return fixJob(db, run);
-  return { title: titleOf(db, run, kinds), progress: run.kind === 'prepare' ? filesRead(db, run.id) ?? countUp('step', kinds) : progressOf(run, kinds) };
+  return { title: titleOf(db, run, kinds), progress: run.kind === 'prepare' ? filesRead(db, run.id) ?? countUp('step', kinds) : progressOf(db, run, kinds) };
 }
 
 // ---------- progress ----------
 
-/** Counts the tasks of the kinds that stand for one section, chapter or question each. Every task is a step when the job has none. */
-function progressOf(run: JobRun, kinds: KindCount[]): JobProgress {
+/** Counts the tasks of the kinds that stand for one section or chapter each, or else the questions. Every task is a step when the job has neither. */
+function progressOf(db: Db, run: JobRun, kinds: KindCount[]): JobProgress {
   const pick = (unit: JobProgress['unit'], kind: string): JobProgress | null => {
     const rows = kinds.filter((k) => k.kind === kind);
     return rows.length ? countUp(unit, rows) : null;
   };
   const counted = run.kind === 'generate' ? pick('section', 'section.draft')
-    : run.kind === 'review' ? pick('chapter', 'chapter.review') ?? pick('question', 'question.verify')
+    : run.kind === 'review' ? pick('chapter', 'chapter.review') ?? questionsDone(db, run.id)
       : run.kind === 'figures' ? pick('section', 'section.figures')
         : run.kind === 'research' ? pick('section', 'section.research') : null;
   return counted ?? countUp('step', kinds);
 }
 
-/** Reading the sources counts files. A file goes through several tasks, and is done when all of them are. Null for a job that reads none. */
-function filesRead(db: Db, runId: string): JobProgress | null {
-  const files = db.all<{ running: number; failed: number; left: number; stopped: number }>(
+/** Reading the sources counts files. A file goes through several tasks. Null for a job that reads none. */
+const filesRead = (db: Db, runId: string) => eachDone(db, runId, 'file', `kind LIKE 'resource.%'`, 'resourceId');
+
+/** A question is read, checked, or both: one that is read again and is in the book has a task for each. Null for a job with no question. */
+const questionsDone = (db: Db, runId: string) => eachDone(db, runId, 'question', `kind IN ('question.import', 'question.verify')`, 'questionId');
+
+/** Counts what the tasks work on, named by `field` of their input. One is done when all its tasks are. */
+function eachDone(db: Db, runId: string, unit: JobProgress['unit'], kinds: string, field: string): JobProgress | null {
+  const each = db.all<{ running: number; failed: number; left: number; stopped: number }>(
     `SELECT SUM(state = 'running') AS running, SUM(state = 'failed') AS failed, SUM(state NOT IN ('succeeded', 'skipped', 'cancelled')) AS left, SUM(state = 'cancelled') AS stopped FROM tasks
-     WHERE run_id = ? AND kind LIKE 'resource.%' GROUP BY COALESCE(json_extract(input, '$.resourceId'), id)`, runId);
-  if (!files.length) return null;
-  const n = (test: (f: (typeof files)[number]) => boolean) => files.filter(test).length;
+     WHERE run_id = ? AND ${kinds} GROUP BY COALESCE(json_extract(input, '$.${field}'), id)`, runId);
+  if (!each.length) return null;
+  const n = (test: (f: (typeof each)[number]) => boolean) => each.filter(test).length;
   return {
-    unit: 'file', total: files.length, done: n((f) => !f.left && !f.stopped), now: n((f) => f.running > 0), failed: n((f) => !f.running && f.failed > 0),
+    unit, total: each.length, done: n((f) => !f.left && !f.stopped), now: n((f) => f.running > 0), failed: n((f) => !f.running && f.failed > 0),
     queued: n((f) => !f.running && !f.failed && f.left > 0),
   };
 }
@@ -156,6 +162,7 @@ function titleOf(db: Db, run: JobRun, kinds: KindCount[]): string {
     }
     case 'review': {
       const scope = run.snapshot.reviewScope;
+      if (run.snapshot.readAgain) return `Reading ${plural(run.snapshot.readAgain, 'question')} again`;
       if (total('question.import') || total('question.verify')) {
         const n = scope && 'exercises' in scope ? scope.exercises : total('question.verify');
         // An exam question is read from its page first, and then checked.

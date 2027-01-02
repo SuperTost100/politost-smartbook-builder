@@ -2,7 +2,6 @@
 import type { BookPlace, FindingAnswer, FindingGroupInfo, FindingRow, FindingsOverview, IssueSeverity, JobView } from '@smartbuilder/domain';
 import { SEVERITY_LABEL } from '@smartbuilder/domain';
 import { formulaLabel } from '@smartbuilder/content/plaintext';
-import { diffSeq } from '../../lib/diff';
 import { plural } from '../../lib/format';
 import { readable } from '../../lib/readable';
 import { countsLine, jobName, whenText } from '../run/jobText';
@@ -47,42 +46,6 @@ export function passageSource(source: string, numbers?: Record<string, string>):
     return numbers && Object.hasOwn(numbers, key) ? `:::formula{id="${numbers[key]}" label="${formulaLabel(attr(attrs, 'label'))}"}` : all;
   });
   return readable(numbered, numbers);
-}
-
-export interface WordPart { type: 'eq' | 'del' | 'add'; text: string }
-
-/** What changed between two passages, in whole words. A formula counts as one word, so it is never marked in the middle. */
-export function wordChanges(before: string, after: string): WordPart[] {
-  const words = (s: string) => s.match(/\$\$[\s\S]*?\$\$|[^\s$]*\$[^$\n]*\$[^\s$]*|\s+|[^\s$]+|\$/g) ?? [];
-  const parts: WordPart[] = [];
-  let del = '';
-  let add = '';
-  let space = '';
-  const flush = () => {
-    if (del.trim()) parts.push({ type: 'del', text: del });
-    if (add) parts.push({ type: 'add', text: add });
-    del = add = '';
-  };
-  for (const op of diffSeq(words(before), words(after))) {
-    if (op.type === 'eq') {
-      // A space between two changed words belongs to the change: one mark over "two words" reads better than two marks.
-      if ((del || add) && !op.a!.trim()) { space += op.a!; continue; }
-      flush();
-      const last = parts.at(-1);
-      if (last?.type === 'eq') last.text += space + op.a!;
-      else parts.push({ type: 'eq', text: space + op.a! });
-      space = '';
-      continue;
-    }
-    del += space;
-    add += space;
-    space = '';
-    if (op.type === 'del') del += op.a!;
-    else add += op.b!;
-  }
-  flush();
-  if (space) parts.push({ type: 'eq', text: space });
-  return parts;
 }
 
 // ---------- places and groups ----------
@@ -217,26 +180,6 @@ export function nextAction(o: FindingsOverview, job: Pick<JobView, 'title' | 'pr
 
 /** The counts of the fix job in one sentence: "27 fixed, 3 being fixed now, 8 in the queue, 1 could not be fixed." */
 export const fixCounts = (job: Pick<JobView, 'progress' | 'run'>): string => [job.progress.done ? `${job.progress.done} fixed` : '', countsLine(job).replace(/\.$/, '')].filter(Boolean).join(', ').concat('.');
-
-/**
- * A passage as running text, for the marks inside it: a box is its title and its text, a heading its words, and a formula of
- * its own has no empty lines around it. The boxes themselves are in "Before and after".
- */
-export function flowText(source: string, numbers?: Record<string, string>): string {
-  return passageSource(source, numbers)
-    .replace(/^\s*:{3,}\w+(?:\{(.*)\})?[ \t]*$/gm, (_, attrs: string | undefined) => attr(attrs ?? '', 'title'))
-    .replace(/^\s*:{3,}[ \t]*$/gm, '')
-    .replace(/^#{1,6} +/gm, '')
-    .replace(/\s*(\$\$[\s\S]*?\$\$)\s*/g, '\n$1\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-/** Before and after in one text. A change that running text does not show, such as another kind of box, is marked in the source. */
-export function markedParts(before: string, after: string, numbers?: Record<string, string>): WordPart[] {
-  const [a, b] = [flowText(before, numbers), flowText(after, numbers)];
-  return a === b ? wordChanges(passageSource(before, numbers), passageSource(after, numbers)) : wordChanges(a, b);
-}
 
 /** The refused changes: the ones on the screen each with its reason, and the others counted by reason, because their place is not loaded. */
 export function refusedLines<C extends { id: string }>(refused: { id: string; reason: string }[], loaded: C[]): [{ change: C; reason: string }[], [reason: string, n: number][]] {

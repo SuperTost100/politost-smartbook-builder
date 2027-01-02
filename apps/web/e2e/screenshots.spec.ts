@@ -24,7 +24,7 @@ for (const size of sizes) {
       test('projects', async ({ page }) => { await page.goto('/'); await expect(page.getByRole('heading', { name: 'Books' })).toBeVisible(); await shot(page, 'projects'); });
       test('sources', async ({ page }) => { await page.goto('/books/p1/sources'); await expect(page.getByRole('group', { name: 'The 142 pages' })).toBeVisible(); await shot(page, 'sources'); });
       test('outline', async ({ page }) => { await page.goto('/books/p1/outline'); await expect(page.getByRole('heading', { name: 'Topic coverage' })).toBeVisible(); await shot(page, 'outline'); });
-      test('manuscript', async ({ page }) => { await page.goto('/books/p1/manuscript/s1'); await expect(page.locator('.ms-block').first()).toBeVisible(); await page.locator('.ms-block').nth(2).click(); await expect(page.locator('.ev-img.is-in').first()).toBeVisible(); await shot(page, 'manuscript'); });
+      test('manuscript', async ({ page }) => { await page.goto('/books/p1/manuscript/s1'); await expect(page.locator('.ms-block').first()).toBeVisible(); await page.locator('.ms-block').nth(2).locator('.ms-content').click(); await page.locator('.ms-actions').getByRole('button', { name: /^Sources/ }).click(); await expect(page.locator('.ev-img.is-in').first()).toBeVisible(); await shot(page, 'manuscript'); });
     });
   }
 }
@@ -33,7 +33,7 @@ test.describe('extra screens', () => {
   test.beforeEach(async ({ page }) => { await mockApi(page); });
   test('manuscript with proposal and editor', async ({ page }) => {
     await page.goto('/books/p1/manuscript/s2');
-    await expect(page.getByText('AI proposal ready')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Rewrite by AI' })).toBeVisible();
     await page.waitForTimeout(400);
     await page.screenshot({ path: 'e2e/screenshots/manuscript-proposal-1440-light.png' });
     await page.goto('/books/p1/manuscript/s1');

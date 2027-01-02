@@ -2,34 +2,65 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { parseChapterMarkdown, type FormulaRef } from '@politost/content-core';
-import type { SectionView } from '@smartbuilder/domain';
+import { boxOpening, splitBlocks } from '@smartbuilder/content/blocks';
+import type { AiChange, ChapterEntry, ReviewIssue, SectionView } from '@smartbuilder/domain';
 import { api, describeError, errorText, isNotFound } from '../../lib/api';
 import { resolveAssetFrom } from '../../lib/assets';
-import { qk, useAssets, useContents, useProject, useResources, useRun } from '../../lib/queries';
-import { OPEN_ISSUE, QUOTE_NOTE, blockOfIssue, figureNumber, imageFilename, mapSection, quoteState } from '../../lib/blocks';
-import { timeAgo } from '../../lib/format';
-import { useBookId, useDocumentTitle, useMediaQuery } from '../../lib/hooks';
-import { Icon } from '../../components/Icon';
+import { OPEN_ISSUE, QUOTE_NOTE, blockOfIssue, figureNumber, imageFilename, mapSection, quoteState, type MappedBlock } from '../../lib/blocks';
+import { plural, runTitle } from '../../lib/format';
+import { useBookId, useDocumentTitle } from '../../lib/hooks';
+import { qk, useAssets, useContents, useProject, useResources, useRuns } from '../../lib/queries';
+import { BOX_WORDS } from '../../reader/render';
+import { AiWorking, Fold, InQueue, NextBlock, StepHead } from '../../components/Path';
 import { Dialog } from '../../components/Dialog';
+import { Menu } from '../../components/Menu';
 import { useToast } from '../../components/Toast';
-import { splitBlocks } from '@smartbuilder/content/blocks';
-import { BlockView, type BlockEdit, type Cite, type FigureInfo } from './BlockView';
+import { useModelLabel, useRouteLabel } from '../sources/data';
+import { modelsPhrase } from '../sources/model';
+import { BlockView, type BlockEdit, type FigureInfo, type PanelName } from './BlockView';
+import { AllChanges, ChangeCard, RewriteCard, rewriteRows, useRewrite, type ChangePart } from './ChangeCard';
+import { changeRows } from './changeRows';
+import { ChapterList } from './ChapterList';
+import { DiffList } from './DiffList';
 import { DrawGhost } from './DrawGhost';
 import { FigureDialog } from './FigureDialog';
-import { DiffList } from './DiffList';
-import { EvidenceDrawer, IssueGroup } from './EvidenceDrawer';
-import { HistoryDialog } from './HistoryDialog';
-import { ProposalBanner } from './ProposalBanner';
 import { FiguresDialog } from './FiguresDialog';
-import { RegenerateDialog } from './RegenerateDialog';
-import { Rail, RailLegend } from './Rail';
+import { FindingList, type Lock } from './FindingList';
+import { HistoryView } from './HistoryView';
+import { nextStep } from './next';
+import { ReadingContext, type Reading } from './Passage';
+import { RegenerateDialog, type RewriteTarget } from './RegenerateDialog';
+import { NO_REPORT, ReportPanel } from './ReportPanel';
+import { SourcesPanel, type Cite } from './SourcesPanel';
+import { useRefresh } from './useRefresh';
 import { useSection, useSectionEditor } from './useSectionEditor';
-import { useReportSelection } from './ReportSelection';
+import { firstPick, useSentencePick, type Pick } from './useSentencePick';
+import { madeBy, when } from './words';
+import { useReadAnswers, WithoutText } from './WithoutText';
+import { WriteSwitch } from './WriteSwitch';
 import './manuscript.css';
-import './rail.css';
 
-const RAIL_KEY = 'smartbuilder.rail';
+/** Shared, so a passage with none of them keeps the same props and is not drawn again. */
+const NONE: never[] = [];
 
+interface Part { id: string; name: string; number: string }
+/** The introductions and sections of the book, in reading order. */
+const partsOf = (chapters: ChapterEntry[]): Part[] => chapters.flatMap((c) => [
+  ...(c.hasIntro || c.intro ? [{ id: c.chapterId, name: `Introduction to chapter ${c.number}`, number: String(c.number) }] : []),
+  ...c.sections.map((s, i) => ({ id: s.sectionId, name: `${c.number}.${i + 1} ${s.title}`, number: `${c.number}.${i + 1}` })),
+]);
+
+/** What a passage is called where the text around it is out of sight: a box by its name, the rest "this passage". */
+function nameOf(b: MappedBlock): string {
+  const box = boxOpening(b.source.split('\n')[0]);
+  if (!box) return b.kind === 'image' ? 'this figure' : 'this passage';
+  const attr = (k: string) => box.attrs.find(([key]) => key === k)?.[1];
+  const kind = attr('kind');
+  const word = box.name === 'theorem' && kind && kind in BOX_WORDS ? BOX_WORDS[kind as keyof typeof BOX_WORDS] : BOX_WORDS[box.name];
+  return attr('title') ? `"${word} (${attr('title')})"` : `"${word}"`;
+}
+
+/** The Chapters view of Write: the chapter list and one section, with its sources, its findings and what the AI did to it. */
 export default function ManuscriptPage() {
   const pid = useBookId();
   const { nodeId } = useParams();
@@ -38,23 +69,26 @@ export default function ManuscriptPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const contents = useContents(pid);
-  const project = useProject(pid);
+  const project = useProject(pid).data;
   const resources = useResources(pid);
   const assetsQ = useAssets(pid);
   const chapters = useMemo(() => contents.data?.chapters ?? [], [contents.data]);
+  const refresh = useRefresh(pid);
 
-  const narrow = useMediaQuery('(max-width: 1099px)');
-  const [railOpen, setRailOpen] = useState(() => localStorage.getItem(RAIL_KEY) !== 'closed');
-  const [railDrawer, setRailDrawer] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [regen, setRegen] = useState<{ selection?: string } | null>(null);
+  const [rewriteAsk, setRewriteAsk] = useState<RewriteTarget | null>(null);
   const [figuresOpen, setFiguresOpen] = useState(false);
   const [figureAt, setFigureAt] = useState<number | null>(null);
+  const [addFigureAt, setAddFigureAt] = useState<number | null>(null);
   const [drawing, setDrawing] = useState<{ nodeId: string; runId: string; afterBlock: number } | null>(null);
+  /** The selected passage, the sentence a report is about, and what is open under the passage. */
   const [sel, setSel] = useState<number | null>(null);
-  const [focusNote, setFocusNote] = useState<string | undefined>();
+  const [pick, setPick] = useState<Pick | null>(null);
+  const [panel, setPanel] = useState<{ name: PanelName; note?: string } | null>(null);
   const [focusIdx, setFocusIdx] = useState(0);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const reportText = useRef(NO_REPORT);
   const blocksRef = useRef<HTMLDivElement>(null);
+  const passageAt = (i: number) => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${i}"]`);
 
   // Land on a section when none is in the address.
   const flat = useMemo(() => chapters.flatMap((c) => c.sections.map((s) => ({ c, s }))), [chapters]);
@@ -64,24 +98,26 @@ export default function ManuscriptPage() {
     navigate(`/books/${pid}/manuscript/${first.sectionId}${search.toString() ? `?${search}` : ''}`, { replace: true });
   }, [nodeId, flat, navigate, pid, search]);
 
-  const loc = useMemo(() => {
-    const hit = flat.find((x) => x.s.sectionId === nodeId);
-    if (hit) return { chapter: hit.c, index: flat.filter((x) => x.c.chapterId === hit.c.chapterId).findIndex((x) => x.s.sectionId === nodeId) };
-    const intro = chapters.find((c) => c.chapterId === nodeId);
-    return intro ? { chapter: intro, index: -1 } : null;
-  }, [flat, chapters, nodeId]);
+  const chapter = chapters.find((c) => c.chapterId === nodeId || c.sections.some((s) => s.sectionId === nodeId));
+  const isIntro = chapter?.chapterId === nodeId;
+  const parts = useMemo(() => partsOf(chapters), [chapters]);
+  const partIdx = parts.findIndex((p) => p.id === nodeId);
+  const part = parts[partIdx];
+  const history = search.get('view') === 'history';
 
   const sectionQ = useSection(pid, nodeId);
   const section: SectionView | undefined = sectionQ.data;
   const editor = useSectionEditor(pid, nodeId ?? '', section);
   // An address that names no section of the outline: there is nothing to preview, to illustrate or to bring back with a reload.
   const missing = isNotFound(sectionQ.error);
-  useDocumentTitle(section?.title ?? (missing ? 'Section not found' : 'Manuscript'));
 
-  useEffect(() => { setSel(null); setFocusIdx(0); setFocusNote(undefined); setFigureAt(null); }, [nodeId]);
+  useEffect(() => { setSel(null); setPick(null); setPanel(null); setFocusIdx(0); setFigureAt(null); setAddFigureAt(null); reportText.current = NO_REPORT; }, [nodeId]);
 
   const mapped = useMemo(() => (section ? mapSection(section) : null), [section]);
-  const blocks = mapped?.blocks ?? [];
+  const blocks = mapped?.blocks ?? NONE as MappedBlock[];
+  const title = isIntro && chapter ? `Introduction to chapter ${chapter.number}` : mapped?.heading?.title ?? section?.title ?? '';
+  const shortName = isIntro ? title : part?.number ?? 'this section';
+  useDocumentTitle(section ? `${history ? 'History: ' : ''}${title}` : missing ? 'Section not found' : 'Write');
 
   // Extras links here with ?figure=<file>: open that figure's dialog once, then drop the parameter so a reload does not open it again.
   // The section in the cache can be older than the figure the link names, so the section is fetched again first and the parameter
@@ -129,21 +165,20 @@ export default function ManuscriptPage() {
   }, [openAt, figureAt, blocks]);
   const figureOpener = useRef<HTMLElement | null>(null);
   const onEditFigure = useCallback((i: number, opener: HTMLElement) => { figureOpener.current = opener; figureFile.current = null; setFigureAt(i); }, []);
-  // The dialog is removed from the page when it closes, so the browser cannot return focus: do it here, to the button that opened it
-  // (on a narrow screen that is the one in the evidence drawer, because the drawer covers the block's own buttons).
+  // The dialog is removed from the page when it closes, so the browser cannot return focus: do it here, to the button that opened it.
   const closeFigure = useCallback(() => {
     const at = figureAt;
     const opener = figureOpener.current;
     figureOpener.current = null;
     setFigureAt(null);
-    if (at !== null) requestAnimationFrame(() => (opener?.isConnected ? opener : blocksRef.current?.querySelector<HTMLElement>(`[data-block="${at}"]`))?.focus());
+    if (at !== null) requestAnimationFrame(() => (opener?.isConnected ? opener : passageAt(at))?.focus());
   }, [figureAt]);
 
   // Chapter-wide formula index and figure URLs, from the compiled chapter.
   const previewQ = useQuery({
-    queryKey: qk.preview(pid, loc?.chapter.chapterId ?? ''),
-    queryFn: () => api('GET /api/projects/:id/chapters/:chapterId/preview', { params: { id: pid, chapterId: loc!.chapter.chapterId } }),
-    enabled: !!loc && !!section?.current,
+    queryKey: qk.preview(pid, chapter?.chapterId ?? ''),
+    queryFn: () => api('GET /api/projects/:id/chapters/:chapterId/preview', { params: { id: pid, chapterId: chapter!.chapterId } }),
+    enabled: !!chapter && !!section?.current,
     staleTime: 30_000,
   });
   const formulaIndex = useMemo(() => {
@@ -152,27 +187,114 @@ export default function ManuscriptPage() {
     return m;
   }, [previewQ.data]);
   const assets = previewQ.data?.assets;
-  const resolveAsset = useCallback((src: string) => resolveAssetFrom(assets, src), [assets]);
+  const numbers = contents.data?.formulaNumbers;
+  const reading = useMemo<Reading>(() => ({ pid, nodeId: nodeId ?? '', chapterNumber: chapter?.number ?? 0, formulaIndex, numbers, resolveAsset: (src) => resolveAssetFrom(assets, src) }), [pid, nodeId, chapter?.number, formulaIndex, numbers, assets]);
 
-  // Evidence notes and open issues per block.
-  const notesById = useMemo(() => new Map((section?.evidence?.notes ?? []).map((n, i) => [n.id, { n: i + 1, note: n }])), [section?.evidence]);
-  const citesFor = (i: number): Cite[] => (section?.current?.citations?.[String(i)] ?? []).map((id) => notesById.get(id)).filter((x): x is Cite => !!x);
+  // The source notes of each passage.
+  const cites = useMemo(() => {
+    const notes = new Map((section?.evidence?.notes ?? []).map((note, i) => [note.id, { n: i + 1, note }]));
+    return new Map(Object.entries(section?.current?.citations ?? {}).map(([i, ids]) => [Number(i), ids.map((id) => notes.get(id)).filter((x): x is Cite => !!x)]));
+  }, [section?.evidence, section?.current?.citations]);
+
+  // What the unfinished jobs hold: the passage of each finding under repair, and the one passage a rewrite was asked for.
+  const jobs = section?.jobs ?? NONE;
+  const runs = useRuns(jobs.length ? pid : undefined).data;
   const openIssues = useMemo(() => (section?.issues ?? []).filter((i) => OPEN_ISSUE.has(i.status)), [section?.issues]);
-  const { byBlock, unlocated } = useMemo(() => {
-    const byBlock = new Map<number, typeof openIssues>();
-    const unlocated: typeof openIssues = [];
-    for (const issue of openIssues) {
-      const b = blockOfIssue(issue, blocks);
-      if (b === null) unlocated.push(issue); else byBlock.set(b, [...(byBlock.get(b) ?? []), issue]);
+  const { byBlock, whole, locks, rewriting } = useMemo(() => {
+    const locks = new Map<number, Lock>();
+    const lockOf = (job: (typeof jobs)[number] | undefined): Lock => {
+      const run = job && runs?.find((r) => r.id === job.runId);
+      return { state: job?.state ?? 'now', runId: job?.runId ?? null, title: run ? run.title ?? runTitle(run) : null };
+    };
+    // A job over the whole section leaves every passage open: an edit made meanwhile makes its rewrite wait instead.
+    let rewriting: Lock | null = null;
+    for (const job of jobs) {
+      if (job.selection) {
+        const at = blocks.findIndex((b) => b.source.trim() === job.selection!.trim());
+        if (at >= 0 && !locks.has(at)) locks.set(at, lockOf(job));
+      } else if (!job.issueIds.length) rewriting ??= lockOf(job);
     }
-    return { byBlock, unlocated };
-  }, [openIssues, blocks]);
+    const byBlock = new Map<number, ReviewIssue[]>();
+    const whole: ReviewIssue[] = [];
+    for (const issue of openIssues) {
+      const at = blockOfIssue(issue, blocks);
+      const job = jobs.find((j) => j.issueIds.includes(issue.id));
+      if (at === null) whole.push(issue);
+      else if (job || issue.fixing) { if (!locks.has(at)) locks.set(at, lockOf(job)); }
+      else byBlock.set(at, [...(byBlock.get(at) ?? []), issue]);
+    }
+    return { byBlock, whole, locks, rewriting };
+  }, [openIssues, blocks, jobs, runs]);
   const quoteNotes = useMemo(() => new Map(openIssues.flatMap((i) => {
     const state = quoteState(i, blocks);
     return state ? [[i.id, QUOTE_NOTE[state]] as const] : [];
   })), [openIssues, blocks]);
 
-  // Deep link from Review: ?issue=<id> selects the block that issue points at.
+  // What the AI changed here and the author has not kept or undone. The section is readable without it, so an error stays quiet.
+  const changesQ = useQuery({
+    queryKey: [...qk.changes(pid), nodeId],
+    queryFn: () => api('GET /api/projects/:id/changes', { params: { id: pid }, query: { nodeId, limit: 100 } }),
+    enabled: !!section?.current,
+  });
+  const { changesAt, changesElsewhere, changes } = useMemo(() => {
+    const mine = (changesQ.data?.items ?? []).filter((c) => c.nodeId === nodeId && !c.questionId && c.state === 'new');
+    const changesAt = new Map<number, ChangePart[]>();
+    const changesElsewhere: AiChange[] = [];
+    // The service gives the first passage of a change. The others follow it, one for each passage of its text. While one of the
+    // two answers is older than the other, the text can differ, and the change then waits below instead of hiding a passage.
+    const plain = (s: string) => s.replace(/[ \t]+$/gm, '').trim();
+    for (const c of mine) {
+      const own = c.block === null ? [] : splitBlocks(c.after);
+      const start = c.block ?? 0;
+      if (!own.length || !own.every((b, k) => blocks[start + k] && plain(blocks[start + k].source) === plain(b.text))) { changesElsewhere.push(c); continue; }
+      const rows = own.length > 1 ? changeRows(c.before, c.after) : [[{ before: c.before, after: c.after }]];
+      rows.forEach((r, k) => changesAt.set(start + k, [...(changesAt.get(start + k) ?? []), { change: c, rows: r, at: start + k, start, passages: own.length }]));
+    }
+    return { changesAt, changesElsewhere, changes: mine };
+  }, [changesQ.data, nodeId, blocks]);
+
+  // A rewrite the service did not apply shows in the place of its passage when it changes only that one, else above the text.
+  const rewrite = useRewrite(pid, section, refresh);
+  const rewriteAt = useMemo(() => {
+    if (!section?.proposal || !section.current) return null;
+    const { changed } = rewriteRows(section);
+    return changed.length === 1 ? changed[0].at : null;
+  }, [section]);
+  const rewriteCard = section?.proposal ? <RewriteCard key={section.proposal.id} pid={pid} section={section} rewrite={rewrite} /> : null;
+
+  // Rewrites that ended with no new text, at the passage they were asked for or above the text.
+  const answers = useReadAnswers();
+  const noText = (section?.withoutText ?? NONE).filter((r) => !answers.read.includes(r.taskId)).map((r) => ({ ...r, at: r.selection ? blocks.findIndex((b) => b.source.trim() === r.selection!.trim()) : -1 }));
+  const noTextNode = (r: (typeof noText)[number]) => (
+    <WithoutText key={r.taskId} item={r} onRead={() => answers.put(r.taskId)} onAsk={() => setRewriteAsk({ nodeId: nodeId!, selection: r.selection ?? undefined, instruction: r.instruction })} />
+  );
+
+  // A passage the open editor holds already is not shown a second time under it.
+  const { editing: editingIdx, covered, draft, startEdit: beginEdit, cancelEdit, changeText, removeDraftBlock, saving, prepareInsert } = editor;
+  const inEditor = useCallback((i: number) => editingIdx !== null && i > editingIdx && i <= editingIdx + covered, [editingIdx, covered]);
+  const focusBlock = useCallback((i: number) => {
+    const at = Math.max(0, Math.min(blocks.length - 1, i));
+    const n = inEditor(at) ? editingIdx! : at;
+    setFocusIdx(n);
+    requestAnimationFrame(() => passageAt(n)?.focus());
+  }, [blocks.length, inEditor, editingIdx]);
+
+  const select = useCallback((i: number, to?: Pick | null) => {
+    setSel(i); setFocusIdx(i);
+    setPick(to ?? null);
+    // The sources are those of the passage they were opened for.
+    if (sel !== i) setPanel(null);
+  }, [sel]);
+  const deselect = useCallback(() => { setSel(null); setPanel(null); setPick(null); }, []);
+  const openPanel = useCallback((i: number, name: PanelName, note?: string) => {
+    if (sel !== i) setPick(null);
+    setSel(i); setFocusIdx(i);
+    setPanel((p) => (sel === i && p?.name === name && (!note || p.note === note) ? null : { name, note }));
+  }, [sel]);
+  const closePanel = () => { setPanel(null); if (sel !== null) requestAnimationFrame(() => passageAt(sel)?.focus()); };
+  useSentencePick({ blocks, listRef: blocksRef, onPick: select });
+
+  // Deep link from Review: ?issue=<id> selects the passage that finding points at.
   const issueParam = search.get('issue');
   useEffect(() => {
     if (!issueParam || !section) return;
@@ -180,289 +302,270 @@ export default function ManuscriptPage() {
     const b = issue ? blockOfIssue(issue, blocks) : null;
     if (b !== null) {
       setSel(b); setFocusIdx(b);
-      requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${b}"]`)?.scrollIntoView({ block: 'center' }));
+      requestAnimationFrame(() => passageAt(b)?.scrollIntoView({ block: 'center' }));
     }
   }, [issueParam, section?.sectionId, blocks.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A block the open editor holds already is not shown a second time under it.
-  const { editing: editingIdx, covered } = editor;
-  const inEditor = useCallback((i: number) => editingIdx !== null && i > editingIdx && i <= editingIdx + covered, [editingIdx, covered]);
-  const focusBlock = useCallback((i: number) => {
-    const at = Math.max(0, Math.min(blocks.length - 1, i));
-    const n = inEditor(at) ? editingIdx! : at;
-    setFocusIdx(n);
-    requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${n}"]`)?.focus());
-  }, [blocks.length, inEditor, editingIdx]);
+  // Every way to open a passage goes through here, so none opens one that a job holds.
+  const startEdit = useCallback((i: number) => { if (locks.has(i)) return; deselect(); setFocusIdx(i); setAddFigureAt(null); beginEdit(i); }, [beginEdit, deselect, locks]);
+  const askRewrite = useCallback((i: number) => setRewriteAsk({ nodeId: nodeId!, selection: blocks[i]?.source }), [nodeId, blocks]);
+  const figureAfter = sel ?? Math.min(focusIdx, blocks.length - 1);
+  const addFigure = () => { startEdit(figureAfter); setAddFigureAt(figureAfter); };
 
-  const report = useReportSelection({ pid, nodeId, blocks, listRef: blocksRef, evidenceOpen: sel !== null, onClosed: focusBlock });
-
-  const select = useCallback((i: number, note?: string) => { setSel(i); setFocusIdx(i); setFocusNote(note); }, []);
-  // Space on the selected block: the focus is on the block already.
-  const deselect = useCallback(() => { setSel(null); setFocusNote(undefined); }, []);
-  const closeEvidence = useCallback(() => {
-    const was = sel;
-    setSel(null); setFocusNote(undefined);
-    if (was !== null) requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${was}"]`)?.focus());
-  }, [sel]);
-
-  const { startEdit: beginEdit, cancelEdit, draft, changeText, saveDraft, removeDraftBlock, saving } = editor;
-  const startEdit = useCallback((i: number) => { setFocusIdx(i); beginEdit(i); }, [beginEdit]);
-  // Focus returns to the block once the editor has closed (effect below), which can be after a save.
-  const endEdit = cancelEdit;
-  // From the evidence drawer: on a narrow screen it would cover the editor, so it closes as the editor opens (focus goes to the editor).
-  const editFromDrawer = useCallback((i: number) => {
-    setSel(null); setFocusNote(undefined); startEdit(i);
-    // An editor that is already open on this block keeps its place and does not autofocus again, and the drawer's button is gone.
-    if (editingIdx === i) requestAnimationFrame(() => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${i}"] .cm-content`)?.focus());
-  }, [startEdit, editingIdx]);
-  // From the block itself (Enter, double click): on a narrow screen the evidence sheet the click opened would cover the editor too.
-  const editBlock = useCallback((i: number) => {
-    if (narrow) { setSel(null); setFocusNote(undefined); }
-    startEdit(i);
-  }, [narrow, startEdit]);
-  const onRegenerate = useCallback((i: number) => setRegen({ selection: blocks[i]?.source }), [blocks]);
-  const [compareOpen, setCompareOpen] = useState(false);
-  // Leaving a block whose section changed elsewhere does nothing but point the author at the notice's choices.
+  // Leaving a passage whose section changed elsewhere does nothing but point the author at the notice's choices.
   const compareRef = useRef<HTMLButtonElement>(null);
   const noticeAsks = editor.noticeAsks;
   useEffect(() => { if (noticeAsks > 0) compareRef.current?.focus(); }, [noticeAsks]);
+  const saveText = editor.state.kind === 'saving' ? 'Saving…' : editor.state.kind === 'saved' ? 'Saved' : editor.state.kind === 'error' ? `Couldn't save: ${editor.state.reason}` : '';
   const blockedEdit = editor.changedElsewhere;
+  const canDraw = !!project?.options.figures;
   const editProps = useMemo<BlockEdit | undefined>(() => (draft ? {
-    text: draft.text, baseText: draft.baseText, saved: !!draft.saved, saving, blocked: blockedEdit,
-    onChange: changeText, onSave: saveDraft, onDelete: removeDraftBlock, onCancel: endEdit,
-    addFigure: { pid, nodeId: nodeId ?? '', drawing: !!project.data?.options.figures, prepare: editor.prepareInsert, onDrawing: (run, afterBlock) => setDrawing({ nodeId: nodeId ?? '', runId: run.id, afterBlock }) },
-  } : undefined), [draft, saving, blockedEdit, changeText, saveDraft, removeDraftBlock, endEdit, pid, nodeId, project.data?.options.figures, editor.prepareInsert]);
+    text: draft.text, saving, blocked: blockedEdit, status: saveText, onChange: changeText, onDelete: removeDraftBlock, onDone: cancelEdit,
+    addFigure: { pid, nodeId: nodeId ?? '', drawing: canDraw, startOpen: addFigureAt !== null, prepare: prepareInsert, onDrawing: (run, afterBlock) => setDrawing({ nodeId: nodeId ?? '', runId: run.id, afterBlock }) },
+  } : undefined), [draft, saving, blockedEdit, saveText, changeText, removeDraftBlock, cancelEdit, pid, nodeId, canDraw, addFigureAt, prepareInsert]);
 
-  // Return focus to the block after a save closes the editor.
+  // Return focus to the passage after a save closes the editor.
   const wasEditing = useRef<number | null>(null);
   useEffect(() => {
-    if (wasEditing.current !== null && editor.editing === null) {
+    if (wasEditing.current !== null && editingIdx === null) {
       const i = wasEditing.current;
-      // Not when another block's editor has opened meanwhile (leaving one block for another): it holds the focus. And not
-      // when the author has already moved to another block: taking the focus back would make their next key act on this one.
+      // Not when another passage's editor has opened meanwhile (leaving one for another): it holds the focus. And not
+      // when the author has already moved to another passage: taking the focus back would make their next key act on this one.
       requestAnimationFrame(() => {
-        const blocks = blocksRef.current;
-        const moved = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && !!blocks?.contains(document.activeElement);
-        if (!blocks?.querySelector('.ms-edit') && !moved) blocks?.querySelector<HTMLElement>(`[data-block="${i}"]`)?.focus();
+        const list = blocksRef.current;
+        const moved = document.activeElement instanceof HTMLElement && document.activeElement !== document.body && !!list?.contains(document.activeElement);
+        if (!list?.querySelector('.ms-edit') && !moved) passageAt(i)?.focus();
       });
     }
-    wasEditing.current = editor.editing;
-  }, [editor.editing]);
+    wasEditing.current = editingIdx;
+  }, [editingIdx]);
 
-  const setSectionData = (sv: SectionView) => {
-    qc.setQueryData(qk.section(pid, nodeId!), sv);
-    void qc.invalidateQueries({ queryKey: qk.contents(pid) });
-    void qc.invalidateQueries({ queryKey: qk.preview(pid, sv.chapterId) });
-    void qc.invalidateQueries({ queryKey: qk.issues(pid) });
-  };
-
-  const draftSection = useMutation({
+  const onError = (e: unknown) => toast(errorText(e), { tone: 'danger' });
+  const seeJob = (runId: string) => ({ action: { label: 'See the job', to: `/books/${pid}/run/${runId}` } });
+  const write = useMutation({
     mutationFn: () => api('POST /api/projects/:id/runs', { params: { id: pid }, body: { kind: 'generate', scope: { nodeIds: [nodeId!] } } }),
-    onSuccess: () => { toast('Drafting started', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+    onSuccess: (run) => { toast('The AI is writing this section', seeJob(run.id)); refresh(); }, onError,
   });
-
   const research = useMutation({
     mutationFn: () => api('POST /api/projects/:id/sections/:nodeId/research', { params: { id: pid, nodeId: nodeId! } }),
-    onSuccess: () => { toast('Looking for outside sources. Additions arrive as a proposal.', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+    onSuccess: (run) => { toast('Looking for outside sources. What it adds waits for you as a rewrite.', seeJob(run.id)); refresh(); }, onError,
+  });
+  const gate = project?.points?.gate?.kind === 'chapter' ? project.points.gate : null;
+  const approve = useMutation({
+    mutationFn: () => api('POST /api/tasks/:taskId/resolve', { params: { taskId: gate!.taskId }, body: { decision: 'continue' } }),
+    onSuccess: () => { toast('Chapter approved. The AI is writing the rest.', seeJob(gate!.runId)); refresh(); }, onError,
   });
 
-  // Which sections are being drafted right now: running task labels that name the section.
-  const activeRun = project.data?.activeRun;
-  const runDetail = useRun(activeRun && (activeRun.kind === 'generate' || activeRun.kind === 'regenerate' || activeRun.kind === 'figures') ? activeRun.id : undefined);
-  const draftingTitles = useMemo(() => {
-    const running = (runDetail.data?.tasks ?? []).filter((t) => t.state === 'running').map((t) => t.label.toLowerCase());
-    return flat.map((x) => x.s.title.toLowerCase()).filter((t) => running.some((l) => l.includes(t)));
-  }, [runDetail.data, flat]);
+  const rev = section?.current ?? null;
+  const model = useModelLabel(rev?.model);
+  const writer = modelsPhrase([useRouteLabel('writer')]) || 'the AI';
+  const head = (
+    <StepHead step="write" lede="Read the book, edit a passage and see where each passage comes from.">
+      <WriteSwitch pid={pid} view="chapters" questions={project?.counts.questions} />
+    </StepHead>
+  );
 
-  const toggleRail = () => { const next = !railOpen; setRailOpen(next); localStorage.setItem(RAIL_KEY, next ? 'open' : 'closed'); };
-  const selBlock = sel !== null ? blocks[sel] : undefined;
-
-  if (contents.isLoading) return <div className="ms-empty"><div className="ui-skeleton" style={{ height: 200, width: 'min(640px, 90%)' }} /></div>;
-  if (contents.error) return <div className="ms-empty"><div className="ui-banner ui-banner--danger" role="alert">{errorText(contents.error)}</div></div>;
+  if (contents.isLoading) return <div className="ui-page">{head}<div className="ui-skeleton" style={{ height: 320 }} /></div>;
+  if (contents.error) return <div className="ui-page">{head}<div className="ui-banner ui-banner--danger" role="alert">{errorText(contents.error)}</div></div>;
   if (chapters.length === 0) {
     return (
-      <div className="ms-empty">
-        <div className="ui-empty">
-          <p className="ui-empty__text">The manuscript fills in once an outline exists. Approve the outline, then drafting writes each section here.</p>
-          <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/outline`}>Open outline</Link>
-        </div>
+      <div className="ui-page">
+        {head}
+        <div className="ui-empty"><p className="ui-empty__text">There is no text yet. The chapters appear here once the outline is approved, and the AI then writes them one after the other.</p></div>
+        <NextBlock action={<Link className="ui-btn ui-btn--accent" to={`/books/${pid}/outline`}>Go to Outline</Link>}><p><strong>This book has no outline yet.</strong> Step 3 makes it from your sources.</p></NextBlock>
       </div>
     );
   }
 
-  const rail = <Rail pid={pid} chapters={chapters} currentId={nodeId} draftingTitles={draftingTitles} onNavigate={() => setRailDrawer(false)} />;
-  const saveText = editor.state.kind === 'saving' ? 'Saving…' : editor.state.kind === 'saved' ? 'Saved' : editor.state.kind === 'error' ? `Couldn't save — ${editor.state.reason}` : '';
-  const rev = section?.current;
-  const title = mapped?.heading?.title ?? section?.title ?? '';
+  const run = project?.activeRun;
+  const findings = whole.filter((i) => !i.fixing).length + [...byBlock.values()].reduce((n, l) => n + l.length, 0);
+  const next = project && nextStep({
+    chapters, counts: project.counts, points: project.points,
+    job: run ? { title: run.title ?? runTitle(run), runId: run.id, moving: ['running', 'pausing', 'cancelling'].includes(run.status) } : null,
+    section: section ? { nodeId: section.sectionId, name: shortName, written: !!rev, findings, locked: locks.size, changes: changes.length, rewrite: !!section.proposal, job: jobs[0]?.state } : null,
+  });
+  const gateChapter = gate && chapters.find((c) => c.chapterId === gate.chapterId || c.number === gate.chapterNumber);
+  const act = next?.action;
+  const doing = approve.isPending || rewrite.pending || write.isPending;
+  const nextAction = !act ? undefined : 'to' in act ? <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/${act.to}`}>{act.label}</Link> : (
+    <>
+      <button type="button" className="ui-btn ui-btn--accent" disabled={doing || (act.do === 'apply' && !!rewrite.stale)} onClick={() => ({ approve: () => approve.mutate(), apply: rewrite.apply, write: () => write.mutate() })[act.do]()}>{doing && <span className="ui-spinner" />}{act.label}</button>
+      {act.do === 'approve' && gateChapter && (
+        <button type="button" className="ui-btn" onClick={() => {
+          const own = partsOf([gateChapter]);
+          setRewriteAsk({ nodeId: own.some((p) => p.id === nodeId) ? nodeId! : own[0].id, chapter: { number: gateChapter.number, parts: own } });
+        }}>Ask for changes to chapter {gateChapter.number}</button>
+      )}
+    </>
+  );
+  const lastChange = !rev ? 'Not written yet'
+    : gateChapter && gateChapter.chapterId === chapter?.chapterId && rev.origin === 'ai' ? `Written ${when(rev.createdAt)}${model ? ` by ${model}` : ''}, not approved yet`
+      : `Last change: ${[when(rev.createdAt), madeBy(rev) + (rev.model && model ? ` (${model})` : '')].join(', ')}`;
+  const prev = parts[partIdx - 1];
+  const after = partIdx >= 0 ? parts[partIdx + 1] : undefined;
+  const here = `/books/${pid}/manuscript/${nodeId}`;
 
   return (
-    <div className={`ms-root${railOpen ? '' : ' rail-closed'}${sel !== null ? ' has-evidence' : ''}`}>
-      {!narrow && (
-        <aside className="ms-rail" aria-label="Outline">
-          <div className="ms-rail__head">
-            {railOpen && <span className="ui-meta">Outline</span>}
-            <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label={railOpen ? 'Collapse outline' : 'Expand outline'} aria-expanded={railOpen} onClick={toggleRail}><Icon name="panel-left" /></button>
-          </div>
-          {railOpen && <><div className="ms-rail__scroll">{rail}</div><RailLegend /></>}
-        </aside>
-      )}
-
-      <div className="ms-center">
-        <div className="ms-toolbar">
-          {narrow && <button type="button" className="ui-btn ui-btn--sm" onClick={() => setRailDrawer(true)}><Icon name="list" />Outline</button>}
-          <span className="ms-crumb ui-muted">{loc ? (narrow
-            ? (loc.index >= 0 ? `${loc.chapter.number}.${loc.index + 1}` : `Ch. ${loc.chapter.number} · Intro`)
-            : `Chapter ${loc.chapter.number}${loc.index >= 0 ? ` · Section ${loc.chapter.number}.${loc.index + 1}` : ' · Introduction'}`) : ''}</span>
-          <span className="ui-grow" />
-          {loc
-            ? <Link className="ui-btn ui-btn--sm" aria-label="Reader preview" title="Reader preview" to={`/books/${pid}/preview/${loc.chapter.chapterId}`} state={{ from: nodeId }}><Icon name="eye" /><span className="ms-tb-label">Reader preview</span></Link>
-            : <button type="button" className="ui-btn ui-btn--sm" aria-label="Reader preview" title="Reader preview" disabled><Icon name="eye" /><span className="ms-tb-label">Reader preview</span></button>}
-          <button type="button" className="ui-btn ui-btn--sm" aria-label="History" title="History" onClick={() => setHistoryOpen(true)} disabled={!nodeId || missing}><Icon name="history" /><span className="ms-tb-label">History</span></button>
-          <button type="button" className="ui-btn ui-btn--sm" aria-label="Regenerate section" title="Regenerate section" onClick={() => setRegen({})} disabled={!section?.current}><Icon name="sparkle" /><span className="ms-tb-label">Regenerate section</span></button>
-          {project.data?.options.figures && <button type="button" className="ui-btn ui-btn--sm" aria-label="Add figures with AI" title="Adds figures to this section, this chapter or the whole book" onClick={() => setFiguresOpen(true)} disabled={!loc} aria-haspopup="dialog"><Icon name="image" /><span className="ms-tb-label">Add figures with AI</span></button>}
-          {project.data?.options.outsideMaterial && <button type="button" className="ui-btn ui-btn--sm" aria-label="Find outside sources" title="Find outside sources" onClick={() => research.mutate()} disabled={!section?.current || research.isPending}><Icon name="globe" /><span className="ms-tb-label">Find outside sources</span></button>}
-        </div>
-
-        {sectionQ.isLoading && <div className="ms-sheet"><div className="ui-skeleton" style={{ height: 36, width: '60%' }} /><div className="ui-skeleton" style={{ height: 220, marginTop: 24 }} /></div>}
-        {missing && (
-          <div className="ms-sheet">
-            <div className="ui-empty">
-              <p className="ui-empty__text">{describeError(sectionQ.error).message}</p>
-              <div className="ui-row"><Link className="ui-btn" to={`/books/${pid}/manuscript`}>Open the first section</Link><Link className="ui-btn" to="/">All books</Link></div>
-            </div>
-          </div>
-        )}
-        {sectionQ.error && !missing && <div className="ms-sheet"><div className="ui-banner ui-banner--danger" role="alert">{errorText(sectionQ.error)}</div></div>}
-
-        {section && (
-          <article className="ms-sheet" aria-labelledby="ms-title">
-            <header className="ms-sheet__head">
-              <div className="ms-sheet__titles">
-                <h1 id="ms-title" className="ms-title">{loc && loc.index >= 0 && <span className="ms-title__id ui-mono">{`${loc.chapter.number}.${loc.index + 1}`}</span>}{title}</h1>
-                <p className="ms-meta ui-muted">
-                  {rev ? <>{rev.origin === 'human' ? 'Edited by you' : rev.origin === 'repair' ? 'Repaired' : 'Written by AI'}{rev.model ? ` (${rev.model})` : ''} · {timeAgo(rev.createdAt)}</> : 'Not drafted yet'}
-                </p>
+    <ReadingContext value={reading}>
+      <div className="ui-page">
+        {head}
+        <div className="ms-layout">
+          <ChapterList pid={pid} chapters={chapters} currentId={nodeId} />
+          <div className="ms-main">
+            {sectionQ.isLoading && <div className="ms-sheet"><div className="ui-skeleton" style={{ height: 36, width: '60%' }} /><div className="ui-skeleton" style={{ height: 220 }} /></div>}
+            {missing && (
+              <div className="ui-empty">
+                <p className="ui-empty__text">{describeError(sectionQ.error).message}</p>
+                <div className="ui-row"><Link className="ui-btn" to={`/books/${pid}/manuscript`}>Open the first section</Link><Link className="ui-btn" to="/">All books</Link></div>
               </div>
-              <div className={`ms-save${editor.state.kind === 'error' ? ' is-error' : ''}`} role="status" aria-live="polite">{saveText}</div>
-            </header>
-
-            {section.proposal && <ProposalBanner key={section.proposal.id} pid={pid} nodeId={nodeId!} section={section} onResolved={setSectionData} />}
-
-            {draft && editor.changedElsewhere && (
-              <div className="ui-banner ui-banner--warning ms-banner" role="alert">
-                <div className="ui-banner__body">
-                  <span className="ui-banner__title">The section changed while you were editing</span>
-                  <span>
-                    Your unsaved text is still in the editor and nothing was overwritten.{' '}
-                    {editor.located?.fit === 'replaces' ? 'The block you were editing was changed as well, so keeping your version replaces it.'
-                      : editor.located?.fit === 'adds' ? 'The text around your block was changed as well, so keeping your version adds your block and removes nothing. Check for text that is now there twice.'
-                      : 'Keeping your version saves your block into the latest text and keeps the other changes.'}
-                    {editor.conflict ? ` ${editor.conflict}` : ''}
-                  </span>
-                  <div className="ui-banner__actions">
-                    <button ref={compareRef} type="button" className="ui-btn ui-btn--sm" onClick={() => setCompareOpen(true)}>Compare</button>
-                    <button type="button" className="ui-btn ui-btn--accent ui-btn--sm" onClick={() => void editor.keepMine()} disabled={editor.saving}>Keep my version (save over latest)</button>
-                    <button type="button" className="ui-btn ui-btn--sm" onClick={editor.discard} disabled={editor.saving}>Discard my draft</button>
+            )}
+            {sectionQ.error && !missing && <div className="ui-banner ui-banner--danger" role="alert">{errorText(sectionQ.error)}</div>}
+            {section && history && <article className="ms-sheet"><HistoryView key={nodeId} number={part?.number ?? ''} back={here} currentId={rev?.id ?? null} onRestored={refresh} /></article>}
+            {section && !history && (
+              <article className="ms-sheet" aria-labelledby="ms-title">
+                <header className="ms-head">
+                  <h2 id="ms-title" className="ms-title">{!isIntro && part && <span className="ms-title__id">{part.number}</span>}{title}</h2>
+                  <p className="ms-meta">{lastChange}</p>
+                  <p className={draft ? 'ui-sr' : `ms-meta${editor.state.kind === 'error' ? ' ms-error' : ''}`} role="status">{saveText}</p>
+                  <div className="ms-tools">
+                    {chapter && <Link className="ui-btn ui-btn--sm" to={`/books/${pid}/preview/${chapter.chapterId}`} state={{ from: nodeId }}>See it as in the reader</Link>}
+                    <Link className="ui-btn ui-btn--sm" to={`${here}?view=history`}>History{section.versions ? ` (${plural(section.versions, 'version')})` : ''}</Link>
+                    {rev && <button type="button" className="ui-btn ui-btn--sm" aria-haspopup="dialog" onClick={() => setRewriteAsk({ nodeId: nodeId! })}>Regenerate section</button>}
+                    {canDraw && <button type="button" className="ui-btn ui-btn--sm" aria-haspopup="dialog" onClick={() => setFiguresOpen(true)}>Add figures with AI</button>}
+                    <Menu label="More tools" button="More" buttonClass="ui-btn ui-btn--sm" align="right">
+                      {(close) => (
+                        <>
+                          {/* aria-disabled, not disabled: the menu puts the focus on its first item, and the arrow keys go on from there. */}
+                          {blocks.length > 0 && <button type="button" role="menuitem" className="ui-menu__item" aria-disabled={locks.has(figureAfter) || undefined} onClick={() => { if (locks.has(figureAfter)) return; close(); addFigure(); }}>Add a figure after {sel === null ? `passage ${figureAfter + 1}` : 'the selected passage'}{locks.has(figureAfter) && ' (locked by a job)'}</button>}
+                          {project?.options.outsideMaterial && rev && <button type="button" role="menuitem" className="ui-menu__item" disabled={research.isPending} onClick={() => { close(); research.mutate(); }}>Find outside sources with AI</button>}
+                          {([['figures', 'Figures of the book'], ['ide', 'Code examples'], ['graphs', 'Graphs']] as const).map(([tab, label]) => <Link key={tab} role="menuitem" className="ui-menu__item" to={`/books/${pid}/extras?tab=${tab}`}>{label}</Link>)}
+                        </>
+                      )}
+                    </Menu>
                   </div>
-                </div>
-              </div>
-            )}
-            {mapped && !mapped.aligned && blocks.length > 0 && (
-              <div className="ui-banner ui-banner--warning ms-banner"><span>The compiled text has a different number of blocks than the source, so some blocks show the source dialect. Numbers and references update after the next compile.</span></div>
-            )}
-            {unlocated.length > 0 && (
-              <details className="ms-unloc ms-banner" open>
-                <summary>{unlocated.length} open {unlocated.length === 1 ? 'issue' : 'issues'} on this section as a whole</summary>
-                <IssueGroup title="Issues" pid={pid} issues={unlocated} quoteNotes={quoteNotes} />
-              </details>
-            )}
+                </header>
 
-            {!section.current && (
-              <div className="ui-empty ms-nodraft">
-                <p className="ui-empty__text">This section has no text yet. Drafting writes it from your sources and cites the pages it used.</p>
-                <button type="button" className="ui-btn ui-btn--accent" onClick={() => draftSection.mutate()} disabled={draftSection.isPending}>Draft this section</button>
-              </div>
-            )}
+                {rewriting && (
+                  <div className="ms-lock" role="note">
+                    <p className="ui-row">{rewriting.state === 'now' ? <AiWorking /> : <InQueue />}{rewriting.title && <strong>{rewriting.title}</strong>}{rewriting.runId && <Link to={`/books/${pid}/run/${rewriting.runId}`}>See the job</Link>}</p>
+                    {rev && <p className="ui-muted">The job covers this whole section. You can go on editing: if you do, a new text by the AI waits for your choice instead of replacing yours.</p>}
+                  </div>
+                )}
+                {rewriteCard && rewriteAt === null && rewriteCard}
+                {noText.filter((r) => r.at < 0).map(noTextNode)}
+                {changes.length > 1 && <AllChanges pid={pid} changes={changes} />}
+                {draft && blockedEdit && (
+                  <div className="ui-banner ui-banner--warning" role="alert">
+                    <div className="ui-banner__body">
+                      <span className="ui-banner__title">The section changed while you were editing</span>
+                      <span>
+                        Your unsaved text is still in the editor and nothing was overwritten.{' '}
+                        {editor.located?.fit === 'replaces' ? 'The passage you were editing was changed as well, so keeping your version replaces it.'
+                          : editor.located?.fit === 'adds' ? 'The text around your passage was changed as well, so keeping your version adds your passage and removes nothing. Check for text that is now there twice.'
+                          : 'Keeping your version saves your passage into the latest text and keeps the other changes.'}
+                        {editor.conflict ? ` ${editor.conflict}` : ''}
+                      </span>
+                      <div className="ui-banner__actions">
+                        <button ref={compareRef} type="button" className="ui-btn ui-btn--sm" onClick={() => setCompareOpen(true)}>Compare</button>
+                        <button type="button" className="ui-btn ui-btn--sm" onClick={() => void editor.keepMine()} disabled={saving}>Keep my version (save over latest)</button>
+                        <button type="button" className="ui-btn ui-btn--sm" onClick={editor.discard} disabled={saving}>Discard my draft</button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {mapped && !mapped.aligned && blocks.length > 0 && (
+                  <div className="ui-banner ui-banner--warning"><span>Some passages show their source here, because the finished text could not be lined up with them. "See it as in the reader" shows the finished text.</span></div>
+                )}
+                {whole.length > 0 && <FindingList findings={whole} quoteNotes={quoteNotes} whole />}
 
-            {blocks.length > 0 && (
-              <>
-                <p className="ms-keys ui-muted">Select text to report a problem<span className="ms-kbd"> · <span className="ui-kbd">↑</span> <span className="ui-kbd">↓</span> move between blocks · <span className="ui-kbd">Space</span> evidence · <span className="ui-kbd">Enter</span> edit</span></p>
-                <div className="ms-blocks" role="list" aria-label="Section blocks" ref={blocksRef}>
-                  {blocks.map((b) => (
-                    // The edited block keeps its identity (the draft id) when blocks shift around it, and no key
-                    // contains the revision id, so a newer revision never remounts the editor.
-                    <Fragment key={editingIdx === b.index && draft ? `edit-${draft.id}` : `block-${b.index}`}>
-                    {!inEditor(b.index) && <BlockView
-                      block={b}
-                      total={blocks.length}
-                      chapterNumber={loc?.chapter.number ?? 0}
-                      formulaIndex={formulaIndex}
-                      resolveAsset={resolveAsset}
-                      cites={citesFor(b.index)}
-                      issues={byBlock.get(b.index)?.length ?? 0}
-                      selected={sel === b.index}
-                      tabbable={focusIdx === b.index}
-                      edit={editingIdx === b.index ? editProps : undefined}
-                      onSelect={select}
-                      onDeselect={deselect}
-                      onEdit={editBlock}
-                      onRegenerate={onRegenerate}
-                      onFocusBlock={focusBlock}
-                      figure={figureOf.get(b.index)}
-                      onEditFigure={onEditFigure}
-                    />}
-                    {report.block === b.index && report.node}
-                    {drawing && drawing.nodeId === nodeId && drawing.afterBlock === b.index && (
-                      <div role="listitem"><DrawGhost key={drawing.runId} pid={pid} nodeId={nodeId!} runId={drawing.runId} afterBlock={drawing.afterBlock} onDone={() => setDrawing(null)} /></div>
-                    )}
-                    </Fragment>
-                  ))}
-                </div>
-              </>
-            )}
-          </article>
-        )}
-      </div>
+                {!rev && (
+                  <div className="ms-unwritten">
+                    <p>This section has no text yet. The AI writes it from your sources and notes the pages each passage comes from.</p>
+                    {!jobs.length && next?.kind !== 'unwritten' && <button type="button" className="ui-btn" onClick={() => write.mutate()} disabled={write.isPending}>Write this section with AI</button>}
+                  </div>
+                )}
 
-      {section && selBlock && (
-        <div className="ms-ev">
-          <EvidenceDrawer
-            pid={pid}
-            section={section}
-            block={selBlock}
-            notes={citesFor(selBlock.index)}
-            issues={byBlock.get(selBlock.index) ?? []}
-            quoteNotes={quoteNotes}
-            resources={resources.data}
-            focusNote={focusNote}
-            onClose={closeEvidence}
-            onEdit={editFromDrawer}
-            onEditFigure={figureOf.has(selBlock.index) ? (opener) => onEditFigure(selBlock.index, opener) : undefined}
-          />
+                {blocks.length > 0 && (
+                  <div
+                    className="ms-blocks" role="list" aria-label="Passages" ref={blocksRef}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Escape' || sel === null || editingIdx !== null || (e.target as HTMLElement).closest('select')) return;
+                      e.stopPropagation();
+                      if (panel) closePanel(); else { const at = sel; deselect(); passageAt(at)?.focus(); }
+                    }}
+                  >
+                    {blocks.map((b) => (
+                      // The edited passage keeps its identity (the draft id) when passages shift around it, and no key
+                      // contains the revision id, so a newer revision never remounts the editor.
+                      <Fragment key={editingIdx === b.index && draft ? `edit-${draft.id}` : `block-${b.index}`}>
+                        {!inEditor(b.index) && <BlockView
+                          block={b}
+                          total={blocks.length}
+                          cites={cites.get(b.index) ?? NONE}
+                          findings={byBlock.get(b.index) ?? NONE}
+                          quoteNotes={quoteNotes}
+                          changes={changesAt.get(b.index) ?? NONE}
+                          lock={locks.get(b.index)}
+                          selected={sel === b.index}
+                          tabbable={focusIdx === b.index}
+                          panel={sel === b.index ? panel?.name : undefined}
+                          panelNode={sel !== b.index || !panel || locks.has(b.index) ? undefined : panel.name === 'report'
+                            ? <ReportPanel block={b} pick={pick ?? firstPick(b.source)} onPick={setPick} onClose={closePanel} kept={reportText} />
+                            : <SourcesPanel name={nameOf(b)} quote={(pick ?? firstPick(b.source)).quote} cites={cites.get(b.index) ?? NONE} resources={resources.data} focusNote={panel.note} gathered={section.evidence?.notes.length ?? 0} onClose={closePanel} />}
+                          note={noText.some((r) => r.at === b.index) ? noText.filter((r) => r.at === b.index).map(noTextNode) : undefined}
+                          instead={rewriteAt === b.index ? rewriteCard : undefined}
+                          edit={editingIdx === b.index ? editProps : undefined}
+                          figure={figureOf.get(b.index)}
+                          onEditFigure={onEditFigure}
+                          onSelect={select}
+                          onDeselect={deselect}
+                          onEdit={startEdit}
+                          onPanel={openPanel}
+                          onRewrite={askRewrite}
+                          onFocusBlock={focusBlock}
+                        />}
+                        {drawing && drawing.nodeId === nodeId && drawing.afterBlock === b.index && (
+                          <div role="listitem"><DrawGhost key={drawing.runId} pid={pid} nodeId={nodeId!} runId={drawing.runId} afterBlock={drawing.afterBlock} onDone={() => setDrawing(null)} /></div>
+                        )}
+                      </Fragment>
+                    ))}
+                  </div>
+                )}
+                {changesElsewhere.length > 0 && (
+                  <Fold title={`${plural(changesElsewhere.length, 'more change')} by the AI`} meta="Passages it took out, or that changed again since">
+                    {changesElsewhere.map((c) => <ChangeCard key={c.id} pid={pid} change={c} />)}
+                  </Fold>
+                )}
+                <nav className="ms-near" aria-label="Previous and next section">
+                  {prev && <Link className="ui-btn" to={`/books/${pid}/manuscript/${prev.id}`}>‹ Previous: {prev.name}</Link>}
+                  {after && <Link className="ui-btn ms-near__next" to={`/books/${pid}/manuscript/${after.id}`}>Next: {after.name} ›</Link>}
+                </nav>
+              </article>
+            )}
+            <p className="ms-aside"><Link to={`/books/${pid}/extras`}>Figures, code examples and graphs of the book</Link></p>
+          </div>
         </div>
-      )}
+        {next && (
+          <NextBlock action={nextAction}>
+            <p><strong>{next.lead}</strong> {next.text}</p>
+            {next.more && <p>{next.more}</p>}
+            {act && 'do' in act && act.do === 'approve' && <p className="ui-muted">Approving sends the outline and your {plural(project.counts.resources, 'source')} to {writer}, one chapter after the other. The book stops here because Setup says to wait for your approval of the first chapter.</p>}
+            {act && 'do' in act && act.do === 'write' && <p className="ui-muted">This sends the outline and the sources of this section to {writer}.</p>}
+          </NextBlock>
+        )}
 
-      {narrow && (
-        <Dialog open={railDrawer} onClose={() => setRailDrawer(false)} title="Outline" variant="drawer-left" className="ms-rail-dialog">
-          {rail}
-          <RailLegend />
-        </Dialog>
-      )}
-      {draft && section && (
-        <Dialog open={compareOpen} onClose={() => setCompareOpen(false)} title="Compare your draft with the latest text" variant="wide" footer={<button type="button" className="ui-btn" onClick={() => setCompareOpen(false)}>Close</button>}>
-          <h3 className="ui-meta">Changed since you started editing</h3>
-          <DiffList before={splitBlocks(draft.baseMarkdown).map((b) => b.text)} after={blocks.map((b) => b.source)} mode="inline" />
-          <h3 className="ui-meta">What keeping your version would change in the latest text</h3>
-          <DiffList before={blocks.map((b) => b.source)} after={splitBlocks(editor.merged ?? '').map((b) => b.text)} mode="inline" />
-        </Dialog>
-      )}
-      {nodeId && <HistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} pid={pid} nodeId={nodeId} currentId={section?.current?.id ?? null} onRestored={setSectionData} />}
-      {project.data?.options.figures && <FiguresDialog open={figuresOpen} onClose={() => setFiguresOpen(false)} pid={pid} nodeId={section?.current && loc && loc.index >= 0 ? nodeId ?? null : null} sectionTitle={title} chapter={loc?.chapter ?? null} />}
-      {nodeId && <FigureDialog open={figureAt !== null} onClose={closeFigure} pid={pid} nodeId={nodeId} section={section} blockIndex={openAt} number={openAt === null || !mapped?.aligned ? null : figureNumber(blocks[openAt]?.compiled ?? null)} />}
-      {report.dialog}
-      {nodeId && <RegenerateDialog open={!!regen} onClose={() => setRegen(null)} pid={pid} nodeId={nodeId} selection={regen?.selection} label={regen?.selection ? 'Regenerate selection' : 'Regenerate section'} />}
-    </div>
+        {draft && section && (
+          <Dialog open={compareOpen} onClose={() => setCompareOpen(false)} title="Compare your draft with the latest text" variant="wide" footer={<button type="button" className="ui-btn" onClick={() => setCompareOpen(false)}>Close</button>}>
+            <h3 className="ui-meta">Changed since you started editing</h3>
+            <DiffList before={splitBlocks(draft.baseMarkdown).map((b) => b.text)} after={blocks.map((b) => b.source)} />
+            <h3 className="ui-meta">What keeping your version would change in the latest text</h3>
+            <DiffList before={blocks.map((b) => b.source)} after={splitBlocks(editor.merged ?? '').map((b) => b.text)} />
+          </Dialog>
+        )}
+        {canDraw && <FiguresDialog open={figuresOpen} onClose={() => setFiguresOpen(false)} pid={pid} nodeId={rev && chapter && !isIntro ? nodeId ?? null : null} sectionTitle={title} chapter={chapter ?? null} />}
+        {nodeId && <FigureDialog open={figureAt !== null} onClose={closeFigure} pid={pid} nodeId={nodeId} section={section} blockIndex={openAt} number={openAt === null || !mapped?.aligned ? null : figureNumber(blocks[openAt]?.compiled ?? null)} />}
+        <RegenerateDialog pid={pid} target={rewriteAsk} onClose={() => setRewriteAsk(null)} />
+      </div>
+    </ReadingContext>
   );
 }

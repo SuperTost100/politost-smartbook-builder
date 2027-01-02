@@ -9,6 +9,7 @@ import type {
 } from './index.ts';
 import type { AiChange, DecideChangesResult } from './path.ts';
 import type { AnswerResult, BookPlace, FindingAnswer, FindingDetail, FindingRow, FindingsOverview, JobPiece, JobView } from './findings.ts';
+import type { QuestionDetail, QuestionFilter, QuestionList, QuestionOverview } from './questionViews.ts';
 
 export interface ProviderStatus {
   provider: string;
@@ -50,6 +51,34 @@ export interface SectionView {
   issues: ReviewIssue[];
   /** Compiled reader Markdown for this section, with final numbers. */
   compiled: string;
+  /** What unfinished jobs do in this section. */
+  jobs?: SectionJob[];
+  /** Rewrites the author asked for here that ended with no new text. */
+  withoutText?: RewriteWithoutText[];
+  /** How many versions the History has. */
+  versions?: number;
+}
+
+/** The work of an unfinished job in one section or chapter introduction. */
+export interface SectionJob {
+  runId: string;
+  /** now: the AI works on it. queued: it waits for its turn. */
+  state: 'now' | 'queued';
+  /** The findings it fixes: their passages are locked until it ends. */
+  issueIds: string[];
+  /** The passage it rewrites, when only one was asked for. */
+  selection: string | null;
+}
+
+/** A rewrite that changed nothing, with what was asked, so the author can ask again in other words. */
+export interface RewriteWithoutText {
+  taskId: string;
+  runId: string;
+  instruction: string;
+  /** The passage it was asked for, or null for the whole section. */
+  selection: string | null;
+  /** Why nothing changed, as full sentences ready to show. */
+  message: string;
 }
 
 /** A revision in the History list, with what its figure action did when it changed one figure. */
@@ -67,6 +96,10 @@ export interface SectionEntry {
   proposal: boolean;
   /** Open and proposed issues on the section. */
   openIssues: number;
+  /** An unfinished job works on the section now, or will. */
+  job?: SectionJob['state'];
+  /** Passages the AI changed that the author has not kept or undone. Left out when there are none. */
+  changes?: number;
 }
 
 export interface ChapterEntry {
@@ -76,6 +109,8 @@ export interface ChapterEntry {
   hasIntro: boolean;
   /** Some of the chapter's text is not blank, so the export holds the chapter. */
   hasText: boolean;
+  /** What the list shows for the introduction, when there is something to show. */
+  intro?: Partial<Pick<SectionEntry, 'proposal' | 'openIssues' | 'job' | 'changes'>>;
   sections: SectionEntry[];
 }
 
@@ -313,6 +348,14 @@ export interface Api {
   'PATCH /api/questions/:qid': { body: Partial<Question> & { rev: number }; res: Question };
   'DELETE /api/questions/:qid': { res: { ok: true } };
   'POST /api/questions/:qid/verify': { res: RunSummary };
+  /** Counts only: per tab, per chapter and topic, and of what needs a look. */
+  'GET /api/projects/:id/questions/overview': { res: QuestionOverview };
+  /** Query: QuestionFilter, offset, limit (default 25, at most 100). In the order of the files, or of writing. */
+  'GET /api/projects/:id/questions/list': { res: QuestionList };
+  /** One question in full. Query: the QuestionFilter it was opened from, for the previous and the next one. */
+  'GET /api/questions/:qid': { res: QuestionDetail };
+  /** Reads questions again from the pages of their files and checks them. Never one the author edited, nor one a job is already reading. */
+  'POST /api/projects/:id/questions/read-again': { body: { questionIds?: string[]; filter?: QuestionFilter }; res: RunSummary };
 
   'GET /api/projects/:id/assets': { res: Asset[] };
   /** Raw asset bytes. */

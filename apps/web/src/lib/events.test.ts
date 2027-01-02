@@ -18,6 +18,13 @@ test('a task that ends refreshes the issues it was fixing, also when it failed a
   assert.ok(!keys('running').includes('issues'));
 });
 
+test('a task that writes a section refreshes the chapter list when it starts, and the check of a question does not', () => {
+  const keys = (kind: string, state: string) => eventKeys('task.state', JSON.stringify({ type: 'task.state', data: { state, kind } }));
+  assert.ok(keys('section.revise', 'running').includes('contents') && keys('section.revise', 'running').includes('section'));
+  assert.ok(keys('chapter.intro', 'succeeded').includes('contents'));
+  assert.ok(!keys('question.verify', 'running').includes('contents') && !keys('question.verify', 'succeeded').includes('contents'));
+});
+
 test('an event whose data has no type is read by its name', () => {
   assert.deepEqual(eventKeys('task.progress', 'not json'), ['run']);
   assert.deepEqual(eventKeys('message', 'not json'), []);

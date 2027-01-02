@@ -141,8 +141,6 @@
 .ui-tab:hover { color: var(--ink); background: var(--surface-raised); }
 .ui-tab[aria-selected='true'] { background: var(--accent-soft); color: var(--accent-text); }
 
-.ui-kbd { font-family: var(--font-mono); font-size: 12px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-raised); color: var(--ink-muted); }
-
 .ui-code { font-family: var(--font-mono); font-size: 13px; background: var(--surface-raised); border-radius: 6px; padding: 2px 6px; overflow-wrap: anywhere; }
 .ui-pre { font: 400 13px/20px var(--font-mono); background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 
@@ -184,9 +182,6 @@
 .ui-menu__item[aria-current='true'] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .ui-menu__sep { height: 1px; background: var(--border); margin: var(--space-1) 0; }
 
-.cite-mark { display: inline-flex; font-family: var(--font-mono); font-size: 12px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; }
-.cite-mark > span { position: relative; top: -0.32em; }
-.cite-mark > span:nth-child(odd) { opacity: 0.6; font-weight: 400; }
 
 .ui-logo { display: inline-flex; flex-shrink: 0; }
 .ui-logo .ui-logo__light { display: block; }

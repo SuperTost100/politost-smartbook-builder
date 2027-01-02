@@ -30,7 +30,7 @@ export function DrawGhost({ pid, nodeId, runId, afterBlock, onDone }: { pid: str
     handled.current = true;
     for (const key of [['section', pid, nodeId], ['contents', pid], ['preview', pid], ['assets', pid], ['history', pid, nodeId]]) void qc.invalidateQueries({ queryKey: key });
     if (status === 'completed') {
-      toast(`Figure added after block ${afterBlock + 1}. Select it and choose Edit figure to change the drawing.`);
+      toast(`Figure added after passage ${afterBlock + 1}. Select it and choose Edit figure to change the drawing.`);
       onDone();
     } else if (status === 'failed') {
       const e = run.data?.tasks.find((t) => t.error)?.error;

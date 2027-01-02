@@ -59,27 +59,35 @@ async function citeFirstBlock(page: Page, book: string, notes: unknown[]) {
   });
 }
 
-test('the evidence drawer says a Markdown source has no page picture, with no retry', async ({ page, request }) => {
+/** Selects the first passage and opens its sources; returns the panel and the note in it. */
+async function openSources(page: Page) {
+  const block = page.locator('.ms-block').first();
+  await block.click();
+  await block.getByRole('button', { name: 'Sources (1)' }).click();
+  const panel = block.getByRole('region', { name: 'Sources of this passage' });
+  return panel.locator('.pt-fold').filter({ has: page.getByRole('button', { name: /^1 / }) });
+}
+
+test('the sources panel says a Markdown source has no page picture, with no retry', async ({ page, request }) => {
   const book = await makeBook(request);
   const rid = await uploadMarkdown(request, book, 'appunti.md', '# Appunti\n\nIl limite di una funzione.');
   await citeFirstBlock(page, book, [{ id: 'n1', quote: 'Il limite di una funzione.', resourceId: rid, page: 0, verified: true, claim: '' }]);
   const images: number[] = [];
   page.on('response', (r) => { if (/\/pages\/\d+\/image/.test(r.url())) images.push(r.status()); });
   await page.goto(`/books/${book}/manuscript/s1`);
-  await page.locator('.ms-block').first().click();
-  const note = page.getByRole('article', { name: 'Evidence note 1' });
+  const note = await openSources(page);
   await expect(note.getByText('This kind of source has no page picture.')).toBeVisible();
   await expect(note.getByText('Il limite di una funzione.')).toBeVisible();
   await expect(note.getByText('The page image did not load.')).toHaveCount(0);
   await expect(note.getByRole('button', { name: 'Try again' })).toHaveCount(0);
-  expect(images, 'the drawer does not ask for a picture the source cannot have').toEqual([]);
+  expect(images, 'the panel does not ask for a picture the source cannot have').toEqual([]);
 });
 
-test('the evidence drawer asks for no page picture while the source list is still loading', async ({ page, request }) => {
+test('the sources panel asks for no page picture while the source list is still loading', async ({ page, request }) => {
   const book = await makeBook(request);
   const rid = await uploadMarkdown(request, book, 'appunti.md', '# Appunti\n\nIl limite di una funzione.');
   await citeFirstBlock(page, book, [{ id: 'n1', quote: 'Il limite di una funzione.', resourceId: rid, page: 0, verified: true, claim: '' }]);
-  // The source list arrives only after the author has opened the block, so the drawer first has no source to look at.
+  // The source list arrives only after the author has opened the sources, so the panel first has no source to look at.
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route(`**/api/projects/${book}/resources`, async (route) => {
@@ -90,8 +98,7 @@ test('the evidence drawer asks for no page picture while the source list is stil
   const images: string[] = [];
   page.on('request', (r) => { if (/\/pages\/\d+\/image/.test(r.url())) images.push(r.url()); });
   await page.goto(`/books/${book}/manuscript/s1`);
-  await page.locator('.ms-block').first().click();
-  const note = page.getByRole('article', { name: 'Evidence note 1' });
+  const note = await openSources(page);
   await expect(note.getByText('Il limite di una funzione.')).toBeVisible();
   await page.waitForTimeout(500);
   expect(images, 'no picture is requested before the source kind is known').toEqual([]);
@@ -113,44 +120,45 @@ test('a real failure to load a page image keeps the retry', async ({ page, reque
   await page.route(`**/api/resources/${rid}/pages/0/image*`, (route) => route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'boom' } } }));
   await citeFirstBlock(page, book, [{ id: 'n1', quote: 'Testo.', resourceId: rid, page: 0, verified: true, claim: '' }]);
   await page.goto(`/books/${book}/manuscript/s1`);
-  await page.locator('.ms-block').first().click();
-  const note = page.getByRole('article', { name: 'Evidence note 1' });
+  const note = await openSources(page);
   await expect(note.getByText('The page image did not load.')).toBeVisible();
   await expect(note.getByRole('button', { name: 'Try again' })).toBeVisible();
 });
 
-test('the drawer\'s Edit button moves focus into an editor that is already open', async ({ page, request }) => {
+test('Edit under a passage with its sources open moves focus into the editor, which takes their place', async ({ page, request }) => {
   const book = await makeBook(request);
   await page.goto(`/books/${book}/manuscript/s1`);
-  await page.locator('.ms-block').nth(1).click();
-  const drawer = page.locator('.ev-drawer');
-  await expect(drawer).toBeVisible();
-  await page.locator('.ms-actions').getByRole('button', { name: 'Edit', exact: true }).click();
-  const editor = page.getByRole('textbox', { name: /Source of block 2$/ });
-  await expect(editor).toBeFocused();
-  // The editor keeps its place when the drawer asks for it again, so only the drawer's click can bring focus back to it.
-  await drawer.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(drawer).toHaveCount(0);
-  await expect(editor).toBeFocused();
+  const block = page.locator('.ms-block').nth(1);
+  await block.click();
+  await block.getByRole('button', { name: /^Sources/ }).click();
+  const sources = page.getByRole('region', { name: 'Sources of this passage' });
+  await expect(sources).toBeVisible();
+  await block.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: /Source of passage 2$/ })).toBeFocused();
+  await expect(sources).toHaveCount(0);
+  await expect(page.locator('.ms-actions')).toHaveCount(0);
 });
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-  test('the evidence sheet has the block\'s Edit button, and it opens the editor above a closed sheet', async ({ page, request }) => {
+  test('the passage\'s Edit button stays free with the sources open, and a touch on it opens the editor', async ({ page, request }) => {
     const book = await makeBook(request);
     await page.goto(`/books/${book}/manuscript/s1`);
-    await page.locator('.ms-block').nth(1).tap();
-    const sheet = page.locator('.ev-drawer');
-    await expect(sheet).toBeVisible();
-    // The sheet covers the block's own Edit button, so a touch on it lands on the sheet.
-    const own = page.locator('.ms-actions').getByRole('button', { name: 'Edit', exact: true });
+    const block = page.locator('.ms-block').nth(1);
+    await block.tap();
+    await block.getByRole('button', { name: /^Sources/ }).tap();
+    const sources = page.getByRole('region', { name: 'Sources of this passage' });
+    await expect(sources).toBeVisible();
+    // Nothing lies over the button: the sources open under it, in the page.
+    const own = block.getByRole('button', { name: 'Edit', exact: true });
+    await own.scrollIntoViewIfNeeded();
     const box = (await own.boundingBox())!;
-    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.ev-drawer'), [box.x + box.width / 2, box.y + box.height / 2])).toBe(true);
-    await sheet.getByRole('button', { name: 'Edit', exact: true }).tap();
-    await expect(page.getByRole('textbox', { name: /Source of block 2$/ })).toBeVisible();
-    await expect(sheet).toHaveCount(0);
-    await expect(page.getByRole('textbox', { name: /Source of block 2$/ })).toBeFocused();
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.textContent, [box.x + box.width / 2, box.y + box.height / 2])).toBe('Edit');
+    await own.tap();
+    await expect(page.getByRole('textbox', { name: /Source of passage 2$/ })).toBeVisible();
+    await expect(sources).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: /Source of passage 2$/ })).toBeFocused();
   });
 });
 

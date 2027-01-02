@@ -23,19 +23,20 @@ const INVALIDATE: Record<string, string[]> = {
   'task.state': ['runs', 'run', 'project', 'projects', 'program', 'alignment', 'resources'],
   'task.progress': ['run'],
   // A run that starts or ends changes which issues are being fixed.
-  'run.state': ['issues', 'section', 'runs', 'run', 'project', 'projects', 'program', 'alignment'],
+  'run.state': ['issues', 'section', 'runs', 'run', 'project', 'projects', 'program', 'alignment', 'question-counts', 'question-list', 'question'],
   'content.saved': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects', 'changes'],
   'proposal.created': ['contents', 'section', 'history', 'issues'],
   'proposal.decided': ['contents', 'placed-figures', 'issue-quotes', 'section', 'history', 'preview', 'issues', 'project', 'projects'],
   'issue.created': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects'],
   'issue.updated': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects', 'changes'],
-  'question.updated': ['questions', 'topics', 'changes', 'project', 'projects'],
-  'change.decided': ['changes'],
+  // `question-list` is not here: a job that reads hundreds of questions would download the open list again for each one.
+  'question.updated': ['questions', 'topics', 'changes', 'question-counts', 'question', 'project', 'projects'],
+  'change.decided': ['changes', 'contents', 'question-list'],
   'asset.updated': ['assets', 'preview'],
   'enrichment.updated': ['enrichments'],
   'resource.state': ['resources', 'pages', 'page', 'source-index', 'links', 'project', 'projects'],
   'link.state': ['links', 'resources', 'pages', 'page', 'project', 'projects'],
-  'outline.created': ['outline', 'contents', 'topics', 'project', 'projects'],
+  'outline.created': ['outline', 'contents', 'topics', 'project', 'projects', 'question-counts', 'question-list'],
   'export.ready': ['exports', 'project', 'projects'],
 };
 
@@ -87,6 +88,15 @@ function taskState(raw: string): unknown {
   }
 }
 
+/** A task that writes a section, an introduction or a figure of one. The checks of questions, by the thousand, are not among them. */
+function writesText(raw: string): boolean {
+  try {
+    return /^(section\.|chapter\.intro$|figure\.redraw$)/.test(String((JSON.parse(raw) as Partial<ServiceEvent>).data?.kind));
+  } catch {
+    return false;
+  }
+}
+
 /** The query keys an event refreshes. `name` is the SSE event name, `raw` its data. */
 export function eventKeys(name: string, raw: string): string[] {
   let type: string | undefined;
@@ -103,6 +113,8 @@ export function eventKeys(name: string, raw: string): string[] {
   if (type === 'task.state' && letsGoOfFindings(raw)) keys.push('finding-list', 'finding');
   // A task that ends lets go of the issues it was fixing, also while its run goes on.
   if (['succeeded', 'failed', 'cancelled', 'skipped'].includes(String(state))) keys.push('issues', 'section');
+  // The chapter list marks the sections a job works on, and a section locks the passages it holds, from the moment a task starts.
+  if (type === 'task.state' && writesText(raw)) keys.push('contents', 'section');
   return keys;
 }
 

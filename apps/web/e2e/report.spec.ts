@@ -98,37 +98,42 @@ test.describe('report a problem', () => {
   let book = '';
   test.beforeAll(async ({ request }) => { book = await makeBook(request); });
 
-  test('a selection in the Manuscript files the source sentence that holds it, without moving the text', async ({ page, request }) => {
+  test('a selection in the Manuscript files the source sentence that holds it, without moving the text above it', async ({ page, request }) => {
     await page.goto(`/books/${book}/manuscript/s1`);
     const list = page.locator('.ms-block').filter({ hasText: 'fissiamo' });
     await expect(list.locator('.katex').first()).toBeVisible();
-    const before = await tops(page);
+    await list.scrollIntoViewIfNeeded();
+    // The passage and the ones above it: what opens for the selection goes under it.
+    const above = async () => (await tops(page)).split(',').slice(0, 3).join(',');
+    const before = await above();
+    const textAt = await list.locator('.ms-content').boundingBox();
     await select(page, list, 'e troviamo');
-    const button = page.getByRole('button', { name: 'Report a problem' });
+    const button = list.getByRole('group', { name: 'Actions for passage 3' }).getByRole('button', { name: 'Report a problem' });
     await expect(button).toBeVisible();
-    // The button stands in the margin beside the text: it covers no block, no block moved, and the click that ended the
-    // selection did not open the evidence.
+    // The button stands under the text: it covers none of it, nothing at or above the passage moved, the words stay selected,
+    // and the click that ended the selection opened neither the sources nor the form.
     const at = (await button.boundingBox())!;
-    const text = (await list.boundingBox())!;
-    expect(at.x).toBeGreaterThanOrEqual(text.x + text.width);
-    expect(at.y + at.height / 2).toBeGreaterThan(text.y);
-    expect(at.y + at.height / 2).toBeLessThan(text.y + text.height);
-    expect(await tops(page)).toBe(before);
-    await expect(page.locator('.ms-ev')).toHaveCount(0);
+    expect(at.y).toBeGreaterThanOrEqual(textAt!.y + textAt!.height);
+    expect(await above()).toBe(before);
+    expect(await list.locator('.ms-content').boundingBox()).toEqual(textAt);
+    expect(await page.evaluate(() => getSelection()!.toString())).toBe('e troviamo');
+    await expect(page.getByRole('region', { name: /^Sources of/ })).toHaveCount(0);
+    await expect(page.getByRole('form', { name: 'Report a problem' })).toHaveCount(0);
 
     await button.click();
-    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
-    await expect(dialog.locator('.fn-quote')).toContainText('fissiamo');
-    await expect(dialog.getByLabel('What is wrong')).toBeFocused();
-    await expect(dialog.getByLabel('How serious')).toHaveValue('major');
-    await dialog.getByRole('button', { name: 'Add to Review' }).click();
-    await expect(dialog.getByText('Say what is wrong before adding it.')).toBeVisible();
-    await dialog.getByLabel('What is wrong').fill('Serve anche la monotonia per concludere.');
-    await dialog.getByLabel('How serious').selectOption('minor');
-    await dialog.getByRole('button', { name: 'Add to Review' }).click();
-    await expect(page.locator('.ui-toast').filter({ hasText: 'Added to Review.' })).toBeVisible();
-    await expect(dialog).toBeHidden();
+    const form = list.getByRole('form', { name: 'Report a problem' });
+    await expect(form.locator('.ms-quote')).toContainText('fissiamo');
+    await expect(form.getByLabel('What is wrong')).toBeFocused();
+    await expect(form.getByLabel('How serious')).toHaveValue('major');
+    await form.getByRole('button', { name: 'Add to Review' }).click();
+    await expect(form.getByText('Say what is wrong before adding it.')).toBeVisible();
+    await form.getByLabel('What is wrong').fill('Serve anche la monotonia per concludere.');
+    await form.getByLabel('How serious').selectOption('minor');
+    await form.getByRole('button', { name: 'Add to Review' }).click();
+    await expect(page.locator('.ui-toast').filter({ hasText: 'Added to Review' })).toBeVisible();
+    await expect(form).toHaveCount(0);
     await expect(list).toBeFocused();
+    await expect(list.getByRole('region', { name: 'Findings of this passage' })).toContainText('Serve anche la monotonia per concludere.');
 
     const issue = (await filed(request, book)).find((i) => i.message === 'Serve anche la monotonia per concludere.');
     expect(issue).toMatchObject({ quote: 'Se $\\ell\\in\\mathbb{R}$, fissiamo $\\varepsilon>0$ e troviamo $x_1$ con $f(x_1)<\\ell+\\varepsilon$.', severity: 'minor', status: 'open' });
@@ -155,18 +160,24 @@ test.describe('report a problem', () => {
       getSelection()!.removeAllRanges();
       getSelection()!.addRange(r);
     });
-    await page.getByRole('button', { name: 'Report a problem' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
-    await expect(dialog.getByText('Your selection runs over more than one sentence. The finding is filed on the first one.')).toBeVisible();
-    await dialog.getByLabel('What is wrong').fill('Manca l\'ipotesi sul dominio.');
-    await dialog.getByRole('button', { name: 'Add to Review' }).click();
-    await expect(dialog).toBeHidden();
+    await box.getByRole('button', { name: 'Report a problem' }).click();
+    const form = box.getByRole('form', { name: 'Report a problem' });
+    await expect(form.getByText('Your selection runs over more than one sentence, and the finding goes on the first.', { exact: false })).toBeVisible();
+    await form.getByLabel('What is wrong').fill('Manca l\'ipotesi sul dominio.');
+    await form.getByRole('button', { name: 'Add to Review' }).click();
+    await expect(form).toHaveCount(0);
     expect((await filed(request, book)).find((i) => i.message === 'Manca l\'ipotesi sul dominio.')?.quote).toBe('Sia $f$ monotona in un intorno destro di $x_0$.');
   });
 
-  test('a formula on its own says it has no sentence and offers no button', async ({ page }) => {
-    await page.goto(`/books/${book}/manuscript/s1`);
-    const formula = page.locator('.ms-block .katex-display').first();
+  test('a formula on its own reports the whole passage', async ({ page, request }) => {
+    // A book of its own: the tests below expect section 1.2 of the shared one to have no text yet.
+    const own = await makeBook(request);
+    const source = '$$\\lim_{x\\to 0^+} \\frac{1}{x} = +\\infty$$';
+    const put = await request.put(`/api/projects/${own}/sections/s2`, { headers: H, data: { markdown: source, baseRevId: null } });
+    expect(put.ok(), await put.text()).toBeTruthy();
+    await page.goto(`/books/${own}/manuscript/s2`);
+    const block = page.locator('.ms-block').first();
+    const formula = block.locator('.katex-display');
     await expect(formula).toBeVisible();
     await formula.evaluate((el) => {
       const r = document.createRange();
@@ -174,42 +185,47 @@ test.describe('report a problem', () => {
       getSelection()!.removeAllRanges();
       getSelection()!.addRange(r);
     });
-    await expect(page.locator('.ms-report__note')).toHaveText('This is a formula on its own, so there is no sentence to report here. Select words of a sentence instead.');
-    await expect(page.getByRole('button', { name: 'Report a problem' })).toHaveCount(0);
+    await block.getByRole('button', { name: 'Report a problem' }).click();
+    const form = block.getByRole('form', { name: 'Report a problem' });
+    await expect(form.locator('.ms-quote')).toHaveText('The whole display math above.');
+    await expect(form.getByRole('button', { name: 'take the next one' })).toHaveCount(0);
+    await form.getByLabel('What is wrong').fill('Il limite va preso da destra e da sinistra.');
+    await form.getByRole('button', { name: 'Add to Review' }).click();
+    await expect(form).toHaveCount(0);
+    expect((await filed(request, own)).find((i) => i.message === 'Il limite va preso da destra e da sinistra.')?.quote).toBe(source);
   });
 
-  test('at 390px the button is reached with Tab from the block and focus comes back to the block', async ({ page }) => {
+  test('at 390px the button is reached with Tab from the passage and focus comes back to the passage', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/books/${book}/manuscript/s1`);
     const para = page.locator('.ms-block').filter({ hasText: 'Gli altri casi' });
     await expect(para).toBeVisible();
     await para.focus();
     await select(page, para, 'Il resto segue', false);
-    const button = page.getByRole('button', { name: 'Report a problem' });
+    const button = para.getByRole('button', { name: 'Report a problem' });
     await expect(button).toBeVisible();
     await page.keyboard.press('Tab');
+    await expect(para.getByRole('button', { name: 'Edit', exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(para.getByRole('button', { name: /^Sources/ })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(button).toBeFocused();
-    // No margin on a phone. With the line at the bottom of the window, where the button would stand, the button is below the toolbar.
-    const lineBottom = () => page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().bottom);
-    await page.evaluate((by) => window.scrollBy(0, by), await lineBottom() - 844);
-    await expect.poll(async () => (await button.boundingBox())!.y).toBeLessThan(300);
-    const line = await lineBottom();
-    const b = await button.boundingBox();
-    expect(b!.x).toBeGreaterThanOrEqual(0);
-    expect(b!.x + b!.width).toBeLessThanOrEqual(390);
-    expect(line).toBeGreaterThan(844 - 16 - b!.height);
-    expect(b!.y).toBeGreaterThan(await page.locator('.ms-toolbar').evaluate((el) => el.getBoundingClientRect().bottom));
-    expect(b!.y + b!.height).toBeLessThan(300);
-    // With the line higher up it is at the bottom.
-    await page.mouse.move(195, 500);
-    await page.mouse.wheel(0, 200);
-    await expect.poll(async () => { const at = await button.boundingBox(); return at!.y + at!.height; }).toBeGreaterThan(800);
-    expect((await button.boundingBox())!.y + b!.height).toBeLessThanOrEqual(844);
+    // On a phone it is inside the window, big enough for a finger, and under the selected line.
+    const b = (await button.boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width).toBeLessThanOrEqual(390);
+    expect(b.height).toBeGreaterThanOrEqual(44);
+    expect(b.y).toBeGreaterThanOrEqual(await page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().bottom));
     await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
-    await expect(dialog.locator('.fn-quote')).toHaveText('Il resto segue dal teorema.');
+    const form = para.getByRole('form', { name: 'Report a problem' });
+    await expect(form.locator('.ms-quote')).toHaveText('Il resto segue dal teorema.');
+    await expect(form.getByLabel('What is wrong')).toBeFocused();
+    // Back to Close at the top of the form; Escape there closes it.
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(form.getByRole('button', { name: 'Close' })).toBeFocused();
     await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
+    await expect(form).toHaveCount(0);
     await expect(para).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   });
@@ -303,11 +319,12 @@ test.describe('report a problem', () => {
     await page.goto(`/books/${book}/manuscript/s2`);
     await select(page, page.locator('.ms-block').first(), 'guadagno è');
     await page.getByRole('button', { name: 'Report a problem' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Report a problem' });
-    await dialog.getByLabel('What is wrong').fill('Il segno va motivato.');
-    await dialog.getByRole('button', { name: 'Add to Review' }).click();
-    await expect(dialog.getByRole('alert')).toHaveText('This text is in more than one place in the section. Change one of the two sentences in the text first, or use Add a finding on the Review page and paste this sentence with the one that follows it in the same paragraph.');
-    await expect(dialog).toBeVisible();
+    const form = page.getByRole('form', { name: 'Report a problem' });
+    await form.getByLabel('What is wrong').fill('Il segno va motivato.');
+    await form.getByRole('button', { name: 'Add to Review' }).click();
+    await expect(form.getByRole('alert')).toHaveText('This sentence is in the section twice, so a fix would not know which one to change. Choose another sentence, or change one of the two first.');
+    await expect(form).toBeVisible();
+    await expect(form.getByLabel('What is wrong')).toHaveValue('Il segno va motivato.');
     expect((await filed(request, book)).length).toBe(before);
   });
   test('a quote reads with its formula number and link text, History draws its maths, and a quote no longer in the text says so', async ({ page, request }) => {
@@ -327,8 +344,8 @@ test.describe('report a problem', () => {
     await expect(quote).not.toContainText('{{');
 
     await page.goto(`/books/${book}/manuscript/s2`);
-    await page.locator('.ms-block').filter({ hasText: 'Il segno di' }).click();
-    const panelQuote = page.locator('.ev-issue').filter({ hasText: 'Spiegare il segno.' }).locator('.ev-quote');
+    // The finding shows under its passage without selecting it.
+    const panelQuote = page.locator('.ms-block').filter({ hasText: 'Il segno di' }).locator('.ms-findings li').filter({ hasText: 'Spiegare il segno.' }).locator('.ev-quote');
     await expect(panelQuote).toContainText('segue da (1.1), come in la sezione sulle funzioni.');
 
     // The author rewrites the sentence: the finding stays open and says that its quote has left the text.
@@ -336,10 +353,10 @@ test.describe('report a problem', () => {
     const edit = await request.put(`/api/projects/${book}/sections/s2`, { headers: H, data: { markdown: markdown.replace(sentence, 'Il segno di $G$ è negativo.'), baseRevId: now.current.id } });
     expect(edit.ok(), await edit.text()).toBeTruthy();
     await page.reload();
-    const whole = page.locator('.ms-unloc').locator('.ev-issue').filter({ hasText: 'Spiegare il segno.' });
+    const whole = page.getByRole('region', { name: 'Findings about the whole section' }).locator('li').filter({ hasText: 'Spiegare il segno.' });
     await expect(whole).toContainText('The quoted text is no longer in the section.');
 
-    await page.getByRole('button', { name: 'History' }).click();
+    await page.getByRole('link', { name: /^History/ }).click();
     const latest = page.locator('.hi-snippet').first();
     await expect(latest).toContainText('è negativo.');
     await expect(latest.locator('.katex')).toHaveCount(1);
@@ -359,10 +376,9 @@ test.describe('report a problem', () => {
     expect(edit.ok(), await edit.text()).toBeTruthy();
 
     await page.goto(`/books/${book}/manuscript/s2`);
-    await page.locator('.ms-block').first().click();
-    const panel = page.locator('.ev-issue').filter({ hasText: 'Serve un esempio.' });
+    const panel = page.locator('.ms-block').first().locator('.ms-findings li').filter({ hasText: 'Serve un esempio.' });
     await expect(panel).toContainText('The text has changed since this was reported.');
-    await expect(page.locator('.ms-unloc').filter({ hasText: 'Serve un esempio.' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Findings about the whole section' }).filter({ hasText: 'Serve un esempio.' })).toHaveCount(0);
 
     await page.goto(`/books/${book}/review`);
     await expect((await openFiled(page, 'Nella sezione sulle funzioni')).locator('.rv-gone')).toHaveText('The text has changed since this was reported.');

@@ -187,3 +187,66 @@ test('the contents, the placed figures and the issue quotes carry what the scree
   put('s2', `:::formula{key="vuota" label="Vuota"}\n:::\n\n${image('primo')}\n\n${image('secondo')}`);
   assert.deepEqual((await t.req('GET', `/api/projects/${p.id}/placed-figures`)).body.filter((f: { nodeId: string }) => f.nodeId === 's2').map((f: { number: string | null }) => f.number), [null, null]);
 });
+
+test('the contents and a section say which sections a job works on, and nothing waits behind the approval of chapter 1', async () => {
+  const p = (await t.req('POST', '/api/projects', projectBody('jobs'))).body;
+  const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }, { id: 's2', title: 'Seconda' }, { id: 's3', title: 'Terza' }] }] };
+  const rev = (await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null })).body;
+  await t.req('POST', `/api/projects/${p.id}/outline/approve`, { revId: rev.id });
+  const run = (id: string, status: string) => t.ctx.db.insert('runs', { id, project_id: p.id, kind: 'regenerate', status, snapshot: {}, created_at: now() });
+  const task = (id: string, runId: string, kind: string, state: string, input: Record<string, unknown>) =>
+    t.ctx.db.insert('tasks', { id, run_id: runId, project_id: p.id, kind, label: id, key: id, input, state, pool: 'editor', max_attempts: 2, created_at: now() });
+  run('r1', 'running');
+  task('fix-s1', 'r1', 'section.revise', 'running', { nodeId: 's1', issueIds: ['i1', 'i2'] });
+  task('rewrite-s1', 'r1', 'section.revise', 'queued', { nodeId: 's1', instruction: '', selection: 'Una frase.' });
+  task('fix-s2', 'r1', 'section.revise', 'queued', { nodeId: 's2', issueIds: ['i3'] });
+  task('intro', 'r1', 'chapter.intro', 'queued', { chapterId: 'c1' });
+  task('done', 'r1', 'section.revise', 'succeeded', { nodeId: 's3', issueIds: ['i4'] });
+  task('question', 'r1', 'question.verify', 'running', { questionId: 'q1' });
+  run('old', 'completed');
+  task('old-s3', 'old', 'section.revise', 'queued', { nodeId: 's3' });
+  const change = (id: string, state: string, more: Record<string, unknown> = {}) =>
+    t.ctx.db.insert('ai_changes', { id, project_id: p.id, node_id: 's3', reason: 'fix', issue_ids: [], before: 'a', after: 'b', state, created_at: now(), ...more });
+  change('a1', 'new'); change('a2', 'new'); change('a3', 'kept');
+
+  const chapter = async () => (await t.req('GET', `/api/projects/${p.id}/contents`)).body.chapters[0];
+  const c = await chapter();
+  assert.deepEqual(c.sections.map((s: { job?: string; changes?: number }) => [s.job, s.changes]), [['now', undefined], ['queued', undefined], [undefined, 2]]);
+  assert.deepEqual(c.intro, { job: 'queued' });
+  const s1 = (await t.req('GET', `/api/projects/${p.id}/sections/s1`)).body;
+  assert.deepEqual(s1.jobs, [{ runId: 'r1', state: 'now', issueIds: ['i1', 'i2'], selection: null }, { runId: 'r1', state: 'queued', issueIds: [], selection: 'Una frase.' }]);
+
+  task('gate', 'r1', 'gate', 'waiting_for_user', {});
+  assert.deepEqual((await chapter()).sections.map((s: { job?: string }) => s.job), ['now', undefined, undefined]);
+});
+
+test('a rewrite that ended with no new text is said at the section until it is asked again or the text changes', async () => {
+  const p = (await t.req('POST', '/api/projects', projectBody('no-text'))).body;
+  const rev = (await t.req('PUT', `/api/projects/${p.id}/outline`, { outline: { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }] }] }, baseRevId: null })).body;
+  await t.req('POST', `/api/projects/${p.id}/outline/approve`, { revId: rev.id });
+  const save = async (markdown: string, baseRevId: string | null) => (await t.req('PUT', `/api/projects/${p.id}/sections/s1`, { markdown, baseRevId })).body.current.id as string;
+  const head = await save('Una frase.\n\nUn altro passo.', null);
+  t.ctx.db.insert('runs', { id: 'nt', project_id: p.id, kind: 'regenerate', status: 'completed', snapshot: {}, created_at: now() });
+  let n = 0;
+  const ask = (selection: string, state: string, result: Record<string, unknown> | null) => {
+    const id = `nt-${++n}`;
+    t.ctx.db.insert('tasks', { id, run_id: 'nt', project_id: p.id, kind: 'section.revise', label: id, key: id, input: { nodeId: 's1', instruction: 'Scrivi che è falso.', selection }, state, result, pool: 'writer', max_attempts: 2, created_at: now(), finished_at: result ? now() : null });
+  };
+  const shown = async () => (await t.req('GET', `/api/projects/${p.id}/sections/s1`)).body.withoutText.map((r: { selection: string | null }) => r.selection);
+  ask('Una frase.', 'succeeded', { skipped: 'x', warning: 'The AI changed nothing.' });
+  ask('', 'succeeded', { skipped: 'x', warning: 'The AI changed nothing.' });
+  ask('Un altro passo.', 'succeeded', { revId: 'r', warning: 'One change was refused.' });
+  assert.deepEqual(await shown(), [null, 'Una frase.']);
+  assert.deepEqual((await t.req('GET', `/api/projects/${p.id}/sections/s1`)).body.withoutText[1], { taskId: 'nt-1', runId: 'nt', instruction: 'Scrivi che è falso.', selection: 'Una frase.', message: 'The AI changed nothing.' });
+
+  // Asked again: the new request is on its way, so the old answer goes.
+  ask('Una frase.', 'queued', null);
+  assert.deepEqual(await shown(), [null]);
+  // The section changed since: the answer about the whole section is old. One about a passage stays while the passage does.
+  ask('Una frase.', 'succeeded', { skipped: 'x', warning: 'The AI changed nothing.' });
+  await new Promise((r) => setTimeout(r, 5));
+  const next = await save('Una frase.\n\nUn passo diverso.', head);
+  assert.deepEqual(await shown(), ['Una frase.']);
+  await save('Una frase nuova.\n\nUn passo diverso.', next);
+  assert.deepEqual(await shown(), []);
+});

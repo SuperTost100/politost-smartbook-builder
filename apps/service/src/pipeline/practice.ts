@@ -17,19 +17,20 @@ import { runPython, type PythonResult } from './python.ts';
 import { issuesChanged, stillOpen } from '../repo/issues.ts';
 import { withdrawChanges } from '../repo/changeTracking.ts';
 import { getQuestion, questionsChanged, recordQuestionRevision, type QuestionText } from '../repo/questions.ts';
+import { questionPages } from '../repo/questionViews.ts';
+import { placeholders } from '../repo/util.ts';
 import { COUNTED_QUESTION_SQL, loadOutline, loadProject, loadTopics, truncate } from './util.ts';
 
 /** Authentic exam questions included per chapter, most recent sessions first. */
 const AUTHENTIC_PER_CHAPTER = 8;
 /** Items from uploaded exercise collections shown to the writer of a chapter's exercises. They are never put in the book. */
 const COLLECTION_EXAMPLES = 6;
-const MAX_PAGES_PER_QUESTION = 4;
 /**
  * One extraction call reads a whole exam session when the pages of its exercises (each question's own window of
  * MAX_PAGES_PER_QUESTION) add up to at most this many pages and this many characters of transcript. A longer session is read
  * exercise by exercise, as before. The longest session in the Analisi, Fisica and Chimica books spans 6 pages by this count.
  */
-const MAX_SESSION_PAGES = 12;
+export const MAX_SESSION_PAGES = 12;
 const MAX_SESSION_CHARS = 60_000;
 /** Pages of the exercise collections the full-text search returns when looking for examples for one chapter. */
 const COLLECTION_SEARCH_PAGES = 100;
@@ -154,17 +155,15 @@ type ImportRead = { statement: string; solution: string; readable: boolean };
 /** The key of the task that reads a whole session. Questions of one source file with the same session name share it. */
 export const sessionImportKey = (resourceId: string, examGroup: string | null) => `import-session:${resourceId}:${examGroup ?? ''}`;
 
-/** The pages a question's import reads: its own range, at most MAX_PAGES_PER_QUESTION from its first page. */
-function importPages(q: { pageFrom: number | null; pageTo: number | null }): number[] {
-  if (q.pageFrom === null) return [];
-  const last = Math.min(q.pageTo ?? q.pageFrom, q.pageFrom + MAX_PAGES_PER_QUESTION - 1);
-  return Array.from({ length: last - q.pageFrom + 1 }, (_, i) => q.pageFrom! + i);
-}
-
 /** The questions of a session that an import would still read: not edited by the author, not read from the pages yet, with a page range. */
 function questionsToRead(ctx: AppContext, resourceId: string, examGroup: string | null): Question[] {
   return ctx.db.all(`SELECT * FROM questions WHERE resource_id = ? AND exam_group IS ? AND kind = 'exam' AND edited_at IS NULL AND page_from IS NOT NULL ORDER BY rowid`, resourceId, examGroup)
     .filter((r) => !(r.imported_at && String(r.solution).trim())).map(rowToQuestion);
+}
+
+/** The questions a "Read again with AI" task lists, exercises too and read before or not, less the ones the author edited since. */
+function questionsAskedAgain(ctx: AppContext, ids: string[]): Question[] {
+  return ctx.db.all(`SELECT * FROM questions WHERE id IN (${placeholders(ids.length)}) AND edited_at IS NULL AND page_from IS NOT NULL ORDER BY rowid`, ...ids).map(rowToQuestion);
 }
 
 const wordsOf = (s: string) => new Set(s.normalize('NFKC').toLowerCase().match(/\p{L}{3,}/gu) ?? []);
@@ -200,9 +199,9 @@ export function holdsAnotherExercise(read: string, own: string, others: string[]
 /** `examReadParser` for these questions, which also sends back a reading that holds another exercise of the same pages. `swapped` counts how many answers in a row did, up to the last one. */
 function readingParser(ctx: AppContext, questions: Question[]) {
   const parse = examReadParser(questions.map((q) => (q.number ?? '').trim()));
-  const pages = new Set(questions.flatMap(importPages));
+  const pages = new Set(questions.flatMap(questionPages));
   const onPages = ctx.db.all(`SELECT * FROM questions WHERE resource_id = ? AND origin <> 'generated' AND page_from IS NOT NULL`, questions[0]!.resourceId)
-    .map(rowToQuestion).filter((q) => importPages(q).some((p) => pages.has(p)));
+    .map(rowToQuestion).filter((q) => questionPages(q).some((p) => pages.has(p)));
   const state = { swapped: 0 };
   return {
     state,
@@ -237,11 +236,11 @@ export const sessionGivesWay = (err: unknown, o: { aborted: boolean; lastAttempt
 export async function sessionImport(ctx: AppContext, t: TaskContext) {
   const resourceId = t.task.input.resourceId as string;
   const examGroup = (t.task.input.examGroup as string | null) ?? null;
-  const questions = questionsToRead(ctx, resourceId, examGroup);
+  const questions = t.task.input.again ? questionsAskedAgain(ctx, t.task.input.questionIds as string[]) : questionsToRead(ctx, resourceId, examGroup);
   if (questions.length < 2) return { fallback: 'fewer than two questions to read' };
   const numbers = questions.map((q) => (q.number ?? '').trim());
   if (numbers.some((n) => !n) || new Set(numbers.map((n) => n.toLowerCase())).size !== numbers.length) return { fallback: 'the questions of the session have no distinct numbers' };
-  const pageIdx = [...new Set(questions.flatMap(importPages))].sort((a, b) => a - b);
+  const pageIdx = [...new Set(questions.flatMap(questionPages))].sort((a, b) => a - b);
   if (pageIdx.length > MAX_SESSION_PAGES) return { fallback: `the session spans ${pageIdx.length} pages, more than ${MAX_SESSION_PAGES}` };
   try {
     const pages: string[] = [];
@@ -267,8 +266,8 @@ export async function sessionImport(ctx: AppContext, t: TaskContext) {
 
 /** The session task's reading of this question and the model that read it, when the question waited for one and it gave a usable answer. */
 function sessionRead(t: TaskContext, q: Question): { read: ImportRead; model: string | null } | null {
-  if (q.resourceId === null) return null;
-  const result = t.deps[sessionImportKey(q.resourceId, q.examGroup)] as { extracted?: Record<string, ImportRead>; model?: string } | null | undefined;
+  // An import waits for one session task at most, and nothing else it waits for has this key.
+  const result = Object.entries(t.deps).find(([key]) => key.startsWith('import-session:'))?.[1] as { extracted?: Record<string, ImportRead>; model?: string } | null | undefined;
   const read = result?.extracted?.[q.id];
   return read ? { read, model: result?.model ?? null } : null;
 }
@@ -276,8 +275,8 @@ function sessionRead(t: TaskContext, q: Question): { read: ImportRead; model: st
 /**
  * Clean statement and official solution from vision transcripts of the question's pages: from its session's single reading, or else one call of its own.
  * With `again` in the input the author asked to read a question that was read before, or whose text looks garbled. The result is
- * marked as a change by the AI. It only reads: a solution the pages do not hold is not written, and a page that cannot be read
- * leaves the question as it is, in the book.
+ * marked as a change by the AI. A solution the pages do not hold is written only when the question has none, and a page that
+ * cannot be read leaves the question as it is, in the book.
  */
 export async function questionImport(ctx: AppContext, t: TaskContext) {
   const q = ctx.db.get('SELECT * FROM questions WHERE id = ?', t.task.input.questionId as string);
@@ -285,8 +284,8 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
   const question = rowToQuestion(q);
   // The author's own text is never replaced by a re-read of the source pages.
   if (q.edited_at) return { skipped: 'edited by the author' };
-  // Already read from the pages (the marker survives later edits and check changes).
   const again = t.task.input.again === true;
+  // Already read from the pages (the marker survives later edits and check changes).
   if (!again && q.imported_at && question.solution.trim()) return { reused: true };
   if (question.resourceId === null || question.pageFrom === null) return { skipped: 'no page range' };
   // Every update below applies only if the author has not edited the question since this read.
@@ -298,7 +297,7 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
   let swapped = false;
   if (!data) {
     const pages: string[] = [];
-    for (const idx of importPages(question)) pages.push(pageText(await transcribePage(ctx, question.resourceId, idx, { signal: t.signal, runId: t.task.runId, taskId: t.task.id })));
+    for (const idx of questionPages(question)) pages.push(pageText(await transcribePage(ctx, question.resourceId, idx, { signal: t.signal, runId: t.task.runId, taskId: t.task.id })));
     const solutionPages = question.solution ? `(text layer, math may be garbled)\n${truncate(question.solution, 6000)}` : '(same pages)';
     const { parse, state } = readingParser(ctx, [question]);
     const read = await runRole(ctx, {
@@ -325,9 +324,10 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
     addIssue(ctx, question, 'major', 'unreadable', swapped ? 'The model read another exercise of the same pages in place of this exam question, so it was left out of the book.' : 'This exam question could not be read from its pages, so it was left out of the book.', 'Open the source pages, type the statement and solution in Practice, and assign it to a chapter.');
     return { readable: false };
   }
-  const checks = [...question.checks, { method: 'lint' as const, ok: true, detail: 'imported' }];
+  // The old checks say nothing about a text that is read again.
+  const checks = [...(again ? [] : question.checks), { method: 'lint' as const, ok: true, detail: 'imported' }];
   let solution = again && !data.solution.trim() ? question.solution : data.solution;
-  if (!solution.trim() && !again) {
+  if (!solution.trim()) {
     // Some sessions are published without solutions; the book needs a worked one, which verification then checks.
     t.progress('Writing the missing solution');
     const solved = await runRole(ctx, {
@@ -343,9 +343,14 @@ export async function questionImport(ctx: AppContext, t: TaskContext) {
   const fixed = await repairQuestionFormat(ctx, t, question.projectId, project.language, { statement: data.statement, hint: '', solution });
   const at = now();
   const after = { statement: layout(fixed.statement), hint: question.hint, solution: layout(fixed.solution) };
+  // Read again to the same text: its checks still hold.
+  if (again && after.statement === question.statement && after.solution === question.solution) {
+    ctx.db.run('UPDATE questions SET imported_at = ? WHERE id = ?', at, question.id);
+    return { readable: true, unchanged: true };
+  }
+  // A new text needs a new check, so a question read again is a draft until then.
+  const status = again ? 'draft' : question.status;
   const changed = ctx.db.tx(() => {
-    // A check of the old text says nothing about the one read again.
-    const status = again && question.status === 'verified' && (after.statement !== question.statement || after.solution !== question.solution) ? 'draft' : question.status;
     const n = ctx.db.run('UPDATE questions SET statement = ?, solution = ?, status = ?, checks = ?, imported_at = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?', after.statement, after.solution, status, JSON.stringify(checks), at, at, question.id, rev).changes;
     if (n) recordQuestionRevision(ctx, question.id, question, after, { origin: 'imported', model: models.join(', ') || null, taskId: t.task.id, ...(again ? { changes: { reason: 'read-again' as const, runId: t.task.runId } } : {}) });
     return n;

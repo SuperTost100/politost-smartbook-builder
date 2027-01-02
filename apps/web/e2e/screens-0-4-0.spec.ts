@@ -315,32 +315,215 @@ const examOk = resource({ id: 'rsOk', role: 'exams', filename: 'Temi_desame_2019
 const examBad = (over: Record<string, unknown> = {}) => resource({ id: 'rsBad', role: 'exams', filename: 'esami-2024.pdf', pageCount: 28, size: 3_100_000, splitSessions: 1, splitQuestions: 0, splitWarning: 'no_questions', ...over });
 const aiRun = (status: string, warnings: unknown[] = []) => ({ id: 'r7', projectId: 'p1', kind: 'prepare', status, createdAt: ago(1), finishedAt: status === 'running' ? null : ago(0), counts: status === 'running' ? { running: 1 } : { succeeded: 3 }, waiting: null, warnings });
 
-test.describe('Practice on a phone', () => {
-  test('opening a question brings the editor into view with focus on it, and Close editor goes back to the question', async ({ page }) => {
+test.describe('Questions: one question open', () => {
+  test('on a phone it is a screen of its own with focus on its heading, and Back to the list goes back to its line', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 740 });
     await mockApi(page);
-    await page.goto('/books/p1/practice?tab=exam');
-    const item = page.locator('.pr-item').nth(1);
-    await item.click();
-    const heading = page.locator('.pr-editor h2');
+    await page.goto('/books/p1/practice?tab=exam&origin=authentic');
+    await page.locator('.pr-row').nth(1).click();
+    const heading = page.locator('.pr-panel h2');
     await expect(heading).toBeFocused();
     await expect.poll(() => heading.evaluate((h) => { const r = h.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })).toBe(true);
-    await page.getByRole('button', { name: 'Close editor' }).click();
-    await expect(item).toBeFocused();
-    // Opening the question that is already open brings its editor back into view.
-    await item.click();
-    await expect(heading).toBeFocused();
-    await item.click();
-    await expect(heading).toBeFocused();
+    await expect(page.locator('.pr-row')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Back to the list' }).first().click();
+    await expect(page.locator('.pr-row').nth(1)).toBeFocused();
   });
 
-  test('at 1440 px the editor opens beside the list and focus stays on the question', async ({ page }) => {
+  test('at 1440 px it opens beside the list, and Previous and Next stay inside the filter', async ({ page }) => {
     await mockApi(page);
+    await page.goto('/books/p1/practice?tab=exam&origin=authentic');
+    await page.locator('.pr-row').nth(0).click();
+    await expect(page.locator('.pr-panel h2')).toBeFocused();
+    await expect(page.locator('.pr-row[aria-current="true"]')).toContainText('X2023-1');
+    await expect(page.locator('.pr-panel')).toContainText('1 of 2 in');
+    const next = page.locator('.pr-panel').getByRole('button', { name: 'Next question' });
+    await next.click();
+    await expect(page).toHaveURL(/q=q2/);
+    await expect(page.locator('.pr-panel')).toContainText('2 of 2 in');
+    await expect(next).toBeFocused();
+    await expect(next).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('unsaved text holds back a move to another question until the author answers', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/books/p1/practice?tab=exam&origin=authentic&q=q1');
+    await page.locator('.pr-panel .cm-content').click();
+    await page.keyboard.type('Nuovo ');
+    await page.locator('.pr-row').nth(1).click();
+    const ask = page.getByRole('dialog', { name: 'Leave without saving?' });
+    await ask.getByRole('button', { name: 'Go on editing' }).click();
+    await expect(page).toHaveURL(/q=q1/);
+    await expect(page.locator('.pr-panel .cm-content')).toContainText('Nuovo');
+    await page.locator('.pr-row').nth(1).click();
+    await ask.getByRole('button', { name: 'Leave without saving' }).click();
+    await expect(page).toHaveURL(/q=q2/);
+  });
+});
+
+test.describe('Questions: read again with AI', () => {
+  test('the filter says what it sends and sends the whole filter; one question sends only itself', async ({ page }) => {
+    await mockApi(page, { garbled: ['q1', 'q2'] });
+    const sent: unknown[] = [];
+    await page.route(/\/questions\/read-again$/, (route) => { sent.push(route.request().postDataJSON()); return route.fallback(); });
     await page.goto('/books/p1/practice?tab=exam');
-    const item = page.locator('.pr-item').nth(1);
-    await item.click();
-    await expect(page.locator('.pr-editor')).toBeVisible();
-    await expect(item).toBeFocused();
+    await page.getByRole('button', { name: /Text looks garbled/ }).click();
+    await expect(page).toHaveURL(/need=garbled/);
+    const next = page.getByRole('region', { name: 'Next action' });
+    await expect(next).toContainText('sends 2 pages, from 1 file, and the text read from them, to');
+    await next.getByRole('button', { name: 'Read these 2 again with AI' }).click();
+    await expect.poll(() => sent).toEqual([{ filter: { kind: 'exam', need: 'garbled' } }]);
+    await page.locator('.pr-row').first().click();
+    await page.locator('.pr-panel').getByRole('button', { name: 'Read again with AI' }).click();
+    await expect.poll(() => sent[1]).toEqual({ questionIds: ['q1'] });
+  });
+
+  test('what the AI changed shows before and after, and Undo and Keep answer for the question', async ({ page }) => {
+    await mockApi(page);
+    const change = { id: 'ch1', projectId: 'p1', nodeId: 'c1', questionId: 'q1', reason: 'read-again', runId: 'r1', issueIds: [], model: null, before: 'Vale x2.', after: 'Vale $x^2$.', field: 'statement', block: null, state: 'new', createdAt: ago(3) };
+    let items = [change];
+    let sent: unknown = null;
+    await page.route(/\/changes(\?.*)?$/, (route) => answer(route, { total: items.length, items }));
+    await page.route(/\/changes\/decide$/, (route) => { sent = route.request().postDataJSON(); items = []; return answer(route, { done: ['ch1'], refused: [] }); });
+    await page.goto('/books/p1/practice?tab=exam&q=q1');
+    const card = page.getByRole('region', { name: 'Changed by AI' });
+    await expect(card).toContainText('Vale x2.');
+    await expect(card.locator('.katex')).toHaveCount(1);
+    await card.getByRole('button', { name: 'Undo' }).click();
+    await expect(card).toHaveCount(0);
+    expect(sent).toEqual({ action: 'undo', ids: ['ch1'] });
+  });
+});
+
+/** A mocked question with a solution, so only what the test adds needs a look. */
+const asked = (id: string, over: Record<string, unknown> = {}) => ({ id, projectId: 'p1', kind: 'exam', origin: 'authentic', resourceId: 'rs2', pageFrom: 1, pageTo: 1, examGroup: 'Esame di giugno', examDate: null, number: id, statement: `Testo di ${id}.`, hint: '', solution: 'Vale 1.', difficulty: 'medio', topicIds: ['t2'], chapterId: 'c1', status: 'draft', checks: [], rev: 1, createdAt: ago(900), updatedAt: ago(900), ...over });
+/** Holds an answer back until the test lets it go. */
+const gate = () => { let open!: () => void; const wait = new Promise<void>((r) => { open = r; }); return { wait, open: () => open() }; };
+
+test.describe('Questions: nothing is lost, hidden or sent by mistake', () => {
+  test('what is typed while a save is on its way stays in the editor, and the next save sends it', async ({ page }) => {
+    await mockApi(page, { questions: [asked('q1')] });
+    const held = gate();
+    const sent: { rev: number; statement: string }[] = [];
+    await page.route(/\/api\/questions\/q1$/, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      const body = route.request().postDataJSON() as { rev: number; statement: string };
+      sent.push(body);
+      if (sent.length === 1) await held.wait;
+      await answer(route, { ...asked('q1'), statement: body.statement, rev: body.rev + 1 });
+    });
+    await page.goto('/books/p1/practice?tab=exam&q=q1');
+    const editor = page.locator('.pr-panel .cm-content');
+    await editor.click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' Primo.');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => sent.length).toBe(1);
+    await page.keyboard.type(' Secondo.');
+    // Nothing to go back to until the save has answered.
+    await expect(page.getByRole('button', { name: 'Discard my changes' })).toHaveAttribute('aria-disabled', 'true');
+    held.open();
+    await expect(page.getByText('Question saved')).toBeVisible();
+    await expect(editor).toContainText('Testo di q1. Primo. Secondo.');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => sent[1]).toMatchObject({ rev: 2, statement: 'Testo di q1. Primo. Secondo.' });
+  });
+
+  test('while a new filter loads, nothing offers to read the questions of the old one', async ({ page }) => {
+    await mockApi(page, { garbled: ['q1', 'q2'], questions: [asked('q1', { statement: 'Vale x2.' }), asked('q2', { statement: 'Calcolare x3.' })] });
+    const held = gate();
+    let hold = false;
+    await page.route(/\/questions\/list\?/, async (route) => { if (hold && !route.request().url().includes('search=')) await held.wait; await route.fallback(); });
+    await page.goto('/books/p1/practice?tab=exam&need=garbled&search=Calcolare');
+    const next = page.getByRole('region', { name: 'Next action' });
+    await expect(next.getByRole('button', { name: 'Read this one again with AI' })).toBeVisible();
+    hold = true;
+    await page.getByRole('searchbox', { name: 'Search the questions' }).fill('');
+    await expect(page).not.toHaveURL(/search=/);
+    await expect(page.getByRole('button', { name: /again with AI/ })).toHaveCount(0);
+    held.open();
+    await expect(next.getByRole('button', { name: 'Read these 2 again with AI' })).toBeVisible();
+  });
+
+  test('a link to a question of another book says so and shows no editor', async ({ page }) => {
+    await mockApi(page, { questions: [asked('q1', { projectId: 'p9' })] });
+    // The service refuses a question of another book than the one that asks.
+    await page.route(/\/api\/questions\/q1\?/, (route) => {
+      const book = new URL(route.request().url()).searchParams.get('project');
+      return book && book !== 'p9' ? answer(route, { error: { code: 'not_found', message: 'This question is not in this book.' } }, 404) : route.fallback();
+    });
+    await page.goto('/books/p1/practice?q=q1');
+    await expect(page.getByRole('alert')).toHaveText('This question is not in this book.');
+    await expect(page.locator('.pr-panel .cm-content')).toHaveCount(0);
+    await expect(page.getByLabel('Loading questions')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Close the question' }).click();
+    await expect(page).not.toHaveURL(/q=q1/);
+  });
+
+  test('a link to the garbled questions opens the tab that has them', async ({ page }) => {
+    await mockApi(page, { garbled: ['q1'], questions: [asked('q1'), asked('e1', { kind: 'exercise' })] });
+    await page.goto('/books/p1/practice?need=garbled');
+    await expect(page.locator('.pr-listhead h2')).toHaveText('1 exam question looks garbled');
+    await expect(page.getByRole('tab', { name: /Exam practice/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(/tab=exam/);
+    await expect(page.getByText(/Also in/)).toHaveCount(0);
+  });
+
+  test('when both tabs have garbled questions, the list says how many are in the other one', async ({ page }) => {
+    await mockApi(page, { garbled: ['q1', 'e1'], questions: [asked('q1'), asked('e1', { kind: 'exercise' })] });
+    await page.goto('/books/p1/practice?need=garbled');
+    await expect(page.locator('.pr-listhead h2')).toHaveText('1 exercise looks garbled');
+    await expect(page.getByText('Also in Exam practice: 1 exam question looks garbled.')).toBeVisible();
+    await page.getByRole('button', { name: 'See it' }).click();
+    await expect(page.locator('.pr-listhead h2')).toHaveText('1 exam question looks garbled');
+    await expect(page.getByText('Also in Exercises: 1 exercise looks garbled.')).toBeVisible();
+  });
+
+  test('every model that can get the text is named, once', async ({ page }) => {
+    await mockApi(page, { garbled: ['q1'], questions: [asked('q1')] });
+    const to = (provider: string, model: string, fallback?: [string, string]) => ({ primary: { provider, model }, ...(fallback ? { fallback: { provider: fallback[0], model: fallback[1] } } : {}) });
+    await page.route('**/api/settings', (route) => answer(route, { routes: {
+      vision: to('codex', 'gpt-6-sol'), bulk: to('claude', 'claude-sonnet-5'), exercises: to('claude', 'claude-opus-5-5'), editor: to('claude', 'claude-sonnet-5'),
+      checker: to('codex', 'gpt-6-luna'), reviewer: to('antigravity', 'neon', ['claude', 'claude-haiku']),
+    } }));
+    await page.goto('/books/p1/practice?tab=exam&q=q1');
+    const send = page.locator('.pr-panel').getByText(/^Read again with AI: sends|Sends 1 page/).first();
+    for (const name of ['GPT-6 Sol', 'Sonnet 5', 'Opus 5.5', 'gpt-6-luna', 'neon', 'claude-haiku']) await expect.poll(async () => (await send.textContent())!.split(name).length - 1, { message: name }).toBe(1);
+  });
+
+  test('the page of a list goes back when the list gets shorter', async ({ page }) => {
+    const questions = Array.from({ length: 26 }, (_, i) => asked(`q${i + 1}`));
+    const garbled = questions.map((q) => q.id);
+    await mockApi(page, { garbled, questions });
+    await page.route(/\/api\/questions\/q26$/, (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      garbled.splice(garbled.indexOf('q26'), 1);
+      return answer(route, { ...questions[25], rev: 2 });
+    });
+    await page.goto('/books/p1/practice?tab=exam&need=garbled&page=2');
+    await page.locator('.pr-row').click();
+    await page.getByRole('button', { name: 'Mark as verified' }).click();
+    await expect(page.getByText('Marked as verified')).toBeVisible();
+    await page.getByRole('button', { name: 'Close the question' }).click();
+    await expect(page.locator('.pr-row')).toHaveCount(25);
+    await expect(page).not.toHaveURL(/page=2/);
+  });
+
+  test('no second question is created while the open one has unsaved text', async ({ page }) => {
+    await mockApi(page, { questions: [asked('q1')] });
+    let posts = 0;
+    await page.route(/\/api\/projects\/p1\/questions$/, (route) => (route.request().method() === 'POST' ? (posts++, answer(route, asked('q2'), 201)) : route.fallback()));
+    await page.goto('/books/p1/practice?tab=exam&q=q1');
+    await page.locator('.pr-panel .cm-content').click();
+    await page.keyboard.type('Nuovo ');
+    const add = page.getByRole('button', { name: 'Add exam question' });
+    await expect(add).toHaveAttribute('aria-disabled', 'true');
+    await add.click({ force: true });
+    await expect(page.getByText('Save or discard your changes to this question first.')).toBeVisible();
+    expect(posts).toBe(0);
+    await page.getByRole('button', { name: 'Discard my changes' }).click();
+    await add.click();
+    await expect(page).toHaveURL(/q=q2/);
+    expect(posts).toBe(1);
   });
 });
 
@@ -879,16 +1062,22 @@ async function reviewData(page: Page, issues: unknown[], opts: { review?: 'compl
 }
 
 // The Review screen itself is in review.spec.ts.
-test.describe('Practice and the count on the Review tab', () => {
-  test('Practice starts with the questions, and the counts per topic open on request', async ({ page }) => {
+test.describe('Questions and the count on the Review step', () => {
+  test('Questions starts folded by chapter and topic, with the count against the target, and loads a topic when it opens', async ({ page }) => {
     await mockApi(page);
+    const lists: string[] = [];
+    page.on('request', (r) => { if (r.url().includes('/questions/list')) lists.push(r.url()); });
     await page.goto('/books/p1/practice?tab=exam');
-    const counts = page.locator('details.pr-cov');
-    await expect(counts).not.toHaveAttribute('open', '');
-    await expect(page.locator('.pr-cov__item').first()).toBeHidden();
-    await counts.locator('summary').click();
-    await page.locator('.pr-cov__item').first().click();
-    await expect(page.locator('.pr-cov__item').first()).toHaveAttribute('aria-pressed', 'true');
+    const chapter = page.getByRole('button', { name: /^1 Limiti e continuità/ });
+    await expect(chapter).toHaveAttribute('aria-expanded', 'false');
+    expect(lists).toEqual([]);
+    await chapter.click();
+    await page.getByRole('button', { name: /^Limiti di funzioni/ }).click();
+    await expect(page.locator('.pr-row').first()).toBeVisible();
+    // The other tab keeps the lines that are open.
+    await page.getByRole('tab', { name: /Exercises/ }).click();
+    await expect(chapter).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('button', { name: /^Limiti di funzioni/ })).toContainText('target 2, 2 missing');
   });
 
   test('the Review step counts every open finding, minor ones too', async ({ page }) => {
@@ -984,16 +1173,16 @@ test.describe('Extras: graphs', () => {
 test.describe('Review: graph findings', () => {
   const graph = issue('g1', 'minor', { source: 'lint', category: 'compile:graph-lint', message: 'The graph "Carica del condensatore": raw-notation, y axis title "Tensione v_C (V)" shows "_C" as written. Redraw it or fix it in Extras.' });
 
-  test('in the Manuscript a graph note offers no AI fix', async ({ page }) => {
+  test('at its passage in Write a graph note offers no AI fix', async ({ page }) => {
     await mockApi(page);
     const s1 = mockData().chapters[0].sections[0];
     await page.route(/\/api\/projects\/p1\/sections\/s1$/, (route) => answer(route, { ...s1, issues: [graph] }));
     await page.goto('/books/p1/manuscript/s1');
-    const note = page.locator('.ev-issue').filter({ hasText: 'Carica del condensatore' });
+    const note = page.locator('.ms-findings li').filter({ hasText: 'Carica del condensatore' });
     await expect(note).toBeVisible();
-    await expect(note.getByRole('button', { name: 'Accept as is' })).toBeVisible();
-    await expect(note.getByRole('button', { name: 'Ask AI to fix' })).toHaveCount(0);
-    await expect(note.getByRole('link', { name: 'Open in Extras' })).toHaveAttribute('href', '/books/p1/extras?tab=graphs');
+    await expect(note.getByRole('button', { name: 'Accept as it is' })).toBeVisible();
+    await expect(note.getByRole('button', { name: 'Fix', exact: true })).toHaveCount(0);
+    await expect(note.getByRole('link', { name: 'Open the graph' })).toHaveAttribute('href', '/books/p1/extras?tab=graphs');
   });
 });
 
@@ -1001,11 +1190,11 @@ test.describe('Reader preview', () => {
   test('Back to editing returns to the section the preview was opened from, and to the first section of another chapter', async ({ page }) => {
     await mockApi(page);
     await page.goto('/books/p1/manuscript/s2');
-    await page.getByRole('link', { name: 'Reader preview' }).click();
+    await page.getByRole('link', { name: 'See it as in the reader' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/preview\/c1$/);
     await page.getByRole('link', { name: 'Back to editing' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/manuscript\/s2$/);
-    await page.getByRole('link', { name: 'Reader preview' }).click();
+    await page.getByRole('link', { name: 'See it as in the reader' }).click();
     await page.getByRole('button', { name: 'Cap. 2 →' }).click();
     await page.getByRole('link', { name: 'Back to editing' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/manuscript\/s4$/);
@@ -1014,7 +1203,7 @@ test.describe('Reader preview', () => {
   test('right after a reload, Back to editing waits for the chapters and still returns to the section', async ({ page }) => {
     await mockApi(page);
     await page.goto('/books/p1/manuscript/s2');
-    await page.getByRole('link', { name: 'Reader preview' }).click();
+    await page.getByRole('link', { name: 'See it as in the reader' }).click();
     await expect(page).toHaveURL(/\/books\/p1\/preview\/c1$/);
     // The chapters arrive late after the reload, as on a slow connection.
     await page.route(/\/api\/projects\/p1\/contents$/, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.fallback(); });

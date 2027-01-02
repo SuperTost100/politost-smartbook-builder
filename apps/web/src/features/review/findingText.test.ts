@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FindingGroupInfo, FindingsOverview, RunSummary } from '@smartbuilder/domain';
-import { checksWait, flowText, groupLine, lastCheckLine, lineText, markedParts, modelText, nextAction, passageSource, refusedLines, wordChanges } from './findingText.ts';
+import { checksWait, groupLine, lastCheckLine, lineText, modelText, nextAction, passageSource, refusedLines } from './findingText.ts';
 
 const group = (over: Partial<FindingGroupInfo> = {}): FindingGroupInfo => ({
   key: 'clarity', label: 'Hard to follow', count: 3, severity: 'minor', what: '', fix: 'Fix rewrites it.', hand: null, severities: { minor: 3 }, sections: ['1.2', '2.1'], sectionCount: 2, questionCount: 0, ...over,
@@ -23,22 +23,6 @@ test('a passage keeps a whole box and drops the marks of one it only has a part 
   assert.equal(passageSource(':::remark\nTesto\n:::'), ':::remark\nTesto\n:::');
   assert.equal(passageSource(':::remark\nTesto'), 'Testo');
   assert.equal(passageSource(':::formula{key="k" label=""}\n$$x$$\n:::', { k: '3.2' }), ':::formula{id="3.2" label=""}\n$$x$$\n:::');
-});
-
-test('changes are marked in whole words, and a formula is one word', () => {
-  const show = (a: string, b: string) => wordChanges(a, b).map((p) => (p.type === 'eq' ? p.text : p.type === 'del' ? `[-${p.text}-]` : `{+${p.text}+}`)).join('');
-  assert.equal(show('La matrice $A^T A$ è definita', 'La matrice $A^T A + I$ è definita'), 'La matrice [-$A^T A$-]{+$A^T A + I$+} è definita');
-  const long = wordChanges('uno due tre quattro', 'uno DUE TRE quattro');
-  assert.deepEqual(long.map((p) => p.type), ['eq', 'del', 'add', 'eq']);
-  assert.equal(long.filter((p) => p.type !== 'del').map((p) => p.text).join(''), 'uno DUE TRE quattro');
-});
-
-test('marked changes show the title of a box and no markers, and mark the source when only the kind of box changed', () => {
-  assert.equal(flowText(':::mistake{title="Costante di tempo"}\nUno scrive:\n\n$$\nx\n$$\n\nSbagliato.\n:::'), 'Costante di tempo\nUno scrive:\n$$\nx\n$$\nSbagliato.');
-  assert.equal(flowText('### Esercizio\n\nTesto.'), 'Esercizio\n\nTesto.');
-  const show = (a: string, b: string) => markedParts(a, b).filter((p) => p.type !== 'eq').map((p) => p.text.trim());
-  assert.deepEqual(show(':::remark\nUno due\n:::', ':::remark\nUno tre\n:::'), ['due', 'tre']);
-  assert.deepEqual(show(':::remark\nUno\n:::', ':::mistake\nUno\n:::'), [':::remark', ':::mistake']);
 });
 
 test('a group says how many findings, how serious and in which sections', () => {

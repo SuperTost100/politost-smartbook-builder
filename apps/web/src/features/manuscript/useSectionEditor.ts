@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { joinBlocks, splitBlocks, type Block } from '@smartbuilder/content/blocks';
+import { splitBlocks, type Block } from '@smartbuilder/content/blocks';
 import type { SectionView } from '@smartbuilder/domain';
 import { api, errorText, isConflict } from '../../lib/api';
 import { qk } from '../../lib/queries';
 import { useToast } from '../../components/Toast';
+import { applyDraft, locateDraft, type Draft, type DraftPlace } from './draftPlace';
 
 /** How long the author must stop typing before the draft is saved on its own. */
 export const AUTOSAVE_MS = 3000;
@@ -17,70 +18,6 @@ export function useSection(pid: string, nodeId: string | undefined) {
     queryFn: () => api('GET /api/projects/:id/sections/:nodeId', { params: { id: pid, nodeId: nodeId! } }),
     enabled: !!nodeId,
   });
-}
-
-/**
- * The author's unsaved text for one block. It lives in the page (keyed by section), not in the block
- * component and not under the revision id, so a refetch never replaces it.
- * baseRevId / baseMarkdown / baseText record what the author started from (after an autosave: what was saved last).
- * span is how many blocks of the latest text baseText covers; it is above 1 once a saved draft contains blank lines.
- * below is the text under the draft's block. It is kept from when the block was opened, because an autosave can store a block
- * or a formula that is not closed yet: the text below then reads as part of it, and replacing the draft's blocks would drop it.
- */
-export interface Draft {
-  id: number;
-  index: number;
-  text: string;
-  baseText: string;
-  baseRevId: string | null;
-  baseMarkdown: string;
-  span: number;
-  below: Block[];
-  /** Saved at least once while the editor stayed open: Save block then just closes it. */
-  saved?: boolean;
-}
-
-/**
- * Where a draft goes in the latest text: `above` it and `below` it is what the text keeps. index: the block the editor shows in.
- * fit: 'found', the block is as the draft knew it; 'replaces', it is the only thing that changed meanwhile, so the draft takes its
- * place; 'adds', more changed than the block, so the draft is added and nothing goes.
- */
-export interface DraftPlace { index: number; above: Block[]; below: Block[]; fit: 'found' | 'replaces' | 'adds' }
-
-export function locateDraft(draft: Draft, latest: Block[]): DraftPlace {
-  /** The block nearest to `index` that `is` true for, or -1. */
-  const nearest = (index: number, is: (i: number) => boolean) => latest.reduce((best, _, i) => (is(i) && (best < 0 || Math.abs(i - index) < Math.abs(best - index)) ? i : best), -1);
-  const want = joinBlocks(splitBlocks(draft.baseText));
-  const here = (i: number) => joinBlocks(latest.slice(i, i + draft.span));
-  const base = splitBlocks(draft.baseMarkdown);
-  // Longer than the draft: a block it left open took in the text below it.
-  const is = (i: number) => here(i) === want || here(i).startsWith(`${want}\n\n`);
-  // Of blocks with the same text, the draft's is the one with the most unchanged blocks right above and below it.
-  const run = (a: Block[], b: Block[]) => { let k = 0; while (k < a.length && a[k].text === b[k]?.text) k++; return k + (k === a.length && k === b.length ? 1 : 0); };
-  const around = latest.map((_, i) => (is(i) ? run(latest.slice(0, i).reverse(), base.slice(0, draft.index).reverse()) + run(latest.slice(i + draft.span), draft.below) : -1));
-  const most = Math.max(-1, ...around);
-  // Two that fit equally well, or a text that was there twice with nothing around it as it was, do not tell which one is the draft's.
-  const unclear = around.filter((k) => k === most).length > 1 || (most === 0 && base.filter((b) => b.text === draft.baseText).length > 1);
-  const at = most < 0 || unclear ? -1 : around.indexOf(most);
-  if (at >= 0) {
-    const rest = here(at).slice(want.length).trimStart();
-    return { index: at, above: latest.slice(0, at), below: [...(rest ? [{ kind: 'other' as const, text: rest }] : []), ...latest.slice(at + draft.span)], fit: 'found' };
-  }
-  // The block was changed or removed. With everything around it as it was, what stands in its place, if anything, is the changed block.
-  const [above, below] = [latest.slice(0, draft.index), latest.slice(draft.index + draft.span)];
-  if (draft.index < latest.length && joinBlocks(above) === joinBlocks(base.slice(0, draft.index)) && joinBlocks(below) === joinBlocks(draft.below)) return { index: draft.index, above, below, fit: 'replaces' };
-  // Otherwise the draft goes under the nearest block above it that is still there.
-  let from = 0;
-  for (let b = draft.index - 1; b >= 0; b--) {
-    const i = nearest(b, (k) => latest[k].text === base[b]?.text);
-    if (i >= 0) { from = i + 1; break; }
-  }
-  return { index: Math.min(from, latest.length - 1), above: latest.slice(0, from), below: latest.slice(from), fit: 'adds' };
-}
-
-/** The text with the draft in its place: what is above it, the draft (nothing when it is removed) and what is below. */
-export function applyDraft(above: Block[], text: string, below: Block[]): string {
-  return joinBlocks([...above, ...(text ? [{ kind: 'paragraph' as const, text }] : []), ...below]);
 }
 
 /** `place`: where the draft went when it was saved over a newer text, for a draft that stays open after it. */
@@ -143,6 +80,18 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     });
   }, [draft, section, newerHead, located, nodeId, currentId, latestBlocks, latestMarkdown]);
 
+  // The AI changed other passages (a fix of a finding, say) while the author types in this one. The passage is as the draft
+  // knew it, so the draft goes on from the new text by itself and both changes stay. After a change by hand elsewhere, or one
+  // of this passage, the author chooses in the notice.
+  const followsAi = changedElsewhere && located?.fit === 'found' && section?.current?.origin !== 'human';
+  useEffect(() => {
+    if (!followsAi || !located || !draft) return;
+    setDrafts((all) => (all[nodeId] === draft ? { ...all, [nodeId]: { ...draft, index: located.index, below: located.below, baseRevId: currentId, baseMarkdown: latestMarkdown } } : all));
+    failedText.current = null;
+    setConflict(null);
+    setState((s) => (s.kind === 'error' ? { kind: 'idle' } : s));
+  }, [followsAi, located, draft, nodeId, currentId, latestMarkdown]);
+
   const setDraft = useCallback((next: Draft | null) => {
     setDrafts((all) => {
       const copy = { ...all };
@@ -186,6 +135,13 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     onError: (e, failed) => {
       failedText.current = failed.text ?? null;
       setLeave(null);
+      // The draft has followed the AI's text since this save left, so there is nothing to choose: the next save has the new base.
+      const now = live.current;
+      if (isConflict(e) && now.nodeId === failed.nodeId && now.draft?.id === failed.draftId && now.draft?.baseRevId !== failed.baseRevId) {
+        failedText.current = null;
+        setState({ kind: 'idle' });
+        return;
+      }
       if (isConflict(e)) {
         // Somebody saved first. Fetch what is current: the draft stays and the banner offers the choices.
         setConflict(errorText(e));
@@ -269,13 +225,15 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     setConflict(null);
     if (open && open.text !== open.baseText) {
       if (savable) setLeave({ kind: 'open', index, text: blocks[index].text });
-      else toast('Save or discard the block you are editing first.');
+      else toast('Finish the passage you are editing first.');
       return;
     }
     openAt(index, blocks);
   }, [section?.current?.markdown, drafts, nodeId, located, changedElsewhere, askToChoose, savable, openAt, toast]);
 
   const changeText = useCallback((text: string) => {
+    // Typing goes on after Done, while the save is on its way: the author is still here, so the editor stays open.
+    setLeave(null);
     setDrafts((all) => (all[nodeId] ? { ...all, [nodeId]: { ...all[nodeId], text } } : all));
   }, [nodeId]);
 
@@ -285,15 +243,6 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     if (savable) { setLeave({ kind: 'close' }); return; }
     setDraft(null); setConflict(null); if (state.kind === 'error') setState({ kind: 'idle' });
   }, [changedElsewhere, askToChoose, savable, setDraft, state.kind]);
-
-  /** Save the draft block and close the editor. Only while the head is the revision the edit started from. */
-  const saveDraft = useCallback(() => {
-    if (!draft) return;
-    if (draft.text === draft.baseText) { if (draft.saved) setLeave({ kind: 'close' }); return; }
-    if (changedElsewhere) { blocked(); return; }
-    if (draft.index >= latestBlocks.length) return;
-    submit(nodeId, draft, latestBlocks, false);
-  }, [draft, changedElsewhere, latestBlocks, submit, nodeId, blocked]);
 
   const removeDraftBlock = useCallback(() => {
     if (!draft) return;
@@ -320,7 +269,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
    * goes after the last block of what the author is editing. Throws with the reason when the text cannot be saved now.
    */
   const prepareInsert = useCallback(async (): Promise<{ baseRevId: string; afterBlock: number }> => {
-    if (!draft || !section?.current) throw new Error('Open the block the figure goes after first.');
+    if (!draft || !section?.current) throw new Error('Open the passage the figure goes after first.');
     if (changedElsewhere) throw new Error('The section changed while you were editing. Choose how to continue in the notice above the text, then add the figure.');
     // A save of this draft may be on its way (the autosave): wait for it and go on from the revision it wrote, because a second
     // write on the old base would be refused as stale.
@@ -336,8 +285,8 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
       blocks = splitBlocks(sv.current.markdown);
     }
     if (d.text !== d.baseText) {
-      if (!d.text.trim()) throw new Error('This block is empty. Write its text, or delete it, before adding a figure.');
-      if (d.index >= blocks.length) throw new Error('This block is no longer in the section.');
+      if (!d.text.trim()) throw new Error('This passage is empty. Write its text, or delete it, before adding a figure.');
+      if (d.index >= blocks.length) throw new Error('This passage is no longer in the section.');
       const sv = await write.mutateAsync({ nodeId, markdown: applyDraft(blocks.slice(0, d.index), d.text, d.below), baseRevId: d.baseRevId, draftId: d.id, text: d.text, auto: true });
       revId = sv.current?.id ?? null;
     }
@@ -348,7 +297,7 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
   const discard = useCallback(() => { setDraft(null); setConflict(null); setLeave(null); setState({ kind: 'idle' }); }, [setDraft]);
 
   return {
-    editing, covered, draft, located, startEdit, cancelEdit, changeText, saveDraft, removeDraftBlock, state, saving: write.isPending, conflict,
-    changedElsewhere, noticeAsks, keepMine, discard, merged, prepareInsert,
+    editing, covered, draft, located, startEdit, cancelEdit, changeText, removeDraftBlock, state, saving: write.isPending, conflict,
+    changedElsewhere: changedElsewhere && !followsAi, noticeAsks, keepMine, discard, merged, prepareInsert,
   };
 }

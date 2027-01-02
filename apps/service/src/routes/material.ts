@@ -1,13 +1,15 @@
 // Questions, assets and enrichments.
 import { createReadStream, statSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
+import { QUESTION_NEEDS } from '@smartbuilder/domain';
 import { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
   assetFile, createQuestion, deleteEnrichment, deleteQuestion, getAsset, getEnrichment, getQuestion, listAssets, listEnrichments,
-  listQuestions, storeAsset, updateEnrichmentPayload, updateQuestion,
+  listQuestions, questionDetail, questionList, questionOverview, storeAsset, updateEnrichmentPayload, updateQuestion,
 } from '../repo/index.ts';
+import { startReadAgain } from '../pipeline/readAgain.ts';
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
 
@@ -32,6 +34,18 @@ const questionFields = {
   status: z.enum(['draft', 'verified', 'issue']).optional(),
   checks: z.array(checkSchema).optional(),
 };
+
+// What the Questions view filters by. The keys are QuestionFilter's.
+const questionFilter = z.object({
+  kind: z.enum(['exercise', 'exam']).optional(),
+  place: z.string().max(300).optional(),
+  need: z.enum(QUESTION_NEEDS).optional(),
+  chapter: z.string().max(200).optional(),
+  topic: z.string().max(200).optional(),
+  origin: z.enum(['authentic', 'adapted', 'generated']).optional(),
+  status: z.enum(['draft', 'verified', 'issue']).optional(),
+  search: z.string().max(300).optional(),
+});
 
 const ASSET_MAX = 10 * 1024 * 1024;
 
@@ -62,6 +76,27 @@ export function registerMaterialRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/questions/:qid/verify', async (req) => {
     const q = getQuestion(ctx, idParam(req, 'qid'));
     return deps.startRun(ctx, q.projectId, 'review', { questionIds: [q.id] });
+  });
+
+  app.get('/api/projects/:id/questions/overview', async (req) => questionOverview(ctx, projectOf(ctx, req)));
+
+  app.get('/api/projects/:id/questions/list', async (req) => {
+    const { offset, limit, ...filter } = parse(questionFilter.extend({ offset: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(100).default(25) }), req.query);
+    return questionList(ctx, projectOf(ctx, req), filter, { offset, limit });
+  });
+
+  // `project` is the book the page shows. A question of another book is not one of its questions.
+  app.get('/api/questions/:qid', async (req) => {
+    const { project, ...filter } = parse(questionFilter.extend({ project: z.string().max(200).optional() }), req.query);
+    const id = idParam(req, 'qid');
+    if (project && getQuestion(ctx, id).projectId !== project) throw new HttpError(404, 'not_found', 'This question is not in this book.');
+    return questionDetail(ctx, id, filter);
+  });
+
+  app.post('/api/projects/:id/questions/read-again', async (req) => {
+    const what = parse(z.object({ questionIds: z.array(z.string()).min(1).max(5000).optional(), filter: questionFilter.optional() })
+      .refine((b) => !!b.questionIds !== !!b.filter, 'Name the questions or a filter.'), req.body);
+    return startReadAgain(ctx, projectOf(ctx, req), what);
   });
 
   // ---------- assets ----------

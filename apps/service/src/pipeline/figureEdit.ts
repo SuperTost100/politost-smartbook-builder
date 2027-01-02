@@ -187,7 +187,7 @@ export async function figurePlot(ctx: AppContext, t: TaskContext) {
     return { skipped: 'the plot matches the text' };
   }
   if (verdict.status === 'wrong') {
-    settle('open', 'No corrected plot matched the text. Change the figure or remove it in the Manuscript.');
+    settle('open', 'No corrected plot matched the text. Change the figure or remove it in Write.');
     return { skipped: 'no corrected plot matched the text', warning: `The plot "${captionToPlain(shown.plot.caption)}" was not corrected: no new version matched the text. The issue stays open.` };
   }
   const old = getAsset(ctx, shown.assetId);

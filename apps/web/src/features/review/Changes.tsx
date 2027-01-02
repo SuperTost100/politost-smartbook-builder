@@ -15,7 +15,8 @@ import { refreshReview } from './answer';
 import { SeverityBadge } from './FindingOpen';
 import { More } from './Findings';
 import { modelText, placeMark, refusedLines } from './findingText';
-import { Line, MarkedChanges, Passage } from './Passage';
+import { DiffToggle, type DiffMode } from '../manuscript/Passage';
+import { ChangedText, Line } from './Passage';
 
 const PAGE = 25;
 /** How many a job's list shows before "Show the other fixes". */
@@ -139,7 +140,7 @@ export function Changes({ pid, runId, contents }: { pid: string; runId: string |
 const FIELD = { statement: 'the text of the exercise', hint: 'the hint', solution: 'the solution' } as const;
 
 function Change({ pid, c, place, numbers, busy, doing, onDecide }: { pid: string; c: AiChange; place: BookPlace; numbers: Numbers; busy: boolean; doing: Action | null; onDecide: (a: Action) => void }) {
-  const [side, setSide] = useState(false);
+  const [mode, setMode] = useState<DiffMode>('marked');
   const { name, where } = pieceName({ place, title: 'A section' });
   const link = textLink(pid, { place, findings: [] });
   return (
@@ -153,17 +154,9 @@ function Change({ pid, c, place, numbers, busy, doing, onDecide }: { pid: string
         <div className="rv-change__head">
           <ChangedByAi />
           <span className="ui-muted">{whenText(c.createdAt)}{c.model ? `, ${modelText(c.model)}` : ''}{c.field ? `, ${FIELD[c.field]}` : ''}<Why c={c} /></span>
-          <div className="ui-tabs rv-mode" role="tablist" aria-label="How to show the change">
-            <button type="button" role="tab" className="ui-tab" aria-selected={!side} onClick={() => setSide(false)}>Marked changes</button>
-            <button type="button" role="tab" className="ui-tab" aria-selected={side} onClick={() => setSide(true)}>Before and after</button>
-          </div>
+          <DiffToggle mode={mode} onChange={setMode} />
         </div>
-        {side ? (
-          <div className="rv-sides">
-            <div><span className="ui-meta">Before</span>{c.before.trim() ? <Passage source={c.before} numbers={numbers} /> : <p className="ui-muted">There was no text here.</p>}</div>
-            <div><span className="ui-meta">After</span>{c.after.trim() ? <Passage source={c.after} numbers={numbers} /> : <p className="ui-muted">The passage was taken out.</p>}</div>
-          </div>
-        ) : <MarkedChanges before={c.before} after={c.after} numbers={numbers} />}
+        <ChangedText before={c.before} after={c.after} mode={mode} numbers={numbers} />
         <div className="ui-row">
           <button type="button" className="ui-btn" disabled={busy} onClick={() => onDecide('undo')}>{doing === 'undo' ? 'Undoing…' : 'Undo'}</button>
           <button type="button" className="ui-btn" disabled={busy} onClick={() => onDecide('keep')}>{doing === 'keep' ? 'Keeping…' : 'Keep'}</button>

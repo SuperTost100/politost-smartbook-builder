@@ -7,6 +7,8 @@ interface RevealBlockProps {
   content: string;
   variant?: 'hint' | 'solution';
   resolveAsset?: (src: string) => string | undefined;
+  /** Drawn open and without buttons, for the comparison of two texts, which shows a static copy. */
+  unfolded?: boolean;
 }
 
 const COPY = {
@@ -15,7 +17,7 @@ const COPY = {
 } as const;
 
 /** A hint or solution that stays closed until asked, and can be closed again. */
-export function RevealBlock({ content, variant = 'hint', resolveAsset }: RevealBlockProps) {
+export function RevealBlock({ content, variant = 'hint', resolveAsset, unfolded = false }: RevealBlockProps) {
   const [open, setOpen] = useState(false);
   const showRef = useRef<HTMLButtonElement>(null);
   const hideRef = useRef<HTMLButtonElement>(null);
@@ -34,14 +36,16 @@ export function RevealBlock({ content, variant = 'hint', resolveAsset }: RevealB
 
   return (
     <div className={`sb-reveal sb-reveal-${variant}${open ? ' sb-reveal-open' : ''}`}>
-      {open ? (
+      {open || unfolded ? (
         <div className="sb-reveal-panel" role="region" aria-label={title}>
           <div className="sb-reveal-head">
             <span className="sb-reveal-label"><Icon size={14} strokeWidth={1.75} aria-hidden />{title}</span>
-            <button ref={hideRef} type="button" className="sb-btn sb-btn-ghost sb-btn-sm" onClick={() => toggle(false)}>
-              <EyeOff size={14} strokeWidth={1.75} aria-hidden />
-              Nascondi
-            </button>
+            {!unfolded && (
+              <button ref={hideRef} type="button" className="sb-btn sb-btn-ghost sb-btn-sm" onClick={() => toggle(false)}>
+                <EyeOff size={14} strokeWidth={1.75} aria-hidden />
+                Nascondi
+              </button>
+            )}
           </div>
           <div className="sb-reveal-body"><ContentFlow content={content} resolveAsset={resolveAsset} /></div>
         </div>

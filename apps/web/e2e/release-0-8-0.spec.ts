@@ -71,7 +71,7 @@ test('saving over an approved outline says that it needs approval again and what
 });
 
 test.describe('Manuscript', () => {
-  test('the highlight of a block leaves the same space on both sides, and the text stays on the column of the page', async ({ page, request }) => {
+  test('the highlight of a passage leaves the same space on both sides, and the text stays on the column of the page', async ({ page, request }) => {
     const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna, così che il bordo destro del testo si possa confrontare con quello della selezione.');
     for (const width of [1440, 375]) {
       await page.setViewportSize({ width, height: 900 });
@@ -119,13 +119,13 @@ test.describe('Manuscript', () => {
       await field.fill(`Primo paragrafo.\n\n${open}`);
       await expect.poll(saved, { timeout: 10_000 }).toContain(open);
       await field.fill(`Primo paragrafo.\n\n${open}${close}`);
-      await page.getByRole('button', { name: 'Save block' }).click();
+      await page.getByRole('button', { name: 'Done' }).click();
       await expect(field).toHaveCount(0);
       expect(await saved()).toBe(`Primo paragrafo.\n\n${open}${close}\n\nSecondo paragrafo.\n\n$$\ny = 2\n$$\n\nUltimo paragrafo.`);
     });
   }
 
-  test('Delete block removes only the open block, not the text it took in when it was saved on a pause', async ({ page, request }) => {
+  test('Delete passage removes only the open passage, not the text it took in when it was saved on a pause', async ({ page, request }) => {
     const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
     const saved = async () => (await (await request.get(`/api/projects/${book}/sections/s1`)).json()).current.markdown as string;
     await page.goto(`/books/${book}/manuscript/s1`);
@@ -133,8 +133,8 @@ test.describe('Manuscript', () => {
     await page.keyboard.press('Enter');
     await page.locator('.ms-edit .cm-content').fill(':::example\nUn esempio.');
     await expect.poll(saved, { timeout: 10_000 }).toContain(':::example');
-    await page.getByRole('button', { name: 'Delete block' }).click();
-    await page.getByRole('button', { name: 'Remove block' }).click();
+    await page.getByRole('button', { name: 'Delete passage' }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect.poll(saved).toBe('Secondo paragrafo.');
   });
 
@@ -236,84 +236,96 @@ test.describe('Manuscript', () => {
     });
   }
 
-  test('Space opens the evidence of a block and closes it again, with the focus still on the block', async ({ page, request }) => {
+  test('Space selects a passage and takes the selection away again, with the focus still on the passage', async ({ page, request }) => {
     const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
     await page.goto(`/books/${book}/manuscript/s1`);
     const [first, second] = [page.locator('.ms-block').first(), page.locator('.ms-block').nth(1)];
     await first.focus();
     await page.keyboard.press('Space');
-    await expect(page.locator('.ms-ev')).toBeVisible();
+    await expect(first.locator('.ms-actions')).toBeVisible();
     await page.keyboard.press('ArrowDown');
     await expect(second).toBeFocused();
     await page.keyboard.press('Space');
     await expect(second).toHaveAttribute('aria-current', 'true');
+    await expect(second.locator('.ms-actions')).toBeVisible();
+    await expect(page.locator('.ms-actions')).toHaveCount(1);
     await page.keyboard.press('Space');
-    await expect(page.locator('.ms-ev')).toHaveCount(0);
+    await expect(page.locator('.ms-actions')).toHaveCount(0);
+    await expect(second).not.toHaveAttribute('aria-current', 'true');
     await expect(second).toBeFocused();
   });
 
-  test('a phone shows no keyboard hints', async ({ page, request }) => {
+  test('no screen width shows keyboard hints, and the editor says it saves by itself', async ({ page, request }) => {
     const book = await makeBook(request, 'Primo paragrafo.');
     await page.goto(`/books/${book}/manuscript/s1`);
-    await expect(page.locator('.ms-keys')).toContainText('Select text to report a problem');
-    await expect(page.locator('.ms-keys .ui-kbd').first()).toBeVisible();
-    await page.setViewportSize({ width: 375, height: 812 });
-    await expect(page.locator('.ms-keys')).toBeVisible();
-    await expect(page.locator('.ui-kbd').filter({ visible: true })).toHaveCount(0);
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.locator('.ms-block').first()).toBeVisible();
+      await expect(page.locator('kbd').filter({ visible: true })).toHaveCount(0);
+    }
     await page.locator('.ms-block').first().focus();
     await page.keyboard.press('Enter');
-    await expect(page.locator('.ms-edit__keys')).toHaveText(/Edits save when you pause\.$/);
-    await expect(page.locator('.ui-kbd').filter({ visible: true })).toHaveCount(0);
+    await expect(page.locator('.ms-edit .ms-panel__head')).toContainText('Saved as you type');
+    await expect(page.locator('kbd').filter({ visible: true })).toHaveCount(0);
   });
 
-  test('Report a problem follows its line when the evidence closes and the text wraps again', async ({ page, request }) => {
-    const book = await makeBook(request, 'Un paragrafo lungo, che occupa molte righe quando la colonna si stringe. '.repeat(8).trim());
+  /** The selected words' last line and a box of the page, in window coordinates. */
+  const lastLine = (page: Page) => page.evaluate(() => { const r = [...getSelection()!.getRangeAt(0).getClientRects()].at(-1)!; return { top: r.top, bottom: r.bottom, x: r.left + 2, y: r.top + r.height / 2 }; });
+
+  test('Report a problem stays under its passage when the text wraps again', async ({ page, request }) => {
+    const book = await makeBook(request, `${'Un paragrafo lungo, che occupa molte righe quando la colonna si stringe. '.repeat(8).trim()}\n\nSecondo paragrafo.`);
     await page.goto(`/books/${book}/manuscript/s1`);
     const block = page.locator('.ms-block').first();
     await block.focus();
-    await page.keyboard.press('Space');
-    await expect(page.locator('.ms-ev')).toBeVisible();
-    // The last words of the paragraph, whose line moves most when the column widens.
+    // The last words of the paragraph, whose line moves most when the column changes width.
     await block.locator('p').evaluate((el) => { const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!; const n = text.textContent!.length; const r = document.createRange(); r.setStart(text, n - 12); r.setEnd(text, n); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
-    const off = () => page.evaluate(() => { const line = [...getSelection()!.getRangeAt(0).getClientRects()].at(-1)!; const b = document.querySelector('.ms-report')!.getBoundingClientRect(); return Math.round(Math.abs((b.top + b.bottom) / 2 - (line.top + line.bottom) / 2)); });
-    await expect(page.locator('.ms-report')).toBeVisible();
-    await page.getByRole('button', { name: 'Close evidence' }).evaluate((el: HTMLElement) => el.click());
-    await expect(page.locator('.ms-ev')).toHaveCount(0);
-    await expect(page.locator('.ms-report:not(.is-docked)')).toBeVisible();
-    await expect.poll(off).toBeLessThan(4);
+    const button = block.getByRole('button', { name: 'Report a problem' });
+    await expect(button).toBeVisible();
+    const under = () => block.evaluate((el) => {
+      const b = el.querySelector('.ms-actions')!.getBoundingClientRect();
+      const text = el.querySelector('.ms-content')!.getBoundingClientRect();
+      return b.top >= text.bottom && b.top - text.bottom < 60 && b.bottom <= el.getBoundingClientRect().bottom;
+    });
+    for (const width of [1440, 800, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(under, `at ${width}px`).toBe(true);
+    }
   });
 
-  test('Report a problem does not cover the selected line at the bottom of a phone', async ({ page, request }) => {
+  test('the actions of a selection do not cover the selected line at the bottom of a phone', async ({ page, request }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     const book = await makeBook(request, 'Un paragrafo lungo, che riempie lo schermo di un telefono dall\'alto al basso. '.repeat(30).trim());
     await page.goto(`/books/${book}/manuscript/s1`);
     await page.locator('.ms-block p').first().waitFor();
-    // One word on a line behind the place of the button, then one in the middle of the screen.
+    // The paragraph fills the window from the top, under the bars.
+    await page.locator('.ms-block p').evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 120));
+    // One word on a line near the bottom of the screen, then one in the middle of it.
     for (const y of [812 - 34, 400]) {
       await page.evaluate((at) => { const r = document.caretRangeFromPoint(190, at)!; r.setEnd(r.startContainer, r.startOffset + 6); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); }, y);
       await page.waitForTimeout(300);
-      await expect(page.locator('.ms-report.is-docked')).toBeVisible();
-      const gap = await page.evaluate(() => { const line = [...getSelection()!.getRangeAt(0).getClientRects()].at(-1)!; const b = document.querySelector('.ms-report')!.getBoundingClientRect(); return Math.max(line.top - b.bottom, b.top - line.bottom); });
-      expect(gap).toBeGreaterThan(0);
+      await expect(page.locator('.ms-actions')).toBeVisible();
+      const line = await lastLine(page);
+      expect((await page.locator('.ms-actions').boundingBox())!.y - line.bottom).toBeGreaterThan(0);
+      expect(await page.evaluate(([x, at]) => !!document.elementFromPoint(x, at)?.closest('.ms-content'), [line.x, line.y]), 'nothing lies over the selected line').toBe(true);
     }
   });
 
-  test('Report a problem at the top of a narrow window stands below the toolbar, and goes back down when the line scrolls up', async ({ page, request }) => {
+  test('the actions of a selection scroll with their passage, below the top bar', async ({ page, request }) => {
     const book = await makeBook(request, Array.from({ length: 30 }, (_, i) => `Paragrafo numero ${i + 1}, con qualche parola in più.`).join('\n\n'));
     await page.goto(`/books/${book}/manuscript/s1`);
-    // The open evidence takes the margin away and wraps the toolbar on two rows.
-    await page.locator('.ms-block').first().focus();
-    await page.keyboard.press('Space');
-    await expect(page.locator('.ms-ev')).toBeVisible();
+    await page.locator('.ms-block p').first().waitFor();
     await page.evaluate(() => { const p = [...document.querySelectorAll('.ms-block p')].findLast((x) => x.getBoundingClientRect().bottom < innerHeight - 4)!; const r = document.createRange(); r.selectNodeContents(p); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
-    const report = page.locator('.ms-report.is-docked');
-    await expect(report).toBeVisible();
-    const gap = () => page.evaluate(() => document.querySelector('.ms-report')!.getBoundingClientRect().top - document.querySelector('.ms-toolbar')!.getBoundingClientRect().bottom);
-    await expect.poll(gap).toBeGreaterThan(0);
-    await expect.poll(gap).toBeLessThan(20);
+    const actions = page.locator('.ms-actions');
+    await expect(actions).toBeVisible();
+    const block = page.locator('.ms-block.is-selected');
+    const off = async () => (await actions.boundingBox())!.y - (await block.boundingBox())!.y;
+    const before = await off();
+    const at = (await block.boundingBox())!.y;
     await page.mouse.move(600, 500);
     await page.mouse.wheel(0, 300);
-    await expect.poll(() => page.evaluate(() => innerHeight - document.querySelector('.ms-report')!.getBoundingClientRect().bottom)).toBeLessThan(40);
+    await expect.poll(async () => at - (await block.boundingBox())!.y).toBeGreaterThan(200);
+    expect(await off()).toBeCloseTo(before, 0);
+    expect((await actions.boundingBox())!.y).toBeGreaterThan(await page.locator('.sh-bar').evaluate((el) => el.getBoundingClientRect().bottom));
   });
 
   for (const [what, second] of [['and with another change', 'Secondo paragrafo, rivisto.'], ['and nothing else changed', 'Secondo paragrafo.']] as const) test(`restoring a version without the block being edited closes the editor instead of opening another block in it, ${what}`, async ({ page, request }) => {
@@ -325,10 +337,11 @@ test.describe('Manuscript', () => {
     await page.locator('.ms-block').nth(2).focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('.ms-edit')).toBeVisible();
-    await page.getByRole('button', { name: 'History' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '1 earlier edit by you' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).last().click();
+    await page.getByRole('link', { name: /^History/ }).click();
+    await page.getByRole('button', { name: '1 earlier edit by you' }).click();
+    await page.getByRole('button', { name: 'Restore this version' }).last().click();
     await expect.poll(async () => (await section()).markdown).toBe('Primo paragrafo.\n\nSecondo paragrafo.');
+    await page.getByRole('link', { name: '‹ Back to the text' }).click();
     await expect(page.locator('.ms-block')).toHaveCount(2);
     await expect(page.locator('.ms-edit')).toHaveCount(0);
   });
@@ -339,14 +352,14 @@ test.describe('Manuscript', () => {
     await page.locator('.ms-block').first().focus();
     await page.keyboard.press('Enter');
     await page.locator('.ms-edit .cm-content').fill('Una parte.\n\nAltra parte.');
-    await expect(page.locator('.ms-save')).toHaveText('Saved', { timeout: 10_000 });
+    await expect(page.locator('.ms-edit .ms-panel__head .ui-muted')).toHaveText('Saved', { timeout: 10_000 });
     await expect(page.locator('.ms-block')).toHaveCount(2);
     await expect(page.locator('.ms-block').last()).toContainText('Secondo paragrafo.');
     // The arrow keys go from the block below to the editor's block, not to the one that is not shown.
     await page.locator('.ms-block').last().focus();
     await page.keyboard.press('ArrowUp');
     await expect(page.locator('.ms-block').first()).toBeFocused();
-    await page.getByRole('button', { name: 'Save block' }).click();
+    await page.getByRole('button', { name: 'Done' }).click();
     await expect(page.locator('.ms-block')).toHaveText([/Una parte\./, /Altra parte\./, /Secondo paragrafo\./]);
   });
 
@@ -364,47 +377,35 @@ test.describe('Manuscript', () => {
     await expect(page.locator('.ms-edit')).toContainText('Change the caption and the alt text in Edit figure. The ones saved there replace the ones written here.');
   });
 
-  test('an emptied block says that it is not saved and how to remove it', async ({ page, request }) => {
+  test('an emptied passage says that it is not saved and how to remove it', async ({ page, request }) => {
     const book = await makeBook(request, 'Primo paragrafo.\n\nSecondo paragrafo.');
     await page.goto(`/books/${book}/manuscript/s1`);
     await page.locator('.ms-block').first().focus();
     await page.keyboard.press('Enter');
     await page.locator('.ms-edit .cm-content').fill('');
-    await expect(page.locator('.ms-edit')).toContainText('An empty block is not saved. Delete block removes it from the section, and Close brings its text back.');
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.locator('.ms-edit')).toContainText('An empty passage is not saved. Delete passage takes it out of the section, and Done brings its text back.');
+    await page.getByRole('button', { name: 'Done' }).click();
     await expect(page.locator('.ms-block').first()).toContainText('Primo paragrafo.');
   });
 
-  test('Report a problem moves away when the evidence column opens beside it', async ({ page, request }) => {
-    const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna, così che il pulsante stia accanto al testo.');
+  for (const width of [1440, 800]) test(`the sources and the report open under their passage, one at a time, and cover nothing, at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna, così che si veda se qualcosa gli sta sopra.\n\nSecondo paragrafo.');
     await page.goto(`/books/${book}/manuscript/s1`);
-    const block = page.locator('.ms-block').first();
+    const [block, next] = [page.locator('.ms-block').first(), page.locator('.ms-block').nth(1)];
     await block.focus();
     await block.locator('p').evaluate((el) => { const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!; const r = document.createRange(); r.setStart(text, 0); r.setEnd(text, 12); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
-    const button = page.getByRole('button', { name: 'Report a problem' });
-    await expect(button).toBeVisible();
-    await page.keyboard.press('Space');
-    const evidence = page.locator('.ms-ev');
-    await expect(evidence).toBeVisible();
-    await expect.poll(async () => { const b = (await button.boundingBox())!; return b.x + b.width <= (await evidence.boundingBox())!.x; }).toBe(true);
-    // Too narrow for the margin: at the bottom of the window, still beside the evidence.
-    await page.setViewportSize({ width: 800, height: 900 });
-    await expect(page.locator('.ms-report.is-docked')).toBeVisible();
-    await expect.poll(async () => { const b = (await button.boundingBox())!; return b.x >= 0 && b.x + b.width <= (await evidence.boundingBox())!.x; }).toBe(true);
-  });
-
-  test('Report a problem at the bottom of a narrow window moves when the evidence opens over the page', async ({ page, request }) => {
-    await page.setViewportSize({ width: 800, height: 900 });
-    const book = await makeBook(request, 'Un paragrafo abbastanza lungo da occupare tutta la larghezza della colonna.');
-    await page.goto(`/books/${book}/manuscript/s1`);
-    const block = page.locator('.ms-block').first();
-    await block.focus();
-    await block.locator('p').evaluate((el) => { const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!; const r = document.createRange(); r.setStart(text, 0); r.setEnd(text, 12); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); });
-    await expect(page.locator('.ms-report.is-docked')).toBeVisible();
-    await page.keyboard.press('Space');
-    const evidence = page.locator('.ms-ev');
-    await expect(evidence).toBeVisible();
-    await expect.poll(async () => { const b = (await page.getByRole('button', { name: 'Report a problem' }).boundingBox())!; return b.x + b.width <= (await evidence.boundingBox())!.x; }).toBe(true);
+    const sources = block.getByRole('region', { name: 'Sources of this passage' });
+    const report = block.getByRole('form', { name: 'Report a problem' });
+    for (const [name, panel, gone] of [[/^Sources/, sources, report], ['Report a problem', report, sources]] as const) {
+      await block.locator('.ms-actions').getByRole('button', { name }).click();
+      await expect(panel).toBeVisible();
+      await expect(gone).toHaveCount(0);
+      const [p, text, after] = [(await panel.boundingBox())!, (await block.locator('.ms-content').boundingBox())!, (await next.boundingBox())!];
+      expect(p.y).toBeGreaterThanOrEqual(text.y + text.height);
+      expect(p.y + p.height).toBeLessThanOrEqual(after.y);
+      expect(p.x + p.width).toBeLessThanOrEqual(width);
+    }
   });
 
   test('an unknown section offers the first one and no action on a section that is not there', async ({ page, request }) => {
@@ -412,7 +413,9 @@ test.describe('Manuscript', () => {
     await page.goto(`/books/${book}/manuscript/nope`);
     await expect(page.getByText('This section is not in the outline.')).toBeVisible();
     await expect(page).toHaveTitle('Section not found · Smart Builder');
-    for (const name of ['History', 'Regenerate section', 'Add figures with AI']) await expect(page.getByRole('button', { name })).toBeDisabled();
+    await expect(page.locator('.ms-tools')).toHaveCount(0);
+    for (const name of ['Regenerate section', 'Add figures with AI', 'More tools', 'Write this section with AI']) await expect(page.getByRole('button', { name })).toHaveCount(0);
+    for (const name of [/^History/, 'See it as in the reader']) await expect(page.getByRole('link', { name })).toHaveCount(0);
     await page.getByRole('link', { name: 'Open the first section' }).click();
     await expect(page.locator('.ms-block').first()).toContainText('Il limite di una funzione.');
   });
@@ -456,7 +459,7 @@ test('the highlight of a box starts at the box, a wide formula stays in its card
   expect(await box.evaluate((el) => el.querySelector('.sb-box')!.getBoundingClientRect().top - el.getBoundingClientRect().top)).toBeLessThan(10);
   expect(await page.locator('.sh-bar').evaluate((el) => el.getBoundingClientRect().right)).toBe(812);
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'History' }).click();
+  await page.getByRole('link', { name: /^History/ }).click();
   await expect(page.locator('.hi-snippet .katex-display')).toBeVisible();
   expect(await page.locator('.hi-snippet .katex-display').evaluate((el) => el.scrollWidth - el.clientWidth), 'the formula is wider than the card').toBeGreaterThan(0);
   expect(await page.locator('.hi-item').first().evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
@@ -480,7 +483,7 @@ test('the page below the steps stays where it is when the book arrives late', as
   }
 });
 
-test('Practice names an exercise as the export and the reader do', async ({ page, request }) => {
+test('Questions names an exercise as the export and the reader do', async ({ page, request }) => {
   const book = await makeBook(request, 'Il limite di una funzione.');
   for (const statement of ['Calcola il primo limite.', 'Calcola il secondo limite.', '']) {
     const q = await request.post(`/api/projects/${book}/questions`, { headers: H, data: { kind: 'exercise', origin: 'adapted', statement, hint: '', solution: statement && 'Zero.', difficulty: 'medio', topicIds: [], chapterId: statement ? 'c1' : null } });
@@ -491,17 +494,19 @@ test('Practice names an exercise as the export and the reader do', async ({ page
   await expect(page.getByText('Exercise E1.1 has no hint.')).toBeVisible();
   await expect(page.getByText('Exercise E1.2 has no hint.')).toBeVisible();
   await page.goto(`/books/${book}/practice`);
-  await expect(page.locator('.pr-item__id')).toHaveCount(3);
-  expect((await page.locator('.pr-item__id').allTextContents()).sort()).toEqual(['E1.1', 'E1.2', 'No number yet']);
-  await page.locator('.pr-item').filter({ hasText: 'E1.2' }).click();
-  const heading = page.getByRole('region', { name: 'Question editor' }).getByRole('heading', { level: 2 });
+  await page.getByRole('button', { name: /^No topic \d+ question/ }).click();
+  await expect(page.locator('.pr-row__id')).toHaveCount(3);
+  expect((await page.locator('.pr-row__id').allTextContents()).sort()).toEqual(['E1.1', 'E1.2', 'No number yet']);
+  await page.locator('.pr-row').filter({ hasText: 'E1.2' }).click();
+  const heading = page.getByRole('region', { name: 'Question', exact: true }).getByRole('heading', { level: 2 });
   await expect(heading).toHaveText('Question E1.2');
   const exam = await request.post(`/api/projects/${book}/questions`, { headers: H, data: { kind: 'exam', origin: 'authentic', statement: 'Calcola il limite.', hint: '', solution: 'Zero.', difficulty: 'medio', topicIds: [], chapterId: 'c1', number: '2', examDate: '2025-06-12' } });
   expect(exam.ok(), await exam.text()).toBeTruthy();
   await page.goto(`/books/${book}/practice?tab=exam`);
-  await expect(page.locator('.pr-item__id')).toHaveText('X2025-1, no. 2 in the exam');
-  await page.locator('.pr-item').click();
-  await expect(heading).toHaveText('Question X2025-1, no. 2 in the exam');
+  await page.getByRole('button', { name: /^No topic \d+ question/ }).click();
+  await expect(page.locator('.pr-row__id')).toHaveText('X2025-1');
+  await page.locator('.pr-row').click();
+  await expect(heading).toHaveText('Question X2025-1');
 });
 
 test('a book list with only archived books does not say there are none', async ({ page }) => {

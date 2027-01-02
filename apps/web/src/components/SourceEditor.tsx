@@ -95,9 +95,9 @@ export function SourceEditor({ value, onChange, onSave, onCancel, label, autoFoc
 }
 
 /** Live KaTeX preview of source-dialect text, with plain-language formula errors. */
-export function LivePreview({ source, label = 'Preview', resolveAsset }: { source: string; label?: string; resolveAsset?: (src: string) => string | undefined }) {
+export function LivePreview({ source, label = 'Preview', resolveAsset, numbers }: { source: string; label?: string; resolveAsset?: (src: string) => string | undefined; /** The number of each formula key of the book. */ numbers?: Record<string, string> }) {
   const text = useDebounced(source, 120);
-  const prepared = prepareSnippet(previewSource(text));
+  const prepared = prepareSnippet(previewSource(text, numbers));
   const errors = findMathErrors(text);
   return (
     <div className="se-preview" aria-label={label}>
@@ -108,7 +108,7 @@ export function LivePreview({ source, label = 'Preview', resolveAsset }: { sourc
           {errors.map((e, i) => <li key={i}><code>{e.tex}</code>: {e.message}</li>)}
         </ul>
       )}
-      {/\{\{formula:@|:::formula\{key=/.test(text) && <p className="ui-muted se-note">Formula numbers are assigned when the book is compiled; the numbers here are provisional.</p>}
+      {[...text.matchAll(/\{\{formula:@([^}\n]+)\}\}|:::formula\{key="?([^"\s}]+)/g)].some((m) => !Object.hasOwn(numbers ?? {}, m[1] ?? m[2])) && <p className="ui-muted se-note">Formula numbers are assigned when the book is compiled; the numbers here are provisional.</p>}
     </div>
   );
 }
