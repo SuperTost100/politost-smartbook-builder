@@ -387,9 +387,10 @@ test.describe('course program in Setup, changed from two places', () => {
   test.beforeEach(async ({ page }) => { await mockApi(page); });
 
   const removeElsewhere = (page: Page) => page.evaluate(async () => { await fetch('/api/projects/p1/program', { method: 'DELETE' }); });
+  /** What the service took. A refused save changed nothing. */
   function programWrites(page: Page) {
     const list: { method: string; path: string; body: any }[] = [];
-    page.on('request', (r) => { const path = new URL(r.url()).pathname; if (r.method() !== 'GET' && path.includes('/program')) list.push({ method: r.method(), path, body: r.postDataJSON() }); });
+    page.on('response', (res) => { const r = res.request(); const path = new URL(r.url()).pathname; if (res.ok() && r.method() !== 'GET' && path.includes('/program')) list.push({ method: r.method(), path, body: r.postDataJSON() }); });
     return list;
   }
 
@@ -419,6 +420,22 @@ test.describe('course program in Setup, changed from two places', () => {
     expect(writes[1].body.items).toHaveLength(8);
     expect(writes[1].body.items[0].title).toBe('Titolo cambiato');
     await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
+  test('a text edit of a program removed elsewhere does not bring it back by itself', async ({ page }) => {
+    await page.goto('/books/p1/settings');
+    const card = await openProgram(page);
+    await card.getByLabel('Program text').fill('Programma nuovo.');
+    await removeElsewhere(page);
+    const writes = programWrites(page);
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Setup was not saved' })).toContainText('The course program was removed');
+    await expect(card.getByLabel('Program text')).toHaveValue('Programma nuovo.');
+    expect(writes).toEqual([]);
+    // Saving once more is the author's choice to add it again.
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
+    expect(writes.map((w) => [w.method, w.path])).toEqual([['PUT', '/api/projects/p1/program']]);
   });
 
   test('discarding the edits of a removed program leaves it removed', async ({ page }) => {

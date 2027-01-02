@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { CourseProgram, ExamFormat, ProgramItem } from '@smartbuilder/domain';
-import { api, errorText } from '../../lib/api';
+import { api, describeError, errorText } from '../../lib/api';
 import { qk, useProgram, useProject, useRun } from '../../lib/queries';
 import { newId, plural, runCounts, timeAgo } from '../../lib/format';
 import { Icon } from '../../components/Icon';
@@ -67,8 +67,11 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
   const refresh = () => { void qc.invalidateQueries({ queryKey: qk.program(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); };
 
   const input = (d: ProgramDraft) => ({ text: d.text, url: d.url.trim() || null });
+  // A save that edits the program on screen says so, and the service refuses it when that program was removed meanwhile.
+  const existing = !!program || undefined;
+  const gone = (e: unknown) => { const yes = describeError(e).code === 'program_removed'; if (yes) qc.setQueryData(qk.program(pid), null); return yes; };
   const read = useMutation({
-    mutationFn: (sent: ProgramDraft) => api('PUT /api/projects/:id/program', { params: { id: pid }, body: input(sent) }),
+    mutationFn: (sent: ProgramDraft) => api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(sent), existing } }),
     onSuccess: (r, sent) => {
       qc.setQueryData(qk.program(pid), r.program);
       // The author confirmed that the reading replaces the list, so their edits of it go now.
@@ -76,7 +79,7 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
       toast('Reading the course program', { action: { label: 'Open job', to: `/books/${pid}/run` } });
       refresh();
     },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+    onError: (e) => { gone(e); toast(errorText(e), { tone: 'danger' }); },
   });
   const remove = useMutation({
     mutationFn: (_sent: ProgramDraft) => api('DELETE /api/projects/:id/program', { params: { id: pid } }),
@@ -111,22 +114,18 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
     if (!dirty && !bringBack) return;
     if (removed && !bringBack) throw new Error(REMOVED);
     const sent = draft;
-    // The service would take the items of a removed program and make one with no text, so a removal not seen here yet is looked for first.
-    if (edits.items && program && !(await api('GET /api/projects/:id/program', { params: { id: pid } }))) {
-      qc.setQueryData(qk.program(pid), null);
-      throw new Error(REMOVED);
-    }
+    const refused = (e: unknown): never => { throw gone(e) && edits.items ? new Error(REMOVED) : e; };
     let stored = program;
     if (edits.input && nothing) setState((s) => ({ ...s, saved: { ...s.saved, text: sent.text, url: sent.url } }));
     else if (edits.input) {
-      const r = await api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(sent), read: false } });
+      const r = await api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(sent), read: false, existing } }).catch(refused);
       qc.setQueryData(qk.program(pid), r.program);
       stored = r.program;
       settle(r.program, (s) => ({ ...s.saved, text: sent.text, url: sent.url }));
     }
     const items = edits.items && (stored || bringBack) ? { items: withKeys(sent.rows, stored?.items ?? []), examFormat: sent.exam } : null;
     if (items) {
-      const p = await api('PUT /api/projects/:id/program/items', { params: { id: pid }, body: items });
+      const p = await api('PUT /api/projects/:id/program/items', { params: { id: pid }, body: { ...items, existing: !!stored || undefined } }).catch(refused);
       qc.setQueryData(qk.program(pid), p);
       const keyed = (rows: ProgramDraft['rows']) => keyedRows(rows, sent.rows, items.items);
       setState((s) => ({ ...s, draft: { ...s.draft, rows: keyed(s.draft.rows) } }));

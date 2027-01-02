@@ -238,6 +238,21 @@ test('the two answers to a conflict wait for each other', async ({ page }) => {
   await expect(page.getByText('Changes are saved as you type.')).toBeVisible();
 });
 
+test('the other version that cannot be loaded leaves what was typed', async ({ page }) => {
+  await page.goto('/books/p1/outline');
+  await openChapter(page, /Limiti e continuità/);
+  await page.getByRole('button', { name: 'Edit section 1.1' }).click();
+  await page.evaluate(async (outline) => { await fetch('/api/projects/p1/outline', { method: 'PUT', body: JSON.stringify({ outline, baseRevId: 'o1' }) }); }, mockData().outline);
+  await page.getByLabel('Title of section 1.1').fill('La mia versione');
+  const banner = page.getByRole('alert').filter({ hasText: 'The outline changed somewhere else' });
+  await expect(banner).toBeVisible();
+  await page.route(/\/api\/projects\/p1\/outline$/, (route) => (route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { error: { code: 'boom', message: 'The outline could not be read.' } } }) : route.fallback()));
+  await banner.getByRole('button', { name: 'Load the other version' }).click();
+  await expect(page.getByText('The outline could not be read.')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByLabel('Title of section 1.1')).toHaveValue('La mia versione');
+  await expect(banner).toBeVisible();
+});
+
 test('the link after an approval names the book also when the book itself did not load', async ({ page }) => {
   const rev = { id: 'o1', projectId: 'p1', outline: mockData().outline, origin: 'ai', createdAt: new Date().toISOString(), approvedAt: new Date().toISOString(), note: '' };
   await page.route(/\/api\/projects\/p1\/outline$/, (route) => answer(route, { current: rev, history: [rev], examSessions: 0 }));

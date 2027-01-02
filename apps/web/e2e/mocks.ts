@@ -283,7 +283,8 @@ export async function mockApi(page: Page, opts: { questions?: MockQuestion[]; ga
         return json(st.program);
       }
       if (method === 'PUT') {
-        const body = req.postDataJSON() as { text: string; url: string | null; read?: boolean };
+        const body = req.postDataJSON() as { text: string; url: string | null; read?: boolean; existing?: boolean };
+        if (body.existing && !st.program) return json({ error: { code: 'program_removed', message: 'The course program was removed, so this was not saved.', action: 'To add the program again, save its text once more.' } }, 409);
         // Saved without reading, as New book and Save changes do: no job starts.
         if (body.read === false) {
           st.program = { ...(st.program ?? { ...programData, items: [], sourceText: '', parsedAt: null }), text: body.text, url: body.url, status: 'idle', updatedAt: new Date().toISOString() };
@@ -295,9 +296,10 @@ export async function mockApi(page: Page, opts: { questions?: MockQuestion[]; ga
       }
       if (method === 'DELETE') { st.program = null; return json({ ok: true }); }
     }
-    if (/^\/api\/projects\/\w+\/program\/items$/.test(path) && method === 'PUT' && st.program) {
-      const body = req.postDataJSON() as { items: Program['items']; examFormat: Program['examFormat'] };
-      st.program = { ...st.program, items: body.items, examFormat: body.examFormat, updatedAt: new Date().toISOString() };
+    if (/^\/api\/projects\/\w+\/program\/items$/.test(path) && method === 'PUT') {
+      const body = req.postDataJSON() as { items: Program['items']; examFormat: Program['examFormat']; existing?: boolean };
+      if (body.existing && !st.program) return json({ error: { code: 'program_removed', message: 'The course program was removed, so this was not saved.', action: 'To add the program again, save its text once more.' } }, 409);
+      st.program = { ...(st.program ?? { ...programData, text: '', url: null, sourceText: '', parsedAt: null }), items: body.items, examFormat: body.examFormat, updatedAt: new Date().toISOString() };
       return json(st.program);
     }
     if (/^\/api\/projects\/\w+\/alignment$/.test(path)) return json(st.report);

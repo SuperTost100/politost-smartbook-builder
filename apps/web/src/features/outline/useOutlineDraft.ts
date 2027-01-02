@@ -4,6 +4,7 @@ import type { Outline, OutlineRevision } from '@smartbuilder/domain';
 import { api, errorText, isConflict } from '../../lib/api';
 import { cannotSave } from '../../lib/outline';
 import { qk, useOutline } from '../../lib/queries';
+import { useToast } from '../../components/Toast';
 
 /** Long enough to join the letters of a word into one save. */
 const PAUSE_MS = 700;
@@ -19,6 +20,7 @@ export type SaveState = { kind: 'saved' | 'waiting' | 'saving' } | { kind: 'fail
  */
 export function useOutlineDraft(pid: string) {
   const qc = useQueryClient();
+  const toast = useToast();
   const query = useOutline(pid);
   const current = query.data?.current ?? null;
   const [draft, setDraft] = useState<Outline | null>(null);
@@ -122,7 +124,12 @@ export function useOutlineDraft(pid: string) {
   // One answer to a conflict at a time: the other one would swap the text the first is working with.
   const [resolving, setResolving] = useState(false);
   const resolve = async (answer: () => Promise<unknown>) => { setResolving(true); try { await answer(); } finally { setResolving(false); } };
-  const loadLatest = () => resolve(async () => { const latest = (await query.refetch()).data?.current; if (latest) adopt(latest); });
+  const loadLatest = () => resolve(async () => {
+    const fresh = await query.refetch();
+    // After a failed reading the data is the version read before, which is not the one the author asked for.
+    if (fresh.isError) toast(errorText(fresh.error), { tone: 'danger' });
+    else if (fresh.data?.current) adopt(fresh.data.current);
+  });
   const saveOver = () => resolve(async () => flush((await query.refetch()).data?.current?.id ?? null));
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
