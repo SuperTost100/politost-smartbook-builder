@@ -131,7 +131,7 @@ function Body({ pid, d, chapters, onFilled, onDirty, onDeleted }: { pid: string;
     if (next.rev <= base.rev) return false;
     const theirs = draftOf(next);
     if (same(draft, draftOf(base)) || same(draft, theirs)) { take(next); return false; }
-    if (same(theirs, draftOf(base))) { setBase(next); return false; }
+    if (same(theirs, draftOf(base))) { setBase(next); setOther((o) => (o && o.rev > next.rev ? o : null)); return false; }
     setOther((o) => (o && o.rev >= next.rev ? o : next));
     return true;
   };

@@ -118,8 +118,15 @@ export function useSectionEditor(pid: string, nodeId: string, section: SectionVi
     try {
       const back = await api('POST /api/projects/:id/sections/:nodeId/restore', { params, body: { revId, headRevId } });
       show(back);
-      if (typed !== null) show(await api('PUT /api/projects/:id/sections/:nodeId', { params, body: { markdown: typed, baseRevId: back.current!.id } }));
-      toast('The passage is back');
+      const withTyped = async () => {
+        try {
+          if (typed !== null) show(await api('PUT /api/projects/:id/sections/:nodeId', { params, body: { markdown: typed, baseRevId: back.current!.id } }));
+          toast('The passage is back');
+        } catch (e) {
+          toast(`The passage is back as it was last saved. What you typed after that was not saved. ${errorText(e)}`, { tone: 'danger', ms: 60_000, action: { label: 'Try again', onClick: () => void withTyped() } });
+        }
+      };
+      await withTyped();
     } catch (e) {
       if (isConflict(e)) toast('The section changed after you deleted the passage, so Undo did nothing. History has the version with the passage.', { tone: 'danger', action: { label: 'Open History', to: `/books/${pid}/manuscript/${nid}?view=history` } });
       else toast(errorText(e), { tone: 'danger' });

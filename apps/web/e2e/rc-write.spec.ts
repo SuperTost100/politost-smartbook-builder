@@ -127,6 +127,25 @@ test('Undo after a delete puts the passage back in its place, with what was type
   await expect(page.getByText('The section changed while you were editing', { exact: true })).toHaveCount(0);
 });
 
+test('typed text that Undo could not save can be saved again from the message', async ({ page, request }) => {
+  const s = other(request, 's2');
+  await s.put(THREE);
+  await page.goto(`/books/${book}/manuscript/s2`);
+  await openPassage(page, 1);
+  await page.keyboard.type(' Nuovo.');
+  await deletePassage(page);
+  await expect(page.locator('.ms-block')).toHaveCount(2);
+  let down = true;
+  await page.route(/\/sections\/s2$/, (route) => (down && route.request().method() === 'PUT' ? route.abort() : route.fallback()));
+  await toastWith(page, 'Passage deleted').getByRole('button', { name: 'Undo' }).click();
+  const failed = toastWith(page, 'What you typed after that was not saved');
+  await expect(failed).toBeVisible();
+  expect((await s.current())!.markdown).toBe(THREE);
+  down = false;
+  await failed.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(async () => (await s.current())!.markdown).toBe('Primo passo.\n\nSecondo passo. Nuovo.\n\nTerzo passo.');
+});
+
 test('Undo after a delete changes nothing when the section changed since, and History offers the version before the delete first', async ({ page, request }) => {
   const s = other(request, 's2');
   await s.put(THREE);
