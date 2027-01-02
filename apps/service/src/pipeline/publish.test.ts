@@ -90,12 +90,12 @@ test('a folder that already holds the book but has no manifest gets one', async 
   assert.equal(versionIn(folder), '1.0.1', 'the books CI wants a higher version for any change to the folder');
 });
 
-test('publish refuses a book that "Approve and export" would refuse, and stores nothing', async () => {
+test('publish refuses a book that the final export would refuse, and stores nothing', async () => {
   const { projectId, folder } = await book();
   const issue = newId();
   t.ctx.db.insert('review_issues', { id: issue, project_id: projectId, node_id: 's1', source: 'review', severity: 'blocker', category: 'math', message: 'Soluzione errata', created_at: now() });
   const refused = publish(projectId);
-  assert.match(refused.refusals.join('\n'), /cannot be approved yet: 1 review problem is still open/);
+  assert.match(refused.refusals.join('\n'), /The final export waits for 1 finding without an answer\./);
   assert.ok(refused.files['smartbook.json'], 'the files are still listed');
   assert.equal(listExports(t.ctx, projectId).length, 0);
   assert.ok(!existsSync(folder));

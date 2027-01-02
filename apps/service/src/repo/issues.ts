@@ -191,6 +191,11 @@ export function countUnresolvedBlockers(ctx: AppContext, projectId: string): num
   return Number(ctx.db.get<Rec>(`SELECT COUNT(*) AS n FROM review_issues WHERE project_id = ? AND severity = 'blocker' AND status IN ('open', 'proposed')`, projectId)?.n ?? 0);
 }
 
+/** The findings without an answer: open, or waiting on a proposed fix. A final export waits until there are none. */
+export function countUnanswered(ctx: AppContext, projectId: string): number {
+  return Number(ctx.db.get<Rec>(`SELECT COUNT(*) AS n FROM review_issues WHERE project_id = ? AND status IN ('open', 'proposed')`, projectId)?.n ?? 0);
+}
+
 /** Blockers and majors still open or waiting as a proposal, in the given nodes or in the whole book. */
 export function countOpenSerious(ctx: AppContext, projectId: string, nodeIds?: string[]): number {
   const scope = nodeIds ? ` AND node_id IN (${nodeIds.map(() => '?').join(',')})` : '';

@@ -1,6 +1,6 @@
 // Publish a book into a politost-books checkout:
 //   npm run publish-book -- --project <id> --books <books checkout> [--version x.y.z] [--dry-run] [--data-dir <dir>]
-// It compiles the book through the same gate as "Approve and export" (a book with a failed check or an open review blocker
+// It compiles the book through the same gate as "Export the book" (a book with a failed check or a finding without an answer
 // is refused), stores the export, and writes books/<slug>/ with a .builder.json that names it (see pipeline/publish.ts).
 // The version is the one after the folder's unless --version is given. It stops when a file of the folder matches neither
 // the export the folder was published from nor the new one: an edit made outside the builder, to back-port first.

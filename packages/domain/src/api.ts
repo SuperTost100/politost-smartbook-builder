@@ -116,6 +116,53 @@ export interface ValidationReport {
 
 export interface ExportRow { id: string; createdAt: string; approved: boolean; sha256: string; size: number; report: ValidationReport; filename: string }
 
+// ---------- Export ----------
+
+/** A section, chapter introduction or question that is not in the book as the latest final export had it. */
+export interface ExportChange {
+  /** The node id of the section or introduction, or the question id. */
+  id: string;
+  kind: 'section' | 'intro' | 'question';
+  /** "1.2" for a section, "1" for an introduction, the question's own number or ''. */
+  number: string;
+  title: string;
+  /** Who made the latest change of the text: a model, the author, or the builder's own code. Null, like `at`, when the text was not written to since the export. */
+  by: 'ai' | 'author' | 'builder' | null;
+  at: string | null;
+  model: string | null;
+  /** Why the AI changed it, when the change was recorded. `report`: a finding filed from the published book. */
+  reason: 'report' | 'fix' | 'rewrite' | 'read-again' | null;
+  /** Passages that differ. For a question, the parts (statement, hint, solution) that differ. */
+  passages: number;
+  /** The export did not have it, or had no text for it. */
+  added: boolean;
+  /** The export has it and the book no longer does. */
+  removed: boolean;
+  /** A question that was in another chapter at the export. */
+  moved: boolean;
+  /** The first words of a question's statement; '' for a section. */
+  excerpt: string;
+}
+
+/** Before and after of one ExportChange. Markdown source. No parts when only its place changed, or when its text was deleted. */
+export interface ExportChangeText { parts: { field: 'statement' | 'hint' | 'solution' | null; before: string; after: string }[] }
+
+/** What the Export screen shows first: counts, and the titles of what changed. No text, no report. */
+export interface ExportOverview {
+  /** Chapters with text, and their sections: what goes into the book file. */
+  chapters: number;
+  sections: number;
+  exercises: number;
+  examQuestions: number;
+  findings: { fixed: number; dismissed: number; accepted: number; unanswered: number };
+  outlineApproved: boolean;
+  exports: number;
+  latest: (Pick<ExportRow, 'id' | 'createdAt' | 'filename' | 'size' | 'approved'>) | null;
+  lastFinal: { id: string; createdAt: string } | null;
+  changed: ExportChange[];
+}
+
+
 /** What a figure in a section is, for the figure dialog. */
 export type FigureKindName = 'drawing' | 'photo' | 'image' | 'plot' | 'structure' | 'diagram';
 
@@ -330,6 +377,8 @@ export interface Api {
   'POST /api/projects/:id/exports': { body: { approved: boolean }; res: ExportRow };
   'GET /api/projects/:id/exports': { res: ExportRow[] };
   'GET /api/exports/:exportId/download': { res: Blob };
+  'GET /api/projects/:id/export-overview': { res: ExportOverview };
+  'GET /api/projects/:id/export-overview/:itemId': { res: ExportChangeText };
 
   /** Server-sent events. Query: projectId (optional). Header Last-Event-ID resumes. */
   'GET /api/events': { res: never };

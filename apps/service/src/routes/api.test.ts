@@ -716,7 +716,7 @@ describe('exports', () => {
     try {
       const refused = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true });
       assert.equal(refused.status, 409);
-      assert.match(refused.body.error.message, /1 check failed/);
+      assert.equal(refused.body.error.message, 'The final export waits for 1 finding without an answer.');
       // A draft has no approval to refuse, so the read-back error is what it gets.
       assert.equal((await t.req('POST', `/api/projects/${projectId}/exports`, { approved: false })).status, 500);
     } finally {
@@ -736,7 +736,7 @@ describe('exports', () => {
     try {
       const refused = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true });
       assert.equal(refused.status, 409);
-      assert.match(refused.body.error.message, /1 check failed/);
+      assert.equal(refused.body.error.message, 'The final export waits for 1 finding without an answer.');
       assert.ok(refused.body.error.action);
       assert.equal((await t.req('GET', `/api/projects/${projectId}/exports`)).body.length, 0);
 
@@ -885,7 +885,7 @@ describe('exports', () => {
         // The finding is accepted in Extras: the next Validate closes the note.
         await t.req('PATCH', `/api/enrichments/${eid}`, { payload, acceptLint: true });
         await t.req('POST', `/api/projects/${projectId}/validate`);
-        assert.deepEqual(notes().map((x) => [x.status, x.resolution]), [['fixed', 'Validate no longer finds this, so it was closed.']]);
+        assert.deepEqual(notes().map((x) => [x.status, x.resolution]), [['fixed', 'The package check no longer finds this, so it was closed.']]);
       } finally {
         fake.restore();
         fakes = installFakes();
@@ -944,7 +944,7 @@ describe('exports', () => {
         const after = (await t.req('POST', `/api/projects/${projectId}/validate`)).body;
         assert.equal(after.errors.filter((e: { file: string }) => e.file === `question:${qid}`).length, 0);
 
-        assert.deepEqual([status('n-block').status, status('n-block').resolution], ['fixed', 'Validate no longer finds this, so it was closed.']);
+        assert.deepEqual([status('n-block').status, status('n-block').resolution], ['fixed', 'The package check no longer finds this, so it was closed.']);
         assert.equal(status('n-math').status, 'fixed', 'a note whose rule finds nothing on the question closes');
         assert.equal(status('n-section').status, 'fixed', 'a section note closes the same way');
         for (const id of ['n-bare', 'n-review', 'n-unread']) assert.equal(status(id).status, 'open', id);
@@ -1038,7 +1038,7 @@ describe('exports', () => {
     t.ctx.db.insert('review_issues', { id, project_id: projectId, node_id: 's1', source: 'review', severity: 'blocker', category: 'math', message: 'Soluzione errata', created_at: now() });
     const refused = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true });
     assert.equal(refused.status, 409);
-    assert.match(refused.body.error.message, /review problem/);
+    assert.equal(refused.body.error.message, 'The final export waits for 1 finding without an answer.');
 
     await t.req('PATCH', `/api/issues/${id}`, { status: 'dismissed' });
     const ok = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true });
@@ -1382,7 +1382,7 @@ describe('review fixes (server)', () => {
     t.ctx.db.insert('review_issues', { id, project_id: projectId, node_id: 's1', source: 'review', severity: 'blocker', category: 'math', message: 'Errore', status: 'proposed', resolution: 'Proposal p1', created_at: now() });
     const refused = await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true });
     assert.equal(refused.status, 409);
-    assert.match(refused.body.error.message, /1 review problem is still open/);
+    assert.equal(refused.body.error.message, 'The final export waits for 1 finding without an answer.');
     await t.req('PATCH', `/api/issues/${id}`, { status: 'fixed' });
     assert.equal((await t.req('POST', `/api/projects/${projectId}/exports`, { approved: true })).status, 200);
   });
