@@ -1,6 +1,6 @@
 // The checks of every figure a model proposes, wherever the figure is born (the figures pass, drafting, a fix), before any
 // photo is searched or file drawn: a cheap one drops decorative figures, and each function plot is compared with the text.
-import { validatePlotSpec } from '@smartbuilder/content';
+import { imageFilename, validatePlotSpec } from '@smartbuilder/content';
 import type { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { cleanKey, stem, type FigureRequest } from '../figures/materialize.ts';
@@ -11,9 +11,6 @@ import { checkPlot, cutAtImages, textAround } from './plotCheck.ts';
 import { figureCheckPrompt, figureCheckSchema, type FigureSetup } from './prompts.ts';
 import { truncate } from './util.ts';
 
-// Lint accepts an indented image block, so leading spaces are allowed here too.
-const IMAGE_SRC = /^\s*:::image\{[^}]*src="assets\/([^"]+)"/;
-
 /**
  * Where the figures a writer proposed sit in its text: the text without those image blocks, and for each figure the
  * number of text blocks before its image block. A figure the text does not reference has no place (it is not stored anyway).
@@ -22,7 +19,8 @@ export function figurePlaces<F extends FigureRequest>(blocks: string[], figures:
   const text: string[] = [];
   const afterBlock = new Map<F, number>();
   for (const b of cutAtImages(blocks)) {
-    const src = IMAGE_SRC.exec(b)?.[1];
+    // Lint accepts an indented image block, so leading spaces are allowed here too.
+    const src = imageFilename(b.trimStart());
     const fig = src ? figures.find((f) => stem(src) === cleanKey(f.key) || stem(src) === stem(f.key)) : undefined;
     if (fig && !afterBlock.has(fig)) afterBlock.set(fig, text.length);
     else if (!src) text.push(b);
