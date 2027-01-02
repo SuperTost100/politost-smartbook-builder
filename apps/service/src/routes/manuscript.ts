@@ -13,7 +13,7 @@ import { buildContents, buildSectionView, placedFigures, previewChapter, relint,
 
 function nodeOf(ctx: AppContext, projectId: string, nodeId: string) {
   const node = findNode(requireOutline(ctx, projectId), nodeId);
-  if (!node) throw new HttpError(404, 'not_found', 'This section is not in the outline.', 'Reload the page.');
+  if (!node) throw new HttpError(404, 'not_found', 'This section is not in the outline.', 'Copy the text you typed, then look for the section under Removed sections in Outline.');
   return node;
 }
 
