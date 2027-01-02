@@ -52,6 +52,7 @@ function ofBook(p: NextInput): { text: string; action?: NextAction } {
   // A draft for proofreading does not finish the step. Without a final export nothing counts as changed since it.
   if (!points || !(points.lastFinalExport ?? points.lastExport?.approved)) return { text: 'Next: step 6, Export.', action: { label: 'Go to Export', to: 'export' } };
   if (points.changedSinceExport) return { text: `Next: step 6, Export. The book changed in ${plural(points.changedSinceExport, 'place')} since the last export.`, action: { label: 'Go to Export', to: 'export' } };
+  if (points.outlineChanged) return { text: 'The outline has changes that wait for your approval.', action: { label: 'Go to Outline', to: 'outline' } };
   if (points.garbledQuestions) return { text: `All six steps are done. One point is still open in Write: ${plural(points.garbledQuestions, 'question')} from past exams ${points.garbledQuestions === 1 ? 'looks' : 'look'} garbled.`, action: { label: 'See the garbled questions', to: 'practice?need=garbled' } };
   return { text: 'All six steps are done.' };
 }

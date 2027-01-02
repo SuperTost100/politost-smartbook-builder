@@ -46,6 +46,7 @@ test('with nothing open in the section the block names what the book needs next'
   assert.equal(target({ points: { ...points, toAnswer: 1, changedSinceExport: 2, garbledQuestions: 5 } }), 'review');
   assert.equal(target({ points: { ...points, changedSinceExport: 2, garbledQuestions: 5 } }), 'export');
   assert.equal(target({ points: { ...points, garbledQuestions: 5 } }), 'practice?need=garbled');
+  assert.equal(target({ points: { ...points, outlineChanged: true, garbledQuestions: 5 } }), 'outline', 'not all six steps are done while the changed outline waits');
   assert.equal(target({}), undefined);
   // The change stays marked, and the next action is still the book's.
   const changed = step({ section: { ...clear, changes: 1 }, points: { ...points, changedSinceExport: 1 } });
