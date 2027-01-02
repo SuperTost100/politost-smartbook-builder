@@ -103,7 +103,7 @@ test('seed an outline through the API and approve it', async ({ page, request })
   await page.getByRole('button', { name: 'Allow outside material for them' }).click();
   await approve.click();
   await expect(page.locator('.ui-toast')).toContainText('Outline approved');
-  await expect(page.getByText(/^Outline approved on .*: 1 chapter, 2 sections\.$/)).toBeVisible();
+  await expect(page.getByText(/^Outline approved today: 1 chapter, 2 sections\.$/)).toBeVisible();
 });
 
 test('open the manuscript, edit and save a passage', async ({ page }) => {
@@ -701,7 +701,8 @@ test('History folds consecutive edits by the author into one row', async ({ page
   await expect(toggle).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   const folded = await versions.locator('.hi-item').count();
-  expect(folded).toBe(1);
+  // The text in the book and the version before it, which Restore must reach, are never folded.
+  expect(folded).toBe(2);
   await toggle.click();
   await expect(versions.getByRole('button', { name: 'Hide earlier edits' })).toHaveAttribute('aria-expanded', 'true');
   expect(await versions.locator('.hi-item').count()).toBeGreaterThan(folded);

@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom';
 import { isGraphNote, plainMessage, type FindingAnswer, type IssueSeverity, type ReviewIssue } from '@smartbuilder/domain';
 import { plural } from '../../lib/format';
 import { readable } from '../../lib/readable';
+import { useEnrichments } from '../../lib/queries';
+import { graphHref } from '../../lib/figureIssue';
 import { InQueue, AiWorking } from '../../components/Path';
 import { MathText } from '../../components/MathText';
 import { useAnswer } from '../review/answer';
@@ -16,6 +18,7 @@ const RANK: Record<IssueSeverity, number> = { blocker: 0, major: 1, minor: 2 };
 export function FindingList({ findings, quoteNotes, whole = false }: { findings: ReviewIssue[]; quoteNotes: Map<string, string>; whole?: boolean }) {
   const { pid, numbers } = useReading();
   const answer = useAnswer(pid);
+  const graphs = useEnrichments(pid, findings.some((i) => isGraphNote(i.category))).data ?? [];
   const give = (id: string, a: FindingAnswer) => answer.mutate({ answer: a, ids: [id] });
   return (
     <section className="ms-findings" aria-label={whole ? 'Findings about the whole section' : 'Findings of this passage'} onClick={(e) => e.stopPropagation()}>
@@ -32,7 +35,7 @@ export function FindingList({ findings, quoteNotes, whole = false }: { findings:
                 <>
                   {/* A graph note is about a drawing beside the text, which its own page draws again. */}
                   {isGraphNote(i.category)
-                    ? <Link to={`/books/${pid}/extras?tab=graphs`} className="ui-btn ui-btn--sm">Open the graph</Link>
+                    ? <Link to={graphHref(pid, i, graphs)} className="ui-btn ui-btn--sm">Open the graph</Link>
                     : i.status === 'proposed' ? <span className="ui-badge ui-badge--warning">A rewrite waits for you</span>
                       : <button type="button" className="ui-btn ui-btn--accent ui-btn--sm" onClick={() => give(i.id, 'fix')} disabled={answer.isPending}>Fix</button>}
                   <button type="button" className="ui-btn ui-btn--sm" onClick={() => give(i.id, 'accepted')} disabled={answer.isPending}>Accept as it is</button>

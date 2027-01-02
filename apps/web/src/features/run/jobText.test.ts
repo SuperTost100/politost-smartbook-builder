@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { BookPlace, JobProgress, RunSummary } from '@smartbuilder/domain';
+import type { BookPlace, JobPiece, JobProgress, RunSummary } from '@smartbuilder/domain';
 import {
-  controlsLine, countsLine, findingsLine, headline, jobState, minutesText, nextStep, paceLine, partLine, pieceName, stopQuestion, textLink, whenText, whichRun,
+  controlsLine, countsLine, findingsLine, headline, jobState, minutesText, nextStep, paceLine, partLine, pieceName, resolvedText, stopQuestion, textLink, waitingGroups, whenText, whichRun,
 } from './jobText.ts';
 
 const run = (over: Partial<RunSummary> = {}): RunSummary => ({ id: 'r1', projectId: 'p1', kind: 'regenerate', status: 'running', createdAt: '2026-12-31T14:20:00', finishedAt: null, counts: {}, waiting: null, warnings: [], ...over });
@@ -23,6 +23,8 @@ test('the headline and the line under the bar have the noun, the verb and the nu
   assert.equal(headline(progress({ unit: 'section', total: 2, done: 1 }), 'figures'), '1 of 2 sections done');
   assert.equal(headline(progress({ unit: 'step', total: 0, done: 0 }), 'export'), 'Nothing to count yet');
   assert.equal(countsLine({ progress: progress(), run: run() }), '3 being fixed now, 8 in the queue, 1 could not be fixed.');
+  // Nothing is in a queue that no one works through: what is left waits with the job.
+  assert.equal(countsLine({ progress: progress({ now: 0, queued: 1, failed: 0 }), run: run({ status: 'waiting' }) }), '1 waits for you.');
   assert.equal(countsLine({ progress: progress({ done: 38, now: 0, queued: 0 }), run: run({ status: 'completed' }) }), '1 could not be fixed.');
   assert.equal(countsLine({ progress: progress({ done: 27, failed: 0, now: 0, queued: 0 }), run: run({ status: 'cancelled' }) }), '12 not fixed.');
   assert.equal(countsLine({ progress: progress({ done: 39, now: 0, queued: 0, failed: 0 }), run: run({ status: 'completed' }) }), '');
@@ -63,6 +65,20 @@ test('Stop says what it really does, with the findings it gives back', () => {
   assert.doesNotMatch(controlsLine({ progress: progress(), held: 1, run: run({ status: 'paused' }) }), /Pause/);
 });
 
+test('steps that wait for the same reason come together, and a refused Continue is said', () => {
+  const piece = (id: string, reason: string | null, action: string | null = 'Press Continue.') => ({ id, reason, action, waitingTaskId: id }) as JobPiece;
+  const groups = waitingGroups([piece('a', 'No Codex.'), piece('b', 'Sign in.'), piece('c', 'No Codex.'), piece('d', 'No Codex.', 'Other.'), piece('e', null, null), piece('f', null, null)]);
+  assert.deepEqual(groups.map((g) => g.map((p) => p.id)), [['a', 'c'], ['b'], ['d'], ['e'], ['f']]);
+
+  assert.equal(resolvedText('continue', 1, 0), 'Continuing');
+  assert.equal(resolvedText('continue', 14, 0), 'Continuing 14 steps');
+  assert.equal(resolvedText('skip', 1, 0), 'Skipped');
+  assert.equal(resolvedText('continue', 14, 5, 'Not waiting any more.'), '9 steps continue. 5 of 14 did not: Not waiting any more.');
+  assert.equal(resolvedText('continue', 2, 1, 'Gone.'), '1 step continues. 1 of 2 did not: Gone.');
+  assert.equal(resolvedText('continue', 3, 3, 'No answer.'), '3 of 3 did not: No answer.');
+  assert.equal(resolvedText('continue', 1, 1, 'No answer.'), 'No answer.');
+});
+
 test('a piece has a name, a place to open and its findings in words', () => {
   assert.deepEqual(pieceName({ place: place({}), title: '' }), { name: '7.2 Flip-flop D', where: '' });
   assert.deepEqual(pieceName({ place: place({ kind: 'exercise', number: 'E5.1', title: 'Mappe', questionId: 'q' }), title: '' }), { name: 'Exercise E5.1', where: 'In Mappe.' });
@@ -79,6 +95,8 @@ test('a piece has a name, a place to open and its findings in words', () => {
   const book = { progress: progress({ unit: 'section' }), run: run({ kind: 'generate' }) };
   assert.equal(partLine(book, 'next', { total: 336, findings: 0 }), '336 steps');
   assert.equal(partLine(book, 'done', { total: 1, findings: 0 }), '1 step');
+  assert.equal(partLine(book, 'done', { total: 2, findings: 0, kinds: { file: 2 } }), '2 files');
+  assert.equal(partLine(book, 'done', { total: 8, findings: 0, kinds: { section: 5, chapter: 1, step: 2 } }), '1 chapter, 5 sections and 2 other steps');
 });
 
 test('the block at the end names the next step of each kind of job', () => {

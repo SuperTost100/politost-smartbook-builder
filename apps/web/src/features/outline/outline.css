@@ -1,4 +1,8 @@
 .ol-page { max-width: calc(880px + 2 * var(--space-6)); }
+/* The change that met the conflict can be anywhere on the page, so the notice stays in view until it is answered. */
+.ol-conflict { position: sticky; top: calc(var(--bar-h) + var(--space-2)); z-index: 50; box-shadow: var(--shadow-card); }
+/* A control that takes focus stops below the notice instead of behind it. */
+html:has(.ol-conflict) { scroll-padding-top: calc(var(--bar-h) + 220px); }
 .ol-hint { font-size: 13px; line-height: 18px; margin: 0; }
 .ol-standing { display: flex; flex-direction: column; gap: var(--space-3); align-items: flex-start; }
 .ol-standing p { margin: 0; max-width: 76ch; }
@@ -8,6 +12,7 @@
 .ol-save .ui-btn--link { display: inline; font: inherit; }
 .ol-chapters, .ol-panels { display: flex; flex-direction: column; gap: var(--space-3); }
 .ol-panels { margin-top: var(--space-3); }
+.ol-panels > .pt-fold { scroll-margin-top: calc(var(--bar-h) + var(--space-3)); }
 .ol-add { align-self: flex-start; }
 
 .ol-fold-title { display: flex; }
@@ -57,6 +62,10 @@
 .ol-topic__sessions { font-size: 13px; }
 .ol-topic__row { display: flex; gap: 6px; align-items: center; }
 .ol-topic__where { font-size: 13px; color: var(--ink-muted); overflow-wrap: anywhere; margin: 0; }
+/* The question before an approval that leaves text out. */
+.ol-loss { display: flex; flex-direction: column; gap: var(--space-3); }
+.ol-loss p, .ol-loss ul { margin: 0; }
+.ol-loss ul { padding-left: var(--space-5); }
 .ol-exclude { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .ol-exclude .ui-input { flex: 1; min-width: 120px; max-width: 420px; }
 

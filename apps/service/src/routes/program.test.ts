@@ -131,6 +131,39 @@ describe('course program', () => {
     assert.equal((await t.req('PUT', `/api/projects/${id}/program`, input)).status, 200);
     assert.equal((await t.req('GET', `/api/projects/${id}/program`)).body.text, 'Programma: limiti.');
   });
+
+  it('a save typed over an older program than the stored one is refused, and a reading of the same text is not a change', async () => {
+    const id = await newProject('prog-two-tabs');
+    const url = `/api/projects/${id}/program`;
+    const first = { text: 'Programma: limiti.', url: null };
+    await t.req('PUT', url, { ...first, read: false });
+    await t.req('PUT', `${url}/items`, { items, examFormat: fmt });
+    const opened = { items, examFormat: fmt };
+
+    // Another tab saves a new text; a tab that still holds the first one cannot replace it, with or without a reading.
+    const newer = { text: 'Programma: limiti e derivate.', url: null };
+    assert.equal((await t.req('PUT', url, { ...newer, read: false, base: first })).status, 200);
+    const before = fakes.calls.startRun.length;
+    for (const read of [false, true]) {
+      const late = await t.req('PUT', url, { text: 'Bozza vecchia.', url: null, read, base: first });
+      assert.equal(late.status, 409);
+      assert.equal(late.body.error.code, 'program_changed');
+    }
+    assert.equal((await t.req('GET', url)).body.text, newer.text);
+    assert.equal(fakes.calls.startRun.length, before, 'nothing is sent to be read');
+    // Writing what is stored already loses nothing, and having seen the stored text is enough to write over it.
+    assert.equal((await t.req('PUT', url, { ...newer, read: false, base: first })).status, 200);
+    assert.equal((await t.req('PUT', url, { text: 'La mia versione.', url: null, read: false, base: newer })).status, 200);
+
+    // The list the same way. A job that read the text and found the same items changes dates only.
+    t.ctx.db.run(`UPDATE course_programs SET status = 'ready', parsed_at = '2027-01-02T10:00:00.000Z', updated_at = '2027-01-02T10:00:00.000Z' WHERE project_id = ?`, id);
+    const edited = [{ ...items[0]!, title: 'Limiti notevoli' }, items[1]!];
+    assert.equal((await t.req('PUT', `${url}/items`, { items: edited, examFormat: fmt, base: opened })).status, 200);
+    const late = await t.req('PUT', `${url}/items`, { items: [items[0]], examFormat: fmt, base: opened });
+    assert.equal(late.status, 409);
+    assert.equal(late.body.error.code, 'program_changed');
+    assert.equal((await t.req('GET', url)).body.items[0].title, 'Limiti notevoli');
+  });
 });
 
 describe('alignment', () => {

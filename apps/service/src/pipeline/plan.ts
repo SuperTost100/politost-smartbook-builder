@@ -11,7 +11,7 @@ import { sourceIndexesText } from './prepare.ts';
 import { loadOutline, loadProject, loadTopics, slugify, truncate } from './util.ts';
 import { inBookSql } from '../repo/util.ts';
 import { sectionsToSettle } from '../repo/coverage.ts';
-import { approveOutline, getOutlineRevision } from '../repo/outline.ts';
+import { approvalLoss, approveOutline, getOutlineRevision, lossText } from '../repo/outline.ts';
 import { startRun } from './runs.ts';
 
 export async function outlinePlan(ctx: AppContext, t: TaskContext) {
@@ -84,12 +84,14 @@ export function approvalHold(ctx: AppContext, projectId: string, rev: Pick<Outli
 
 /**
  * Approves the outline a plan job just wrote and starts the writing, in a book that does not wait for the author. An outline
- * that needs their choice stays unapproved, as when they approve it themselves, and the job says so.
+ * that needs their choice stays unapproved, as when they approve it themselves, and the job says so: a new plan of a written
+ * book has none of its sections, so approving it here would take the whole text out of the book.
  */
 export async function outlineAutoApprove(ctx: AppContext, t: TaskContext) {
   const { projectId } = t.task;
   const { revId } = t.deps.outline as { revId: string };
-  const hold = approvalHold(ctx, projectId, getOutlineRevision(ctx, projectId, revId));
+  const rev = getOutlineRevision(ctx, projectId, revId);
+  const hold = approvalHold(ctx, projectId, rev) ?? lossText(approvalLoss(ctx, projectId, rev));
   if (hold) return { revId, approved: false, warning: `${hold.message} ${hold.action}` };
   approveOutline(ctx, projectId, revId);
   return { revId, generateRun: startRun(ctx, projectId, 'generate').id };

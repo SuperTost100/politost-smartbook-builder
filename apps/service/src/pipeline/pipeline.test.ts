@@ -2898,6 +2898,24 @@ describe('12, 13. topic map: labels, fingerprint, mutex, classification; priorit
     assert.equal(outdated(), true, 'a source with another role');
   });
 
+  test('a map made before its sources were recorded is out of date for a source added after its run', async () => {
+    seedResource(ctx, { projectId: P, id: 'theory1', role: 'theory' });
+    insertIndex('theory1');
+    fake.next(answer(topics()));
+    const task = startTask('topics.map', {});
+    await topicsMap(ctx, task);
+    ctx.db.run(`UPDATE tasks SET state = 'succeeded' WHERE id = ?`, task.task.id);
+    ctx.db.run('UPDATE projects SET topic_sources = NULL WHERE id = ?', P);
+    ctx.db.run(`UPDATE runs SET created_at = '2026-10-19T10:00:00.000Z'`);
+    ctx.db.run(`UPDATE resources SET created_at = '2026-10-18T10:00:00.000Z'`);
+    const outdated = () => getProjectSummary(ctx, P).topicsOutdated;
+    assert.equal(outdated(), false);
+    seedResource(ctx, { projectId: P, id: 'theory2', role: 'theory' });
+    assert.equal(outdated(), true, 'a source added after the map');
+    updateResource(ctx, 'theory2', { included: false });
+    assert.equal(outdated(), false, 'left out, it is not a source of the book');
+  });
+
   test('the book says its topics are mapped only once Map topics has succeeded, also while there is no outline', async () => {
     seedResource(ctx, { projectId: P, id: 'theory1', role: 'theory' });
     insertIndex('theory1');

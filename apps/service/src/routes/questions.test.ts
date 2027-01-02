@@ -153,3 +153,24 @@ test('read again: progress counts every question once, and one in the book is do
   set(`verify:${inBook}`, 'succeeded');
   assert.deepEqual(await progress(), both(2, 0, 0, 1));
 });
+
+test('a question without a statement is neither verified nor put in the book', async () => {
+  const empty = q({ statement: ' \n', chapter_id: null, status: 'draft' });
+  for (const patch of [{ status: 'verified' }, { chapterId: 'c1' }, { statement: '', status: 'verified' }]) {
+    const res = await t.req('PATCH', `/api/questions/${empty}`, { rev: 1, ...patch });
+    assert.equal(res.status, 400, JSON.stringify(patch));
+    assert.match(res.body.error.message, /no statement/);
+  }
+  assert.equal((await t.req('POST', `/api/projects/${P}/questions`, { statement: '', chapterId: 'c1' })).status, 400);
+  // The chapter it is in already, sent back with a save, is no move into it.
+  const old = q({ statement: '', status: 'draft' });
+  assert.equal((await t.req('PATCH', `/api/questions/${old}`, { rev: 1, hint: 'Nota.', chapterId: 'c1' })).status, 200);
+  assert.equal((await t.req('PATCH', `/api/questions/${empty}`, { rev: 1, statement: 'Calcola.', chapterId: 'c1', status: 'verified' })).status, 200);
+});
+
+test('a search for a number lists the question with exactly that number first', async () => {
+  const ids = Array.from({ length: 21 }, () => q());
+  const { items } = await list('search=e1.2');
+  assert.deepEqual(items.map((i) => i.bookId), ['E1.2', 'E1.20', 'E1.21']);
+  assert.equal(items[0]!.id, ids[1]);
+});

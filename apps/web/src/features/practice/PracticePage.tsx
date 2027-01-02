@@ -10,6 +10,7 @@ import { useBookId, useDebounced, useDocumentTitle, useMediaQuery } from '../../
 import { Icon } from '../../components/Icon';
 import { Fold, NextBlock, StepHead } from '../../components/Path';
 import { useToast } from '../../components/Toast';
+import { LoadError } from '../manuscript/LoadError';
 import { WriteSwitch } from '../manuscript/WriteSwitch';
 import { useQuestionCounts, useQuestionDetail, useQuestionList, useReadAgain, useReaders, useRefreshQuestions } from './data';
 import { countLine, FILTER_KEYS, filterOf, filterTitle, needCount, NEED_LABEL, noun, ORIGINS, PAGE_SIZE, STATUS_LABEL, STATUSES, tabLine, targetLine } from './model';
@@ -130,7 +131,7 @@ export default function PracticePage() {
         <button type="button" className="ui-btn ui-btn--sm" aria-disabled={unsaved || undefined} title={unsaved ? 'Save first' : undefined} onClick={() => { if (unsaved) toast('Save or discard your changes to this question first.'); else create.mutate(); }} disabled={create.isPending}><Icon name="plus" />{kind === 'exam' ? 'Add exam question' : 'Add exercise'}</button>
       </div>
 
-      {counts.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(counts.error)}</div>}
+      {counts.error && <LoadError error={counts.error} />}
       {counts.isLoading && <div className="ui-skeleton pr-rows__wait" aria-label="Loading questions" />}
 
       {tab && openId && (
@@ -159,7 +160,7 @@ export default function PracticePage() {
               {need && elsewhere > 0 && (
                 <p className="ui-muted">Also in {other === 'exam' ? 'Exam practice' : 'Exercises'}: {filterTitle({ need }, other, elsewhere)}. <button type="button" className="ui-btn ui-btn--link" onClick={() => go({ tab: other, page: null })}>{elsewhere === 1 ? 'See it' : 'See them'}</button></p>
               )}
-              {list.error ? <div className="ui-banner ui-banner--danger" role="alert">{errorText(list.error)}</div>
+              {list.error ? <LoadError error={list.error} />
                 : list.data?.total === 0 ? <div className="ui-empty"><p className="ui-empty__text">No question matches. Change the filters, or show all {tab.total}.</p></div>
                   : <div className="pr-box" aria-busy={list.isPlaceholderData}><Rows list={list.data} onOpen={open} />{list.data && <Pager total={list.data.total} page={page} onPage={(n) => go({ page: String(n) })} />}</div>}
               {/* The list keeps the last filter's answer while the new one loads: its counts must not be offered for this filter. */}

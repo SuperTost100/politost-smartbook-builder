@@ -54,6 +54,8 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
   const { pathname } = useLocation();
   const summary = useBookSummary(bookId);
   const projects = useProjects();
+  // Without the book's answer its name never comes: the switcher says so instead of loading for ever.
+  const unloaded = useProject(bookId).isError;
   const navigate = useNavigate();
   // A job that stopped has its own line under the steps, with the way on.
   const run = summary?.activeRun;
@@ -80,9 +82,9 @@ function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
 
       {bookId && (
         <Menu
-          label={`Switch book. Open now: ${summary?.title ?? 'loading'}`}
+          label={`Switch book. Open now: ${summary?.title ?? (unloaded ? 'not loaded' : 'loading')}`}
           buttonClass="sh-switch" rootClass="sh-menu"
-          button={<><span className="sh-switch__title">{summary?.title ?? 'Loading…'}</span><Icon name="chevron-down" size={14} /></>}
+          button={<><span className="sh-switch__title">{summary?.title ?? (unloaded ? 'Book not loaded' : 'Loading…')}</span><Icon name="chevron-down" size={14} /></>}
         >
           {(close) => {
             const item = (to: string, label: string) => (

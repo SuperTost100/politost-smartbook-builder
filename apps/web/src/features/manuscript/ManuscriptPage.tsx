@@ -8,7 +8,8 @@ import { api, describeError, errorText, isNotFound } from '../../lib/api';
 import { resolveAssetFrom } from '../../lib/assets';
 import { OPEN_ISSUE, QUOTE_NOTE, blockOfIssue, figureNumber, imageFilename, mapSection, quoteState, type MappedBlock } from '../../lib/blocks';
 import { plural, runTitle } from '../../lib/format';
-import { useBookId, useDocumentTitle } from '../../lib/hooks';
+import { goneName } from '../../lib/outline';
+import { useBookId, useDocumentTitle, useFocusWhenLost } from '../../lib/hooks';
 import { qk, useAssets, useContents, useProject, useResources, useRuns } from '../../lib/queries';
 import { BOX_WORDS } from '../../reader/render';
 import { AiWorking, Fold, InQueue, NextBlock, StepHead } from '../../components/Path';
@@ -27,10 +28,11 @@ import { FigureDialog } from './FigureDialog';
 import { FiguresDialog } from './FiguresDialog';
 import { FindingList, type Lock } from './FindingList';
 import { HistoryView } from './HistoryView';
+import { LoadError } from './LoadError';
 import { nextStep } from './next';
 import { ReadingContext, type Reading } from './Passage';
 import { RegenerateDialog, type RewriteTarget } from './RegenerateDialog';
-import { NO_REPORT, ReportPanel } from './ReportPanel';
+import { ReportPanel } from './ReportPanel';
 import { SourcesPanel, type Cite } from './SourcesPanel';
 import { useRefresh } from './useRefresh';
 import { useSection, useSectionEditor } from './useSectionEditor';
@@ -86,7 +88,6 @@ export default function ManuscriptPage() {
   const [panel, setPanel] = useState<{ name: PanelName; note?: string } | null>(null);
   const [focusIdx, setFocusIdx] = useState(0);
   const [compareOpen, setCompareOpen] = useState(false);
-  const reportText = useRef(NO_REPORT);
   const blocksRef = useRef<HTMLDivElement>(null);
   const passageAt = (i: number) => blocksRef.current?.querySelector<HTMLElement>(`[data-block="${i}"]`);
 
@@ -104,14 +105,18 @@ export default function ManuscriptPage() {
   const partIdx = parts.findIndex((p) => p.id === nodeId);
   const part = parts[partIdx];
   const history = search.get('view') === 'history';
+  // "Back to the text" goes away with History, so focus goes to the link that opened it.
+  const historyLink = useRef<HTMLAnchorElement>(null);
+  useFocusWhenLost(historyLink, history);
 
   const sectionQ = useSection(pid, nodeId);
   const section: SectionView | undefined = sectionQ.data;
   const editor = useSectionEditor(pid, nodeId ?? '', section);
   // An address that names no section of the outline: there is nothing to preview, to illustrate or to bring back with a reload.
   const missing = isNotFound(sectionQ.error);
+  const removed = useQuery({ queryKey: [...qk.outlineRemoved(pid), 'address'], queryFn: () => api('GET /api/projects/:id/outline/removed', { params: { id: pid } }), enabled: missing, staleTime: 0 }).data?.find((n) => n.nodeId === nodeId);
 
-  useEffect(() => { setSel(null); setPick(null); setPanel(null); setFocusIdx(0); setFigureAt(null); setAddFigureAt(null); reportText.current = NO_REPORT; }, [nodeId]);
+  useEffect(() => { setSel(null); setPick(null); setPanel(null); setFocusIdx(0); setFigureAt(null); setAddFigureAt(null); }, [nodeId]);
 
   const mapped = useMemo(() => (section ? mapSection(section) : null), [section]);
   const blocks = mapped?.blocks ?? NONE as MappedBlock[];
@@ -316,7 +321,9 @@ export default function ManuscriptPage() {
   const compareRef = useRef<HTMLButtonElement>(null);
   const noticeAsks = editor.noticeAsks;
   useEffect(() => { if (noticeAsks > 0) compareRef.current?.focus(); }, [noticeAsks]);
-  const saveText = editor.state.kind === 'saving' ? 'Saving…' : editor.state.kind === 'saved' ? 'Saved' : editor.state.kind === 'error' ? `Couldn't save: ${editor.state.reason}` : '';
+  // While the author must choose between two texts, nothing is saved, whatever the last save did.
+  const saveText = editor.state.kind === 'saving' ? 'Saving…' : editor.state.kind === 'error' ? `Couldn't save: ${editor.state.reason}`
+    : editor.changedElsewhere ? 'Not saved. Choose how to continue above.' : editor.state.kind === 'saved' ? 'Saved' : '';
   const blockedEdit = editor.changedElsewhere;
   const canDraw = !!project?.options.figures;
   const editProps = useMemo<BlockEdit | undefined>(() => (draft ? {
@@ -366,7 +373,7 @@ export default function ManuscriptPage() {
   );
 
   if (contents.isLoading) return <div className="ui-page">{head}<div className="ui-skeleton" style={{ height: 320 }} /></div>;
-  if (contents.error) return <div className="ui-page">{head}<div className="ui-banner ui-banner--danger" role="alert">{errorText(contents.error)}</div></div>;
+  if (contents.error) return <div className="ui-page">{head}<LoadError error={contents.error} /></div>;
   if (chapters.length === 0) {
     return (
       <div className="ui-page">
@@ -415,11 +422,11 @@ export default function ManuscriptPage() {
             {sectionQ.isLoading && <div className="ms-sheet"><div className="ui-skeleton" style={{ height: 36, width: '60%' }} /><div className="ui-skeleton" style={{ height: 220 }} /></div>}
             {missing && (
               <div className="ui-empty">
-                <p className="ui-empty__text">{describeError(sectionQ.error).message}</p>
-                <div className="ui-row"><Link className="ui-btn" to={`/books/${pid}/manuscript`}>Open the first section</Link><Link className="ui-btn" to="/">All books</Link></div>
+                <p className="ui-empty__text">{removed ? `${goneName(removed)} was taken out of the outline. Nothing of it was deleted, and you can put it back from Removed sections in Outline.` : describeError(sectionQ.error).message}</p>
+                <div className="ui-row">{removed && <Link className="ui-btn" to={`/books/${pid}/outline#ol-removed`}>See the removed sections</Link>}<Link className="ui-btn" to={`/books/${pid}/manuscript`}>Open the first section</Link><Link className="ui-btn" to="/">All books</Link></div>
               </div>
             )}
-            {sectionQ.error && !missing && <div className="ui-banner ui-banner--danger" role="alert">{errorText(sectionQ.error)}</div>}
+            {sectionQ.error && !missing && <LoadError error={sectionQ.error} />}
             {section && history && <article className="ms-sheet"><HistoryView key={nodeId} number={part?.number ?? ''} back={here} currentId={rev?.id ?? null} onRestored={refresh} /></article>}
             {section && !history && (
               <article className="ms-sheet" aria-labelledby="ms-title">
@@ -428,8 +435,8 @@ export default function ManuscriptPage() {
                   <p className="ms-meta">{lastChange}</p>
                   <p className={draft ? 'ui-sr' : `ms-meta${editor.state.kind === 'error' ? ' ms-error' : ''}`} role="status">{saveText}</p>
                   <div className="ms-tools">
-                    {chapter && <Link className="ui-btn ui-btn--sm" to={`/books/${pid}/preview/${chapter.chapterId}`} state={{ from: nodeId }}>See it as in the reader</Link>}
-                    <Link className="ui-btn ui-btn--sm" to={`${here}?view=history`}>History{section.versions ? ` (${plural(section.versions, 'version')})` : ''}</Link>
+                    {chapter && <Link className="ui-btn ui-btn--sm ms-tools__reader" to={`/books/${pid}/preview/${chapter.chapterId}`} state={{ from: nodeId }}>See it as in the reader</Link>}
+                    <Link ref={historyLink} className="ui-btn ui-btn--sm" to={`${here}?view=history`}>History{section.versions ? ` (${plural(section.versions, 'version')})` : ''}</Link>
                     {rev && <button type="button" className="ui-btn ui-btn--sm" aria-haspopup="dialog" onClick={() => setRewriteAsk({ nodeId: nodeId! })}>Regenerate section</button>}
                     {canDraw && <button type="button" className="ui-btn ui-btn--sm" aria-haspopup="dialog" onClick={() => setFiguresOpen(true)}>Add figures with AI</button>}
                     <Menu label="More tools" button="More" buttonClass="ui-btn ui-btn--sm" align="right">
@@ -510,7 +517,7 @@ export default function ManuscriptPage() {
                           tabbable={focusIdx === b.index}
                           panel={sel === b.index ? panel?.name : undefined}
                           panelNode={sel !== b.index || !panel || locks.has(b.index) ? undefined : panel.name === 'report'
-                            ? <ReportPanel block={b} pick={pick ?? firstPick(b.source)} onPick={setPick} onClose={closePanel} kept={reportText} />
+                            ? <ReportPanel key={nodeId} block={b} pick={pick ?? firstPick(b.source)} onPick={setPick} onClose={closePanel} />
                             : <SourcesPanel name={nameOf(b)} quote={(pick ?? firstPick(b.source)).quote} cites={cites.get(b.index) ?? NONE} resources={resources.data} focusNote={panel.note} gathered={section.evidence?.notes.length ?? 0} onClose={closePanel} />}
                           note={noText.some((r) => r.at === b.index) ? noText.filter((r) => r.at === b.index).map(noTextNode) : undefined}
                           instead={rewriteAt === b.index ? rewriteCard : undefined}

@@ -27,7 +27,7 @@ const unemphasise = (s: string) => outside(s, LITERAL, (part) => part
   .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1').replace(/__(?=\S)([\s\S]*?\S)__/g, '$1')
   .replace(/(?<![\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\w*])/g, '$1').replace(/(?<![\w\\])_(?=\S)([^_\n]*?\S)_(?!\w)/g, '$1'));
 
-/** A snippet is plain text: a box opening reads as its label and title, as the reader shows them, and a closing fence goes. */
+/** A snippet is plain text: a box opening reads as its label and title, as the reader shows them, a figure as its caption, and the other ::: lines go. */
 function plain(markdown: string): string {
   const lines = markdown.split('\n');
   const roles = lineRoles(lines);
@@ -41,6 +41,9 @@ function plain(markdown: string): string {
     }
     // The solution of an example reads as the row the reader shows above it; the same line in code stays as written.
     if (roles[i] === 'solution-open') return ['Svolgimento.'];
+    const directive = roles[i] === 'block' ? /^\s*:::([a-z]+)/.exec(line)?.[1] : undefined;
+    if (directive === 'image') return [/\bcaption="([^"]*)"/.exec(line)?.[1]?.trim() || 'Picture'];
+    if (directive === 'formula') return [];
     return line.trim() === ':::' ? [] : [line];
   }).join('\n'));
 }
@@ -49,7 +52,7 @@ function plain(markdown: string): string {
 function timeOf(r: HistoryRevision, revs: HistoryRevision[]): string {
   const minute = dateTime(r.createdAt);
   if (!revs.some((o) => o.id !== r.id && dateTime(o.createdAt) === minute)) return minute;
-  return new Date(r.createdAt).toLocaleString('en', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return new Date(r.createdAt).toLocaleString('en-GB', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 /** A version made by Restore says which version it copied, by the time that one was written. */
@@ -83,4 +86,22 @@ export function changeSnippet(r: HistoryRevision, revs: HistoryRevision[]): stri
     }
   }
   return cut(flat(plain(r.markdown)));
+}
+
+/** Versions are newest first. Edits by the author within this long of the previous one count as one sitting. */
+const SITTING_MS = 10 * 60 * 1000;
+
+/**
+ * Newest first; each group is a run of consecutive edits by hand, the latest first. Everything else stands alone, and so does
+ * the text in the book: the version before it opens the next group, so the first Restore on screen goes back one step.
+ */
+export function groupVersions(revs: HistoryRevision[]): HistoryRevision[][] {
+  const groups: HistoryRevision[][] = [];
+  const mine = (r: HistoryRevision) => r.origin === 'human' && !r.restoredFromId && r.status === 'superseded';
+  for (const r of revs) {
+    const prev = groups.at(-1)?.at(-1);
+    if (prev && mine(prev) && mine(r) && Date.parse(prev.createdAt) - Date.parse(r.createdAt) <= SITTING_MS) groups.at(-1)!.push(r);
+    else groups.push([r]);
+  }
+  return groups;
 }

@@ -11,7 +11,7 @@ import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  changeText, countUnanswered, currentHead, exportContents, exportOverview, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
+  changeText, countUnanswered, currentHead, exportContents, exportOverview, findingsLeftOut, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
   type ExportContents, type NewIssue,
 } from '../repo/index.ts';
 import { deps } from './deps.ts';
@@ -100,7 +100,7 @@ function compileOnce(input: BookInput): CompiledBook {
 }
 
 /** Compiles the whole book and brings the findings of Review in line with it. */
-function checkPackage(ctx: AppContext, projectId: string): { compiled: CompiledBook; stored: { ids: string[]; noPlace: number } } {
+function checkPackage(ctx: AppContext, projectId: string): { compiled: CompiledBook; stored: { ids: string[]; noPlace: number; answered: number } } {
   const input = loadBookInput(ctx, projectId);
   const compiled = compileOnce(input);
   closeGoneCompileNotes(ctx, projectId, input, compiled.findings);
@@ -143,9 +143,11 @@ function planGraphNotes(ctx: AppContext, projectId: string, input: BookInput, fi
     `SELECT id, node_id, category, message, status FROM review_issues WHERE project_id = ? AND source = 'lint' AND category IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')})`,
     projectId, ...GRAPH_NOTE_CATEGORIES);
   const held = new Set(rows.filter((r) => r.status !== 'fixed').map((r) => key({ nodeId: r.node_id, category: r.category, message: r.message })));
+  const out = findingsLeftOut(ctx, projectId);
   return {
     add: [...wanted].filter(([k]) => !held.has(k)).map(([, n]) => ({ projectId, nodeId: n.nodeId, revId: null, source: 'lint', severity: n.severity, category: n.category, message: n.message, quote: '' })),
-    gone: rows.filter((r) => r.status === 'open' && !wanted.has(key({ nodeId: r.node_id, category: r.category, message: r.message }))).map((r) => r.id),
+    // A note on a section that left the outline waits for the section to come back.
+    gone: rows.filter((r) => r.status === 'open' && !out.has(r.id) && !wanted.has(key({ nodeId: r.node_id, category: r.category, message: r.message }))).map((r) => r.id),
   };
 }
 
@@ -174,9 +176,10 @@ const STILL_FOUND = 'The package check still finds this error, and a final book 
  * How the findings of the package check stand in Review. `add` has an error or a serious warning with no finding yet, and
  * `reopen` an error that was accepted or dismissed: the final export stays closed for it whatever the answer was, so hiding
  * it would leave the author without a reason. A warning the author answered stays answered. `open` are the findings that
- * already wait there, and `noPlace` counts what is in files that no section or question writes. Reads only.
+ * already wait there, `noPlace` counts what is in files that no section or question writes, and `answered` the warnings with
+ * an answer. Reads only.
  */
-function planPackageNotes(ctx: AppContext, projectId: string, all: LintFinding[]): { add: NewIssue[]; reopen: string[]; open: string[]; noPlace: number } {
+function planPackageNotes(ctx: AppContext, projectId: string, all: LintFinding[]): { add: NewIssue[]; reopen: string[]; open: string[]; noPlace: number; answered: number } {
   // The notes about graphs are kept by syncGraphNotes.
   const findings = all.filter((f) => f.severity !== 'minor' && !GRAPH_RULES.includes(f.rule));
   const rows = ctx.db.all<{ id: string; node_id: string | null; question_id: string | null; category: string; quote: string; message: string; status: string }>(
@@ -184,6 +187,7 @@ function planPackageNotes(ctx: AppContext, projectId: string, all: LintFinding[]
   const add = new Map<string, NewIssue>();
   const reopen = new Set<string>();
   const open = new Set<string>();
+  let settled = 0;
   const placed = placedFindings(ctx, projectId, findings);
   for (const place of placed) {
     const { f, nodeId, questionId } = place;
@@ -197,19 +201,20 @@ function planPackageNotes(ctx: AppContext, projectId: string, all: LintFinding[]
     if (waiting) { if (waiting.status === 'open') open.add(waiting.id); }
     else if (!answered) add.set([questionId ?? nodeId, f.rule, f.quote || f.message].join('\u0000'), compileNote(projectId, place));
     else if (f.severity === 'blocker') reopen.add(answered.id);
+    else settled++;
   }
-  return { add: [...add.values()], reopen: [...reopen], open: [...open], noPlace: findings.length - placed.length };
+  return { add: [...add.values()], reopen: [...reopen], open: [...open], noPlace: findings.length - placed.length, answered: settled };
 }
 
 /** Files what planPackageNotes found, so an export the check refuses leaves its findings in Review. `ids` are the open findings that stand for the check. */
-function filePackageNotes(ctx: AppContext, projectId: string, findings: LintFinding[]): { ids: string[]; noPlace: number } {
+function filePackageNotes(ctx: AppContext, projectId: string, findings: LintFinding[]): { ids: string[]; noPlace: number; answered: number } {
   const plan = planPackageNotes(ctx, projectId, findings);
   const changed = ctx.db.tx(() => {
     for (const id of plan.reopen) ctx.db.run(`UPDATE review_issues SET status = 'open', resolution = ? WHERE id = ?`, STILL_FOUND, id);
     return [...plan.reopen, ...plan.add.map((n) => insertIssue(ctx, n).id)];
   });
   issuesChanged(ctx, projectId, changed);
-  return { ids: [...plan.open, ...changed], noPlace: plan.noPlace };
+  return { ids: [...plan.open, ...changed], noPlace: plan.noPlace, answered: plan.answered };
 }
 
 /** The open `compile:<rule>` notes that closeGoneCompileNotes closes, read without writing. */
@@ -345,6 +350,10 @@ export function storeExport(ctx: AppContext, projectId: string, prepared: Prepar
   return row;
 }
 
+/** The export stored last. The same request right after it, as a double click sends, gets that file instead of a second one. */
+let justStored: { projectId: string; approved: boolean; compiled: CompiledBook; row: ExportRow; at: number } | null = null;
+const DOUBLE_CLICK_MS = 2000;
+
 /** The categories a filed finding may have: the chapter review's own, so it is fixed as a review finding of that kind is. */
 const FILED_CATEGORIES = ['correctness', 'missing-hypothesis', 'unsupported', 'coverage', 'notation', 'figure', 'language'] as const;
 
@@ -417,13 +426,14 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
     const { compiled, stored } = checkPackage(ctx, projectId);
     const held = issuesBeingFixed(ctx, projectId);
     const waiting = stored.ids.filter((id) => !held.has(id)).map((id) => getIssue(ctx, id));
-    return { ...withFiles(ctx, projectId, buildReport(compiled)), review: { toAnswer: waiting.length, mustFix: waiting.filter((i) => i.severity === 'blocker').length, noPlace: stored.noPlace } };
+    return { ...withFiles(ctx, projectId, buildReport(compiled)), review: { toAnswer: waiting.length, mustFix: waiting.filter((i) => i.severity === 'blocker').length, noPlace: stored.noPlace, answered: stored.answered } };
   });
 
   // The findings of the check, sent to the same AI fix as the ones of Review.
   app.post('/api/projects/:id/validate/fix', async (req) => {
     const projectId = projectOf(ctx, req);
     const { stored } = checkPackage(ctx, projectId);
+    if (!stored.ids.length && stored.answered) throw new HttpError(409, 'nothing_to_fix', 'Every finding of the check that the AI could fix already has your answer.', 'To have one fixed after all, open it again under "Answered" in Review.');
     if (!stored.ids.length) throw new HttpError(409, 'nothing_to_fix', 'The check found nothing the AI can fix.', 'The remaining findings are in generated files; fix the section or question they come from.');
     return deps.startRun(ctx, projectId, 'regenerate', { issueIds: stored.ids });
   });
@@ -439,8 +449,13 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/projects/:id/exports', async (req): Promise<ExportRow> => {
     const projectId = projectOf(ctx, req);
     const { approved } = parse(z.object({ approved: z.boolean() }), req.body);
-    const row = storeExport(ctx, projectId, prepareExport(ctx, projectId, { approved }));
-    return { ...row, report: withFiles(ctx, projectId, row.report) };
+    const prepared = prepareExport(ctx, projectId, { approved });
+    const again = justStored?.compiled === prepared.compiled && justStored.projectId === projectId && justStored.approved === approved && Date.now() - justStored.at < DOUBLE_CLICK_MS;
+    if (again && !prepared.blocked) return justStored!.row;
+    const row = storeExport(ctx, projectId, prepared);
+    const out = { ...row, report: withFiles(ctx, projectId, row.report) };
+    justStored = { projectId, approved, compiled: prepared.compiled, row: out, at: Date.now() };
+    return out;
   });
 
   app.get('/api/exports/:exportId/download', async (req, reply) => {

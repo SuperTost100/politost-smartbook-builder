@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { PhotoCandidate, RunSummary } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
 import { applySectionView } from '../../lib/queries';
+import { useUnsavedWarning } from '../../lib/hooks';
 import { Icon, type IconName } from '../../components/Icon';
 import { useToast } from '../../components/Toast';
 import { IMAGE_ACCEPT, uploadProblem } from './FigureDialog';
@@ -46,6 +47,7 @@ export function AddFigure({ pid, nodeId, drawing, startOpen = false, prepare, on
   const [photoCaption, setPhotoCaption] = useState('');
   const [picked, setPicked] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  useUnsavedWarning(!!(description.trim() || caption.trim() || photoCaption.trim()));
 
   const close = (focusButton = true) => { setOpen(false); setMode(null); setError(null); if (focusButton) button.current?.focus(); };
   const choose = (m: Mode) => { setMode(m); setError(null); };

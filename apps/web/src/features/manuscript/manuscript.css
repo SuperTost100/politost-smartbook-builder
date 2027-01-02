@@ -100,10 +100,13 @@ button.ms-source-n:focus-visible { outline: 2px solid var(--accent-ring); outlin
   .ms-sheet { padding: var(--space-4); }
   .ms-title { font-size: 24px; line-height: 30px; }
   .ms-title__id { display: block; line-height: 22px; }
-  .ms-tools { display: grid; grid-template-columns: 1fr 1fr; }
+  .ms-tools { display: grid; grid-template-columns: 1fr 1fr; position: relative; }
   .ms-tools .ui-btn { width: 100%; height: auto; min-height: 44px; padding-block: 6px; line-height: 18px; white-space: normal; justify-content: center; text-align: center; }
-  .ms-tools .ui-menu { display: block; }
-  .ms-tools > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* The menu takes the width of the row, also when its button is in one column of it. */
+  .ms-tools .ui-menu { display: block; position: static; }
+  /* "See it as in the reader" needs a whole row to stay on one line, so the others pair up after it. */
+  .ms-tools .ms-tools__reader { grid-column: 1 / -1; }
+  .ms-tools > :last-child:nth-child(even) { grid-column: 1 / -1; }
   .ms-tools .ui-menu__panel { left: 0; right: 0; max-width: none; }
   .ms-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .ms-actions .ui-btn, .ms-panel .ui-btn, .ms-findings .ui-btn, .df-card .ui-btn, .hi-item .ui-btn { min-height: 44px; }

@@ -37,11 +37,27 @@ export function ProjectsPage() {
     archivedRef.current?.scrollIntoView({ block: 'nearest' });
   }, [ready]);
 
+  // A book that is archived, restored or deleted leaves its place, and the button that did it goes too: focus moves to the book beside it.
+  const beside = useRef<HTMLElement | null>(null);
+  const onLeave = (id: string) => {
+    const titles = [...document.querySelectorAll<HTMLElement>('[id^="pj-"] > a')];
+    const i = titles.findIndex((a) => a.parentElement!.id === `pj-${id}`);
+    beside.current = titles[i + 1] ?? titles[i - 1] ?? heading.current;
+  };
+  const heading = useRef<HTMLHeadingElement>(null);
+  const places = (data ?? []).map((p) => `${p.id}${p.archivedAt ? ' archived' : ''}`).sort().join();
+  useEffect(() => {
+    const at = document.activeElement;
+    const to = beside.current;
+    if (to && (!at || at === document.body)) (to.isConnected ? to : heading.current)?.focus();
+    beside.current = null;
+  }, [places]);
+
   return (
     <div className="ui-page">
       <div className="ui-page__head">
         <div>
-          <h1 className="ui-screen-title">Books</h1>
+          <h1 ref={heading} tabIndex={-1} className="ui-screen-title">Books</h1>
           {total > 0 && <p className="ui-lede">The books that need you come first, each with what is open and the next thing to do.</p>}
         </div>
         {(!ready || total > 0 || searching) && (
@@ -79,16 +95,16 @@ export function ProjectsPage() {
         <p className="ui-muted">No book has “{find.trim()}” in its title or subject.{archived.length > 0 && ` ${plural(archived.length, 'archived book')} ${archived.length === 1 ? 'does' : 'do'}.`}</p>
       )}
 
-      <Group title="Need you" books={you}>{(b) => <BookCard book={b} />}</Group>
-      <Group title="AI working" books={work}>{(b) => <BookCard book={b} />}</Group>
-      <Group title="Nothing open" books={nothing} rows>{(b) => <BookRow book={b} />}</Group>
+      <Group title="Need you" books={you}>{(b) => <BookCard book={b} onLeave={onLeave} />}</Group>
+      <Group title="AI working" books={work}>{(b) => <BookCard book={b} onLeave={onLeave} />}</Group>
+      <Group title="Nothing open" books={nothing} rows>{(b) => <BookRow book={b} onLeave={onLeave} />}</Group>
 
       {ready && archived.length > 0 && (
         <section ref={archivedRef} className="pj-group">
           <button type="button" className="ui-btn ui-btn--link pj-archived" aria-expanded={showArchived} onClick={() => setParams(showArchived ? {} : { archived: '1' }, { replace: true })}>
             {showArchived ? 'Hide archived books' : `Show ${plural(archived.length, 'archived book')}`}
           </button>
-          {showArchived && <ul className="pj-rows">{archived.map((b) => <li key={b.p.id}><BookRow book={b} /></li>)}</ul>}
+          {showArchived && <ul className="pj-rows">{archived.map((b) => <li key={b.p.id}><BookRow book={b} onLeave={onLeave} /></li>)}</ul>}
         </section>
       )}
     </div>
@@ -107,7 +123,7 @@ function Group({ title, books, rows, children }: { title: string; books: ListedB
 }
 
 /** A book with something open or a job at work: its state, where it stands, up to four open points and one next action. */
-function BookCard({ book }: { book: ListedBook }) {
+function BookCard({ book, onLeave }: { book: ListedBook; onLeave: (id: string) => void }) {
   const { p, path } = book;
   const { shown, more } = shownPoints(path.points);
   const job = path.job && `/books/${p.id}/run/${path.job.run.id}`;
@@ -133,7 +149,7 @@ function BookCard({ book }: { book: ListedBook }) {
           {!path.waits && <Link className="ui-btn" to={`/books/${p.id}`}>Open the book</Link>}
         </div>
       </div>
-      <BookMore book={book} />
+      <BookMore book={book} onLeave={onLeave} />
     </article>
   );
 }
@@ -164,7 +180,7 @@ function StateLine({ book: { path } }: { book: ListedBook }) {
   );
 }
 
-function BookRow({ book }: { book: ListedBook }) {
+function BookRow({ book, onLeave }: { book: ListedBook; onLeave: (id: string) => void }) {
   const { p } = book;
   return (
     <article className="pj-row" aria-labelledby={`pj-${p.id}`}>
@@ -172,19 +188,19 @@ function BookRow({ book }: { book: ListedBook }) {
       <p className="pj-meta">{bookSummaryLine(book)}</p>
       <div className="pj-row__actions">
         <Link className="ui-btn ui-btn--sm" to={`/books/${p.id}`} aria-label={`Open ${p.title}`}>Open</Link>
-        <BookMore book={book} />
+        <BookMore book={book} onLeave={onLeave} />
       </div>
     </article>
   );
 }
 
 /** What is needed rarely: setup, the exported file, earlier jobs, archive and, for an archived book, restore and delete. */
-function BookMore({ book: { p } }: { book: ListedBook }) {
+function BookMore({ book: { p }, onLeave }: { book: ListedBook; onLeave: (id: string) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const refresh = () => void qc.invalidateQueries({ queryKey: qk.projects });
+  const refresh = () => { onLeave(p.id); void qc.invalidateQueries({ queryKey: qk.projects }); };
   const onError = (e: unknown) => toast(errorText(e), { tone: 'danger' });
   const params = { id: p.id };
   const unarchive = useMutation({
@@ -222,7 +238,7 @@ function BookMore({ book: { p } }: { book: ListedBook }) {
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this book"
-        message={<>This removes <strong>{p.title}</strong>, its sources, drafts and exports from this computer. It cannot be undone.</>}
+        message={<>This removes <strong className="ui-wrap">{p.title}</strong>, its sources, drafts and exports from this computer. It cannot be undone.</>}
         confirmLabel="Delete book"
         danger
         busy={remove.isPending}

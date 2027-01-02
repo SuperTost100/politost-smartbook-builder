@@ -6,7 +6,8 @@ import type { AppContext } from '../context.ts';
 import { json, now } from '../db/db.ts';
 import { notFound } from './errors.ts';
 import { cutText } from './findings.ts';
-import { effectiveOutline } from './outline.ts';
+import { countUnanswered } from './issues.ts';
+import { effectiveOutline, mapOutlineRevision } from './outline.ts';
 import { bool, type Rec } from './util.ts';
 
 /**
@@ -37,8 +38,6 @@ function lastFinal(ctx: AppContext, projectId: string): LastFinal | null {
   const r = ctx.db.get<Rec>(`SELECT id, created_at, json_extract(report, '$.contents') AS contents FROM exports WHERE project_id = ? AND approved = 1 ORDER BY rowid DESC LIMIT 1`, projectId);
   return r ? { id: r.id, createdAt: r.created_at, contents: json<ExportContents | null>(r.contents, null) } : null;
 }
-
-const chaptersOf = (ctx: AppContext, projectId: string): OutlineChapter[] => effectiveOutline(ctx, projectId)?.revision.outline.chapters ?? [];
 
 /** The chapters that have text, which are the ones the export holds (see loadBookInput). */
 function writtenChapters(ctx: AppContext, projectId: string, chapters: OutlineChapter[]): OutlineChapter[] {
@@ -167,16 +166,47 @@ function changedQuestions(ctx: AppContext, projectId: string, chapters: OutlineC
   return { here, gone };
 }
 
+// ---------- the outline ----------
+
+type Shape = { id: string; title: string; sections: { id: string; title: string }[] }[];
+
+/**
+ * One line for an outline that is not the exported one: a title, the order, or the chapter of a section. What entered or left
+ * the book has lines of its own when the export recorded its contents. An older export is compared with the outline that was
+ * approved when it was made, and then this line also stands for the sections that entered or left.
+ */
+function changedOutline(ctx: AppContext, projectId: string, found: ReturnType<typeof effectiveOutline>, inBook: Set<string>, since: string, contents: ExportContents | null): Item[] {
+  if (!found) return [];
+  let before: Shape;
+  let after: Shape = found.revision.outline.chapters;
+  if (contents) {
+    before = contents.chapters;
+    after = after.filter((c) => inBook.has(c.id));
+  } else {
+    const r = ctx.db.get<Rec>('SELECT * FROM outline_revisions WHERE project_id = ? AND approved_at <= ? ORDER BY approved_at DESC, rowid DESC LIMIT 1', projectId, since);
+    if (!r || r.id === found.revision.id) return [];
+    before = mapOutlineRevision(r).outline.chapters;
+  }
+  const ids = (s: Shape) => new Set(s.flatMap((c) => [c.id, ...c.sections.map((x) => x.id)]));
+  const [was, is] = [ids(before), ids(after)];
+  const kept = (id: string) => !contents || (was.has(id) && is.has(id));
+  const order = (s: Shape) => JSON.stringify(s.flatMap((c) => [[c.id, c.title], ...c.sections.map((x) => [x.id, x.title, c.id])]).filter(([id]) => kept(id!)));
+  if (order(before) === order(after)) return [];
+  const titles = (s: Shape) => s.flatMap((c) => [`**${c.title}**`, ...c.sections.map((x) => x.title)]).join('\n\n');
+  return [{ id: 'outline', kind: 'outline', number: '', title: 'Outline', excerpt: '', added: false, removed: false, moved: false, writer: null, parts: [{ field: null, before: titles(before), after: titles(after) }] }];
+}
+
 // ---------- the list ----------
 
 /** Everything that differs from the final export `last`: the book as it is now, in its order, then what left it. An export that recorded no contents is compared by the time it was made, and then nothing is said to have left or moved. */
 function itemsSince(ctx: AppContext, projectId: string, last: LastFinal): Item[] {
   const since = last.contents?.at ?? last.createdAt;
-  const chapters = chaptersOf(ctx, projectId);
+  const found = effectiveOutline(ctx, projectId);
+  const chapters = found?.revision.outline.chapters ?? [];
   const inBook = new Set(writtenChapters(ctx, projectId, chapters).map((c) => c.id));
   const nodes = changedNodes(ctx, projectId, chapters, inBook, since, last.contents);
   const questions = changedQuestions(ctx, projectId, chapters, inBook, since, last.contents);
-  return [...nodes.here, ...questions.here, ...nodes.gone, ...questions.gone];
+  return [...changedOutline(ctx, projectId, found, inBook, since, last.contents), ...nodes.here, ...questions.here, ...nodes.gone, ...questions.gone];
 }
 
 /** How many items the Export screen lists as changed since the latest final export. 0 when there is none. */
@@ -234,19 +264,20 @@ export function exportOverview(ctx: AppContext, projectId: string): ExportOvervi
   const found = effectiveOutline(ctx, projectId);
   const chapters = writtenChapters(ctx, projectId, found?.revision.outline.chapters ?? []);
   const inBook = new Set(chapters.map((c) => c.id));
-  const questions = ctx.db.all<{ kind: string; chapter_id: string | null; n: number }>(
-    `SELECT kind, chapter_id, COUNT(*) AS n FROM questions WHERE project_id = ? AND trim(statement, char(9, 10, 13, 32)) != '' GROUP BY kind, chapter_id`, projectId)
-    .filter((r) => r.chapter_id && inBook.has(r.chapter_id));
-  const count = (kind: string) => questions.filter((r) => r.kind === kind).reduce((a, r) => a + Number(r.n), 0);
-  const findings = { fixed: 0, dismissed: 0, accepted: 0, unanswered: 0 };
+  const all = ctx.db.all<{ kind: string; chapter_id: string | null; n: number }>(
+    `SELECT kind, chapter_id, COUNT(*) AS n FROM questions WHERE project_id = ? AND trim(statement, char(9, 10, 13, 32)) != '' GROUP BY kind, chapter_id`, projectId);
+  const questions = all.filter((r) => r.chapter_id && inBook.has(r.chapter_id));
+  const sum = (rows: typeof all) => rows.reduce((a, r) => a + Number(r.n), 0);
+  const count = (kind: string) => sum(questions.filter((r) => r.kind === kind));
+  const findings = { fixed: 0, dismissed: 0, accepted: 0, unanswered: countUnanswered(ctx, projectId) };
   for (const r of ctx.db.all<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM review_issues WHERE project_id = ? GROUP BY status', projectId)) {
-    findings[r.status === 'open' || r.status === 'proposed' ? 'unanswered' : r.status as 'fixed' | 'dismissed' | 'accepted'] += Number(r.n);
+    if (r.status !== 'open' && r.status !== 'proposed') findings[r.status as 'fixed' | 'dismissed' | 'accepted'] += Number(r.n);
   }
   const latest = ctx.db.get<Rec>('SELECT id, created_at, filename, size, approved FROM exports WHERE project_id = ? ORDER BY rowid DESC LIMIT 1', projectId);
   const final = lastFinal(ctx, projectId);
   // A book is approved when any of its outlines was: saving the outline again keeps the approved one in use.
   return {
-    chapters: chapters.length, sections: chapters.reduce((a, c) => a + c.sections.length, 0), exercises: count('exercise'), examQuestions: count('exam'),
+    chapters: chapters.length, sections: chapters.reduce((a, c) => a + c.sections.length, 0), exercises: count('exercise'), examQuestions: count('exam'), questionsLeftOut: sum(all) - sum(questions),
     findings, outlineApproved: !!found?.approved, exports: Number(ctx.db.get<Rec>('SELECT COUNT(*) AS n FROM exports WHERE project_id = ?', projectId)?.n ?? 0),
     latest: latest ? { id: latest.id, createdAt: latest.created_at, filename: latest.filename, size: Number(latest.size), approved: bool(latest.approved) } : null,
     lastFinal: final && { id: final.id, createdAt: final.createdAt },

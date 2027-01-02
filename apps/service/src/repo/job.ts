@@ -1,11 +1,11 @@
 // The page of a job: what is in work, what failed and why, what is next and what is done, by section, exercise, chapter or file.
-import { findingKind, type BookPlace, type IssueStatus, type JobFinding, type JobPart, type JobPiece, type JobProgress, type JobView, type ReviewIssue, type RunSummary, type TaskState } from '@smartbuilder/domain';
+import { findingKind, type BookPlace, type IssueStatus, type JobFinding, type JobPart, type JobPiece, type JobProgress, type JobView, type PieceKinds, type ReviewIssue, type RunSummary, type TaskState } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
-import { issuesBeingFixed } from './issues.ts';
+import { issuesBeingFixed, unansweredIssues } from './issues.ts';
 import { bookPlaces, type BookPlaces } from './places.ts';
 import { getRunSummary } from './runs.ts';
-import { fixFailed, saysFailed } from '../queue/job.ts';
+import { filesLeft, fixFailed, saysFailed } from '../queue/job.ts';
 
 // ---------- how a finding ended, in words for the author ----------
 
@@ -253,7 +253,8 @@ function plainJob(job: Job): { pieces: Pieces; progress: JobProgress } {
     return [...waiting, { piece: pieceOf(job, state, tasks, findings), seq: seq.get(tasks.find(unfinished) ?? tasks[0]!)! }];
   });
   const unit = UNITS[job.run.kind]?.find(([, kind]) => job.tasks.some((t) => kind.test(t.kind)));
-  const progress = unit ? count(unit[0], group(job.tasks.filter((t) => unit[1].test(t.kind)), subject).map(stateOf)) : count('step', job.tasks.map((t) => stateOf([t])));
+  const counted = unit ? count(unit[0], group(job.tasks.filter((t) => unit[1].test(t.kind)), subject).map(stateOf)) : null;
+  const progress = (counted?.unit === 'file' ? filesLeft(counted) : counted) ?? count('step', job.tasks.map((t) => stateOf([t])));
   return { pieces: sorted(all), progress };
 }
 
@@ -338,7 +339,18 @@ const FROM: Partial<Record<RunSummary['kind'], JobView['from']>> = {
 };
 
 const NEXT = 10;
-const some = (pieces: JobPiece[]) => ({ total: pieces.length, findings: pieces.reduce((n, p) => n + p.findings.length, 0), items: pieces.slice(0, NEXT) });
+const some = (job: Job, pieces: JobPiece[]) => ({ total: pieces.length, findings: pieces.reduce((n, p) => n + p.findings.length, 0), kinds: kindsOf(job, pieces), items: pieces.slice(0, NEXT) });
+
+/** How many of the pieces are sections, questions, chapters and files. The rest are steps that work on none of these. */
+function kindsOf(job: Job, pieces: JobPiece[]): PieceKinds {
+  const n: PieceKinds = {};
+  for (const p of pieces) {
+    const id = p.id.slice(p.id.indexOf(':') + 1);
+    const kind = job.files.has(id) ? 'file' : p.place?.questionId ? 'question' : p.place?.kind === 'section' ? 'section' : job.places.node(id) ? 'chapter' : 'step';
+    n[kind] = (n[kind] ?? 0) + 1;
+  }
+  return n;
+}
 
 export function jobView(ctx: AppContext, runId: string, now = Date.now()): JobView {
   const job = readJob(ctx, runId);
@@ -348,14 +360,14 @@ export function jobView(ctx: AppContext, runId: string, now = Date.now()): JobVi
   const worked = minutesWorked(tasks, now);
   const left = progress.now + progress.queued;
   const byState = run.counts;
-  const open = ctx.db.all<{ id: string }>(`SELECT id FROM review_issues WHERE project_id = ? AND status = 'open'`, run.projectId);
+  const open = unansweredIssues(ctx, run.projectId).filter((f) => f.status === 'open');
   const fixing = issuesBeingFixed(ctx, run.projectId);
   return {
     run, title: run.title ?? (job.fixes ? `Fixing ${plural(own.progress.total, 'finding')}` : TITLE[run.kind]), progress,
     from: job.fixes ? 'review' : FROM[run.kind] ?? null,
     pace: { worked: Math.round(worked), left: run.status === 'running' && left > 0 && progress.done >= 3 && worked >= 1 ? Math.round((worked / progress.done) * left) : null },
     held: new Set(tasks.filter(unfinished).flatMap((t) => t.ids).filter((id) => findings.get(id)?.status === 'open')).size,
-    waiting: own.pieces.waiting, now: own.pieces.now, failed: own.pieces.failed, next: some(own.pieces.next), done: some(own.pieces.done),
+    waiting: own.pieces.waiting, now: own.pieces.now, failed: own.pieces.failed, next: some(job, own.pieces.next), done: some(job, own.pieces.done),
     steps: { done: (byState.succeeded ?? 0) + (byState.skipped ?? 0), total: tasks.length, byState },
     earlier: Number(ctx.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM runs WHERE project_id = ? AND id <> ?', run.projectId, runId)!.n),
     toAnswer: open.filter((f) => !fixing.has(f.id)).length,

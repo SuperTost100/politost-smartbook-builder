@@ -5,6 +5,11 @@ export function focusLater(id: string) {
   requestAnimationFrame(() => document.getElementById(id)?.focus());
 }
 
+/** Focus the first of these that is there once the page shows the change, when the control that made it is gone. */
+export function focusFirst(...selectors: string[]) {
+  requestAnimationFrame(() => selectors.map((s) => document.querySelector<HTMLElement>(s)).find((el) => el)?.focus());
+}
+
 /** Alt with the arrows moves the item the field names. */
 export function onReorderKey(e: React.KeyboardEvent, dir: (d: -1 | 1) => void) {
   if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); dir(e.key === 'ArrowUp' ? -1 : 1); }

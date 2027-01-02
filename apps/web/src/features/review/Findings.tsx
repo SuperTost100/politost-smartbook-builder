@@ -158,7 +158,8 @@ function Row({ f, open, mixed, kinds, reveal, onRevealed, ...p }: Omit<ListProps
     button.current?.scrollIntoView({ block: 'start' });
     onRevealed();
   }, [wanted]); // eslint-disable-line react-hooks/exhaustive-deps
-  const state = f.fixing ? 'Being fixed' : f.status === 'open' ? null : STATE_WORD[f.status];
+  const held = f.fixing && p.fixJob?.status === 'waiting';
+  const state = held ? 'Waits for you' : f.fixing ? 'Being fixed' : f.status === 'open' ? null : STATE_WORD[f.status];
   return (
     <li className={open ? 'is-open' : undefined} data-finding={f.id}>
       <button ref={button} type="button" className="rv-row" aria-expanded={open} onClick={() => p.onOpen(open ? null : f.id)}>
@@ -168,7 +169,7 @@ function Row({ f, open, mixed, kinds, reveal, onRevealed, ...p }: Omit<ListProps
           {kinds && <span className="rv-row__kind">{f.label}</span>}
         </span>
         {mixed && !open && f.status === 'open' && !f.fixing && <SeverityBadge severity={f.severity} />}
-        {kinds && state && <span className={`ui-badge${f.fixing ? ' ui-badge--accent' : STATE_TONE[f.status]}`}>{state}</span>}
+        {kinds && state && <span className={`ui-badge${held ? ' ui-badge--warning' : f.fixing ? ' ui-badge--accent' : STATE_TONE[f.status]}`}>{state}</span>}
       </button>
       {open && <FindingOpen pid={p.pid} id={f.id} fixJob={p.fixJob} numbers={p.numbers} busy={p.busy} onAnswer={p.onAnswer} />}
     </li>

@@ -110,7 +110,7 @@ async function readOne(ctx: AppContext, projectId: string, resourceId: string, i
     // Left out while the model was reading it: it is not tried again.
     const retryAt = quota && !leftOutPages(ctx, resourceId).has(idx) ? new Date(Date.now() + (err.retryAfterMs ?? DEFAULT_RETRY_MS)) : null;
     ctx.db.run(`UPDATE pages SET vision_state = 'failed', vision_error = ?, vision_retry_at = ? WHERE resource_id = ? AND idx = ?`,
-      quota ? `The usage limit of the vision model was reached. ${message}`.trim() : message, retryAt?.toISOString() ?? null, resourceId, idx);
+      message, retryAt?.toISOString() ?? null, resourceId, idx);
     emit(ctx, projectId, resourceId, idx, 'failed');
     if (retryAt) scheduleRetry(ctx, projectId, resourceId, idx, retryAt);
   }

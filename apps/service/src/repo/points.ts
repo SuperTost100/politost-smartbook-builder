@@ -3,7 +3,7 @@ import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
 import { sectionsWithoutSource, sourcesThatNeedAuthor } from './coverage.ts';
 import { findingGroups } from './findings.ts';
-import { issuesBeingFixed } from './issues.ts';
+import { issuesBeingFixed, unansweredIssues } from './issues.ts';
 import { questionNeeds } from './questionNeeds.ts';
 import { changedSinceExport } from './sinceExport.ts';
 import { bool } from './util.ts';
@@ -14,7 +14,7 @@ import { bool } from './util.ts';
  */
 export function bookPoints(ctx: AppContext, p: Project, chapters: { id: string; sections?: { id: string }[] }[], activeRun: RunSummary | null): BookPoints {
   const fixing = issuesBeingFixed(ctx, p.id);
-  const unanswered = ctx.db.all<{ id: string; status: string }>(`SELECT id, status FROM review_issues WHERE project_id = ? AND status IN ('open', 'proposed')`, p.id);
+  const unanswered = unansweredIssues(ctx, p.id);
   const open = unanswered.filter((i) => i.status === 'open');
   const beingFixed = open.filter((i) => fixing.has(i.id)).length;
   const rewrites = rewritesOf(ctx, p.id, chapters.flatMap((c) => [c.id, ...(c.sections ?? []).map((s) => s.id)]));
@@ -22,6 +22,7 @@ export function bookPoints(ctx: AppContext, p: Project, chapters: { id: string; 
   const final = ctx.db.get<{ created_at: string }>('SELECT created_at FROM exports WHERE project_id = ? AND approved = 1 ORDER BY rowid DESC LIMIT 1', p.id);
   return {
     gate: gateOf(ctx, p.id, chapters, activeRun),
+    outlineChanged: !!p.outlineRevId && !!ctx.db.get('SELECT 1 FROM outline_revisions WHERE approved_at IS NULL AND rowid = (SELECT MAX(rowid) FROM outline_revisions WHERE project_id = ?)', p.id),
     toAnswer: open.length - beingFixed,
     beingFixed,
     proposed: unanswered.length - open.length,
@@ -48,14 +49,15 @@ function rewritesOf(ctx: AppContext, projectId: string, nodeIds: string[]): { no
 /** The task the book waits on. An approval comes before any other wait, such as a sign-in. */
 function gateOf(ctx: AppContext, projectId: string, chapters: { id: string }[], activeRun: RunSummary | null): BookPoints['gate'] {
   // A task that parks itself does so within moments of its start, so its start is when the book stopped.
-  const t = ctx.db.get<{ id: string; run_id: string; kind: string; input: string; reason: string | null; since: string }>(
-    `SELECT t.id, t.run_id, t.kind, t.input, t.wait_reason AS reason, COALESCE(t.started_at, t.created_at) AS since FROM tasks t JOIN runs r ON r.id = t.run_id
+  const t = ctx.db.get<{ id: string; run_id: string; kind: string; input: string; error: string | null; reason: string | null; since: string }>(
+    `SELECT t.id, t.run_id, t.kind, t.input, t.error, t.wait_reason AS reason, COALESCE(t.started_at, t.created_at) AS since FROM tasks t JOIN runs r ON r.id = t.run_id
      WHERE t.project_id = ? AND t.state = 'waiting_for_user' AND r.status IN ('running', 'pausing', 'paused', 'waiting') ORDER BY t.kind = 'gate' DESC, t.created_at LIMIT 1`, projectId);
   if (!t) return null;
   const run = activeRun?.id === t.run_id ? activeRun : ctx.queue.runSummary(t.run_id);
   const job = run ? { kind: run.kind, title: run.title, fixesIssues: run.fixesIssues, reviewScope: run.reviewScope } : undefined;
   const base = { runId: t.run_id, taskId: t.id, chapterId: null, chapterNumber: null, reason: t.reason ?? '', since: t.since, job };
-  if (t.kind !== 'gate') return { ...base, kind: 'other' };
+  const error = json<{ kind?: string; action?: string }>(t.error, {});
+  if (t.kind !== 'gate') return { ...base, kind: 'other', ...(error.kind === 'auth' && error.action && { connect: error.action }) };
   if (json<{ check?: string }>(t.input, {}).check === 'outline') return { ...base, kind: 'outline' };
   // The gate waits for the review of the chapter the author reads.
   const chapterId = ctx.db.get<{ id: string | null }>(`SELECT json_extract(dt.input, '$.chapterId') AS id FROM task_deps d JOIN tasks dt ON dt.id = d.dep_id WHERE d.task_id = ? AND dt.kind = 'chapter.review' LIMIT 1`, t.id)?.id ?? null;

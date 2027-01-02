@@ -18,6 +18,7 @@ export const qk = {
   sourceIndex: (rid: string) => ['source-index', rid] as const,
   topics: (pid: string) => ['topics', pid] as const,
   outline: (pid: string) => ['outline', pid] as const,
+  outlineRemoved: (pid: string) => ['outline-removed', pid] as const,
   runs: (pid: string) => ['runs', pid] as const,
   run: (rid: string) => ['run', rid] as const,
   contents: (pid: string) => ['contents', pid] as const,
@@ -69,6 +70,8 @@ export const useIssueQuotes = (pid: string) =>
 // The three long lists pass their signal on, so leaving the screen stops a download nobody waits for.
 export const useIssues = (pid: string | undefined) =>
   useQuery({ queryKey: qk.issues(pid ?? ''), queryFn: ({ signal }) => api('GET /api/projects/:id/issues', { params: { id: pid! }, signal }), enabled: !!pid });
+export const useEnrichments = (pid: string | undefined, enabled = true) =>
+  useQuery({ queryKey: qk.enrichments(pid ?? ''), queryFn: () => api('GET /api/projects/:id/enrichments', { params: { id: pid! } }), enabled: !!pid && enabled });
 export const useAssets = (pid: string | undefined) =>
   useQuery({ queryKey: qk.assets(pid ?? ''), queryFn: ({ signal }) => api('GET /api/projects/:id/assets', { params: { id: pid! }, signal }), enabled: !!pid });
 export const useQuestions = (pid: string | undefined) =>

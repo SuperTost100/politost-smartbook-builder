@@ -71,6 +71,8 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   const goTo = (step: StepId): PathLink => ({ label: `Go to ${STEP_LABEL[step]}`, to: `${base}/${STEP_SCREEN[step]}` });
 
   const approved = !!p.outlineRevId;
+  // The book goes on with the outline approved before, so this changes only what the Outline step says.
+  const outlineChanged = approved && !!points.outlineChanged;
   const planned = approved || p.stage === 'outline';
   const written = approved && c.sections > 0 && c.drafted >= c.sections;
   const finalExport = points.lastFinalExport ?? (points.lastExport?.approved ? points.lastExport.createdAt : null);
@@ -96,13 +98,13 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   const own: Record<StepId, string> = {
     setup: 'Done',
     sources: c.resources ? plural(c.resources, 'source') : 'No sources yet',
-    outline: approved ? 'Approved' : planned ? 'Waits for your approval' : at === 'outline' ? 'Not planned yet' : 'After sources',
+    outline: outlineChanged ? 'Changes not approved' : approved ? 'Approved' : planned ? 'Waits for your approval' : at === 'outline' ? 'Not planned yet' : 'After sources',
     write: !approved ? 'After the outline'
       : gate?.kind === 'chapter' ? `${approvalOf} waits for your approval`
         : written ? listed([plural(c.sections, 'section'), ...(c.questions ? [plural(c.questions, 'question')] : [])]).replace(' and ', ', ')
           : `${c.drafted} of ${plural(c.sections, 'section')} written`,
     review: unanswered && !written ? `${plural(unanswered, 'finding')} so far` : toAnswer ? waitFor(toAnswer, 'finding', 'your answer') : proposed ? waitFor(proposed, 'fix', 'your approval', 'fixes')
-      : !written ? 'After writing' : beingFixed ? `${plural(beingFixed, 'finding')} being fixed` : p.review === null && !exported ? 'Not checked yet' : 'Every finding answered',
+      : !written ? 'After writing' : beingFixed ? (gate?.kind === 'other' && run?.kind === 'regenerate' && gate.runId === run.id ? 'The fix job waits for you' : `${plural(beingFixed, 'finding')} being fixed`) : p.review === null && !exported ? 'Not checked yet' : 'Every finding answered',
     export: at === 'export' && !exported ? 'Ready for the final export'
       : at === 'export' ? `Changed in ${plural(points.changedSinceExport, 'place')} since ${finalExport ? shortDay(finalExport, now) : 'the last export'}`
         : at === null ? (finalExport ? `Exported ${shortDay(finalExport, now)}` : 'Exported')
@@ -110,7 +112,7 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   };
   const steps = STEPS.map((id, i): PathStep => ({
     // A job shows on its own step under its name, except over an approval that waits, which matters more.
-    id, number: i + 1, label: STEP_LABEL[id], done: i < reached, current: id === at, text: job?.step === id && !gate ? title : own[id],
+    id, number: i + 1, label: STEP_LABEL[id], done: i < reached && !(id === 'outline' && outlineChanged), current: id === at, text: job?.step === id && !gate ? title : own[id],
   }));
 
   // ---------- open points ----------
@@ -118,6 +120,7 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   const open: OpenPoint[] = [];
   // Also in a book with an approved outline: the sections are then those of a newer one, which waits for its own approval.
   if (points.sectionsWithoutSource) open.push({ step: 'outline', text: `${plural(points.sectionsWithoutSource, 'section')} ${approved ? 'of the new outline ' : ''}${points.sectionsWithoutSource === 1 ? 'has' : 'have'} no source material and ${points.sectionsWithoutSource === 1 ? 'needs' : 'need'} a choice`, action: goTo('outline') });
+  else if (outlineChanged && gate?.kind !== 'outline') open.push({ step: 'outline', text: 'the outline has changes that wait for your approval', action: goTo('outline') });
   if (!approved) {
     // Once the book is written from the pages that were read, a page that was not read no longer asks for anything.
     if (points.sources) open.push({ step: 'sources', text: `${plural(points.sources, 'source')} ${points.sources === 1 ? 'needs' : 'need'} you`, action: goTo('sources') });
@@ -195,8 +198,9 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
     const where = [...new Set(open.map((o) => STEP_LABEL[o.step]))];
     const alsoPaused = paused ? `${title} is paused.` : '';
     const still = open.length ? `${open.length === 1 ? 'One point is' : `${open.length} points are`} still open in ${listed(where)}` : '';
-    line = { lead: 'All six steps of this book are done.', text: [still && `${still}: ${listed(open.map((o) => o.text))}.`, alsoPaused].filter(Boolean).join(' ') };
-    onCard = { lead: 'All six steps are done.', text: [still && `${still}.`, alsoPaused].filter(Boolean).join(' ') };
+    const all = outlineChanged ? 'Five of the six steps' : 'All six steps';
+    line = { lead: `${all} of this book are done.`, text: [still && `${still}: ${listed(open.map((o) => o.text))}.`, alsoPaused].filter(Boolean).join(' ') };
+    onCard = { lead: `${all} are done.`, text: [still && `${still}.`, alsoPaused].filter(Boolean).join(' ') };
   } else {
     line = { lead: `This book is at ${place}:`, text: `${lower(status)}.` };
     onCard = { lead: `${upper(place!)}.`, text: `${upper(card ?? status)}.` };
@@ -217,6 +221,22 @@ export function jobCount(run: Pick<RunSummary, 'kind' | 'progress'>): string {
   const g = run.progress;
   if (!g || g.total < 2) return '';
   return `${g.done} of ${g.total} ${run.kind === 'generate' && g.unit === 'section' ? 'written' : DONE_WORD[g.unit]}`;
+}
+
+/** Whether the whole job has stopped for the author: nothing else in it can go on. */
+export const waitsForAuthor = (run: Pick<RunSummary, 'status' | 'waiting'>): boolean => run.status === 'waiting' && run.waiting?.kind !== 'quota';
+
+/** What holds a job, after its name: "waits for you", "is paused". Empty while it goes on. */
+export function heldWords(run: Pick<RunSummary, 'status' | 'waiting'>, now = new Date()): string {
+  const { tone, text } = jobHold(run, now);
+  return text && tone === 'paused' ? `is ${text}` : text;
+}
+
+/** After the number of findings that a job still has to fix: "being fixed by the job that runs now", or why that job does not go on. */
+export function beingFixed(run: RunSummary | null | undefined, now = new Date()): string {
+  if (run?.kind !== 'regenerate' || TERMINAL_RUN.has(run.status)) return 'in a fix job that has not ended';
+  const held = heldWords(run, now);
+  return held ? `in the fix job, which ${held}` : 'being fixed by the job that runs now';
 }
 
 export type JobTone = 'running' | 'waiting' | 'paused';

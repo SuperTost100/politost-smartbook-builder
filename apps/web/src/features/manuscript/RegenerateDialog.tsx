@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { api, errorText } from '../../lib/api';
 import { Dialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
+import { useUnsavedWarning } from '../../lib/hooks';
 import { useRouteLabel } from '../sources/data';
 import { modelsPhrase } from '../sources/model';
 import { Passage } from './Passage';
@@ -36,6 +37,7 @@ export function RegenerateDialog({ pid, target, onClose }: { pid: string; target
     last.current = key;
   }, [target]);
   const { selection, chapter } = target ?? {};
+  useUnsavedWarning(!!target && !!instruction.trim() && instruction !== target.instruction);
   const title = chapter ? `Ask for changes to chapter ${chapter.number}` : selection ? 'Rewrite with AI' : 'Regenerate section';
   const go = useMutation({
     mutationFn: () => api('POST /api/projects/:id/sections/:nodeId/regenerate', { params: { id: pid, nodeId: chapter ? part : target!.nodeId }, body: { instruction: instruction.trim() || undefined, selection } }),

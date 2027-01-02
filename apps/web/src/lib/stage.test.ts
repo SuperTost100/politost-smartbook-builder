@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookPoints, ProjectSummary, RunSummary } from '@smartbuilder/domain';
-import { bookPath, jobCount, jobLine, stepOfPath } from './stage.ts';
+import { beingFixed, bookPath, jobCount, jobLine, stepOfPath, waitsForAuthor } from './stage.ts';
 
 const now = new Date(2026, 11, 26, 14, 58);
 const at = (day: number, h = 10, min = 0) => new Date(2026, 11, day, h, min).toISOString();
@@ -110,6 +110,13 @@ test('export: ready, changed since the last one, and done', () => {
 
   const done = see(book({ stage: 'export' }, { lastFinalExport: at(4) }));
   assert.deepEqual([done.steps[5], done.line, done.need], ['✓ Exported 4 Dec', 'All six steps of this book are done.', 'nothing']);
+  // The book keeps the outline approved before, so only the Outline step changes.
+  const edited = see(book({ stage: 'export' }, { lastFinalExport: at(4), outlineChanged: true }));
+  assert.deepEqual(edited.steps, ['✓ Done', '✓ 45 sources', '- Changes not approved', '✓ 76 sections, 280 questions', '✓ Every finding answered', '✓ Exported 4 Dec']);
+  assert.equal(edited.line, 'Five of the six steps of this book are done. One point is still open in Outline: the outline has changes that wait for your approval.');
+  assert.deepEqual([edited.card, edited.next, edited.need], ['Five of the six steps are done. One point is still open in Outline.', 'Go to Outline /books/b/outline', 'you']);
+  assert.equal(see(book({}, { outlineChanged: true })).line, ready.line, 'the next step stays open');
+
   const garbled = see(book({ stage: 'export' }, { lastFinalExport: at(26), garbledQuestions: 546, sources: 15 }));
   assert.equal(garbled.steps[5], '✓ Exported today');
   assert.equal(garbled.line, 'All six steps of this book are done. One point is still open in Write: 546 questions from past exams look garbled.');
@@ -175,6 +182,17 @@ test('the line of the job counts, says what holds it, and goes away with the job
   assert.equal(jobLine(null), null);
   assert.equal(jobCount(run()), '27 of 39 fixed');
   assert.equal(jobCount(run({ progress: { unit: 'finding', total: 1, done: 0, now: 1, queued: 0, failed: 0 } })), '');
+});
+
+test('a job that has stopped is not said to run, and its findings are not said to be in work', () => {
+  assert.equal(beingFixed(run(), now), 'being fixed by the job that runs now');
+  const waiting = { taskId: 't', reason: '', action: '', retryAt: null };
+  assert.equal(beingFixed(run({ status: 'waiting', waiting: { ...waiting, kind: 'author' } }), now), 'in the fix job, which waits for you');
+  assert.equal(beingFixed(run({ status: 'paused' }), now), 'in the fix job, which is paused');
+  assert.equal(beingFixed(run({ kind: 'generate' }), now), 'in a fix job that has not ended');
+  assert.deepEqual([run(), run({ status: 'waiting' }), run({ status: 'waiting', waiting: { ...waiting, kind: 'quota' } })].map(waitsForAuthor), [false, true, false]);
+  const gate = { kind: 'other' as const, runId: 'r1', taskId: 't', chapterId: null, chapterNumber: null, reason: '', since: at(26, 9, 5) };
+  assert.equal(see(book({ activeRun: run({ status: 'waiting' }) }, { beingFixed: 1, gate })).steps[4], '> The fix job waits for you');
 });
 
 test('every screen of a book belongs to one step, and the page of a job to none', () => {

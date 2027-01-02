@@ -243,6 +243,8 @@ export function lineSummary(line: Exclude<LineId, 'program'>, v: SetupValues): s
 export type ProgramRow = ProgramItem & { rid: string };
 export interface ProgramDraft { text: string; url: string; rows: ProgramRow[]; exam: ExamFormat }
 
+export const PROOFS_LABEL: Record<ExamFormat['proofs'], string> = { required: 'Proofs are asked', some: 'Only the listed ones', none: 'No proofs' };
+
 export const EMPTY_PROGRAM: ProgramDraft = { text: '', url: '', rows: [], exam: { written: true, oral: false, proofs: 'some', summary: '' } };
 
 export const programDraftOf = (p: CourseProgram | null): ProgramDraft =>
@@ -279,15 +281,45 @@ export function programEdits(saved: ProgramDraft, d: ProgramDraft): { input: boo
   };
 }
 
-/** The editor after the service sent `next`: a part the author left alone takes the new value, an edited part keeps theirs. */
-export function adoptProgram(saved: ProgramDraft, d: ProgramDraft, next: ProgramDraft): ProgramDraft {
-  const edited = programEdits(saved, d);
-  return {
-    text: edited.input ? d.text : next.text,
-    url: edited.input ? d.url : next.url,
-    rows: edited.items ? d.rows : next.rows,
-    exam: edited.items ? d.exam : next.exam,
-  };
+/** Which of the two parts of a program: what was pasted, and the list with the exam format. */
+export type ProgramParts = ReturnType<typeof programEdits>;
+
+/** `into` with the given parts taken from `from`. */
+export const takeParts = (into: ProgramDraft, from: ProgramDraft, parts: ProgramParts): ProgramDraft => ({
+  text: parts.input ? from.text : into.text,
+  url: parts.input ? from.url : into.url,
+  rows: parts.items ? from.rows : into.rows,
+  exam: parts.items ? from.exam : into.exam,
+});
+
+/**
+ * The editor after the service sent `next`: a part the author left alone takes the new value, an edited part keeps `keep`.
+ * That is their text by default, or the version their edit was typed over.
+ */
+export function adoptProgram(saved: ProgramDraft, d: ProgramDraft, next: ProgramDraft, keep: ProgramDraft = d): ProgramDraft {
+  return takeParts(next, keep, programEdits(saved, d));
+}
+
+/**
+ * The edited parts that were also saved somewhere else: `base` is what the edit was typed over, `saved` what is stored
+ * now. A save would replace a version the author has not seen.
+ */
+export function programClash(base: ProgramDraft, saved: ProgramDraft, d: ProgramDraft): ProgramParts {
+  const mine = programEdits(saved, d);
+  const theirs = programEdits(base, saved);
+  return { input: mine.input && theirs.input, items: mine.items && theirs.items };
+}
+
+/** The given parts of a program as plain text the author can read and copy. */
+export function programAsText(p: ProgramDraft, parts: ProgramParts): string {
+  const out: string[] = [];
+  if (parts.input) out.push(`Program text:\n${p.text || '(empty)'}`, `Course guide address: ${p.url || '(none)'}`);
+  if (parts.items) {
+    out.push(['Program items:', ...p.rows.map((r, k) => [`${k + 1}. ${r.title}`, r.details, ...cleanProofs(r.proofs).map((l) => `Proof asked: ${l}`)].filter(Boolean).join('\n'))].join('\n'));
+    out.push(`Exam: ${[p.exam.written && 'written', p.exam.oral && 'oral'].filter(Boolean).join(' and ') || 'no parts'}. ${PROOFS_LABEL[p.exam.proofs]}.`);
+    if (p.exam.summary) out.push(`Summary:\n${p.exam.summary}`);
+  }
+  return out.join('\n\n');
 }
 
 /**

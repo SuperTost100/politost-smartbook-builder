@@ -131,3 +131,46 @@ test('the checksum says "copied" only when the clipboard took it', async ({ page
   await sum.click();
   await expect(sum).toHaveText(/[^t] copied$/);
 });
+
+test('a double click on an export button makes one file', async ({ page }) => {
+  const sent: unknown[] = [];
+  let now = overview;
+  await open(page, () => now, {}, () => page.route(/\/api\/projects\/p1\/exports$/, (route) => {
+    if (route.request().method() !== 'POST') return answer(route, []);
+    const { approved } = route.request().postDataJSON() as { approved: boolean };
+    sent.push(approved);
+    const row = { id: `e${sent.length + 2}`, createdAt: new Date().toISOString(), approved, sha256: 'a'.repeat(64), size: 771_000, filename: 'analisi-1.ptsb', report: { ok: true, errors: [], warnings: [], lint: [] } };
+    now = { ...overview, exports: overview.exports + sent.length, latest: row };
+    return answer(route, row);
+  }));
+  await page.getByRole('button', { name: 'Export a draft' }).dblclick();
+  await expect(page.locator('.ui-toast').filter({ hasText: 'Draft exported' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Export the book' })).toBeEnabled();
+  expect(sent).toEqual([false]);
+  await page.getByRole('button', { name: 'Export the book' }).dblclick();
+  await expect(page.locator('.ui-toast').filter({ hasText: 'Book exported' })).toHaveCount(1);
+  expect(sent).toEqual([false, true]);
+});
+
+test('Fix is offered only for findings without an answer, and the page says which have one', async ({ page }) => {
+  const errors = ['A formula does not close.', 'A figure has no file.'].map((message) => ({ file: 'chapters/01.md', message }));
+  let review = { toAnswer: 0, mustFix: 0, noPlace: 0, answered: 2 };
+  await open(page, () => overview);
+  await page.route(/\/api\/projects\/p1\/validate$/, (route) => answer(route, { ok: false, errors, warnings: [], lint: [], review }));
+  await page.reload();
+  await expect(page.getByText('2 findings below already have your answer in Review, so Fix leaves them alone.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /with AI/ })).toHaveCount(0);
+  review = { toAnswer: 1, mustFix: 1, noPlace: 0, answered: 1 };
+  await page.getByRole('main').getByRole('button', { name: 'Check the package again' }).first().click();
+  await expect(page.getByRole('button', { name: 'Fix 1 finding with AI' })).toBeVisible();
+  await expect(page.getByText('1 finding below already has your answer in Review, so Fix leaves it alone.')).toBeVisible();
+});
+
+test('while the fix job waits for the author, nothing says that it is fixing, and the questions that stay out are counted', async ({ page }) => {
+  const points = { gate: null, toAnswer: 0, beingFixed: 1, rewrites: 0, sources: 0, sectionsWithoutSource: 0, garbledQuestions: 0, textChanged: null, lastExport: null, changedSinceExport: 0, groups: [] };
+  const activeRun = { id: 'r9', projectId: 'p1', kind: 'regenerate', fixesIssues: true, status: 'waiting', createdAt: at, finishedAt: null, counts: { waiting_for_user: 1 }, waiting: { taskId: 't1', reason: 'The CLI is not installed.', action: null, kind: 'author', retryAt: null }, warnings: [] };
+  await open(page, () => ({ ...overview, questionsLeftOut: 30, findings: { ...overview.findings, unanswered: 1 } }), { points, activeRun });
+  await expect(page.getByRole('link', { name: '1 in the fix job, which waits for you' })).toBeVisible();
+  await expect(page.getByText('being fixed by the job that runs now')).toHaveCount(0);
+  await expect(page.getByText('30 more questions in Write stay out, because they belong to no chapter.')).toBeVisible();
+});

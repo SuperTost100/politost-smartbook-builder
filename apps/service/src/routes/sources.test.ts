@@ -100,12 +100,12 @@ describe('reading pages with AI', () => {
 
   it('keeps the reason of a failure, and a usage limit sets the time of the next try', async () => {
     const { projectId, rid } = await addDeck('read-quota');
-    failNext = new TaskError('Rate limit reached.', 'quota', undefined, 3_600_000);
+    failNext = new TaskError('Claude Code (sonnet) has reached its usage limit.', 'quota', undefined, 3_600_000);
     await t.req('POST', `/api/resources/${rid}/pages/read`, { pages: [1] });
     await readingIdle(projectId);
     let page = (await t.req('GET', `/api/resources/${rid}/pages`)).body[1];
     assert.equal(page.reading.state, 'failed');
-    assert.match(page.reading.error, /usage limit/);
+    assert.equal(page.reading.error, 'Claude Code (sonnet) has reached its usage limit.');
     const wait = Date.parse(page.reading.retryAt) - Date.now();
     assert.ok(wait > 3_500_000 && wait <= 3_600_000, `retry in about an hour, got ${wait} ms`);
 

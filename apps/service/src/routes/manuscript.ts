@@ -13,7 +13,7 @@ import { buildContents, buildSectionView, placedFigures, previewChapter, relint,
 
 function nodeOf(ctx: AppContext, projectId: string, nodeId: string) {
   const node = findNode(requireOutline(ctx, projectId), nodeId);
-  if (!node) throw new HttpError(404, 'not_found', 'This section is not in the outline.', 'Reload the page.');
+  if (!node) throw new HttpError(404, 'not_found', 'This section is not in the outline.', 'Copy the text you typed, then look for the section under Removed sections in Outline.');
   return node;
 }
 
@@ -51,9 +51,9 @@ export function registerManuscriptRoutes(app: FastifyInstance, ctx: AppContext) 
   app.post('/api/projects/:id/sections/:nodeId/restore', async (req) => {
     const projectId = projectOf(ctx, req);
     const nodeId = idParam(req, 'nodeId');
-    const { revId } = parse(z.object({ revId: z.string().min(1) }), req.body);
+    const { revId, headRevId } = parse(z.object({ revId: z.string().min(1), headRevId: z.string().min(1).optional() }), req.body);
     nodeOf(ctx, projectId, nodeId);
-    const rev = restoreRevision(ctx, projectId, nodeId, revId);
+    const rev = restoreRevision(ctx, projectId, nodeId, revId, headRevId);
     relint(ctx, projectId, nodeId);
     changed(ctx, projectId, nodeId, rev);
     return buildSectionView(ctx, projectId, nodeId);
