@@ -50,6 +50,16 @@ describe('course program', () => {
     assert.equal((await t.req('PUT', `/api/projects/${id}/program/items`, { items, examFormat: fmt })).status, 200);
   });
 
+  it('a reading cancelled before it starts leaves the program to be read again, not "being read"', async () => {
+    const id = await newProject('prog-cancelled');
+    assert.equal((await t.req('PUT', `/api/projects/${id}/program`, { text: 'Programma: limiti.', url: null })).body.program.status, 'parsing');
+    const at = new Date().toISOString();
+    t.ctx.db.run(`INSERT INTO runs (id, project_id, kind, status, created_at) VALUES ('early-run', ?, 'program', 'paused', ?)`, id, at);
+    t.ctx.db.run(`INSERT INTO tasks (id, run_id, project_id, kind, label, key, state, created_at) VALUES ('early-task', 'early-run', ?, 'program.parse', 'Reading', 'parse', 'queued', ?)`, id, at);
+    assert.equal((await t.req('POST', '/api/runs/early-run/cancel')).status, 200);
+    assert.equal((await t.req('GET', `/api/projects/${id}/program`)).body.status, 'idle');
+  });
+
   it('refuses an empty program, a bad address, and an unknown book', async () => {
     const id = await newProject('prog-2');
     const empty = await t.req('PUT', `/api/projects/${id}/program`, { text: '  ', url: null });

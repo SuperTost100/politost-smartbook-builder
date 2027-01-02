@@ -56,6 +56,14 @@ export function setProgramStatus(ctx: AppContext, projectId: string, status: Cou
   ctx.db.run('UPDATE course_programs SET status = ?, error = ?, updated_at = ? WHERE project_id = ?', status, error, now(), projectId);
 }
 
+/** After a cancel: a program that waited for a reading that will not start any more is as it was saved, not "being read". A reading that already runs sets its own status when it stops. */
+export function stopReading(ctx: AppContext, projectId: string) {
+  ctx.db.run(
+    `UPDATE course_programs SET status = 'idle', updated_at = ? WHERE project_id = ? AND status = 'parsing'
+     AND NOT EXISTS (SELECT 1 FROM tasks WHERE project_id = course_programs.project_id AND kind = 'program.parse' AND state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped'))`,
+    now(), projectId);
+}
+
 /** Stores the items and exam format the author edited or the parser read. */
 export function saveProgramItems(ctx: AppContext, projectId: string, v: { items: ProgramItem[]; examFormat: ExamFormat; sourceText?: string; parsed?: boolean }): CourseProgram {
   const t = now();
