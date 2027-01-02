@@ -102,7 +102,7 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
         : written ? listed([plural(c.sections, 'section'), ...(c.questions ? [plural(c.questions, 'question')] : [])]).replace(' and ', ', ')
           : `${c.drafted} of ${plural(c.sections, 'section')} written`,
     review: unanswered && !written ? `${plural(unanswered, 'finding')} so far` : toAnswer ? waitFor(toAnswer, 'finding', 'your answer') : proposed ? waitFor(proposed, 'fix', 'your approval', 'fixes')
-      : !written ? 'After writing' : beingFixed ? `${plural(beingFixed, 'finding')} being fixed` : p.review === null && !exported ? 'Not checked yet' : 'Every finding answered',
+      : !written ? 'After writing' : beingFixed ? (gate?.kind === 'other' ? 'The fix job waits for you' : `${plural(beingFixed, 'finding')} being fixed`) : p.review === null && !exported ? 'Not checked yet' : 'Every finding answered',
     export: at === 'export' && !exported ? 'Ready for the final export'
       : at === 'export' ? `Changed in ${plural(points.changedSinceExport, 'place')} since ${finalExport ? shortDay(finalExport, now) : 'the last export'}`
         : at === null ? (finalExport ? `Exported ${shortDay(finalExport, now)}` : 'Exported')
@@ -217,6 +217,22 @@ export function jobCount(run: Pick<RunSummary, 'kind' | 'progress'>): string {
   const g = run.progress;
   if (!g || g.total < 2) return '';
   return `${g.done} of ${g.total} ${run.kind === 'generate' && g.unit === 'section' ? 'written' : DONE_WORD[g.unit]}`;
+}
+
+/** Whether the whole job has stopped for the author: nothing else in it can go on. */
+export const waitsForAuthor = (run: Pick<RunSummary, 'status' | 'waiting'>): boolean => run.status === 'waiting' && run.waiting?.kind !== 'quota';
+
+/** What holds a job, after its name: "waits for you", "is paused". Empty while it goes on. */
+export function heldWords(run: Pick<RunSummary, 'status' | 'waiting'>, now = new Date()): string {
+  const { tone, text } = jobHold(run, now);
+  return text && tone === 'paused' ? `is ${text}` : text;
+}
+
+/** After the number of findings that a job still has to fix: "being fixed by the job that runs now", or why that job does not go on. */
+export function beingFixed(run: RunSummary | null | undefined, now = new Date()): string {
+  if (run?.kind !== 'regenerate' || TERMINAL_RUN.has(run.status)) return 'in a fix job that has not ended';
+  const held = heldWords(run, now);
+  return held ? `in the fix job, which ${held}` : 'being fixed by the job that runs now';
 }
 
 export type JobTone = 'running' | 'waiting' | 'paused';

@@ -240,6 +240,9 @@ export interface JobPiece {
 
 export type JobPart = 'now' | 'failed' | 'next' | 'done';
 
+/** What the pieces of a part are. A step works on no section, question, chapter or file. */
+export type PieceKinds = Partial<Record<'section' | 'question' | 'chapter' | 'file' | 'step', number>>;
+
 export interface JobView {
   run: RunSummary;
   title: string;
@@ -254,8 +257,8 @@ export interface JobView {
   now: JobPiece[];
   failed: JobPiece[];
   /** The first ten of each, with the totals. GET /api/runs/:runId/pieces has the others. */
-  next: { total: number; findings: number; items: JobPiece[] };
-  done: { total: number; findings: number; items: JobPiece[] };
+  next: { total: number; findings: number; kinds?: PieceKinds; items: JobPiece[] };
+  done: { total: number; findings: number; kinds?: PieceKinds; items: JobPiece[] };
   steps: { done: number; total: number; byState: Partial<Record<TaskState, number>> };
   /** Other jobs of the book. */
   earlier: number;

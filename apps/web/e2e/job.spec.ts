@@ -142,6 +142,9 @@ test('a job that waits for the author offers Continue and Skip, and Continue is 
   await page.goto('/books/p1/run/r9');
   await expect(page.getByRole('region', { name: 'This job' })).toContainText('Waits for you');
   await expect(page.getByRole('region', { name: 'This job' })).toContainText('4 of 14 sections written');
+  // Nothing goes on before the answer, so nothing is called queued.
+  await expect(page.getByRole('region', { name: 'This job' })).toContainText('10 wait for you');
+  await expect(page.getByRole('region', { name: 'This job' })).not.toContainText('in the queue');
   const gate = page.getByRole('region', { name: 'Waiting for you' });
   await expect(gate).toContainText('Approval of the first chapter');
   await expect(gate).toContainText('The first chapter is written.');
