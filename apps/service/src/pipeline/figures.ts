@@ -1,5 +1,5 @@
 // Figures for sections that are already written: the text stays as it is, each figure goes in after the block it illustrates.
-import { splitBlocks } from '@smartbuilder/content';
+import { imageFilename, splitBlocks } from '@smartbuilder/content';
 import type { AppContext } from '../context.ts';
 import { bookFigureList, bookFigures, buildFigures, commitFigures, discardUnstored, existingAssetNames, rewriteImageRefs } from '../figures/materialize.ts';
 import { photosAvailable } from '../figures/stock.ts';
@@ -15,8 +15,6 @@ import { findSection, loadOutline, loadProject, revisionForTask, truncate } from
 
 /** Same limits as drafting: at most 3 figures in a section, at most 1 of them a photo. */
 const MAX_FIGURES = 3;
-
-const IMAGE_SRC = /^:::image\{[^}]*src="assets\/([^"]+)"/;
 
 /**
  * The figures pass for one section. When Auto Fix routed review issues here (`issueIds` and a numbered `brief` in the input), the
@@ -52,7 +50,7 @@ async function figuresPass(ctx: AppContext, t: TaskContext) {
   if (!found || !head) return { skipped: 'section not drafted' };
 
   const blocks = splitBlocks(head.markdown);
-  const images = blocks.map((b) => IMAGE_SRC.exec(b.text)?.[1]).filter((f): f is string => !!f);
+  const images = blocks.map((b) => imageFilename(b.text)).filter((f): f is string => !!f);
   const room = MAX_FIGURES - images.length;
   if (room <= 0) return { skipped: `the section already has ${images.length} figures` };
   const assets = images.length
