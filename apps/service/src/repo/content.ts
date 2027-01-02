@@ -80,7 +80,7 @@ function makeCurrent(ctx: AppContext, projectId: string, nodeId: string, head: C
 export function saveHuman(ctx: AppContext, projectId: string, nodeId: string, markdown: string, baseRevId: string | null, kind: ContentNodeKind = 'section'): ContentRevision {
   return ctx.db.tx(() => {
     const head = currentHead(ctx, projectId, nodeId);
-    if ((head?.id ?? null) !== baseRevId) throw conflict(STALE, undefined, nodeId);
+    if ((head?.id ?? null) !== baseRevId) throw conflict(STALE, 'Compare your text with the latest version, then keep yours or discard it.', nodeId);
     const citations = head ? carryCitations(head.markdown, markdown, head.citations) : {};
     return makeCurrent(ctx, projectId, nodeId, head, { projectId, nodeId, kind, markdown, origin: 'human', model: null, parentRevId: head?.id ?? null, status: 'current', citations });
   });
@@ -215,12 +215,13 @@ export function rejectProposal(ctx: AppContext, projectId: string, nodeId: strin
   });
 }
 
-/** Creates a new human revision with the text of an older one. */
-export function restoreRevision(ctx: AppContext, projectId: string, nodeId: string, revId: string): ContentRevision {
+/** Creates a new human revision with the text of an older one. 409 when `expectedHeadId` is given and is not the current head. */
+export function restoreRevision(ctx: AppContext, projectId: string, nodeId: string, revId: string, expectedHeadId?: string): ContentRevision {
   return ctx.db.tx(() => {
     const old = getRevision(ctx, projectId, revId);
     if (old.nodeId !== nodeId) throw notFound('This version');
     const head = currentHead(ctx, projectId, nodeId);
+    if (expectedHeadId !== undefined && head?.id !== expectedHeadId) throw conflict('This section changed meanwhile, so nothing was restored.', 'Choose the version to restore in its History.', nodeId);
     return makeCurrent(ctx, projectId, nodeId, head, { projectId, nodeId, kind: old.kind, markdown: old.markdown, origin: 'human', model: null, parentRevId: null, status: 'current', citations: old.citations, restoredFromId: old.id });
   });
 }

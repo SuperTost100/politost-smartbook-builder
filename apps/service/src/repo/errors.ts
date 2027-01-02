@@ -8,7 +8,8 @@ export const badInput = (message: string, action?: string, item?: string) => new
  */
 export const runActive = (what: 'book' | 'source') =>
   new HttpError(409, 'run_active', `The builder is working on this ${what} right now.`, `Cancel the run, wait until it shows Cancelled, then delete the ${what}.`);
-export const conflict = (message: string, action = 'Reload to see the latest version, then reapply your edit.', item?: string) =>
+/** A write over a version that is not the latest. The screens keep what the author typed and load the latest by themselves, so the advice never says to reload the page: that would lose the typed text. */
+export const conflict = (message: string, action = 'Try again once the latest version has loaded.', item?: string) =>
   new HttpError(409, 'conflict', message, action, item);
 /**
  * Refuses an action on a file whose text is not read. Waiting helps only a file still being read: nothing reads a file

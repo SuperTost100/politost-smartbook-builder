@@ -51,9 +51,9 @@ export function registerManuscriptRoutes(app: FastifyInstance, ctx: AppContext) 
   app.post('/api/projects/:id/sections/:nodeId/restore', async (req) => {
     const projectId = projectOf(ctx, req);
     const nodeId = idParam(req, 'nodeId');
-    const { revId } = parse(z.object({ revId: z.string().min(1) }), req.body);
+    const { revId, headRevId } = parse(z.object({ revId: z.string().min(1), headRevId: z.string().min(1).optional() }), req.body);
     nodeOf(ctx, projectId, nodeId);
-    const rev = restoreRevision(ctx, projectId, nodeId, revId);
+    const rev = restoreRevision(ctx, projectId, nodeId, revId, headRevId);
     relint(ctx, projectId, nodeId);
     changed(ctx, projectId, nodeId, rev);
     return buildSectionView(ctx, projectId, nodeId);

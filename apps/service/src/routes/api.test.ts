@@ -395,7 +395,7 @@ describe('sections', () => {
 
       const stale = await t.req('PUT', url, { markdown: 'Altro', baseRevId: null });
       assert.equal(stale.status, 409);
-      assert.equal(stale.body.error.action, 'Reload to see the latest version, then reapply your edit.');
+      assert.equal(stale.body.error.action, 'Compare your text with the latest version, then keep yours or discard it.');
 
       const second = await t.req('PUT', url, { markdown: 'Secondo testo', baseRevId: first.body.current.id });
       assert.equal(second.status, 200);
@@ -406,7 +406,10 @@ describe('sections', () => {
       const history = (await t.req('GET', `${url}/history`)).body;
       assert.deepEqual(history.map((h: { status: string }) => h.status), ['current', 'superseded']);
 
-      const restored = await t.req('POST', `${url}/restore`, { revId: first.body.current.id });
+      const moved = await t.req('POST', `${url}/restore`, { revId: first.body.current.id, headRevId: first.body.current.id });
+      assert.deepEqual([moved.status, moved.body.error.code], [409, 'conflict'], 'a restore over another text than the one the author saw');
+      assert.equal((await t.req('GET', url)).body.current.id, second.body.current.id);
+      const restored = await t.req('POST', `${url}/restore`, { revId: first.body.current.id, headRevId: second.body.current.id });
       assert.equal(restored.body.current.markdown, 'Primo testo');
       assert.equal(restored.body.current.origin, 'human');
       assert.notEqual(restored.body.current.id, first.body.current.id);
@@ -595,7 +598,7 @@ describe('questions and issues', () => {
 
     const stale = await t.req('PATCH', `/api/questions/${q.id}`, { rev: 1, statement: 'Altro' });
     assert.equal(stale.status, 409);
-    assert.match(stale.body.error.action, /Reload/);
+    assert.equal(stale.body.error.action, 'Try again once the latest version has loaded.');
 
     const edited = await t.req('PATCH', `/api/questions/${q.id}`, { rev: 2, statement: 'Calcola il limite per x che tende a 0' });
     assert.equal(edited.body.status, 'draft', 'editing the text invalidates verification');
