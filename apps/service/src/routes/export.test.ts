@@ -327,7 +327,7 @@ describe('changed since the last export', () => {
         const chapters = [{ ...sampleOutline.chapters[0], sections: sections.map((s) => ({ ...s, outside: true })) }];
         base = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline: { chapters }, baseRevId: base })).body.id;
       };
-      const approve = () => t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: base });
+      const approve = async (confirmed: string[] = []) => assert.equal((await t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: base, confirmed })).status, 200);
       const [s1, s2] = [{ id: 's1', title: 'Definizione' }, { id: 's2', title: 'Teoremi' }];
       const ids = async () => (await overview(projectId)).changed.map((c) => c.id);
 
@@ -341,7 +341,7 @@ describe('changed since the last export', () => {
       await save([s2, s1]); await approve();
       assert.deepEqual(await ids(), ['outline'], 'another order');
       // A removed section has a line of its own when the export recorded its contents.
-      await save([s1]); await approve();
+      await save([s1]); await approve(['s2']);
       assert.deepEqual(await ids(), [old ? 'outline' : 's2']);
       await save([s1, s2]); await approve();
       assert.deepEqual(await ids(), [], 'back to the exported outline');
