@@ -159,7 +159,8 @@ export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
   const [confirmRead, setConfirmRead] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const { rows, exam } = draft;
-  const showItems = f.removed || (!!program && !parsing && (program.status === 'ready' || program.items.length > 0));
+  // Rows with edits stay on screen also when the saved program has none yet, as after a return that failed halfway.
+  const showItems = f.removed || (!!program && !parsing && (program.status === 'ready' || program.items.length > 0 || rows.length > 0));
   const locked = loading || parsing;
   const readDisabled = locked || f.nothing || urlBad || f.read.isPending;
   const startRead = () => { if (rows.length > 0) setConfirmRead(true); else f.read.mutate(draft); };

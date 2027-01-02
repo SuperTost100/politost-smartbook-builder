@@ -422,6 +422,26 @@ test.describe('course program in Setup, changed from two places', () => {
     await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
 
+  test('edits that could not be brought back stay on screen and can be corrected', async ({ page }) => {
+    await page.goto('/books/p1/settings');
+    const card = await openProgram(page);
+    await card.getByLabel('Title of item 2').fill('Titolo cambiato');
+    await removeElsewhere(page);
+    await page.route('**/program/items', (route) => {
+      const { items } = route.request().postDataJSON() as { items: { title: string }[] };
+      return items.every((i) => i.title) ? route.fallback() : route.fulfill({ status: 400, json: { error: { code: 'invalid', message: 'An item has no title.' } } });
+    });
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await card.getByLabel('Title of item 1').fill('');
+    await card.getByRole('button', { name: 'Bring it back with my edits' }).click();
+    await expect(page.getByText('An item has no title.')).toBeVisible();
+    await expect(card.getByLabel('Title of item 2')).toHaveValue('Titolo cambiato');
+    await card.getByLabel('Title of item 1').fill('Primo');
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByText('Setup saved')).toBeVisible();
+    await expect(card.getByLabel('Title of item 1')).toHaveValue('Primo');
+  });
+
   test('a text edit of a program removed elsewhere does not bring it back by itself', async ({ page }) => {
     await page.goto('/books/p1/settings');
     const card = await openProgram(page);
