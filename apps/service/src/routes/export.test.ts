@@ -277,23 +277,23 @@ describe('changed since the last export', () => {
     assert.equal((await exportBook(projectId, true)).status, 200);
     await sleep(5);
     let base = outlineRevId;
-    const approve = async (chapters: unknown[]) => {
+    const approve = async (chapters: unknown[], confirmed: string[] = []) => {
       base = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline: { chapters }, baseRevId: base })).body.id;
-      assert.equal((await t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: base })).status, 200);
+      assert.equal((await t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: base, confirmed })).status, 200);
     };
     const list = async () => (await overview(projectId)).changed.map((c) => [c.id, c.kind, c.number, c.title, c.added, c.removed]);
 
-    await approve([{ ...sampleOutline.chapters[0], sections: [{ id: 's1', title: 'Definizione', outside: true }, { id: 's3', title: 'Esempi', outside: true }] }]);
+    await approve([{ ...sampleOutline.chapters[0], sections: [{ id: 's1', title: 'Definizione', outside: true }, { id: 's3', title: 'Esempi', outside: true }] }], ['s2']);
     assert.deepEqual(await list(), [['s3', 'section', '1.2', 'Esempi', true, false], ['s2', 'section', '', 'Teoremi', false, true]]);
     assert.deepEqual((await t.req('GET', `/api/projects/${projectId}/export-overview/s2`)).body.parts, [{ field: null, before: 'Un teorema.', after: '' }]);
 
-    await approve([{ id: 'c2', slug: 'esempi', title: 'Esempi', sections: [{ id: 's3', title: 'Esempi', outside: true }] }]);
+    await approve([{ id: 'c2', slug: 'esempi', title: 'Esempi', sections: [{ id: 's3', title: 'Esempi', outside: true }] }], ['c1', 's1']);
     assert.deepEqual(await list(), [
       ['s3', 'section', '1.1', 'Esempi', true, false], ['s1', 'section', '', 'Definizione', false, true], ['s2', 'section', '', 'Teoremi', false, true], [q, 'question', '', 'Exercise · Limiti', false, true],
     ]);
     assert.equal(changedSinceExport(t.ctx, projectId), 4);
 
-    await approve(sampleOutline.chapters);
+    await approve(sampleOutline.chapters, ['s3']);
     assert.deepEqual(await list(), []);
   });
 

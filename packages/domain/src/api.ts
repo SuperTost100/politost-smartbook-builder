@@ -3,7 +3,7 @@
 // Mutations require the header `x-smartbuilder: 1` (CSRF guard).
 import type {
   AlignmentReport, DrawingFamily, CourseProgram, ExamFormat, ProgramInput, ProgramItem,
-  Asset, BookOptions, BookOptionsPatch, ContentRevision, Enrichment, EvidencePacket, Outline, OutlineRevision, Page, PageLight, Project,
+  Asset, BookOptions, BookOptionsPatch, ContentRevision, Enrichment, EvidencePacket, Outline, OutlineRevision, Page, PageLight, Project, RemovedOutlineNode,
   IssueSeverity, ProjectInput, ProjectSummary, Question, Resource, ResourceLink, ResourceRole, ReviewIssue, RunSummary, Settings,
   SourceIndex, TaskRow, Topic, UsageRow, UsageSummary, Role,
 } from './index.ts';
@@ -301,7 +301,13 @@ export interface Api {
   'GET /api/projects/:id/outline': { res: { current: OutlineRevision | null; history: Pick<OutlineRevision, 'id' | 'createdAt' | 'origin' | 'approvedAt'>[]; examSessions?: number } };
   /** typing: a save made while the author types. It takes the place of the one before it, so the history keeps one version per sitting. */
   'PUT /api/projects/:id/outline': { body: { outline: Outline; baseRevId: string | null; typing?: boolean }; res: OutlineRevision };
-  'POST /api/projects/:id/outline/approve': { body: { revId: string }; res: OutlineRevision };
+  /**
+   * confirmed: ids the author agreed to, of written sections and chapters the outline leaves out and of its chapters without
+   * sections. While one is missing the answer is 409 `confirm_approval`, with an OutlineLoss in `details`.
+   */
+  'POST /api/projects/:id/outline/approve': { body: { revId: string; confirmed?: string[] }; res: OutlineRevision };
+  /** What has content and is not in the latest outline, in the order of the book it was in. */
+  'GET /api/projects/:id/outline/removed': { res: RemovedOutlineNode[] };
 
   /** Starts a run. kind=prepare: extract+map; plan: outline; generate: draft everything in scope. */
   'POST /api/projects/:id/runs': { body: { kind: RunSummary['kind']; scope?: { chapterIds?: string[]; nodeIds?: string[]; questionIds?: string[]; generatedQuestions?: boolean; reviewMode?: 'full' | 'recheck'; sweep?: boolean; missingOnly?: boolean } }; res: RunSummary };
