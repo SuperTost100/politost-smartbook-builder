@@ -1,17 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useBlocker, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TextWithMath } from '../../reader/TextWithMath';
 import type { Asset, ChapterEntry, Enrichment, PlacedFigure, QuestionCheck } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
 import { qk, useAssets, useContents } from '../../lib/queries';
-import { useBookId, useDocumentTitle, useFocusWhenLost, useTabRow } from '../../lib/hooks';
+import { useBookId, useDocumentTitle, useFocusWhenLost, useTabRow, useUnsavedWarning } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import './extras.css';
 
 type Tab = 'figures' | 'ide' | 'graphs';
+const tabOf = (search: string) => new URLSearchParams(search).get('tab') ?? 'figures';
 const ORIGIN_LABEL: Record<Asset['origin'], string> = { plot: 'plot', structure: 'structure', diagram: 'diagram', stock: 'photo', 'generated-svg': 'generated', imported: 'imported' };
 
 export default function ExtrasPage() {
@@ -31,6 +32,17 @@ export default function ExtrasPage() {
   const selectedTab = useRef<HTMLButtonElement>(null);
   useFocusWhenLost(selectedTab, `${ide.length}:${graphs.length}`);
 
+  // The cards with an edit that is not saved. Another tab takes them off the page as another screen does, so both ask first.
+  const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set());
+  const onDirty = useCallback((id: string, dirty: boolean) => setUnsaved((s) => {
+    if (s.has(id) === dirty) return s;
+    const next = new Set(s);
+    if (dirty) next.add(id); else next.delete(id);
+    return next;
+  }), []);
+  useUnsavedWarning(unsaved.size > 0);
+  const blocker = useBlocker(({ currentLocation: a, nextLocation: b }) => unsaved.size > 0 && (a.pathname !== b.pathname || tabOf(a.search) !== tabOf(b.search)));
+
   return (
     <div className="ui-page">
       <div className="ui-page__head">
@@ -46,8 +58,9 @@ export default function ExtrasPage() {
         ))}
       </div>
       {tab === 'figures' && <Figures pid={pid} placed={placed} loading={assets.isLoading || contents.isLoading || figures.isLoading} error={assets.error ?? contents.error ?? figures.error} />}
-      {tab === 'ide' && <EnrichmentList pid={pid} items={ide} loading={enr.isLoading} error={enr.error} kind="ide" />}
-      {tab === 'graphs' && <EnrichmentList pid={pid} items={graphs} loading={enr.isLoading} error={enr.error} kind="graph" />}
+      {tab === 'ide' && <EnrichmentList pid={pid} items={ide} loading={enr.isLoading} error={enr.error} kind="ide" onDirty={onDirty} />}
+      {tab === 'graphs' && <EnrichmentList pid={pid} items={graphs} loading={enr.isLoading} error={enr.error} kind="graph" onDirty={onDirty} />}
+      <ConfirmDialog open={blocker.state === 'blocked'} title="Leave without saving?" message="You changed a graph or a code example and did not save it." confirmLabel="Leave without saving" cancelLabel="Go on editing" danger onClose={() => blocker.reset?.()} onConfirm={() => blocker.proceed?.()} />
     </div>
   );
 }
@@ -103,18 +116,20 @@ function FigureCard({ pid, f }: { pid: string; f: Placed }) {
   );
 }
 
-function EnrichmentList({ pid, items, loading, error, kind }: { pid: string; items: Enrichment[]; loading: boolean; error: unknown; kind: 'ide' | 'graph' }) {
+type OnDirty = (id: string, dirty: boolean) => void;
+
+function EnrichmentList({ pid, items, loading, error, kind, onDirty }: { pid: string; items: Enrichment[]; loading: boolean; error: unknown; kind: 'ide' | 'graph'; onDirty: OnDirty }) {
   return (
     <div className="ui-stack">
       {loading && <div className="ui-skeleton" style={{ height: 160 }} />}
       {!!error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(error)}</div>}
       {!loading && items.length === 0 && <div className="ui-empty"><p className="ui-empty__text">{kind === 'ide' ? 'No code examples yet. Turn them on in Setup and drafting adds runnable examples to the sections that need them.' : 'No graphs yet. Turn them on in Setup and drafting adds function plots where they help.'}</p></div>}
-      <ul className="ex-list">{items.map((e) => <li key={e.id}><EnrichmentCard e={e} pid={pid} /></li>)}</ul>
+      <ul className="ex-list">{items.map((e) => <li key={e.id}><EnrichmentCard e={e} pid={pid} onDirty={onDirty} /></li>)}</ul>
     </div>
   );
 }
 
-function EnrichmentCard({ e, pid }: { e: Enrichment; pid: string }) {
+function EnrichmentCard({ e, pid, onDirty }: { e: Enrichment; pid: string; onDirty: OnDirty }) {
   const qc = useQueryClient();
   const toast = useToast();
   const stored = JSON.stringify(e.payload, null, 2);
@@ -133,6 +148,7 @@ function EnrichmentCard({ e, pid }: { e: Enrichment; pid: string }) {
   let parseError: string | null = null;
   try { const v = JSON.parse(text) as unknown; if (v && typeof v === 'object' && !Array.isArray(v)) parsed = v as Record<string, unknown>; else parseError = 'The payload must be a JSON object.'; } catch (err) { parseError = (err as Error).message; }
   const dirty = text !== stored;
+  useEffect(() => { onDirty(e.id, dirty); return () => onDirty(e.id, false); }, [e.id, dirty, onDirty]);
   const save = useMutation({
     mutationFn: (_sent: string) => api('PATCH /api/enrichments/:eid', { params: { eid: e.id }, body: { payload: parsed! } }),
     // The field shows what was stored, formatted, so the card is not left with an unsaved edit. Text typed while the save
@@ -173,6 +189,7 @@ function EnrichmentCard({ e, pid }: { e: Enrichment; pid: string }) {
     onError: (er) => toast(errorText(er), { tone: 'danger' }),
   });
   const title = typeof e.payload.title === 'string' ? e.payload.title : e.id.slice(0, 8);
+  const noun = e.kind === 'ide' ? 'example' : 'graph';
   const language = typeof e.payload.language === 'string' ? e.payload.language : null;
   const code = typeof e.payload.code === 'string' ? e.payload.code : null;
   const type = typeof e.payload.type === 'string' ? e.payload.type : null;
@@ -219,9 +236,9 @@ function EnrichmentCard({ e, pid }: { e: Enrichment; pid: string }) {
         <button type="button" className="ui-btn ui-btn--sm ui-btn--accent" disabled={!dirty || !!parseError || save.isPending} onClick={() => save.mutate(text)}>Save</button>
         <button type="button" className="ui-btn ui-btn--sm" disabled={!dirty} onClick={() => setText(stored)}>Revert</button>
         <span className="ui-grow" />
-        <button type="button" className="ui-btn ui-btn--sm ui-btn--ghost ui-btn--danger" onClick={() => setConfirm(true)}><Icon name="trash" />Delete</button>
+        <button type="button" className="ui-btn ui-btn--sm ui-btn--ghost ui-btn--danger" aria-label={`Delete ${noun} "${title}"`} onClick={() => setConfirm(true)}><Icon name="trash" />Delete</button>
       </div>
-      <ConfirmDialog open={confirm} title={`Delete ${e.kind === 'ide' ? 'example' : 'graph'}`} message="It is removed from the book and cannot be restored." confirmLabel="Delete" danger busy={remove.isPending} onClose={() => setConfirm(false)} onConfirm={() => remove.mutate()} />
+      <ConfirmDialog open={confirm} title={`Delete ${noun}`} message={<span className="ui-wrap">The {noun} "{title}" is removed from the book and cannot be restored.</span>} confirmLabel="Delete" danger busy={remove.isPending} onClose={() => setConfirm(false)} onConfirm={() => remove.mutate()} />
     </article>
   );
 }

@@ -106,17 +106,20 @@ export function questionOverview(ctx: AppContext, projectId: string): QuestionOv
 
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
 
-/** The questions a filter matches, in the order they are stored. */
+/** The questions a filter matches, in the order they are stored; a number searched for puts its own question first. */
 function matching(ctx: AppContext, projectId: string, book: Book, f: QuestionFilter): QuestionLight[] {
   const wanted = f.search?.trim() ? plain(f.search.trim()) : '';
-  const found = wanted && new Set(ctx.db.all<Rec>('SELECT id, statement, number, exam_group FROM questions WHERE project_id = ?', projectId)
-    .filter((r) => plain(`${book.ids.get(r.id) ?? ''} ${r.statement} ${r.exam_group ?? ''} ${r.number ?? ''}`).includes(wanted)).map((r) => r.id as string));
-  return book.lights.filter((q) => {
+  const rows = wanted ? ctx.db.all<Rec>('SELECT id, statement, number, exam_group FROM questions WHERE project_id = ?', projectId) : [];
+  const found = wanted && new Set(rows.filter((r) => plain(`${book.ids.get(r.id) ?? ''} ${r.statement} ${r.exam_group ?? ''} ${r.number ?? ''}`).includes(wanted)).map((r) => r.id as string));
+  // The question with exactly the number asked for comes first: "E3.2" is also part of E3.20.
+  const exact = new Set(rows.filter((r) => plain(book.ids.get(r.id) ?? '') === wanted || plain(r.number ?? '') === wanted).map((r) => r.id as string));
+  const list = book.lights.filter((q) => {
     const home = book.home.get(q.id)!;
     return (!f.kind || q.kind === f.kind) && (!f.origin || q.origin === f.origin) && (!f.status || q.status === f.status)
       && (!f.topic || q.topicIds.includes(f.topic)) && (!f.chapter || q.chapterId === f.chapter || (home.group === 'topic' && home.chapterId === f.chapter))
       && (!f.place || placeOf(home) === f.place) && (!f.need || needsOf(q, home, !!book.topics.chapters).includes(f.need)) && (!found || found.has(q.id));
   });
+  return list.sort((a, b) => Number(exact.has(b.id)) - Number(exact.has(a.id)));
 }
 
 /** The sources a page can be read from: the ones the book uses, as `transcribePage` asks for. */

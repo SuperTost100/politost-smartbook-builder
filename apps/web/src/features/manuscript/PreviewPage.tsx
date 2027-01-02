@@ -2,13 +2,14 @@ import { useEffect, useMemo } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { preprocessContent } from '@politost/content-core';
-import { api, describeError, errorText, isNotFound } from '../../lib/api';
+import { api, describeError, isNotFound } from '../../lib/api';
 import { qk, useContents } from '../../lib/queries';
 import { resolveAssetFrom } from '../../lib/assets';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { ContentFlow } from '../../reader/ContentFlow';
 import { parseCompiledChapter } from '../../reader/render';
+import { LoadError } from './LoadError';
 import './manuscript.css';
 
 /** Whole chapter as the reader shows it: serif prose, numbered formulas, figures from the compiled assets. */
@@ -72,7 +73,7 @@ export default function PreviewPage() {
           <div className="ui-row"><Link className="ui-btn" to={`/books/${pid}/manuscript/${origin ?? ''}`}>Back to editing</Link><Link className="ui-btn" to="/">All books</Link></div>
         </div>
       )}
-      {q.error && !missing && <div className="ui-banner ui-banner--danger" role="alert">{errorText(q.error)}</div>}
+      {q.error && !missing && <LoadError error={q.error} />}
 
       {parsed && (
         <article className="reader-preview" aria-label="Chapter as in the reader">
