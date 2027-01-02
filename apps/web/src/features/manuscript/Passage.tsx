@@ -20,14 +20,17 @@ export interface Reading {
 export const ReadingContext = createContext<Reading>({ pid: '', nodeId: '', chapterNumber: 0, formulaIndex: new Map() });
 export const useReading = () => useContext(ReadingContext);
 
-/** One passage as the reader shows it: from the compiled text when there is one, else from its source. */
-export const Passage = memo(function Passage({ source, compiled = null, first = false }: { source: string; compiled?: string | null; first?: boolean }) {
+/**
+ * One passage as the reader shows it: from the compiled text when there is one, else from its source. `unfolded` draws the
+ * hint and the solution of an exercise, which the reader mounts only once they are opened.
+ */
+export const Passage = memo(function Passage({ source, compiled = null, first = false, unfolded = false }: { source: string; compiled?: string | null; first?: boolean; unfolded?: boolean }) {
   const { chapterNumber, formulaIndex, numbers, resolveAsset } = useReading();
   const other = useMemo(() => splitBlocks(source)[0]?.kind === 'other', [source]);
   const exercises = useMemo(() => (other ? exercisesIn(compiled ?? source) : []), [other, compiled, source]);
   const prepared = useMemo(() => prepareSnippet(compiled ?? previewSource(source, numbers), chapterNumber, !first), [compiled, source, numbers, chapterNumber, first]);
   const formulas = useMemo(() => formulaMap(prepared.formulas, formulaIndex), [prepared.formulas, formulaIndex]);
-  if (exercises.length) return exercises.map((ex, i) => <ExerciseCard key={i} ex={ex} resolveAsset={resolveAsset} />);
+  if (exercises.length) return exercises.map((ex, i) => <ExerciseCard key={i} ex={ex} resolveAsset={resolveAsset} unfolded={unfolded} />);
   if (other && !prepared.content.trim()) return <pre className="ui-pre">{source}</pre>;
   return <ContentFlow content={prepared.content} formulaIndex={formulas} resolveAsset={resolveAsset} />;
 });
@@ -80,8 +83,8 @@ export function RenderedDiff({ before, after, mode }: { before: string; after: s
   }
   return (
     <div className="df-body">
-      <div hidden ref={old}><Passage source={before} /></div>
-      <div hidden ref={now}><Passage source={after} /></div>
+      <div hidden ref={old}><Passage source={before} unfolded /></div>
+      <div hidden ref={now}><Passage source={after} unfolded /></div>
       {mode === 'marked' ? (
         <>
           <div key="marked" ref={out} />

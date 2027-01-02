@@ -195,6 +195,35 @@ test('a change over several passages shows each of them once, here, in Review an
   await expect(latest.locator('ins')).toHaveText(['entrambi.', 'comuni.']);
 });
 
+test('a change only inside the hint and solution of an exercise is marked, while the reading view keeps them closed', async ({ page, request }) => {
+  const exercise = (hint: string, solution: string) => `:::exercise{id="1.1" difficulty="facile"}\n## Domanda\nQuanto fa uno più uno?\n\n:::hint\n${hint}\n:::\n\n:::solution\n${solution}\n:::\n:::`;
+  const [before, after] = [exercise('Conta sulle dita.', 'La somma vale tre.'), exercise('Conta con le dita.', 'La somma vale due.')];
+  await save(request, [S1[0], before].join('\n\n'));
+  await save(request, [S1[0], after].join('\n\n'));
+  await open(page);
+  const exercisePassage = passage(page, 2);
+  await expect(exercisePassage.getByRole('button', { name: 'Mostra soluzione' })).toBeVisible();
+  await expect(exercisePassage).not.toContainText('La somma vale');
+
+  await open(page, '?view=history');
+  const latest = page.locator('.hi-item').first();
+  await latest.getByRole('button', { name: 'See what changed' }).click();
+  await expect(latest.locator('del:visible')).toHaveText(['sulle', 'tre.']);
+  await expect(latest.locator('ins:visible')).toHaveText(['con le', 'due.']);
+
+  await page.route(`**/api/projects/${book}/changes?*`, (route) => route.fulfill({ json: { total: 1, items: [aiChange('ch1', 1, before, after)] } }));
+  await open(page);
+  const card = passage(page, 2).getByRole('region', { name: 'Changed by AI' });
+  await expect(card.locator('del:visible')).toHaveText(['sulle', 'tre.']);
+  await expect(card.locator('ins:visible')).toHaveText(['con le', 'due.']);
+  await expect(card).not.toContainText('Only how they are written in the source changed');
+  await card.getByRole('button', { name: 'Before and after' }).click();
+  await expect(card.locator('.df-sides > section').first()).toContainText('La somma vale tre.');
+  await expect(card.locator('.df-sides > section').last()).toContainText('La somma vale due.');
+  // The comparison is a static copy, so a button in it would do nothing.
+  await expect(card.getByRole('button', { name: /soluzione|suggerimento|Nascondi/ })).toHaveCount(0);
+});
+
 test('a rewrite that waits stands at its passage, says why, and is applied against the text that was compared', async ({ page, request }) => {
   const head = (await read(request)).current;
   await alter(page, '/sections/s1', (s) => ({ ...s, proposal: { ...s.current, id: 'pr1', origin: 'repair', model: 'claude/x', status: 'proposal', waitReason: 'You edited this section while the AI was writing.', markdown: s.current.markdown.replace('comuni', 'comuni ad $A$ e $B$') } }));
