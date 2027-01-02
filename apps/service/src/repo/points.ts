@@ -1,16 +1,16 @@
 import type { BookPoints, Project, RunSummary } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
-import { sectionsWithoutSource } from './coverage.ts';
+import { sectionsWithoutSource, sourcesThatNeedAuthor } from './coverage.ts';
 import { findingGroups } from './findings.ts';
 import { issuesBeingFixed } from './issues.ts';
 import { questionNeeds } from './questionNeeds.ts';
 import { changedSinceExport } from './sinceExport.ts';
-import { bool, inBookSql } from './util.ts';
+import { bool } from './util.ts';
 
 /**
  * What is open in a book. The books list asks for it for every book and the shell at every event, so each query here reads
- * an index or a few rows. `chapters` is the outline and `activeRun` the job that the summary already read.
+ * an index or a few rows, and none runs once per file. `chapters` is the outline and `activeRun` the job that the summary already read.
  */
 export function bookPoints(ctx: AppContext, p: Project, chapters: { id: string; sections?: { id: string }[] }[], activeRun: RunSummary | null): BookPoints {
   const fixing = issuesBeingFixed(ctx, p.id);
@@ -28,7 +28,7 @@ export function bookPoints(ctx: AppContext, p: Project, chapters: { id: string; 
     groups: findingGroups(ctx, p.id),
     rewrites: rewrites.length,
     rewriteNodeId: rewrites[0]?.node_id ?? null,
-    sources: sourcesToSettle(ctx, p.id),
+    sources: sourcesThatNeedAuthor(ctx, p.id).length,
     sectionsWithoutSource: sectionsWithoutSource(ctx, p.id),
     garbledQuestions: questionNeeds(ctx, p.id).garbled,
     textChanged: textChanged(ctx, p.id),
@@ -61,15 +61,6 @@ function gateOf(ctx: AppContext, projectId: string, chapters: { id: string }[], 
   const chapterId = ctx.db.get<{ id: string | null }>(`SELECT json_extract(dt.input, '$.chapterId') AS id FROM task_deps d JOIN tasks dt ON dt.id = d.dep_id WHERE d.task_id = ? AND dt.kind = 'chapter.review' LIMIT 1`, t.id)?.id ?? null;
   const at = chapters.findIndex((c) => c.id === chapterId);
   return { ...base, kind: chapterId ? 'chapter' : 'other', chapterId, chapterNumber: at < 0 ? null : at + 1 };
-}
-
-/** Sources of the book with something only the author can settle. Each source counts once. */
-function sourcesToSettle(ctx: AppContext, projectId: string): number {
-  return Number(ctx.db.get<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM resources r WHERE r.project_id = ? AND ${inBookSql('r')} AND (
-       r.status = 'failed'
-       OR EXISTS (SELECT 1 FROM resource_links l WHERE l.resource_id = r.id AND l.ticked = 1 AND (l.state = 'offered' OR (l.state = 'dead' AND json_extract(l.details, '$.archive') IS NOT NULL)))
-       OR EXISTS (SELECT 1 FROM pages p WHERE p.resource_id = r.id AND (p.vision_state = 'failed' OR (p.vision_state IS NULL AND p.quality IN ('garbled', 'empty') AND p.transcript IS NULL))))`, projectId)?.n ?? 0);
 }
 
 const QUESTION_WRITER: Record<string, 'author' | 'ai'> = { author: 'author', generated: 'ai', imported: 'ai', revised: 'ai' };

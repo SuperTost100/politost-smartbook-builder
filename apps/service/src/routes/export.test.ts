@@ -3,10 +3,10 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { LintFinding } from '@smartbuilder/content';
+import { compileBook, packPtsb, readBackPtsb, type CompiledBook, type LintFinding } from '@smartbuilder/content';
 import type { ExportOverview, ReviewIssue } from '@smartbuilder/domain';
 import { newId, now } from '../db/db.ts';
-import { acceptProposal, changedSinceExport, currentHead, deleteQuestion, excerpt, getQuestion, insertProposal, saveHuman, updateQuestion } from '../repo/index.ts';
+import { acceptProposal, changedSinceExport, currentHead, deleteQuestion, excerpt, getQuestion, insertProposal, saveHuman, storeAsset, updateQuestion } from '../repo/index.ts';
 import { cleanBook, installFakes, projectWithOutline, sampleOutline, startApp, type TestApp } from './testkit.ts';
 
 let t: TestApp;
@@ -108,6 +108,35 @@ describe('the final export gate', () => {
   });
 });
 
+describe('the compile shared by the check and the export', () => {
+  it('is left as it was by packing and reading back the file', async () => {
+    const compiled: CompiledBook[] = [];
+    const packed: CompiledBook[] = [];
+    const readBack: CompiledBook[] = [];
+    fakes.restore();
+    fakes = installFakes({
+      compileBook: (input) => { const book = compileBook(input); compiled.push(book); return book; },
+      packPtsb: (book, opts) => { packed.push(book); return packPtsb(book, opts); },
+      readBackPtsb: (bytes, book) => { readBack.push(book); return readBackPtsb(bytes, book); },
+    });
+    const { projectId } = await projectWithOutline(t, 'shared-compile');
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>');
+    const figure = storeAsset(t.ctx, projectId, { filename: 'fig.svg', bytes: svg, origin: 'imported' });
+    saveHuman(t.ctx, projectId, 's1', `Un testo con $x^2$.\n\n:::image{src="assets/${figure.filename}" alt="Un quadrato" caption="Un quadrato"}\n:::`, null);
+    saveHuman(t.ctx, projectId, 's2', 'Un teorema con un $ solo.', null);
+
+    assert.equal((await t.req('POST', `/api/projects/${projectId}/validate`)).status, 200);
+    const book = compiled[0]!;
+    // Every finding, text file and byte of a figure.
+    const was = JSON.stringify(book);
+    assert.ok(book.files[`assets/${figure.filename}`] instanceof Uint8Array && book.findings.length, 'the book has bytes and findings to change');
+    assert.equal((await exportBook(projectId, false)).status, 200);
+    assert.equal(compiled.length, 1, 'the export takes the compile of the check');
+    assert.ok(packed[0] === book && readBack[0] === book, 'and packs and reads back that object itself');
+    assert.equal(JSON.stringify(book), was);
+  });
+});
+
 describe('changed since the last export', () => {
   it('lists the sections and questions whose text differs, with who changed them, and opens one before and after', async () => {
     compiles([]);
@@ -198,7 +227,7 @@ describe('changed since the last export', () => {
   it('lists the questions that entered, left or changed chapter', async () => {
     compiles([]);
     const { projectId, outlineRevId } = await projectWithOutline(t, 'questions-move');
-    const outline = { chapters: [...sampleOutline.chapters, { id: 'c2', slug: 'derivate', title: 'Derivate', sections: [{ id: 's3', title: 'Regole' }] }] };
+    const outline = { chapters: [...sampleOutline.chapters, { id: 'c2', slug: 'derivate', title: 'Derivate', sections: [{ id: 's3', title: 'Regole', outside: true }] }] };
     const rev = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline, baseRevId: outlineRevId })).body;
     await t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: rev.id });
     saveHuman(t.ctx, projectId, 's1', 'Un testo.', null);
@@ -254,11 +283,11 @@ describe('changed since the last export', () => {
     };
     const list = async () => (await overview(projectId)).changed.map((c) => [c.id, c.kind, c.number, c.title, c.added, c.removed]);
 
-    await approve([{ ...sampleOutline.chapters[0], sections: [{ id: 's1', title: 'Definizione' }, { id: 's3', title: 'Esempi' }] }]);
+    await approve([{ ...sampleOutline.chapters[0], sections: [{ id: 's1', title: 'Definizione', outside: true }, { id: 's3', title: 'Esempi', outside: true }] }]);
     assert.deepEqual(await list(), [['s3', 'section', '1.2', 'Esempi', true, false], ['s2', 'section', '', 'Teoremi', false, true]]);
     assert.deepEqual((await t.req('GET', `/api/projects/${projectId}/export-overview/s2`)).body.parts, [{ field: null, before: 'Un teorema.', after: '' }]);
 
-    await approve([{ id: 'c2', slug: 'esempi', title: 'Esempi', sections: [{ id: 's3', title: 'Esempi' }] }]);
+    await approve([{ id: 'c2', slug: 'esempi', title: 'Esempi', sections: [{ id: 's3', title: 'Esempi', outside: true }] }]);
     assert.deepEqual(await list(), [
       ['s3', 'section', '1.1', 'Esempi', true, false], ['s1', 'section', '', 'Definizione', false, true], ['s2', 'section', '', 'Teoremi', false, true], [q, 'question', '', 'Exercise · Limiti', false, true],
     ]);

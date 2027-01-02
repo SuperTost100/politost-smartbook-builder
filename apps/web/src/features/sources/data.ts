@@ -1,27 +1,12 @@
-// Data the Sources screen and the slide screen share: the pages of each file, the model a role runs on, and the
-// mutations on links and pages.
-import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
-import type { PageLight, Resource, ResourceLink, ResourceRole, Role } from '@smartbuilder/domain';
+// Data the Sources screen and the slide screen share: the model a role runs on, and the mutations on links and pages.
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import type { Resource, ResourceLink, ResourceRole, Role } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk, useConnections, useSettings } from '../../lib/queries';
 import { useToast } from '../../components/Toast';
 
 /** Files whose pages the screen shows: read, and of a kind that has page images. */
 export const hasPages = (r: Resource) => r.status === 'ready' && (r.kind === 'pdf' || r.kind === 'docx' || r.kind === 'pptx');
-
-/**
- * The page lists of these files, by file id (a file still loading is missing from the map), and whether the lists of the
- * files `of` keeps are still loading or failed.
- */
-export function usePages(files: Resource[], of: (r: Resource) => boolean): { pages: Map<string, PageLight[]>; loading: boolean; error: unknown } {
-  const results = useQueries({
-    queries: files.map((r) => ({ queryKey: qk.pages(r.id), queryFn: () => api('GET /api/resources/:rid/pages', { params: { rid: r.id } }) })),
-  });
-  const pages = new Map<string, PageLight[]>();
-  results.forEach((q, i) => { if (q.data) pages.set(files[i].id, q.data); });
-  const kept = results.filter((_, i) => of(files[i]));
-  return { pages, loading: kept.some((q) => q.isLoading), error: kept.find((q) => q.error)?.error ?? null };
-}
 
 /**
  * The model a role runs on, as the person reads it: "Codex (GPT-6 Luna)". Falls back to the ids while Connections
@@ -51,7 +36,7 @@ export function useEvidenceMode() {
 function useRefresh(pid: string) {
   const qc = useQueryClient();
   return () => {
-    for (const key of [qk.resources(pid), qk.links(pid), ['pages'], ['page'], qk.project(pid)]) void qc.invalidateQueries({ queryKey: key as unknown[] });
+    for (const key of [qk.resources(pid), qk.links(pid), ['pages'], ['page'], qk.sourcesState(pid), qk.project(pid)]) void qc.invalidateQueries({ queryKey: key as unknown[] });
   };
 }
 
@@ -106,3 +91,60 @@ export const ROLES: { value: ResourceRole; label: string }[] = [
   { value: 'exams', label: 'Exams' },
   { value: 'mixed', label: 'Mixed' },
 ];
+
+/**
+ * Call when a button that opens links is pressed. The call it returns resolves once every link tick made until then is saved,
+ * and throws when one could not be: that box is ticked again, so opening could open a link the author unticked.
+ */
+function watchTicks(qc: QueryClient, pid: string): () => Promise<void> {
+  const cache = qc.getMutationCache();
+  const all = () => cache.findAll({ mutationKey: ['tick', pid] });
+  const before = new Set(all().filter((m) => m.state.status !== 'pending'));
+  return () => new Promise((resolve, reject) => {
+    const settled = () => {
+      const since = all().filter((m) => !before.has(m));
+      if (since.some((m) => m.state.status === 'pending')) return false;
+      if (since.some((m) => m.state.status === 'error')) reject(new Error('A link tick could not be saved, so no link was opened. Check the ticks and try again.'));
+      else resolve();
+      return true;
+    };
+    if (settled()) return;
+    const stop = cache.subscribe(() => { if (settled()) stop(); });
+  });
+}
+
+/**
+ * What a card of the files that need the author sends: the unread pages of these files, and the ticked links of `linksOf`. The
+ * service picks those links by the ticks it has stored and never ticks one, so the ticks on their way are saved first.
+ */
+export function useReading(pid: string) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const refresh = useRefresh(pid);
+  return useMutation({
+    mutationFn: async ({ pages, linksOf }: { pages: { rid: string; idx: number[] }[]; linksOf: string[] }) => {
+      const ticksSaved = watchTicks(qc, pid);
+      for (const f of pages) if (f.idx.length) await api('POST /api/resources/:rid/pages/read', { params: { rid: f.rid }, body: { pages: f.idx } });
+      if (!linksOf.length) return;
+      await ticksSaved();
+      await api('POST /api/projects/:id/links/read', { params: { id: pid }, body: { resourceIds: linksOf } });
+    },
+    onSettled: refresh,
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+  });
+}
+
+/** Leaves pages out, so the builder stops asking about them, or takes them back. The toast offers the way back. */
+export function useLeaveOut(pid: string) {
+  const toast = useToast();
+  const refresh = useRefresh(pid);
+  const mutation = useMutation({
+    mutationFn: (v: { rid: string; pages: number[]; out: boolean; unit: string }) => api('POST /api/resources/:rid/pages/leave-out', { params: { rid: v.rid }, body: { pages: v.pages, out: v.out } }),
+    onSuccess: (_d, v) => {
+      refresh();
+      if (v.out) toast(`${v.pages.length} ${v.pages.length === 1 ? v.unit : `${v.unit}s`} left out. You can still read ${v.pages.length === 1 ? 'it' : 'them'} later.`, { ms: 10_000, action: { label: 'Undo', onClick: () => mutation.mutate({ ...v, out: false }) } });
+    },
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+  });
+  return mutation;
+}

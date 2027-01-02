@@ -344,7 +344,7 @@ describe('resources', () => {
 describe('outline', () => {
   it('detects a stale base revision and approval moves the project to drafting', async () => {
     const { body: p } = await t.req('POST', '/api/projects', projectBody('outline'));
-    const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'A' }] }] };
+    const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'A', outside: true }] }] };
 
     const first = await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null });
     assert.equal(first.status, 200);
@@ -488,6 +488,12 @@ describe('sections', () => {
     assert.equal(res.status, 200);
     assert.deepEqual(fakes.calls.startRun.at(-1), { projectId, kind: 'regenerate', scope: { nodeIds: ['s2'], instruction: 'più breve', selection: 'frase' } });
     assert.equal((await t.req('POST', `/api/projects/${projectId}/sections/nope/regenerate`, {})).status, 404);
+    // With neither a passage nor an instruction the job would end with nothing written, so it is not started.
+    const started = fakes.calls.startRun.length;
+    const empty = await t.req('POST', `/api/projects/${projectId}/sections/s2/regenerate`, { instruction: '  ' });
+    assert.equal(empty.status, 400);
+    assert.equal(empty.body.error.message, 'Say what to change first.');
+    assert.equal(fakes.calls.startRun.length, started);
   });
 });
 
@@ -725,6 +731,25 @@ describe('exports', () => {
     }
   });
 
+  it('compiles an unchanged book once for the check and the export, and again after a change', async () => {
+    const { projectId } = await projectWithOutline(t, 'compile-once');
+    let compiled = 0;
+    const fake = installFakes({ compileBook: () => { compiled++; return cleanBook([{ rule: 'graph-stale', severity: 'minor', message: 'The graph "Rampa" was checked against an earlier text of its section. Check it again with check-graphs --stale, or redraw it.', file: 'grafici.json' }]); } });
+    try {
+      const report = await t.req('POST', `/api/projects/${projectId}/validate`);
+      assert.deepEqual(report.body.warnings, [{ file: 'grafici.json', message: 'The graph "Rampa" was checked against an earlier text of its section.' }], 'the report names no command');
+      await t.req('POST', `/api/projects/${projectId}/validate`);
+      await t.req('POST', `/api/projects/${projectId}/exports`, { approved: false });
+      assert.equal(compiled, 1);
+      saveHuman(t.ctx, projectId, 's2', 'Un testo nuovo.', null);
+      await t.req('POST', `/api/projects/${projectId}/validate`);
+      assert.equal(compiled, 2);
+    } finally {
+      fake.restore();
+      fakes = installFakes();
+    }
+  });
+
   it('refuses an approved export while a blocker finding exists and allows a draft', async () => {
     const { projectId } = await projectWithOutline(t, 'exports');
     const blocker = installFakes({
@@ -905,7 +930,7 @@ describe('exports', () => {
         await t.req('POST', `/api/projects/${projectId}/validate`);
         assert.deepEqual(notes(), [{ node_id: 's2', status: 'open' }]);
         // A prose edit lints the section again: the graph note is the graph sync's to close, so it stays.
-        const head = t.ctx.db.get<{ id: string }>(`SELECT id FROM content_revisions WHERE node_id = 's2' AND status = 'current'`)!;
+        const head = t.ctx.db.get<{ id: string }>(`SELECT id FROM content_revisions WHERE project_id = ? AND node_id = 's2' AND status = 'current'`, projectId)!;
         assert.equal((await t.req('PUT', `/api/projects/${projectId}/sections/s2`, { markdown: 'Altro testo, corretto.', baseRevId: head.id })).status, 200);
         assert.deepEqual(notes(), [{ node_id: 's2', status: 'open' }]);
       } finally {

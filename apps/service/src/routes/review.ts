@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { placeQuote, readValidatorMessage, sameQuote, splitBlocks, type BookInput, type CompiledBook, type LintFinding } from '@smartbuilder/content';
-import { GRAPH_NOTE_CATEGORIES, isGraphNote, type ExportRow, type ReportFile, type ValidationReport } from '@smartbuilder/domain';
+import { GRAPH_NOTE_CATEGORIES, isGraphNote, plainMessage, type ExportRow, type ReportFile, type ValidationReport } from '@smartbuilder/domain';
 import { effectiveOutline } from '../repo/outline.ts';
 import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
@@ -19,7 +19,8 @@ import { idParam, parse, projectOf } from './util.ts';
 import { issueQuotes } from './views.ts';
 
 export function buildReport(compiled: CompiledBook): ValidationReport {
-  const findings = compiled.findings;
+  // The note about a stale graph names a command for the terminal, which the screen leaves out.
+  const findings = compiled.findings.map((f) => (f.rule === 'graph-stale' ? { ...f, message: plainMessage(`compile:${f.rule}`, f.message) } : f));
   const blockers = findings.filter((f) => f.severity === 'blocker');
   return {
     ok: blockers.length === 0,
@@ -87,10 +88,21 @@ export function closeGoneCompileNotes(ctx: AppContext, projectId: string, input:
   issuesChanged(ctx, projectId, gone);
 }
 
+/** The last whole-book compile. A long book takes 1 to 3 seconds, and the service answers nothing else meanwhile. */
+let last: { by: typeof deps.compileBook; key: string; compiled: CompiledBook } | null = null;
+
+/** Compiles the book, or gives back the last compile when nothing in it changed. The result is shared: read it, don't change it. */
+function compileOnce(input: BookInput): CompiledBook {
+  const sha = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+  const key = sha(JSON.stringify({ ...input, assets: input.assets.map((a) => ({ ...a, bytes: sha(a.bytes) })) }));
+  if (last?.key !== key || last.by !== deps.compileBook) last = { by: deps.compileBook, key, compiled: deps.compileBook(input) };
+  return last.compiled;
+}
+
 /** Compiles the whole book and brings the findings of Review in line with it. */
 function checkPackage(ctx: AppContext, projectId: string): { compiled: CompiledBook; stored: { ids: string[]; noPlace: number } } {
   const input = loadBookInput(ctx, projectId);
-  const compiled = deps.compileBook(input);
+  const compiled = compileOnce(input);
   closeGoneCompileNotes(ctx, projectId, input, compiled.findings);
   return { compiled, stored: filePackageNotes(ctx, projectId, compiled.findings) };
 }
@@ -248,8 +260,8 @@ export interface PreparedExport {
 export function prepareExport(ctx: AppContext, projectId: string, opts: { approved: boolean; version?: string }): PreparedExport {
   const { approved } = opts;
   const input = loadBookInput(ctx, projectId, { approvedOnly: approved, version: opts.version });
+  const compiled = compileOnce(input);
   const contents = approved ? exportContents(ctx, projectId, input) : null;
-  const compiled = deps.compileBook(input);
   const report = buildReport(compiled);
 
   let blocked: HttpError | null = null;

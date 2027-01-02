@@ -440,6 +440,8 @@ export interface DraftPromptInput {
   /** The figures the writer may add; null when the book has none. */
   figures: FigureSetup | null;
   outside: boolean;
+  /** The author allowed outside material for this section only, because no source covers it. */
+  sectionOutside?: boolean;
   /** Figures other sections already show, one per line; empty when there are none. */
   bookFigures?: string;
   /** The book teaches this programming language; its lab examples are added separately. */
@@ -620,7 +622,8 @@ Write the section "${p.section.title}" (section id ${p.section.id}).
 Objectives:
 ${p.section.objectives.map((o) => `- ${o}`).join('\n') || '- (none given)'}
 Planned subsections: ${p.section.subsections || '(choose 0-4 yourself)'}
-Depth: ${p.section.depth} (about ${length} words)
+Depth: ${p.section.depth} (about ${length} words)${p.sectionOutside ? `
+The author allows outside material for this section, because the course sources do not cover it. For this section, this replaces the rule to stay within the evidence: write the standard, uncontroversial textbook treatment of the objectives, never contradict the notes when there are any, and add no marker to a paragraph the notes do not support.` : ''}
 Answer in the format of the instructions: the section, a line holding only ${META_SEPARATOR}, then the JSON object.`,
   };
 }

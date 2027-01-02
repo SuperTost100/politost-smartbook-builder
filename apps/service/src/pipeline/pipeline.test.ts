@@ -2756,6 +2756,15 @@ describe('7, 8, 9. revising keeps citations, is checkpointed and supersedes', ()
     assert.equal(rev.status, 'current');
   });
 
+  test('a passage sent with no instruction is rewritten by the writer, which is told what to do with it', async () => {
+    seedOutline([['c1', ['s1']]]);
+    seedRevision('s1', 'Prima frase.\n\nSeconda frase.');
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 1, text: 'Seconda frase, più chiara.' }] }), answer(checkGood([1])));
+    const r = await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', instruction: '', selection: 'Seconda frase.' }));
+    assert.match(fake.calls[0].prompt, /clearer and with the same content\. Rewrite this passage: "Seconda frase\."/);
+    assert.equal(ctx.db.get<{ markdown: string }>('SELECT markdown FROM content_revisions WHERE id = ?', r.revId!)!.markdown, 'Prima frase.\n\nSeconda frase, più chiara.');
+  });
+
   test('same task again: no second model call and no second proposal; a new task supersedes the older pending proposal', async () => {
     seedOutline([['c1', ['s1']]]);
     const head = seedRevision('s1', 'Testo.');

@@ -18,7 +18,7 @@
 
 /* The changed items are lines of one card, not cards inside it. */
 .ex2-changes .pt-fold { border-width: 1px 0 0; border-radius: 0; }
-.ex2-num { display: inline-block; min-width: 2.5em; font: 500 13px/20px var(--font-mono); color: var(--ink-muted); }
+.ex2-num { display: inline-block; min-width: 2.5em; margin-right: 0.5em; font: 500 13px/20px var(--font-mono); color: var(--ink-muted); }
 .ex2-excerpt { display: block; font-weight: 400; font-size: 14px; color: var(--ink-muted); }
 .ex2-change { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
 .ex2-change .ui-muted { font-size: 14px; }

@@ -1,15 +1,18 @@
 // Plan: the common index and per-chapter teaching plans, proposed by the planner model.
-import { outlineSchema, subjectProfileOf, type Outline, type OutlineChapter, type OutlineSection } from '@smartbuilder/domain';
+import { outlineSchema, subjectProfileOf, type Outline, type OutlineChapter, type OutlineRevision, type OutlineSection } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { runRole } from '../llm/index.ts';
 import { TaskError, WaitForUser, type TaskContext } from '../queue/queue.ts';
 import { chapterPlanPrompt, chapterPlanSchema, outlinePrompt, plannedOutlineSchema, programItemsText, type ChapterPlan } from './prompts.ts';
-import { readyProgram } from '../repo/program.ts';
+import { examAnswer, readyProgram } from '../repo/program.ts';
 import { appendExamGuides, chapterExamStats, chapterTopicIds, examFrequency, examLabel, examSessionTotal, examSymbols, frequencyWord, type ExamQuestionRef } from './exam.ts';
 import { sourceIndexesText } from './prepare.ts';
 import { loadOutline, loadProject, loadTopics, slugify, truncate } from './util.ts';
 import { inBookSql } from '../repo/util.ts';
+import { sectionsToSettle } from '../repo/coverage.ts';
+import { approveOutline, getOutlineRevision } from '../repo/outline.ts';
+import { startRun } from './runs.ts';
 
 export async function outlinePlan(ctx: AppContext, t: TaskContext) {
   const projectId = t.task.projectId;
@@ -30,7 +33,9 @@ export async function outlinePlan(ctx: AppContext, t: TaskContext) {
   const { data, route } = await runRole(ctx, {
     role: 'planner',
     ...outlinePrompt({
-      title: project.title, subject: project.subject, language: project.language, audience: project.audience, goals: project.goals, topics: topicText,
+      title: project.title, subject: project.subject, language: project.language, audience: project.audience,
+      // With a program, the author's answer about the exam is part of the exam format.
+      goals: [project.goals, program ? '' : examAnswer(project.options)].filter(Boolean).join('\n'), topics: topicText,
       indexes: sourceIndexesText(ctx, resources), sessions, program: program ? { items: program.items, exam: program.examFormat } : undefined, profile: subjectProfileOf(project),
     }),
     schema: plannedOutlineSchema, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
@@ -68,6 +73,26 @@ export async function outlinePlan(ctx: AppContext, t: TaskContext) {
   ctx.db.run(`UPDATE projects SET stage = 'outline', updated_at = ? WHERE id = ?`, now(), projectId);
   ctx.events.emit('outline.created', { revId, model: route.model }, { projectId, runId: t.task.runId });
   return { revId, chapters: outline.chapters.length, sections: outline.chapters.reduce((n, c) => n + c.sections.length, 0), examGuides: guides };
+}
+
+/** Why an outline cannot be approved yet: sections with no source that still need a choice. Null when it can. An outline approved before keeps its approval, whatever it was approved with. */
+export function approvalHold(ctx: AppContext, projectId: string, rev: Pick<OutlineRevision, 'approvedAt' | 'outline'>): { message: string; action: string } | null {
+  const open = rev.approvedAt ? 0 : sectionsToSettle(ctx, projectId, rev.outline);
+  if (!open) return null;
+  return { message: open === 1 ? 'One section has no source material.' : `${open} sections have no source material.`, action: 'For each one, add sources, allow outside material or remove it. Then approve the outline.' };
+}
+
+/**
+ * Approves the outline a plan job just wrote and starts the writing, in a book that does not wait for the author. An outline
+ * that needs their choice stays unapproved, as when they approve it themselves, and the job says so.
+ */
+export async function outlineAutoApprove(ctx: AppContext, t: TaskContext) {
+  const { projectId } = t.task;
+  const { revId } = t.deps.outline as { revId: string };
+  const hold = approvalHold(ctx, projectId, getOutlineRevision(ctx, projectId, revId));
+  if (hold) return { revId, approved: false, warning: `${hold.message} ${hold.action}` };
+  approveOutline(ctx, projectId, revId);
+  return { revId, generateRun: startRun(ctx, projectId, 'generate').id };
 }
 
 /**

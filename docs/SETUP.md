@@ -36,7 +36,7 @@ The work is split into five jobs: read and sort, plan, write, draw, and check. E
 - Reading pages needs a model that accepts images (Claude, Codex or Antigravity).
 - Calls through Cursor to Claude models are billed at API prices, so use Claude Code for those.
 - When a subscription hits its limit, the task waits and resumes after the reset, or switches to the second model. Nothing is lost. A provider that reported a limit gets no further calls until its reset, and Connections shows how much of the week each plan has used (Claude Code, Codex and Antigravity).
-- A book can stay on Claude whatever happens: *When Claude usage runs out* in Book setup removes the second model of every step that starts on Claude for that book, so its tasks wait for the reset.
+- A book can stay on Claude whatever happens: *When Claude usage runs out* in Setup removes the second model of every step that starts on Claude for that book, so its tasks wait for the reset.
 
 ### The service's own CLI homes
 
@@ -63,7 +63,7 @@ Settings live in two places.
 - *Stock photos*: a free [Pixabay](https://pixabay.com/api/docs/) or [Pexels](https://www.pexels.com/api/) key. Wikimedia Commons needs none and is always searched. The keys are stored in the data folder, and the service never sends them back to the browser.
 - *Usage*: the calls, tokens, cached share, failures and timeouts of the last 30 days per provider. It is read-only.
 
-**Book setup** holds what belongs to one book: language, audience and goals, the course program, the subject area, the figure policy (*Where they help* or *Generous*), the circuit symbols (shown for physics and electronics), the lab language, which extras to write, exercises per topic, the first-chapter gate, what Align book does with off-program sections and *When Claude usage runs out*. The writer's self-check has no screen yet (see [How a book is made](WORKFLOW.md#writing)).
+**Setup** holds what belongs to one book: language, audience and goals, the course program, the subject area, the figure policy (*Where they help* or *Generous*), the circuit symbols (shown for physics and electronics), the lab language, which extras to write, exercises per topic, the first-chapter gate, what Align book does with off-program sections and *When Claude usage runs out*. The writer's self-check has no screen yet (see [How a book is made](WORKFLOW.md#writing)).
 
 ## NotebookLM
 

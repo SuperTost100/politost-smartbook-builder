@@ -13,6 +13,7 @@ export const qk = {
   resources: (pid: string) => ['resources', pid] as const,
   pages: (rid: string) => ['pages', rid] as const,
   links: (pid: string) => ['links', pid] as const,
+  sourcesState: (pid: string) => ['sources-state', pid] as const,
   page: (rid: string, idx: number) => ['page', rid, idx] as const,
   sourceIndex: (rid: string) => ['source-index', rid] as const,
   topics: (pid: string) => ['topics', pid] as const,
@@ -47,6 +48,9 @@ export const useResources = (pid: string | undefined) =>
   useQuery({ queryKey: qk.resources(pid ?? ''), queryFn: () => api('GET /api/projects/:id/resources', { params: { id: pid! } }), enabled: !!pid });
 export const useLinks = (pid: string | undefined) =>
   useQuery({ queryKey: qk.links(pid ?? ''), queryFn: () => api('GET /api/projects/:id/links', { params: { id: pid! } }), enabled: !!pid });
+/** Counts of every source: pages read and waiting, links, and which files need the author. */
+export const useSourcesState = (pid: string | undefined) =>
+  useQuery({ queryKey: qk.sourcesState(pid ?? ''), queryFn: () => api('GET /api/projects/:id/sources/state', { params: { id: pid! } }), enabled: !!pid });
 export const useTopics = (pid: string | undefined) =>
   useQuery({ queryKey: qk.topics(pid ?? ''), queryFn: () => api('GET /api/projects/:id/topics', { params: { id: pid! } }), enabled: !!pid });
 export const useOutline = (pid: string | undefined) =>

@@ -1,11 +1,10 @@
 import type { AppContext } from '../context.ts';
-import { now } from '../db/db.ts';
 import { syncNotebook } from '../evidence/index.ts';
 import type { TaskContext } from '../queue/queue.ts';
 import { alignApply, alignCheck } from './align.ts';
 import { chapterIntro, sectionDraft, sectionEvidence } from './draft.ts';
 import { chapterEnrich, enrichGraph, enrichIde } from './enrich.ts';
-import { gate, outlinePlan, chapterPlan } from './plan.ts';
+import { gate, outlineAutoApprove, outlinePlan, chapterPlan } from './plan.ts';
 import { chapterPractice, practiceDone, practiceGenerate, questionImport, questionRevise, questionVerify, sessionImport } from './practice.ts';
 import { resourceSplit } from './examSplit.ts';
 import { resourceExtract, resourceIndex, resourceQuestions, topicsMap } from './prepare.ts';
@@ -14,7 +13,6 @@ import { sectionFigures } from './figures.ts';
 import { figureDraw, figurePlot, figureRedraw } from './figureEdit.ts';
 import { chapterReview, sectionRevise } from './review.ts';
 import { programParse } from './program.ts';
-import { startRun } from './runs.ts';
 
 /** Registers every task handler with the queue. */
 export function registerHandlers(ctx: AppContext) {
@@ -27,13 +25,7 @@ export function registerHandlers(ctx: AppContext) {
   q.register('notebook.sync', h(async (c, t) => syncNotebook(c, t.task.projectId, t.signal)));
   q.register('topics.map', h(topicsMap));
   q.register('outline.plan', h(outlinePlan));
-  q.register('outline.autoapprove', h(async (c, t) => {
-    const revId = (t.deps.outline as { revId: string }).revId;
-    c.db.run('UPDATE outline_revisions SET approved_at = ? WHERE id = ?', now(), revId);
-    c.db.run('UPDATE projects SET outline_rev_id = ?, updated_at = ? WHERE id = ?', revId, now(), t.task.projectId);
-    const run = startRun(c, t.task.projectId, 'generate');
-    return { revId, generateRun: run.id };
-  }));
+  q.register('outline.autoapprove', h(outlineAutoApprove));
   q.register('gate', h(gate));
   q.register('chapter.plan', h(chapterPlan));
   q.register('section.evidence', h(sectionEvidence));

@@ -148,17 +148,19 @@ async function storeLinkSource(
 // ---------- reading ----------
 
 /**
- * Starts reading links. Without ids: every ticked link that is found, unreadable or failed. With ids: those links, ticked
- * on the way, in any state but reading and read. Returns the links that started.
+ * Starts reading links. Without ids: every ticked link that is found, unreadable or failed, or with `resourceIds` the
+ * ticked links of those files that are not opened yet. With link ids: those links, ticked on the way, in any state but
+ * reading and read. Returns the links that started.
  */
-export function readLinks(ctx: AppContext, projectId: string, linkIds?: string[]): ResourceLink[] {
+export function readLinks(ctx: AppContext, projectId: string, linkIds?: string[], resourceIds?: string[]): ResourceLink[] {
   const chosen = linkIds
     ? linkIds.map((id) => {
       const l = getLink(ctx, id);
       if (l.projectId !== projectId) throw new HttpError(404, 'not_found', 'This link was not found in this book.', 'Reload the page.');
       return l;
     }).filter((l) => l.state !== 'reading' && l.state !== 'read')
-    : listLinks(ctx, projectId).filter((l) => l.ticked && (l.state === 'found' || l.state === 'unreadable' || l.state === 'failed'));
+    : listLinks(ctx, projectId).filter((l) => l.ticked && (l.state === 'found' || l.state === 'unreadable' || (l.state === 'failed' && !resourceIds))
+      && (!resourceIds || resourceIds.includes(l.resourceId)));
   // Links the owner picks are ticked by his choice; the others are ticked already.
   return chosen.map((l) => start(ctx, updateLink(ctx, l.id, linkIds ? { ticked: true, tickedByOwner: true } : {}), (current) => readOne(ctx, current)));
 }

@@ -5,6 +5,10 @@ import { badInput, conflict, notFound } from './errors.ts';
 import { getProject, setStage } from './projects.ts';
 import type { Rec } from './util.ts';
 
+const TYPING = 'typing';
+/** Saves made while the author types share one revision until they pause this long. */
+const SITTING_MS = 30 * 60_000;
+
 export function mapOutlineRevision(r: Rec): OutlineRevision {
   return {
     id: r.id, projectId: r.project_id, outline: outlineSchema.parse(json(r.outline, { chapters: [] })), origin: r.origin,
@@ -56,25 +60,36 @@ export function checkOutlineIds(outline: Outline): void {
 /**
  * Saves a new outline revision. Human saves pass the revision they edited as baseRevId; the save fails with 409
  * when a newer revision exists. Pipeline code passes `check: false` for AI outlines.
+ * A save made while typing takes the place of the typing save before it, under a new id so that a second window still gets
+ * its 409. The history then keeps one revision per sitting. A save that removes a chapter or a section never replaces one.
  */
 export function saveOutline(
   ctx: AppContext, projectId: string,
-  input: { outline: Outline; baseRevId: string | null; origin?: 'ai' | 'human'; note?: string; check?: boolean },
+  input: { outline: Outline; baseRevId: string | null; origin?: 'ai' | 'human'; note?: string; check?: boolean; typing?: boolean },
 ): OutlineRevision {
   return ctx.db.tx(() => {
     getProject(ctx, projectId);
     checkOutlineIds(input.outline);
+    const head = latestOutlineRevision(ctx, projectId);
     if (input.check !== false) {
-      const head = latestOutlineRevision(ctx, projectId);
       if ((head?.id ?? null) !== input.baseRevId) {
         throw conflict('The outline was changed somewhere else since you opened it.', 'Reload to see the latest version, then reapply your edit.');
       }
     }
     const id = newId();
-    ctx.db.insert('outline_revisions', { id, project_id: projectId, outline: input.outline, origin: input.origin ?? 'human', note: input.note ?? '', created_at: now() });
+    ctx.db.insert('outline_revisions', { id, project_id: projectId, outline: input.outline, origin: input.origin ?? 'human', note: input.note ?? (input.typing ? TYPING : ''), created_at: now() });
+    if (input.typing && head && replaceable(ctx, head, input.outline)) ctx.db.run('DELETE FROM outline_revisions WHERE id = ?', head.id);
     ctx.db.update('projects', projectId, { updated_at: now() });
     return getOutlineRevision(ctx, projectId, id);
   });
+}
+
+/** A recent typing save that nothing points to, and whose chapters and sections are all still in the new outline. */
+function replaceable(ctx: AppContext, head: OutlineRevision, next: Outline): boolean {
+  if (head.note !== TYPING || head.approvedAt || Date.now() - Date.parse(head.createdAt) > SITTING_MS) return false;
+  if (ctx.db.get('SELECT 1 FROM alignment_reports WHERE outline_rev_id = ? UNION SELECT 1 FROM chapter_plans WHERE outline_rev_id = ? UNION SELECT 1 FROM projects WHERE outline_rev_id = ?', head.id, head.id, head.id)) return false;
+  const ids = new Set(next.chapters.flatMap((c) => [c.id, ...c.sections.map((s) => s.id)]));
+  return head.outline.chapters.every((c) => ids.has(c.id) && c.sections.every((s) => ids.has(s.id)));
 }
 
 /** Marks a revision approved, makes it the project's outline and moves the project to drafting. */

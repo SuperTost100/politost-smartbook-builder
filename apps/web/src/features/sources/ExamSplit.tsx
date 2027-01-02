@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Resource, SplitWarning } from '@smartbuilder/domain';
+import type { Resource, RunSummary, SplitWarning } from '@smartbuilder/domain';
 import { api, describeError } from '../../lib/api';
-import { qk, useRun, useRuns } from '../../lib/queries';
+import { qk, useRun } from '../../lib/queries';
 import { TERMINAL_RUN, plural } from '../../lib/format';
 import { Icon } from '../../components/Icon';
 import { useToast } from '../../components/Toast';
@@ -25,22 +25,21 @@ const TASK_DONE = new Set(['succeeded', 'failed', 'cancelled', 'skipped']);
 /**
  * The block under an exam file whose split looks wrong or whose AI split just ended badly: what happened, "Split with AI" and
  * "Mark as not an exam". It stays mounted for every source. The AI split being watched is not kept in the row: it is found
- * again from the newest Prepare run, whose `resource.split` task names the file, so the row is right after a visit to the run.
+ * again from the newest Prepare run (`mapRun`), whose `resource.split` task names the file, so the row is right after a visit to the job.
  */
-export function ExamSplit({ r, pid }: { r: Resource; pid: string }) {
+export function ExamSplit({ r, pid, mapRun }: { r: Resource; pid: string; mapRun: RunSummary | null }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [refused, setRefused] = useState<{ message: string; action?: string } | null>(null);
   const [marked, setMarked] = useState(false);
-  const runs = useRuns(pid).data;
   // An AI split is a Prepare run, and a newer Prepare run replaces the earlier one in the row.
-  const latest = r.role === 'exams' ? runs?.find((x) => x.kind === 'prepare') : undefined;
+  const latest = r.role === 'exams' ? mapRun : undefined;
   const run = useRun(latest?.id, !!latest && !TERMINAL_RUN.has(latest.status)).data;
   const task = run?.tasks.find((t) => t.kind === 'resource.split' && t.resourceId === r.id);
   const busy = !!task && !TASK_DONE.has(task.state) && !TERMINAL_RUN.has(run!.status);
-  // Until the runs and the tasks of an active Prepare run have loaded, the row cannot know whether a split is under way.
-  const tracking = runs === undefined || (!!latest && !TERMINAL_RUN.has(latest.status) && run === undefined);
-  const refresh = () => { void qc.invalidateQueries({ queryKey: qk.resources(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); };
+  // Until the tasks of an active Prepare run have loaded, the row cannot know whether a split is under way.
+  const tracking = !!latest && !TERMINAL_RUN.has(latest.status) && run === undefined;
+  const refresh = () => { for (const queryKey of [qk.resources(pid), qk.sourcesState(pid), qk.project(pid)]) void qc.invalidateQueries({ queryKey }); };
 
   // The toast belongs to the person who watched the split run, so it needs the row to have seen it busy.
   const wasBusy = useRef(false);
@@ -63,7 +62,7 @@ export function ExamSplit({ r, pid }: { r: Resource; pid: string }) {
     if (task.state === 'failed') { kept = true; result = `The split with AI failed, so the file keeps the split it had.${task.error ? ` ${task.error.message}` : ''}`; }
     else if (task.state === 'cancelled') { kept = true; result = 'The split with AI was cancelled, so the file keeps the split it had.'; }
     else if (task.state === 'succeeded' && task.applied === false) { kept = true; result = `${warning ?? `The AI split of ${r.filename} was not applied.`} The file keeps the split it had.`; }
-    else if (task.state === 'succeeded' && task.applied && afterwards) result = `The new split was saved, but the run ${run.status === 'failed' ? 'failed' : 'was cancelled'} afterwards, so the topics may not use it yet.`;
+    else if (task.state === 'succeeded' && task.applied && afterwards) result = `The new split was saved, but the job ${run.status === 'failed' ? 'failed' : 'was cancelled'} afterwards, so the topics may not use it yet.`;
   }
 
   const split = useMutation({
@@ -71,7 +70,7 @@ export function ExamSplit({ r, pid }: { r: Resource; pid: string }) {
     onMutate: () => setRefused(null),
     // Stays pending until the new run is in the cache, so the row never offers the split again in between.
     onSuccess: (started) => Promise.all([
-      qc.invalidateQueries({ queryKey: qk.runs(pid) }), qc.invalidateQueries({ queryKey: qk.project(pid) }),
+      qc.invalidateQueries({ queryKey: qk.sourcesState(pid) }), qc.invalidateQueries({ queryKey: qk.runs(pid) }), qc.invalidateQueries({ queryKey: qk.project(pid) }),
       qc.prefetchQuery({ queryKey: qk.run(started.id), queryFn: () => api('GET /api/runs/:runId', { params: { runId: started.id } }), staleTime: 0 }),
     ]),
     onError: (e) => { const d = describeError(e); setRefused({ message: d.message, action: d.action }); },
@@ -89,7 +88,7 @@ export function ExamSplit({ r, pid }: { r: Resource; pid: string }) {
         <span className="ui-spinner" aria-hidden="true" />
         <div className="so-warn__body">
           <span className="so-warn__title">Splitting {r.filename} with AI</span>
-          <span className="ui-muted">The model reads the first lines of each page and marks where each session and each question starts. <Link to={`/books/${pid}/run`}>Open run</Link></span>
+          <span className="ui-muted">The model reads the first lines of each page and marks where each session and each question starts. <Link to={`/books/${pid}/run/${latest!.id}`}>Open the job</Link></span>
         </div>
       </div>
     );
@@ -114,11 +113,11 @@ export function ExamSplit({ r, pid }: { r: Resource; pid: string }) {
       <div className="so-warn__body">
         <span className="so-warn__title">{found ? `${plural(r.splitSessions!, 'session')} and ${plural(r.splitQuestions!, 'question')} found in ${r.filename}` : `Split of ${r.filename} with AI`}</span>
         {found && <span className="ui-muted">{WHY[r.splitWarning!]}</span>}
-        {result && <span className="so-warn__result">{result} <Link to={`/books/${pid}/run`}>Open run</Link></span>}
-        {refused && <span className="so-warn__result">{refused.message}{refused.action ? ` ${refused.action}` : ''} <Link to={`/books/${pid}/run`}>Open run</Link></span>}
+        {result && <span className="so-warn__result">{result} <Link to={`/books/${pid}/run/${latest!.id}`}>Open the job</Link></span>}
+        {refused && <span className="so-warn__result">{refused.message}{refused.action ? ` ${refused.action}` : ''}{latest && <> <Link to={`/books/${pid}/run/${latest.id}`}>Open the job</Link></>}</span>}
         {(found || kept) && (
           <div className="so-warn__actions">
-            <button type="button" className="ui-btn ui-btn--sm ui-btn--accent" onClick={() => split.mutate()} disabled={tracking || split.isPending || role.isPending}><Icon name="sparkle" size={14} />{kept || refused ? 'Try again' : 'Split with AI'}</button>
+            <button type="button" className="ui-btn ui-btn--sm" onClick={() => split.mutate()} disabled={tracking || split.isPending || role.isPending}><Icon name="sparkle" size={14} />{kept || refused ? 'Try again' : 'Split with AI'}</button>
             {found && <button type="button" className="ui-btn ui-btn--sm" onClick={() => role.mutate('theory')} disabled={tracking || split.isPending || role.isPending}>Mark as not an exam</button>}
           </div>
         )}

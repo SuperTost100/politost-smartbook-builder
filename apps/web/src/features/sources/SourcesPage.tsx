@@ -1,21 +1,30 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { PageLight, Resource, ResourceLink, ResourceRole, RunSummary, Topic } from '@smartbuilder/domain';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Resource, ResourceRole, SourcesState } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
-import { qk, useLinks, useProject, useResources, useRuns, useTopics } from '../../lib/queries';
+import { qk, useProject, useResources, useSourcesState, useTopics } from '../../lib/queries';
 import { plural } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { Dialog, ConfirmDialog } from '../../components/Dialog';
+import { AiWorking, Fold, StepHead, WaitsForYou } from '../../components/Path';
 import { useToast } from '../../components/Toast';
-import { FileCard } from './FileCard';
-import { ROLES, hasPages, useEvidenceMode, usePages, useRouteLabel, useSourceActions, type SourceActions } from './data';
-import { beforeMapTopics, count, goesWithFile, hasText, inBook, linkView, listAnd, modelsPhrase, ownedByLink, pageState, pagesPhrase, readingStarted, runState, waitsForReading, waitsToOpen } from './model';
+import { FileDetail, type DetailProps } from './FileDetail';
+import { SplitFound } from './ExamSplit';
+import { NeedCard } from './NeedCard';
+import { NextStep } from './NextStep';
+import { ROLES, useReading, useRouteLabel, useSourceActions } from './data';
+import {
+  count, fileLine, goesWithFile, groupFiles, groupLine, inBook, isBusy, isExtracting, linkCounts, listAnd, modelsPhrase, ownedByLink, pagesCount, rowsOf, totals, unitOf, unreadOf, type Row,
+} from './model';
 import './sources.css';
 
 const ACCEPT = '.pdf,.docx,.pptx,.md,.markdown,application/pdf';
-const ACTIVE: RunSummary['status'][] = ['running', 'pausing', 'paused', 'waiting', 'cancelling'];
+/** Above this many files the groups start closed, and a field finds a file by name. */
+const LONG = 8;
+const NEEDS_SHOWN = 5;
+const NOTICE = 'Adding a file reads its text and finds its links on this computer, and sends nothing. Map topics, Split with AI and drafting a section send the files that are in the book when they run, including files added since: their text goes to the AI models, and the files go to NotebookLM when evidence is read there. Leave a file out of the book to keep it out of those steps.';
 
 /** What the toast says after a delete: how many questions read from the source went, and how many stayed as the author's own. */
 function deletedText(d: { removedQuestions: number; keptQuestions: number }) {
@@ -37,69 +46,196 @@ export default function SourcesPage() {
   const { rid } = useParams();
   const qc = useQueryClient();
   const toast = useToast();
+  // The first view is these two answers: the files and the counts of each. Pages, links and topics load when opened.
   const resources = useResources(pid);
-  const links = useLinks(pid);
+  const state = useSourcesState(pid);
+  const project = useProject(pid).data;
   const actions = useSourceActions(pid);
   const [role, setRole] = useState<ResourceRole>('theory');
   const [linkOpen, setLinkOpen] = useState(false);
   const [toDelete, setToDelete] = useState<Resource | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [find, setFind] = useState('');
+  const [allNeeds, setAllNeeds] = useState(false);
+  // One visit of /sources/<file>. It opens the file and drops a search that would hide it. A file closed afterwards stays closed.
+  const { key } = useLocation();
+  const visit = rid ? `${key}/${rid}` : null;
+  const [shown, setShown] = useState(visit);
+  const [shut, setShut] = useState(false);
+  if (visit !== shown) { setShown(visit); setShut(false); if (visit) setFind(''); }
+  const opening = shut ? null : visit;
+  const onShut = useCallback(() => setShut(true), []);
   const navigate = useNavigate();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const uploadRole = useRef<ResourceRole | null>(null);
 
   const list = useMemo(() => resources.data ?? [], [resources.data]);
+  const rows = useMemo(() => rowsOf(list, state.data?.sources ?? []), [list, state.data]);
   // A page only a link created sits under its deck and slide, not in the list of files. A file the author added keeps its
-  // own card even when a link reads the same content.
-  const files = list.filter((r) => !ownedByLink(r));
-  const children = useMemo(() => new Map(list.filter((r) => r.linkedFrom).map((r) => [r.id, r])), [list]);
-  const withPages = files.filter(hasPages);
-  // Every file's cards show its pages, while the next step waits only for the lists of the files in the book: a file left
-  // out whose list failed does not hold back the others.
-  const pageLists = usePages(withPages, inBook);
-  const { pages } = pageLists;
-  const linksOf = (id: string) => (links.data ?? []).filter((l) => l.resourceId === id);
-  // Without the list of links, the dialog cannot name them, so it says only that they go.
-  const going = toDelete && links.data ? goesWithFile(toDelete.id, links.data, list) : null;
+  // own line even when a link reads the same content.
+  const files = rows.filter((x) => !ownedByLink(x.r));
+  const linked = useMemo(() => new Map(list.filter((r) => r.linkedFrom).map((r) => [r.id, r])), [list]);
+  const byId = new Map(list.map((r) => [r.id, r]));
 
-  // Opened as /sources/<file>: bring that file into view.
-  const target = !!rid && files.some((r) => r.id === rid);
+  // A file that needed the author stays in the list for the visit, so settling it does not move the screen. A file the
+  // author has open in its group stays there too: ticking a link in it must not lift it away from under the pointer.
+  const seen = useRef(new Set<string>());
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  for (const x of rows) if (x.s.needsYou && !opened.has(x.r.id)) seen.current.add(x.r.id);
+  const onOpen = useCallback((id: string, open: boolean) => setOpened((was) => {
+    if (was.has(id) === open) return was;
+    const next = new Set(was);
+    if (open) next.add(id); else next.delete(id);
+    return next;
+  }), []);
+  const need = [...files, ...rows.filter((x) => ownedByLink(x.r))].filter((x) => seen.current.has(x.r.id));
+  const needCount = rows.filter((x) => x.s.needsYou).length;
+  // A button that would open one more card is not worth its place.
+  const showAll = allNeeds || need.length <= NEEDS_SHOWN + 1;
+  const busy = rows.filter((x) => isBusy(x) && !seen.current.has(x.r.id));
+
+  const ready = !!resources.data && !!state.data;
+  // Opened as /sources/<file>: bring its line into view.
+  const target = ready && !!rid && rows.some((x) => x.r.id === rid);
   useEffect(() => {
     if (target) document.getElementById(`file-${rid}`)?.scrollIntoView({ block: 'start' });
-  }, [rid, target]);
+  }, [rid, target, visit]);
 
+  const upload = useMutation({
+    mutationFn: ({ picked, as }: { picked: File[]; as: ResourceRole }) => {
+      const form = new FormData();
+      form.set('role', as);
+      for (const f of picked) form.append('file', f, f.name);
+      return api('POST /api/projects/:id/resources', { params: { id: pid }, form });
+    },
+    onSuccess: (r) => toast(addedText(r)),
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+    // A refused file does not keep the others out.
+    onSettled: () => { for (const queryKey of [qk.resources(pid), qk.sourcesState(pid), qk.project(pid)]) void qc.invalidateQueries({ queryKey }); },
+  });
+  const addFiles = (picked: FileList | File[] | null, as: ResourceRole) => {
+    const all = [...(picked ?? [])];
+    if (!all.length) return;
+    const ok = all.filter((f) => /\.(pdf|docx|pptx|md|markdown)$/i.test(f.name));
+    if (ok.length !== all.length) toast(`Skipped ${plural(all.length - ok.length, 'file')}: only PDF, DOCX, PPTX and Markdown are read.`);
+    if (ok.length) upload.mutate({ picked: ok, as });
+  };
+  /** Opens the file chooser. A better copy of a file takes that file's role. */
+  const choose = (as: ResourceRole | null = null) => { uploadRole.current = as; fileInput.current?.click(); };
+  const onDrop = (e: DragEvent) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files, role); };
+
+  // Without the list of links, the delete dialog cannot name the sources that go, so it says only that they go.
+  const links = useQuery({ queryKey: qk.links(pid), queryFn: () => api('GET /api/projects/:id/links', { params: { id: pid } }), enabled: !!toDelete });
+  const going = toDelete && links.data ? goesWithFile(toDelete.id, links.data, list) : null;
   const remove = useMutation({
     mutationFn: (r: Resource) => api('DELETE /api/resources/:rid', { params: { rid: r.id } }),
     onSuccess: (d, r) => { toast(deletedText(d)); setToDelete(null); actions.refresh(); if (rid === r.id) navigate(`/books/${pid}/sources`); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
 
+  const detail = (row: Row): DetailProps => ({ pid, row, linked, mapRun: state.data?.mapRun ?? null, actions, onDelete: setToDelete });
+  const first = ready && files.length === 0;
+  const long = files.length > LONG;
+  const needle = find.trim().toLowerCase();
+  const found = needle ? files.filter((x) => x.r.filename.toLowerCase().includes(needle)) : null;
+
+  const addRow = (
+    <div className="so-add">
+      <label className="so-inline" htmlFor="so-role">Role of new files</label>
+      <select id="so-role" className="ui-select ui-select--sm" value={role} onChange={(e) => setRole(e.target.value as ResourceRole)}>
+        {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+      </select>
+      <button type="button" className={`ui-btn${first ? ' ui-btn--accent' : ''}`} onClick={() => choose()} disabled={upload.isPending}>{upload.isPending ? <><span className="ui-spinner" />Adding…</> : first ? 'Choose files' : 'Add more files'}</button>
+      <button type="button" className="ui-btn" onClick={() => setLinkOpen(true)}><Icon name="link" />Add a link by hand</button>
+    </div>
+  );
+
   return (
-    <div className="ui-page ui-page--wide so-page">
-      <div className="ui-page__head">
-        <div>
-          <h1 className="ui-screen-title">Sources</h1>
-          <p className="ui-lede">Add your course material and check what the builder could read.</p>
-        </div>
-      </div>
+    <div className={`ui-page so-page${dragging ? ' is-over' : ''}`} onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
+      <StepHead step="sources" lede="Add your course material and check what the builder could read." />
+      <input ref={fileInput} type="file" multiple accept={ACCEPT} className="ui-sr" tabIndex={-1} aria-label="Choose source files" data-testid="source-file-input" onChange={(e) => { addFiles(e.target.files, uploadRole.current ?? role); uploadRole.current = null; e.target.value = ''; }} />
 
-      <Dropzone pid={pid} first={!resources.isLoading && !resources.error && files.length === 0} role={role} setRole={setRole} onAddLink={() => setLinkOpen(true)} onAdded={() => { void qc.invalidateQueries({ queryKey: qk.resources(pid) }); }} />
+      {!ready && !resources.error && !state.error && <div className="ui-skeleton so-skeleton" aria-label="Loading the sources" />}
+      {(resources.error || state.error) && <div className="ui-banner ui-banner--danger" role="alert">The sources could not be loaded. {errorText(resources.error ?? state.error)}</div>}
 
-      {resources.isLoading && <div className="ui-skeleton so-skeleton" aria-label="Loading the sources" />}
-      {resources.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(resources.error)}</div>}
-      {links.error && <div className="ui-banner ui-banner--warning" role="alert">The links of your files could not be loaded. {errorText(links.error)}</div>}
-
-      {files.length > 0 && (
-        <ul className="so-files" aria-label="Sources">
-          {files.map((r) => (
-            <FileCard key={r.id} pid={pid} r={r} pages={pages.get(r.id)} links={linksOf(r.id)} linked={children} actions={actions} highlighted={r.id === rid} onDelete={() => setToDelete(r)} />
-          ))}
-        </ul>
+      {first && (
+        <section className="so-first" aria-labelledby="so-first-title">
+          <h2 id="so-first-title" className="so-h2">Add your course material</h2>
+          <p>Notes, slides and past exams as PDF, DOCX, PPTX or Markdown. Drop them here or choose them.</p>
+          <p>{NOTICE}</p>
+          {addRow}
+        </section>
       )}
 
-      {files.length > 0 && (
-        <EndBlock
-          pid={pid} files={files} pages={pages} links={links.data ?? []} linked={children} actions={actions}
-          loading={pageLists.loading || links.isLoading} loadError={pageLists.error ?? links.error}
-        />
+      {ready && files.length > 0 && (
+        <>
+          <Totals pid={pid} files={files} rows={rows} state={state.data!} needs={needCount} outdated={project?.topicsOutdated === true}>
+            {(long || find) && (
+              <label className="so-find">
+                <span className="ui-sr">Find a file</span>
+                <input className="ui-input" type="search" placeholder="Find a file" value={find} onChange={(e) => setFind(e.target.value)} />
+              </label>
+            )}
+          </Totals>
+
+          {found ? (
+            <section className="so-block" aria-label="Files found">
+              <p role="status">{found.length ? `${count(found.length, 'file')} with "${find.trim()}" in the name.` : `No file has "${find.trim()}" in its name.`}</p>
+              {found.length > 0 && <FileList label="Files found" rows={found} detail={detail} rid={rid} opening={opening} onShut={onShut} onOpen={onOpen} />}
+            </section>
+          ) : (
+            <>
+              {need.length > 0 && (
+                <section className="so-block so-needs ui-card" aria-labelledby="so-needs-title">
+                  <div className="so-needs__head">
+                    <h2 id="so-needs-title" className="so-h2">Need you ({needCount})</h2>
+                    <ReadAll pid={pid} rows={need} mapped={!!state.data!.topics} />
+                  </div>
+                  <ul className="so-needs__list" aria-label="Files that need you">
+                    {need.filter((x, i) => showAll || i < NEEDS_SHOWN || x.r.id === rid).map((x) => (
+                      <NeedCardOf key={x.r.id} detail={detail(x)} from={x.r.linkedFrom && ownedByLink(x.r) ? `Read from a link on ${unitOf(byId.get(x.r.linkedFrom.resourceId) ?? x.r)} ${x.r.linkedFrom.page + 1} of ${byId.get(x.r.linkedFrom.resourceId)?.filename ?? 'another file'}` : null} rid={rid} opening={opening} onShut={onShut} choose={choose} />
+                    ))}
+                  </ul>
+                  {!showAll && <button type="button" className="ui-btn ui-btn--sm so-needs__more" onClick={() => setAllNeeds(true)}>Show all {need.length}</button>}
+                </section>
+              )}
+
+              {/* With the groups closed, a file being read would be out of sight. In a short book its open line says it. */}
+              {long && busy.length > 0 && (
+                <section className="so-block" aria-label="Being read">
+                  <h2 className="so-h2">Being read ({busy.length})</h2>
+                  <ul className="so-busy">
+                    {busy.map(({ r, s }) => (
+                      <li key={r.id}><AiWorking>{isExtracting(r) ? 'reading on this computer' : 'reading'}</AiWorking><span className="ui-wrap">{r.filename}</span>
+                        <span className="ui-muted">{isExtracting(r) ? 'Nothing is sent anywhere.' : listAnd([s.reading ? `${count(s.reading, unitOf(r))} with AI` : '', s.links.reading ? count(s.links.reading, 'link') : ''])}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {groupFiles(files).map((g) => {
+                const label = g.key === 'left-out' ? 'Left out of the book' : ROLES.find((x) => x.value === g.key)!.label;
+                return (
+                  <div key={g.key} className="so-role">
+                    <Fold title={label} level={2} meta={groupLine(g.rows, g.key === 'left-out')} defaultOpen={!long} openFor={g.rows.some((x) => x.r.id === rid && !seen.current.has(x.r.id)) ? opening : null}>
+                      <FileList label={`${label} files`} rows={g.rows} detail={detail} rid={rid} opening={opening} onShut={onShut} listed={seen.current} onOpen={onOpen} />
+                    </Fold>
+                  </div>
+                );
+              })}
+            </>
+          )}
+
+          {addRow}
+          <details className="so-notice">
+            <summary>What happens to a file you add</summary>
+            <p className="ui-muted">{NOTICE}</p>
+          </details>
+        </>
       )}
+
+      {ready && <NextStep pid={pid} files={files} rows={rows} state={state.data!} project={project} />}
 
       <AddLink open={linkOpen} onClose={() => setLinkOpen(false)} projectId={pid} defaultRole={role} onAdded={actions.refresh} />
       <ConfirmDialog
@@ -116,217 +252,89 @@ export default function SourcesPage() {
   );
 }
 
-function Dropzone({ pid, first, role, setRole, onAddLink, onAdded }: { pid: string; first: boolean; role: ResourceRole; setRole: (r: ResourceRole) => void; onAddLink: () => void; onAdded: () => void }) {
-  const toast = useToast();
-  const [dragging, setDragging] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const upload = useMutation({
-    mutationFn: (files: File[]) => {
-      const form = new FormData();
-      form.set('role', role);
-      for (const f of files) form.append('file', f, f.name);
-      return api('POST /api/projects/:id/resources', { params: { id: pid }, form });
-    },
-    onSuccess: (r) => toast(addedText(r)),
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-    onSettled: onAdded, // a refused file does not keep the others out
-  });
-  const addFiles = (list: FileList | File[] | null) => {
-    const files = [...(list ?? [])];
-    if (!files.length) return;
-    const ok = files.filter((f) => /\.(pdf|docx|pptx|md|markdown)$/i.test(f.name));
-    if (ok.length !== files.length) toast(`Skipped ${plural(files.length - ok.length, 'file')}: only PDF, DOCX, PPTX and Markdown are read.`);
-    if (ok.length) upload.mutate(ok);
-  };
-  const onDrop = (e: DragEvent) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); };
-  return (
-    <section
-      className={`so-drop${dragging ? ' is-over' : ''}${first ? ' is-first' : ''}`}
-      aria-labelledby="so-drop-title"
-      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={onDrop}
-    >
-      <h2 id="so-drop-title" className="so-drop__title"><Icon name="upload" size={18} />{first ? 'Add your course material' : 'Add more material'}</h2>
-      <p>Notes, slides and past exams as PDF, DOCX, PPTX or Markdown. Drop them here or choose them.</p>
-      <p className="so-notice">Adding a file reads its text and finds its links on this computer, and sends nothing. Map topics, Split with AI and drafting a section send the files that are in the book when they run, including files added since: their text goes to the AI models, and the files go to NotebookLM when evidence is read there. Leave a file out of the book to keep it out of those steps.</p>
-      <div className="so-drop__actions">
-        <label className="so-inline" htmlFor="so-role">Role of new files</label>
-        <select id="so-role" className="ui-select ui-select--sm" value={role} onChange={(e) => setRole(e.target.value as ResourceRole)}>
-          {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-        </select>
-        <input ref={fileInput} type="file" multiple accept={ACCEPT} className="ui-sr" tabIndex={-1} aria-label="Choose source files" data-testid="source-file-input" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
-        <button type="button" className={`ui-btn${first ? ' ui-btn--accent' : ''}`} onClick={() => fileInput.current?.click()} disabled={upload.isPending}>{upload.isPending ? <><span className="ui-spinner" />Adding…</> : 'Choose files'}</button>
-        <button type="button" className="ui-btn" onClick={onAddLink}><Icon name="link" />Add a link by hand</button>
-      </div>
-    </section>
-  );
-}
-
-/** The block at the end of the screen: what the next button does, before the click, and where the book stands. */
-function EndBlock({ pid, files, pages, links, linked, actions, loading, loadError }: {
-  pid: string; files: Resource[]; pages: Map<string, PageLight[]>; links: ResourceLink[]; linked: Map<string, Resource>; actions: SourceActions;
-  /** The page or link lists are still loading, or one of them failed: the screen does not know yet what waits for reading. */
-  loading: boolean; loadError: unknown;
-}) {
-  const toast = useToast();
-  const qc = useQueryClient();
-  const runs = useRuns(pid);
-  const topics = useTopics(pid);
-  const outdated = useProject(pid).data?.topicsOutdated === true;
-  const evidence = useEvidenceMode();
+function NeedCardOf({ detail, from, rid, opening, onShut, choose }: { detail: DetailProps; from: string | null; rid: string | undefined; opening: string | null; onShut: () => void; choose: (as: ResourceRole) => void }) {
+  const named = detail.row.r.id === rid;
   const vision = useRouteLabel('vision');
-  const editor = useRouteLabel('editor');
-  const bulk = useRouteLabel('bulk');
-  const included = files.filter(inBook);
-  const includedIds = new Set(included.map((r) => r.id));
-  const fileLinks = links.filter((l) => includedIds.has(l.resourceId));
+  return <NeedCard {...detail} context={from} openFor={named ? opening : null} onShut={named ? onShut : () => {}} visionModel={modelsPhrase([vision]) || 'the vision model'} onBetterCopy={() => choose(detail.row.r.role)} />;
+}
 
-  const perFile = included.filter((r) => pages.has(r.id)).map((r) => ({ r, states: pages.get(r.id)!.map(pageState), pages: pages.get(r.id)! }));
-  const todo = perFile.map((f) => ({ r: f.r, slides: f.r.slides, idx: f.pages.filter((_, i) => waitsForReading(f.states[i])).map((p) => p.idx) })).filter((f) => f.idx.length);
-  const readingPages = perFile.map((f) => ({ slides: f.r.slides, n: f.states.filter((s) => s === 'reading').length })).filter((g) => g.n);
-  const toOpen = fileLinks.filter(waitsToOpen);
-  const readingLinks = fileLinks.filter((l) => l.state === 'reading');
-  const stillLocal = included.filter((r) => r.status === 'queued' || r.status === 'extracting');
-  const prepareRuns = (runs.data ?? []).filter((r) => r.kind === 'prepare');
-  const active = prepareRuns.find((r) => ACTIVE.includes(r.status));
-  const last = prepareRuns[0];
-
-  const read = useMutation({
-    mutationFn: async () => {
-      for (const f of todo) await api('POST /api/resources/:rid/pages/read', { params: { rid: f.r.id }, body: { pages: f.idx } });
-      if (toOpen.length) await api('POST /api/projects/:id/links/read', { params: { id: pid }, body: { linkIds: toOpen.map((l) => l.id) } });
-    },
-    onSettled: actions.refresh,
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
-  const mapTopics = useMutation({
-    mutationFn: () => api('POST /api/projects/:id/runs', { params: { id: pid }, body: { kind: 'prepare' } }),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: qk.runs(pid) }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); },
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
-
-  const decks = included.filter((r) => r.slides).length;
-  const fileParts = [decks ? count(decks, 'deck') : '', included.length - decks ? count(included.length - decks, 'file') : ''];
-  const filesPhrase = listAnd(fileParts);
-  // The linked pages Map topics sends, counted with the service's rule: a page of a deck left out stays out.
-  const linkedRead = [...linked.values()].filter((c) => ownedByLink(c) && inBook(c)).length;
-  const sentPhrase = listAnd([...fileParts, linkedRead ? count(linkedRead, 'linked page') : '']);
-
-  let body: React.ReactNode;
-  let buttons: React.ReactNode = null;
-  let extra: React.ReactNode = null;
-
-  if (!included.length) {
-    body = <p><b>Every file is left out of the book.</b> Include at least one to read it and map its topics.</p>;
-  } else if (stillLocal.length) {
-    body = <p role="status"><span className="ui-spinner" /> <b>Reading the text of {count(stillLocal.length, 'file')} on this computer.</b> The next step appears when it has finished.</p>;
-  } else if (loading) {
-    body = <p role="status"><span className="ui-spinner" /> <b>Checking which slides and links still need reading.</b></p>;
-  } else if (loadError) {
-    body = <p role="alert"><b>The screen could not check which slides and links still need reading.</b> {errorText(loadError)} Reload the page to see the next step.</p>;
-  } else if (readingPages.length || readingLinks.length) {
-    const what = listAnd([pagesPhrase(readingPages), readingLinks.length ? count(readingLinks.length, 'link') : '']);
-    body = <><p role="status"><b>Reading {what}.</b> You can leave this page, and the reading goes on.</p><div className="so-bar" role="progressbar" aria-label="Reading" /></>;
-    buttons = <button type="button" className="ui-btn" disabled>Reading</button>;
-  } else if (todo.length || toOpen.length) {
-    const pagesText = pagesPhrase(todo.map((f) => ({ slides: f.slides, n: f.idx.length })));
-    const unread = listAnd([pagesText, toOpen.length ? count(toOpen.length, 'link') : '']);
-    const unreadOne = todo.reduce((n, f) => n + f.idx.length, toOpen.length) === 1;
-    const label = `Read ${unread}`;
-    const sends = listAnd([
-      todo.length ? `sends the images of ${pagesText} to ${modelsPhrase([vision]) || 'the vision model'}` : '',
-      toOpen.length ? `opens the ${count(toOpen.length, 'ticked link')}` : '',
-    ]);
-    const garbledAddress = toOpen.some((l) => l.state === 'unreadable') ? ` A garbled address is read from its slide image by the same model.` : '';
-    const untouched = perFile.every((f) => !f.states.some((s) => s === 'ai' || s === 'failed')) && !links.some((l) => !['found', 'unreadable'].includes(l.state)) && !prepareRuns.length;
-    body = (
-      <>
-        <p><b>{untouched ? `${filesPhrase} added. Nothing has left this computer.` : `${unread} ${unreadOne ? 'is' : 'are'} still unread.`}</b></p>
-        <p>The button {sends}.{garbledAddress} Nothing goes to NotebookLM yet. Map topics comes next, once {beforeMapTopics(todo.map((f) => ({ slides: f.slides })), toOpen.length)}.</p>
-      </>
-    );
-    buttons = <button type="button" className="ui-btn ui-btn--accent" disabled={read.isPending} onClick={() => read.mutate()}>{read.isPending ? <><span className="ui-spinner" />Starting…</> : label}</button>;
-  } else if (active) {
-    const state = runState('Map topics', active);
-    body = state.moving
-      ? <><p role="status"><b>{state.title}</b> It reads {sentPhrase}.</p><div className="so-bar" role="progressbar" aria-label={state.title} /></>
-      : <p role="status"><b>{state.title}</b> {state.detail ?? `It reads ${sentPhrase}.`}</p>;
-    buttons = <><button type="button" className="ui-btn" disabled>{state.title.slice(0, -1)}</button><Link className="ui-btn ui-btn--link" to={`/books/${pid}/run`}>Open run</Link></>;
-  } else {
-    const open = openPoints(perFile.map((f) => f.states), fileLinks);
-    const allPages = perFile.reduce((s, f) => s + f.states.length, 0);
-    const readPages = perFile.reduce((s, f) => s + f.pages.filter(hasText).length, 0);
-    const unitWord = perFile.every((f) => f.r.slides) ? 'slides' : 'pages';
-    const failedLinks = fileLinks.filter((l) => ['blocked', 'dead', 'failed'].includes(linkView(l, true))).length;
-    const notChosen = fileLinks.filter((l) => linkView(l, readingStarted(links.filter((x) => x.resourceId === l.resourceId))) === 'not-chosen').length;
-    const waiting = fileLinks.filter((l) => l.state === 'offered').length;
-    const readLinks = fileLinks.filter((l) => l.state === 'read').length;
-    const sum = [
-      allPages ? `${readPages} of ${allPages} ${unitWord} read.` : '',
-      fileLinks.length ? `${readLinks} of ${count(fileLinks.length, 'link')} read${failedLinks ? `, ${failedLinks} could not be read` : ''}${notChosen ? `, ${notChosen} not chosen` : ''}.` : '',
-      waiting ? `${count(waiting, 'document waits', 'documents wait')} for your choice.` : '',
-    ].filter(Boolean).join(' ');
-    const models = modelsPhrase([editor, bulk]);
-    const sends = evidence === 'notebooklm'
-      ? `It sends their text to ${models || 'the AI models'} and uploads the files to NotebookLM.`
-      : evidence === 'local'
-        ? `It sends their text to ${models || 'the AI models'}. Evidence is searched on this computer, so nothing goes to NotebookLM.`
-        : `It sends their text to ${models || 'the AI models'}, and the files to NotebookLM if evidence is read there.`;
-    const mapped = (topics.data?.length ?? 0) > 0 && last?.status === 'completed';
-    const failed = last && (last.status === 'failed' || last.status === 'cancelled');
-    if (failed) {
-      body = <><p><b>Map topics {last.status === 'failed' ? 'failed' : 'was cancelled'}.</b> The Run panel shows which step stopped and why.</p><p>{sum}</p><p>{sends}</p></>;
-      buttons = <><button type="button" className="ui-btn ui-btn--accent" disabled={mapTopics.isPending} onClick={() => mapTopics.mutate()}>Map topics again</button><Link className="ui-btn" to={`/books/${pid}/run`}>Open run</Link></>;
-    } else if (mapped && outdated) {
-      body = (
-        <>
-          <p><b>The topics are out of date.</b> The sources changed after Map topics found these {count(topics.data!.length, 'topic')}.</p>
-          {sum && <p>{sum}</p>}
-          <p>Map topics again reads the sources as they are now. {sends}</p>
-        </>
-      );
-      buttons = <><button type="button" className="ui-btn ui-btn--accent" disabled={mapTopics.isPending} onClick={() => mapTopics.mutate()}>{mapTopics.isPending ? <><span className="ui-spinner" />Starting…</> : 'Map topics again'}</button><Link className="ui-btn" to={`/books/${pid}/outline`}>Go to Outline</Link></>;
-      extra = <TopicList topics={topics.data!} />;
-    } else if (mapped) {
-      body = (
-        <>
-          <p><b>Map topics finished: {count(topics.data!.length, 'topic')} found in {sentPhrase}.</b></p>
-          {open > 0 && <p>{count(open, 'point is', 'points are')} still open above. Run Map topics again after you settle {open === 1 ? 'it' : 'them'}.</p>}
-          <p>Next: the outline.</p>
-        </>
-      );
-      buttons = <><Link className="ui-btn ui-btn--accent" to={`/books/${pid}/outline`}>Go to Outline</Link><button type="button" className="ui-btn ui-btn--sm" disabled={mapTopics.isPending} onClick={() => mapTopics.mutate()}>Map topics again</button></>;
-      extra = <TopicList topics={topics.data!} />;
-    } else {
-      body = (
-        <>
-          <p><b>{sum || `${filesPhrase} read.`}</b></p>
-          {open > 0 && <p>You can settle the {count(open, 'open point')} above now or after Map topics.</p>}
-          <p>Map topics lists the topics of the course from every included source. {sends}</p>
-        </>
-      );
-      buttons = <button type="button" className="ui-btn ui-btn--accent" disabled={mapTopics.isPending} onClick={() => mapTopics.mutate()}>{mapTopics.isPending ? <><span className="ui-spinner" />Starting…</> : 'Map topics'}</button>;
-    }
-  }
-
+/** One action for every file with unread pages. Before the first map the block at the end offers it, so it is not repeated here. */
+function ReadAll({ pid, rows, mapped }: { pid: string; rows: Row[]; mapped: boolean }) {
+  const vision = useRouteLabel('vision');
+  const reading = useReading(pid);
+  // A file the author left out after it was listed here stays in the list, and is not sent.
+  const unread = rows.filter((x) => inBook(x.r) && unreadOf(x.s).length > 0);
+  if (!mapped || unread.length < 2) return null;
+  const pages = unread.reduce((n, x) => n + unreadOf(x.s).length, 0);
   return (
-    <section className="so-end ui-card" aria-label="What happens next">
-      <div className="so-end__text">{body}</div>
-      {buttons && <div className="so-end__actions">{buttons}</div>}
-      {extra}
+    <div className="so-actions">
+      <button type="button" className="ui-btn ui-btn--sm" disabled={reading.isPending} onClick={() => reading.mutate({ pages: unread.map((x) => ({ rid: x.r.id, idx: unreadOf(x.s) })), linksOf: [] })}>Read all {pagesCount(pages, unread)} with AI</button>
+      <span className="ui-muted">Sends the images of {pagesCount(pages, unread)} from {count(unread.length, 'file')} to {modelsPhrase([vision]) || 'the vision model'}.</span>
+    </div>
+  );
+}
+
+function FileList({ label, rows, detail, rid, opening, onShut, listed, onOpen }: {
+  label: string; rows: Row[]; detail: (row: Row) => DetailProps; rid: string | undefined; opening: string | null; onShut: () => void; listed?: Set<string>; onOpen: (id: string, open: boolean) => void;
+}) {
+  return (
+    <ul className="so-files" aria-label={label}>
+      {/* A file in the list above already has this id, which the address of a file scrolls to. */}
+      {rows.map((x) => <FileLine key={x.r.id} row={x} detail={detail(x)} highlighted={x.r.id === rid} opening={opening} onShut={onShut} here={!listed?.has(x.r.id)} onOpen={onOpen} />)}
+    </ul>
+  );
+}
+
+function FileLine({ row, detail, highlighted, opening, onShut, here, onOpen }: { row: Row; detail: DetailProps; highlighted: boolean; opening: string | null; onShut: () => void; here: boolean; onOpen: (id: string, open: boolean) => void }) {
+  const { r, s } = row;
+  // A line that leaves the screen, with its group or behind a search, is no longer open.
+  useEffect(() => () => onOpen(r.id, false), [r.id, onOpen]);
+  return (
+    <li className={`so-file${highlighted ? ' is-highlighted' : ''}`} id={here ? `file-${r.id}` : undefined}>
+      <Fold title={r.filename} level={3} openFor={highlighted && here ? opening : null} onToggle={(open) => { onOpen(r.id, open); if (!open && highlighted && here) onShut(); }} badge={s.needsYou ? <WaitsForYou>Needs you</WaitsForYou> : isBusy(row) ? <AiWorking>reading</AiWorking> : undefined}
+        meta={<>{fileLine(row)}{r.role === 'exams' && r.included && r.splitSessions !== null && !r.splitWarning && <> · <SplitFound r={r} /></>}</>}>
+        <FileDetail {...detail} />
+      </Fold>
+    </li>
+  );
+}
+
+/** The counts of the whole book, which need no list to be loaded. */
+function Totals({ pid, files, rows, state, needs, outdated, children }: { pid: string; files: Row[]; rows: Row[]; state: SourcesState; needs: number; outdated: boolean; children: React.ReactNode }) {
+  const t = totals(files, rows);
+  const book = files.filter((x) => x.r.inBook ?? x.r.included);
+  const pages = (n: number) => pagesCount(n, book);
+  const lines: [string, string][] = [];
+  if (t.read.pages) lines.push(['Read', `${pages(t.read.pages)} in ${count(t.read.files, 'file')}`]);
+  if (t.unread.pages) lines.push(['Need AI reading', `${pages(t.unread.pages)} in ${count(t.unread.files, 'file')}`]);
+  if (t.failed.pages) lines.push(['AI could not read', `${pages(t.failed.pages)} in ${count(t.failed.files, 'file')}`]);
+  if (t.failedFiles) lines.push(['Could not be opened', count(t.failedFiles, 'file')]);
+  if (t.reading) lines.push(['Being read now', pages(t.reading)]);
+  if (t.leftOut) lines.push(['Left out', pages(t.leftOut)]);
+  if (t.links.total) lines.push(['Links', `${t.links.total} found in ${count(t.links.files, 'file')}: ${linkCounts(t.links)}`]);
+  const mappedAt = state.topics?.mappedAt ? new Date(state.topics.mappedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : null;
+  lines.push(['Topics', state.topics ? `${state.topics.count}${mappedAt ? `, mapped on ${mappedAt}` : ''}${outdated ? ', before the sources changed' : ''}` : 'not mapped yet']);
+  return (
+    <section className="so-totals ui-card" aria-label="Totals">
+      <h2 className="so-totals__title">{count(t.files, 'file')}, {pages(t.pages)}. {needs ? `${count(needs, 'file needs', 'files need')} you.` : 'Nothing waits for you.'}{t.excluded > 0 && <span className="ui-muted so-totals__out"> {t.excluded} left out of the book.</span>}</h2>
+      <dl className="so-totals__list">
+        {lines.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+      </dl>
+      {children}
+      {state.topics && (
+        <Fold title={`See the ${count(state.topics.count, 'topic')}`} level={3}>
+          <TopicList pid={pid} />
+        </Fold>
+      )}
     </section>
   );
 }
 
-/** Pages that failed, links that could not be read and documents that wait for a choice: what the author can still settle. */
-function openPoints(states: ReturnType<typeof pageState>[][], links: ResourceLink[]): number {
-  const pages = states.flat().filter((s) => s === 'failed').length;
-  return pages + links.filter((l) => l.ticked && ['blocked', 'dead', 'failed', 'offered'].includes(l.state)).length;
-}
-
-function TopicList({ topics }: { topics: Topic[] }) {
-  return <ul className="so-topics" aria-label="Topics found">{topics.map((t) => <li key={t.id}>{t.name}</li>)}</ul>;
+function TopicList({ pid }: { pid: string }) {
+  const topics = useTopics(pid);
+  if (topics.isLoading) return <div className="ui-skeleton" style={{ height: 60 }} />;
+  if (topics.error) return <div className="ui-banner ui-banner--danger" role="alert">{errorText(topics.error)}</div>;
+  return <ul className="so-topics" aria-label="Topics found">{(topics.data ?? []).map((t) => <li key={t.id}>{t.name}</li>)}</ul>;
 }
 
 function AddLink({ open, onClose, projectId, defaultRole, onAdded }: { open: boolean; onClose: () => void; projectId: string; defaultRole: ResourceRole; onAdded: () => void }) {

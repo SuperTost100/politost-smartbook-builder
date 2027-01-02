@@ -4,10 +4,12 @@
 // provider gives. A restart goes on with the pages that were waiting; only a page the builder died on is a failure to retry.
 import type { PageLight } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
+import { json } from '../db/db.ts';
 import { transcribePage } from '../evidence/index.ts';
 import { TaskError } from '../queue/queue.ts';
 import { HttpError } from '../server.ts';
 import { getResource, listPages } from '../repo/resources.ts';
+import { leavePagesOut } from '../repo/coverage.ts';
 import { notReady } from '../repo/errors.ts';
 import { inBookSql } from '../repo/util.ts';
 import { splitReadCollections } from './examSplit.ts';
@@ -39,18 +41,22 @@ export async function readingIdle(projectId: string): Promise<void> {
   while (chains.has(projectId)) await chains.get(projectId);
 }
 
+const leftOutPages = (ctx: AppContext, resourceId: string) =>
+  new Set(json<{ leftOut?: number[] }>(ctx.db.get<{ meta: string }>('SELECT meta FROM resources WHERE id = ?', resourceId)?.meta, {}).leftOut ?? []);
+
 /**
  * The pages "Read with AI" takes when the author names none: garbled or empty and not read yet, or failed before, whatever
  * their quality (the author can ask for a page with good text by name, and its failure is retried like any other).
  */
 export function pagesToRead(ctx: AppContext, resourceId: string): number[] {
+  const out = leftOutPages(ctx, resourceId);
   return ctx.db.all<{ idx: number }>(
     `SELECT idx FROM pages WHERE resource_id = ?
        AND ((quality IN ('garbled', 'empty') AND transcript IS NULL AND vision_state IS NULL) OR vision_state = 'failed') ORDER BY idx`, resourceId,
-  ).map((r) => Number(r.idx));
+  ).map((r) => Number(r.idx)).filter((idx) => !out.has(idx));
 }
 
-/** Queues the pages for reading and returns the page list with their new state. */
+/** Queues the pages for reading and returns the page list with their new state. A page the author names is no longer left out. */
 export function readPages(ctx: AppContext, resourceId: string, pages?: number[]): PageLight[] {
   const r = getResource(ctx, resourceId);
   if (!r.inBook) throw new HttpError(409, 'excluded', 'This file is left out of the book, so its pages are not sent to a model.', 'Include the file, then read its pages.');
@@ -58,6 +64,7 @@ export function readPages(ctx: AppContext, resourceId: string, pages?: number[])
   const wanted = pages ?? pagesToRead(ctx, resourceId);
   const known = new Set(listPages(ctx, resourceId).map((p) => p.idx));
   for (const idx of wanted) if (!known.has(idx)) throw new HttpError(404, 'not_found', `Page ${idx + 1} does not exist in this file.`);
+  if (pages) leavePagesOut(ctx, resourceId, pages, false);
   for (const idx of wanted) queuePage(ctx, r.projectId, resourceId, idx);
   return listPages(ctx, resourceId);
 }
@@ -100,7 +107,8 @@ async function readOne(ctx: AppContext, projectId: string, resourceId: string, i
     if (now && !now.included) return cancel();
     const message = err instanceof Error ? err.message : String(err);
     const quota = err instanceof TaskError && err.kind === 'quota';
-    const retryAt = quota ? new Date(Date.now() + (err.retryAfterMs ?? DEFAULT_RETRY_MS)) : null;
+    // Left out while the model was reading it: it is not tried again.
+    const retryAt = quota && !leftOutPages(ctx, resourceId).has(idx) ? new Date(Date.now() + (err.retryAfterMs ?? DEFAULT_RETRY_MS)) : null;
     ctx.db.run(`UPDATE pages SET vision_state = 'failed', vision_error = ?, vision_retry_at = ? WHERE resource_id = ? AND idx = ?`,
       quota ? `The usage limit of the vision model was reached. ${message}`.trim() : message, retryAt?.toISOString() ?? null, resourceId, idx);
     emit(ctx, projectId, resourceId, idx, 'failed');
@@ -114,8 +122,9 @@ function scheduleRetry(ctx: AppContext, projectId: string, resourceId: string, i
   clearTimeout(retries.get(key));
   const timer = setTimeout(() => {
     retries.delete(key);
-    const row = ctx.db.get<{ vision_state: string | null }>('SELECT vision_state FROM pages WHERE resource_id = ? AND idx = ?', resourceId, idx);
-    if (row?.vision_state === 'failed') queuePage(ctx, projectId, resourceId, idx);
+    // Leaving the page out clears its retry time, and the timer then finds nothing to do.
+    const row = ctx.db.get<{ vision_state: string | null; vision_retry_at: string | null }>('SELECT vision_state, vision_retry_at FROM pages WHERE resource_id = ? AND idx = ?', resourceId, idx);
+    if (row?.vision_state === 'failed' && row.vision_retry_at) queuePage(ctx, projectId, resourceId, idx);
   }, Math.max(0, at.getTime() - Date.now()));
   timer.unref();
   retries.set(key, timer);

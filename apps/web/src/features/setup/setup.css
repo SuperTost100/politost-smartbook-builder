@@ -1,5 +1,5 @@
 .su-form { gap: 16px; }
-.su-section { display: flex; flex-direction: column; gap: 14px; }
+.su-group { display: flex; flex-direction: column; }
 .su-two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .su-narrow { max-width: 8rem; }
 .su-fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -30,13 +30,21 @@
 .su-radio .ui-muted { font-size: 13.5px; }
 .su-fieldset:disabled .su-radio, .su-fieldset:disabled .su-sym { cursor: default; }
 .su-bad { color: var(--danger); }
-.su-actions { margin-top: 4px; }
-.su-why { font-size: 14px; }
+.su-choices { column-gap: var(--space-5); }
+.su-program-text, .pg-text { min-height: 128px; }
+/* The lines of a group share one card. */
+.su-group__title { padding: var(--space-4) var(--space-4) var(--space-3); }
+.su-group > .pt-fold { border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+.su-group > .pt-fold:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+.su-group .pt-fold__meta { min-width: 0; overflow-wrap: anywhere; }
+.su-more .pt-fold__btn { flex-wrap: wrap; }
+.su-more .pt-fold__meta { flex-basis: 100%; margin-left: 28px; text-align: left; }
+.su-more .pt-fold__body { gap: var(--space-4); }
+.su-subhead { font: 600 15px/22px var(--font-sans); padding-top: var(--space-3); border-top: 1px solid var(--border); }
 @media (max-width: 720px) { .su-two { grid-template-columns: 1fr; } .su-area-effects { grid-template-columns: 1fr; } .su-area-effects dt { margin-top: 6px; } .su-sub { margin-left: 8px; } }
 
-.pg-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-.pg-head > div { min-width: 0; flex: 1 1 320px; display: flex; flex-direction: column; gap: 2px; }
-.pg-text { min-height: 128px; }
+.pg-fields { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.pg-remove { margin-left: auto; }
 .pg-when { font-size: 13px; }
 .pg-spin { margin-top: 3px; }
 .pg-rule { border: 0; border-top: 1px solid var(--border); margin: 4px 0; width: 100%; }

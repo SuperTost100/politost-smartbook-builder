@@ -1,33 +1,62 @@
-/* Sources: the files the book is built from, what the builder could read from each page and link, and the next step. */
-.so-page { display: flex; flex-direction: column; gap: 16px; }
+/* Sources: the counts of the files, the ones that need the author, the files by role, and the next action. */
+.so-page { max-width: calc(880px + 2 * var(--space-6)); }
+.so-page.is-over { outline: 2px dashed var(--accent-text); outline-offset: -8px; }
 .so-skeleton { height: 160px; }
+.so-h2 { margin: 0; font-size: 17px; font-weight: 600; line-height: 24px; color: var(--ink); }
 
-.so-drop {
-  display: flex; flex-direction: column; gap: 6px; padding: 16px 20px; border: 1.5px dashed var(--border-control);
-  border-radius: var(--radius-md); background: var(--surface); color: var(--ink-muted); transition: border-color 0.15s var(--ease), background 0.15s var(--ease);
-}
-.so-drop.is-first { padding: 24px; }
-.so-drop.is-over { border-color: var(--accent-text); background: var(--accent-soft); color: var(--ink); }
-.so-drop__title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
-.so-drop__title svg { color: var(--ink-muted); }
-.so-notice { color: var(--ink); }
-.so-drop__actions { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin-top: 6px; }
-.so-drop__actions .ui-select { width: 140px; }
+/* The first view of a book with no file. */
+.so-first { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-6); border: 1.5px dashed var(--border-control); border-radius: var(--radius-lg); background: var(--surface); font-size: 14px; line-height: 21px; }
+
+.so-add { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
+.so-add .ui-select { width: 130px; }
 .so-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-muted); }
 .so-inline .ui-select { width: 130px; }
+.so-notice { font-size: 13px; margin-top: calc(-1 * var(--space-3)); }
+.so-notice > summary { cursor: pointer; color: var(--accent-text); padding: var(--space-1) 0; }
+.so-notice p { max-width: 72ch; }
 
-.so-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
-.so-file { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; scroll-margin-top: calc(var(--bar-h) + 12px); }
-.so-file.is-highlighted { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-card); }
-.so-file.is-excluded .so-file__name { color: var(--ink-muted); }
-.so-file__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px 16px; flex-wrap: wrap; }
-.so-file__title { min-width: 0; flex: 1 1 260px; }
-.so-file__name { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
-.so-file__name svg { flex: none; margin-top: 3px; color: var(--ink-muted); }
-.so-file__meta { font-size: 13px; margin-top: 2px; }
-.so-file__controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.so-file__status { display: flex; align-items: center; gap: 8px; color: var(--ink-muted); font-size: 14px; }
+.so-totals { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4) var(--space-5); }
+.so-totals__title { margin: 0; font-size: 19px; line-height: 26px; font-weight: 600; }
+.so-totals__out { font-size: 14px; font-weight: 400; }
+.so-totals__list { margin: 0; display: grid; gap: 4px; font-size: 14px; line-height: 21px; }
+.so-totals__list > div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: var(--space-3); }
+.so-totals__list dt { color: var(--ink-muted); }
+.so-totals__list dd { margin: 0; }
+.so-find { max-width: 320px; }
+.so-find .ui-input { width: 100%; }
+.so-totals .pt-fold { border-color: var(--border); }
+
+.so-block { display: flex; flex-direction: column; gap: var(--space-3); }
+.so-needs { padding: var(--space-4) var(--space-5); }
+.so-needs__head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2) var(--space-4); flex-wrap: wrap; }
+.so-needs__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.so-needs__more { align-self: flex-start; }
+.so-need { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4) 0; border-top: 1px solid var(--border); font-size: 14px; line-height: 21px; scroll-margin-top: calc(var(--bar-h) + 12px); min-width: 0; }
+.so-need__name { margin: 0; font-size: 15px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.so-need__meta { font-size: 13px; font-weight: 400; }
+
+.so-busy { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: 14px; }
+.so-busy li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+
+/* A role group is one line, and the files inside it are lines of their own. */
+.so-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.so-role .so-files { margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-4)) calc(-1 * var(--space-4)); }
+.so-file { min-width: 0; scroll-margin-top: calc(var(--bar-h) + 12px); }
+.so-files > .so-file > .pt-fold { border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+.so-block > .so-files { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.so-block > .so-files > .so-file:first-child > .pt-fold { border-top: 0; }
+.so-files .pt-fold__btn { min-height: 44px; }
+.so-files .pt-fold__title { font-weight: 500; font-size: 14px; }
+.so-files .pt-fold__meta { font-size: 13px; }
+.so-file.is-highlighted > .pt-fold { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* One opened file. */
+.so-detail { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; font-size: 14px; line-height: 21px; }
+.so-detail__head { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; font-size: 13px; }
+.so-detail__controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.so-status { display: flex; align-items: center; gap: 8px; color: var(--ink-muted); font-size: 14px; }
 .so-error { color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
+.so-left { display: flex; flex-direction: column; gap: 4px; }
 
 .so-sub { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .so-sub__title { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
@@ -46,6 +75,8 @@
 .s-image { background: var(--surface-raised); border: 1.5px dashed var(--ink-muted); color: var(--ink-muted); }
 .s-reading { background: var(--info-soft); color: var(--info); border-color: var(--info); }
 .s-failed { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); font-weight: 700; }
+.s-left { border: 1.5px dotted var(--border-control); color: var(--ink-subtle); text-decoration: line-through; }
+.so-cell.s-left:hover { text-decoration: line-through; }
 @media (prefers-reduced-motion: no-preference) {
   .so-cell.s-reading { animation: so-pulse 1.6s var(--ease) infinite alternate; }
 }
@@ -89,12 +120,7 @@
 }
 @keyframes so-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 
-/* What happens next, at the end of the screen. */
-.so-end { padding: 16px 20px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 20px; align-items: center; }
-.so-end__text { display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 21px; min-width: 0; }
-.so-end__text [role='status'] { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.so-end__actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.so-topics { grid-column: 1 / -1; margin: 0; padding: 10px 0 0 18px; border-top: 1px solid var(--border); columns: 2 260px; font-size: 14px; }
+.so-topics { margin: 0; padding: 0 0 0 18px; columns: 2 260px; font-size: 14px; line-height: 21px; }
 
 .so-index { border-top: 1px solid var(--border); padding-top: 10px; font-size: 14px; }
 .so-index > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
@@ -124,18 +150,16 @@ pre.so-textbox { font-family: var(--font-mono); font-size: 12.5px; line-height: 
 .so-slide__links { padding: 14px 16px; border-top: 1px solid var(--border); }
 
 @media (max-width: 720px) {
-  .so-file { padding: 14px; }
-  .so-end { grid-template-columns: minmax(0, 1fr); }
-  .so-end__actions { justify-content: flex-start; }
-  .so-end__actions .ui-btn--accent { flex: 1 1 100%; }
+  .so-totals, .so-needs { padding: var(--space-4); }
+  .so-totals__list > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .so-totals__list > div + div { margin-top: var(--space-1); }
   .so-slide__cols { grid-template-columns: minmax(0, 1fr); }
   .so-map { grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); }
   .so-cell { height: 42px; }
-  .so-drop__actions .ui-btn { flex: 1 1 auto; }
+  .so-add .ui-btn { flex: 1 1 auto; }
 }
 
 /* An exam file whose split looks wrong (marker 4a to 4c of the 0.4.0 mockup). */
-.so-file--warn { border-color: var(--star); box-shadow: inset 4px 0 0 var(--star), var(--shadow-card); }
 .so-warn { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-md); background: var(--warning-soft); font-size: 14px; line-height: 20px; }
 .so-warn > svg { flex: none; margin-top: 2px; color: var(--warning); }
 .so-warn--busy { background: var(--info-soft); }

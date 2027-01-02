@@ -1,587 +1,364 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useBlocker } from 'react-router-dom';
-import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
-import type { Outline, OutlineChapter, OutlineSection, ProgramItem, Resource, Topic } from '@smartbuilder/domain';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { Outline, OutlineChapter, ProjectSummary } from '@smartbuilder/domain';
 import { api, errorText, isConflict } from '../../lib/api';
-import { qk, useOutline, useProgram, useProject, useQuestions, useResources, useTopics } from '../../lib/queries';
-import { coverage, emptyOutline, examSessionTotal, mergeSections, move, newChapter, newSection, programCoverage, sessionsPhrase } from '../../lib/outline';
-import { newId, slugify, timeAgo } from '../../lib/format';
+import { qk, useProgram, useProject, useResources, useRuns, useTopics } from '../../lib/queries';
+import { coverage, emptyOutline, move, newChapter, programCoverage, putBack, removeSections, sourceStanding } from '../../lib/outline';
+import { dateTime, plural, TERMINAL_RUN } from '../../lib/format';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
+import { AiWorking, Fold, NextBlock, StepHead } from '../../components/Path';
 import { useToast } from '../../components/Toast';
+import { useRouteLabel } from '../sources/data';
+import { inBook, modelsPhrase } from '../sources/model';
+import { chapterList, ChapterFold, SourceChoice, whyBare, type OutlineContext } from './ChapterFold';
+import { focusLater } from './fields';
+import { ProgramCoverage, SourceIndexes, TopicCoverage } from './panels';
+import { useOutlineDraft, type SaveState } from './useOutlineDraft';
 import './outline.css';
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export default function OutlinePage() {
   useDocumentTitle('Outline');
   const pid = useBookId();
   const qc = useQueryClient();
   const toast = useToast();
-  const outlineQ = useOutline(pid);
+  const edit = useOutlineDraft(pid);
+  const { query: outlineQ, current, draft, conflict, update } = edit;
   const topicsQ = useTopics(pid);
   const resourcesQ = useResources(pid);
-  const questionsQ = useQuestions(pid);
   const project = useProject(pid);
   const programQ = useProgram(pid);
 
-  const current = outlineQ.data?.current ?? null;
-  const [draft, setDraft] = useState<Outline | null>(null);
-  const [baseId, setBaseId] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<string | null>(null);
-  const [newer, setNewer] = useState(false);
-  const initial = useRef<Outline | null>(null);
+  /** The author pressed Back to editing on an approved outline. */
+  const [reopened, setReopened] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [openChapters, setOpenChapters] = useState<Set<string>>(new Set());
+  const [openPanel, setOpenPanel] = useState<Set<string>>(new Set());
+  const [replan, setReplan] = useState(false);
 
-  const dirty = !!draft && !same(draft, initial.current);
-  /** Some version of the outline was approved: the Manuscript, drafting and exports follow it until a newer one is approved. */
+  const topics = topicsQ.data ?? [];
+  const resources = useMemo(() => (resourcesQ.data ?? []).filter(inBook), [resourcesQ.data]);
+  const topicById = useMemo(() => new Map((topicsQ.data ?? []).map((t) => [t.id, t])), [topicsQ.data]);
+  // The service reads the same facts at the approval; until they are here the page claims nothing about the sections.
+  const outsideEverywhere = project.data?.options.outsideMaterial;
+  const standing = useMemo(
+    () => (draft && topicsQ.data && resourcesQ.data && outsideEverywhere !== undefined ? sourceStanding(draft, topicsQ.data, new Set(resources.map((r) => r.id)), outsideEverywhere) : null),
+    [draft, topicsQ.data, resourcesQ.data, resources, outsideEverywhere],
+  );
+  // Items from an earlier reading stay in use while a new one runs or fails, as in the service.
+  const programItems = programQ.data?.items ?? [];
+
+  const programLinked = useMemo(() => {
+    const own = (draft?.chapters ?? []).flatMap((c) => c.sections).filter((s) => s.role !== 'exam-guide');
+    return programItems.length > 0 && own.filter((s) => s.programItems.length).length * 2 > own.length;
+  }, [draft, programItems.length]);
+
+  const approved = !!current?.approvedAt && !edit.waiting;
+  const readOnly = approved && !reopened;
   const approvedBefore = !!current?.approvedAt || (outlineQ.data?.history ?? []).some((h) => h.approvedAt);
+  const run = project.data?.activeRun;
+  const planning = run?.kind === 'plan' && !TERMINAL_RUN.has(run.status) ? run : null;
 
-  // Unsaved edits are not dropped without a question, as in the figure dialog: the browser asks on a reload or a closed
-  // tab, and a move to another screen of the app waits for the author's answer.
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
-
-  // Adopt the server outline when we have no unsaved edits; otherwise offer it.
-  useEffect(() => {
-    if (!outlineQ.data) return;
-    const serverId = current?.id ?? null;
-    if (draft === null || (!dirty && serverId !== baseId)) {
-      const o = current?.outline ?? null;
-      initial.current = o;
-      setDraft(o ? structuredClone(o) : null);
-      setBaseId(serverId);
-      setNewer(false);
-    } else if (serverId !== baseId && dirty) {
-      setNewer(true);
-    }
-  }, [outlineQ.data]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const loadLatest = async () => {
-    const fresh = await outlineQ.refetch();
-    const c = fresh.data?.current ?? null;
-    initial.current = c?.outline ?? null;
-    setDraft(c ? structuredClone(c.outline) : null);
-    setBaseId(c?.id ?? null);
-    setConflict(null);
-    setNewer(false);
-  };
-
-  // The Manuscript shows the approved outline's titles, in the book view and in each section's view, so an approval has to
-  // reach their cached copies too.
   const refresh = () => { for (const key of [qk.outline(pid), qk.project(pid), qk.contents(pid), ['section', pid]]) void qc.invalidateQueries({ queryKey: key }); };
-
-  const save = useMutation({
-    mutationFn: (v: { base: string | null }) => api('PUT /api/projects/:id/outline', { params: { id: pid }, body: { outline: draft!, baseRevId: v.base } }),
-    onSuccess: (rev) => {
-      initial.current = structuredClone(rev.outline);
-      setBaseId(rev.id);
-      setConflict(null);
-      setNewer(false);
-      qc.setQueryData(qk.outline(pid), (old: typeof outlineQ.data) => (old ? { ...old, current: rev } : old));
-      toast(approvedBefore ? 'Outline saved, not approved yet. The book keeps the approved outline until you approve this one.' : 'Outline saved');
-      refresh();
-    },
-    onError: (e) => { if (isConflict(e)) setConflict(errorText(e)); else toast(errorText(e), { tone: 'danger' }); },
-  });
 
   const approve = useMutation({
     mutationFn: async () => {
-      let revId = baseId;
-      if (dirty) { const rev = await api('PUT /api/projects/:id/outline', { params: { id: pid }, body: { outline: draft!, baseRevId: baseId } }); revId = rev.id; initial.current = structuredClone(rev.outline); setBaseId(rev.id); }
-      return api('POST /api/projects/:id/outline/approve', { params: { id: pid }, body: { revId: revId! } });
+      // A save that fails has already said why, and one that is still open shows as Saving.
+      if (!(await edit.flush())) return null;
+      return api('POST /api/projects/:id/outline/approve', { params: { id: pid }, body: { revId: edit.revId()! } });
     },
-    onSuccess: () => { toast('Outline approved', { action: { label: 'Open run', to: `/books/${pid}/run` } }); setConflict(null); refresh(); },
-    onError: (e) => { if (isConflict(e)) setConflict(errorText(e)); else toast(errorText(e), { tone: 'danger' }); },
+    onSuccess: (rev) => { if (!rev) return; setReopened(false); setEditing(null); toast('Outline approved'); refresh(); },
+    onError: (e) => { toast(errorText(e), { tone: 'danger' }); if (isConflict(e)) void outlineQ.refetch(); },
   });
 
   const plan = useMutation({
-    mutationFn: () => api('POST /api/projects/:id/runs', { params: { id: pid }, body: { kind: 'plan' } }),
-    onSuccess: () => { toast('Generating outline', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); },
+    mutationFn: async () => {
+      if (draft && !(await edit.flush())) throw new Error('Your last change to the outline is not saved, so nothing was started.');
+      return api('POST /api/projects/:id/runs', { params: { id: pid }, body: { kind: 'plan' } });
+    },
+    onSuccess: () => { setReplan(false); void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),
   });
 
-  const topics = topicsQ.data ?? [];
-  // Same rule as the service: items from an earlier reading stay in use while a new one runs or fails.
-  const programItems = programQ.data?.items ?? [];
-  // Until the program has loaded once, every assigned key would look stale and offer an untick that drops a real
-  // assignment. A failed refetch keeps the loaded data, so the picker stays.
-  const programKnown = programQ.data !== undefined;
-  const resources = (resourcesQ.data ?? []).filter((r) => r.status === 'ready' && r.included);
-  const approved = !!current?.approvedAt && !dirty;
-  const hasSources = resources.length > 0;
-  // The plan is made from the topic map, and a run without one fails.
-  const unmapped = hasSources && !topicsQ.error && topicsQ.data?.length === 0;
-  // When the topics cannot be loaded the button stays on: the service checks them too, and says what is missing.
-  const canPlan = hasSources && !unmapped && !topicsQ.isPending;
-  const planHint = !hasSources ? 'Add and read a source first' : unmapped ? 'Map the topics on Sources first' : canPlan ? undefined : 'Loading the topics…';
-  const running = project.data?.activeRun?.kind === 'plan' && !!project.data.activeRun && !['completed', 'failed', 'cancelled'].includes(project.data.activeRun.status);
+  // Moving to another screen saves first, and asks only when the save fails.
+  const [asking, setAsking] = useState(false);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => edit.waiting && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (blocker.state !== 'blocked') { setAsking(false); return; }
+    let live = true;
+    void edit.flush().then((ok) => { if (!live) return; if (ok) blocker.proceed(); else setAsking(true); });
+    return () => { live = false; };
+  }, [blocker.state]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The question came because the author was still typing. Once that is saved too, nothing is left to ask.
+  useEffect(() => { if (asking && !edit.waiting) blocker.proceed?.(); }, [asking, edit.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const update = (fn: (o: Outline) => Outline) => setDraft((d) => (d ? fn(d) : d));
+  /** Takes sections or a chapter out, with a way back that keeps the edits made meanwhile. */
+  const takeOut = (after: Outline, what: string) => {
+    const before = draft!;
+    update(() => after);
+    setEditing(null);
+    toast(`${what} removed`, { ms: 10_000, action: { label: 'Undo', onClick: () => update((o) => putBack(o, before, after)) } });
+  };
+
+  const ctx: OutlineContext = {
+    pid, topics, topicById, resources, programItems, programKnown: programQ.data !== undefined, programLinked, standing, editing, setEditing, readOnly,
+    allowOutside: (ids, allow = true) => update((o) => ({
+      ...o,
+      chapters: o.chapters.map((c) => ({ ...c, sections: c.sections.map((s) => { if (!ids.includes(s.id)) return s; const { outside: _, ...rest } = s; return allow ? { ...rest, outside: true } : rest; }) })),
+    })),
+    remove: (ids) => takeOut(removeSections(draft!, new Set(ids)), plural(ids.length, 'section')),
+  };
+
+  const toggle = (set: Set<string>, id: string, on: boolean) => { const next = new Set(set); if (on) next.add(id); else next.delete(id); return next; };
+  const showPanel = (id: string) => {
+    setOpenPanel((s) => toggle(s, id, true));
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }));
+  };
+  const changeChapter = (ci: number, next: OutlineChapter) => update((o) => {
+    const chapters = o.chapters.map((c, i) => (i === ci ? next : c));
+    // An item a section now teaches is no longer left out (the planner applies the same rule).
+    const taught = new Set(chapters.flatMap((c) => c.sections.flatMap((s) => s.programItems)));
+    return { ...o, chapters, programExclusions: o.programExclusions.filter((e) => !taught.has(e.item)) };
+  });
+  const addChapter = () => {
+    const slugs = new Set(draft!.chapters.map((c) => c.slug));
+    let n = draft!.chapters.length + 1;
+    while (slugs.has(`chapter-${n}`)) n++;
+    const c = newChapter(n);
+    update((o) => ({ ...o, chapters: [...o.chapters, c] }));
+    setOpenChapters((s) => toggle(s, c.id, true));
+    setEditing(c.id);
+    focusLater(`ol-ch-${c.id}`);
+  };
+  const startEmpty = () => { const c = newChapter(1); edit.start({ ...emptyOutline(), chapters: [c] }); setOpenChapters(new Set([c.id])); setEditing(c.id); };
+
+  const sections = draft?.chapters.reduce((n, c) => n + c.sections.length, 0) ?? 0;
+  const openCount = standing?.open.size ?? 0;
 
   return (
-    <div className="ui-page ui-page--wide ol-page">
-      <div className="ui-page__head">
-        <div>
-          <h1 className="ui-screen-title">Outline</h1>
-          <p className="ui-lede">
-            {current ? (approved ? `Approved ${timeAgo(current.approvedAt)}. Drafting follows this outline.` : dirty ? `You have unsaved changes.${approvedBefore ? ' The outline needs your approval again once they are saved.' : ''}` : approvedBefore ? 'Saved, not approved yet. The book keeps the outline you approved before until you approve this one.' : 'Not approved yet. Drafting waits for your approval.') : 'The common index of the book, built from your sources.'}
-          </p>
-        </div>
-        <div className="ui-page__actions">
-          <button type="button" className="ui-btn" onClick={() => plan.mutate()} disabled={!canPlan || plan.isPending || running} title={planHint}>
-            {running ? <><span className="ui-spinner" />Generating outline…</> : 'Generate outline'}
-          </button>
-          <button type="button" className="ui-btn" onClick={() => save.mutate({ base: baseId })} disabled={!dirty || save.isPending}>Save</button>
-          {approved ? <span className="ui-badge ui-badge--success"><Icon name="check" size={12} />Approved</span> : (
-            <button type="button" className="ui-btn ui-btn--accent" onClick={() => approve.mutate()} disabled={!draft || draft.chapters.length === 0 || approve.isPending}>Approve outline</button>
-          )}
-        </div>
-      </div>
+    <div className="ui-page ol-page">
+      <StepHead step="outline" lede={readOnly ? 'The chapters and sections of the book, and the sources each section comes from.' : 'Check the chapters and sections the builder proposes, then approve them.'} />
 
       {conflict && (
         <div className="ui-banner ui-banner--warning" role="alert">
           <div className="ui-banner__body">
             <span className="ui-banner__title">The outline changed somewhere else</span>
-            <span>{conflict}</span>
+            <span>Your last changes are still here and are not saved. Load the other version, or save yours over it.</span>
             <div className="ui-banner__actions">
-              <button type="button" className="ui-btn ui-btn--sm" onClick={() => void loadLatest()}>Load latest</button>
-              <button type="button" className="ui-btn ui-btn--sm" onClick={async () => { const f = await outlineQ.refetch(); save.mutate({ base: f.data?.current?.id ?? null }); }}>Save my version over it</button>
+              <button type="button" className="ui-btn ui-btn--sm" disabled={edit.resolving} onClick={() => void edit.loadLatest()}>Load the other version</button>
+              <button type="button" className="ui-btn ui-btn--sm" disabled={edit.resolving} onClick={() => void edit.saveOver()}>Save my version over it</button>
             </div>
           </div>
         </div>
       )}
-      {newer && !conflict && (
-        <div className="ui-banner ui-banner--info" role="status">
-          <div className="ui-banner__body">
-            <span className="ui-banner__title">A newer outline is available</span>
-            <span>It was generated while you were editing. Your unsaved changes are still here.</span>
-            <div className="ui-banner__actions"><button type="button" className="ui-btn ui-btn--sm" onClick={() => void loadLatest()}>Load latest</button></div>
+      {outlineQ.isLoading && <div className="ui-skeleton" style={{ height: 240 }} />}
+      {outlineQ.error && !draft && <div className="ui-banner ui-banner--danger" role="alert">The outline could not be loaded. {errorText(outlineQ.error)}</div>}
+      {topicsQ.error && !topicsQ.data && <div className="ui-banner ui-banner--danger" role="alert">The topics could not be loaded. {errorText(topicsQ.error)} Reload the page to try again.</div>}
+
+      {draft && (
+        <>
+          {sections > 0 && <Standing ctx={ctx} outline={draft} onShow={showPanel} />}
+          {!readOnly && <SaveLine state={edit.state} onRetry={() => void edit.flush()} hidden={!!conflict} />}
+          <div className="ol-chapters" role="group" aria-label="Chapters">
+            {draft.chapters.map((ch, ci) => (
+              <ChapterFold
+                key={ch.id}
+                ctx={ctx}
+                chapter={ch}
+                index={ci}
+                count={draft.chapters.length}
+                open={openChapters.has(ch.id)}
+                onToggle={(on) => setOpenChapters((s) => toggle(s, ch.id, on))}
+                takenSlugs={draft.chapters.filter((c) => c.id !== ch.id).map((c) => c.slug)}
+                onChange={(next) => changeChapter(ci, next)}
+                onMove={(dir) => { update((o) => ({ ...o, chapters: move(o.chapters, ci, dir) })); focusLater(`ol-ch-${ch.id}`); }}
+                onDelete={() => takeOut({ ...draft, chapters: draft.chapters.filter((c) => c.id !== ch.id) }, `Chapter ${ci + 1}`)}
+              />
+            ))}
+            {!readOnly && <button type="button" className="ui-btn ol-add" onClick={addChapter}><Icon name="plus" />Add chapter</button>}
           </div>
-        </div>
+
+          <div className="ol-panels" role="group" aria-label="Checks and reference">
+            <Panels ctx={ctx} outline={draft} open={openPanel} onToggle={(id, on) => setOpenPanel((s) => toggle(s, id, on))} update={update} examSessions={outlineQ.data?.examSessions ?? 0} />
+          </div>
+        </>
       )}
 
-      <div className="ol-grid">
-        <aside className="ol-sources" aria-label="Source indexes">
-          <h2 className="ui-panel-title">Source indexes</h2>
-          <p className="ui-muted ol-hint">As found in each file. Read only.</p>
-          <SourceIndexes resources={resources} />
-        </aside>
-
-        <section className="ol-editor" aria-label="Common index">
-          {outlineQ.isLoading && <div className="ui-skeleton" style={{ height: 240 }} />}
-          {outlineQ.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(outlineQ.error)}</div>}
-          {!outlineQ.isLoading && draft === null && (
-            <div className="ui-empty">
-              <p className="ui-empty__text">{running ? <><span className="ui-spinner" />The outline is being planned from your sources. It shows here when the run finishes.</> : unmapped ? 'The outline is planned from the topics in your sources, and they are not mapped yet. On Sources, read the pages it lists, then click Map topics.' : hasSources ? 'No outline yet. Generate one from your sources, or start an empty one and write it yourself.' : 'An outline needs sources first. Add a source, then generate the outline.'}</p>
-              <div className="ui-row">
-                {running ? null : unmapped ? <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Go to Sources</Link> : hasSources ? <button type="button" className="ui-btn ui-btn--accent" onClick={() => plan.mutate()} disabled={!canPlan || plan.isPending} title={planHint}>Generate outline</button> : <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Add sources</Link>}
-                <button type="button" className="ui-btn" onClick={() => { initial.current = null; setDraft({ ...emptyOutline(), chapters: [newChapter(1)] }); }}>Start an empty outline</button>
-              </div>
-            </div>
-          )}
-          {draft && (
-            <>
-              <ol className="ol-chapters">
-                {draft.chapters.map((ch, ci) => (
-                  <ChapterCard
-                    key={ch.id}
-                    chapter={ch}
-                    index={ci}
-                    count={draft.chapters.length}
-                    topics={topics}
-                    programItems={programItems}
-                    programKnown={programKnown}
-                    onChange={(next) => update((o) => {
-                      const chapters = o.chapters.map((c, i) => (i === ci ? next : c));
-                      // An item a section now teaches is no longer left out (the planner applies the same rule).
-                      const taught = new Set(chapters.flatMap((c) => c.sections.flatMap((s) => s.programItems)));
-                      return { ...o, chapters, programExclusions: o.programExclusions.filter((e) => !taught.has(e.item)) };
-                    })}
-                    onMove={(dir) => { update((o) => ({ ...o, chapters: move(o.chapters, ci, dir) })); focusLater(`ol-ch-${ch.id}`); }}
-                    onRemove={() => update((o) => ({ ...o, chapters: o.chapters.filter((_, i) => i !== ci) }))}
-                  />
-                ))}
-              </ol>
-              <button type="button" className="ui-btn" onClick={() => update((o) => ({ ...o, chapters: [...o.chapters, newChapter(o.chapters.length + 1)] }))}><Icon name="plus" />Add chapter</button>
-              <div className="ui-field ol-notation">
-                <label className="ui-field__label" htmlFor="ol-notation">Notation</label>
-                <textarea id="ol-notation" className="ui-textarea" rows={2} value={draft.notation} onChange={(e) => update((o) => ({ ...o, notation: e.target.value }))} placeholder="Symbols and conventions used across the book" />
-              </div>
-            </>
-          )}
-        </section>
-
-        <aside className="ol-coverage" aria-label="Coverage">
-          {programItems.length > 0 && (
-            <ProgramCoverage
-              outline={draft}
-              items={programItems}
-              onExclude={(item, reason) => update((o) => ({ ...o, programExclusions: [...o.programExclusions.filter((e) => e.item !== item), ...(reason !== null ? [{ item, reason }] : [])] }))}
-            />
-          )}
-          <Coverage outline={draft} topics={topics} total={examSessionTotal(questionsQ.data ?? [])} onExclude={(topicId, reason) => update((o) => ({ ...o, exclusions: [...o.exclusions.filter((e) => e.topicId !== topicId), ...(reason !== null ? [{ topicId, reason }] : [])] }))} loading={topicsQ.isLoading} error={topics.length ? null : topicsQ.error} />
-        </aside>
-      </div>
+      {!outlineQ.isLoading && (draft || !outlineQ.error) && (
+        planning ? (
+          <NextBlock action={<Link className="ui-btn" to={`/books/${pid}/run/${planning.id}`}>Open job</Link>}>
+            <span><AiWorking /></span>
+            <strong>The outline is being planned from your sources.</strong>
+            <span>{planning.waiting ? planning.waiting.reason : draft ? 'It takes the place of this one when the job ends.' : 'It shows here when the job ends. You can leave this page.'}</span>
+          </NextBlock>
+        ) : !draft ? (
+          <FirstOutline pid={pid} hasSources={resources.some((r) => r.status === 'ready')} sourcesKnown={!!resourcesQ.data} topics={topicsQ.data?.length} topicsFailed={!!topicsQ.error} items={programItems.length} busy={plan.isPending} onGenerate={() => plan.mutate()} onStart={startEmpty} />
+        ) : approved ? (
+          <ApprovedNext pid={pid} project={project.data} at={current!.approvedAt!} chapters={draft.chapters.length} sections={sections} editing={reopened} onEdit={() => setReopened(true)} onStop={() => { setReopened(false); setEditing(null); }} onReplan={() => setReplan(true)} />
+        ) : (
+          <NextBlock action={<>
+            <button type="button" className="ui-btn ui-btn--accent" onClick={() => approve.mutate()} disabled={!sections || openCount > 0 || !!conflict || approve.isPending} aria-describedby="ol-why">Approve outline</button>
+            {topics.length > 0 && <button type="button" className="ui-btn" onClick={() => setReplan(true)}>Generate again</button>}
+          </>}>
+            <strong id="ol-why">{!sections ? 'The outline has no sections yet.' : openCount ? `The outline is not approved, and ${plural(openCount, 'section')} still ${openCount === 1 ? 'needs' : 'need'} a choice.` : 'The outline is not approved.'}</strong>
+            <span>{approvedBefore ? 'The book keeps the outline you approved before until you approve this one.' : 'Approving opens step 4, Write. Nothing is written before that.'}</span>
+          </NextBlock>
+        )
+      )}
 
       <ConfirmDialog
-        open={blocker.state === 'blocked'}
+        open={replan}
+        title="Generate the outline again?"
+        message={<>
+          <p>The builder proposes a new outline, and it takes the place of this one with the changes you made to it. {approvedBefore ? 'The book keeps the outline you approved until you approve the new one. Sections already written stay with the outline they were written for.' : ''}</p>
+          <PlanSends />
+        </>}
+        confirmLabel="Generate again"
+        busy={plan.isPending}
+        onConfirm={() => plan.mutate()}
+        onClose={() => setReplan(false)}
+      />
+      <ConfirmDialog
+        open={asking}
         title="Leave without saving?"
-        message="Your changes to the outline are not saved. If you leave this page, they are lost."
+        message={`Your last changes to the outline are not saved. ${edit.state.kind === 'failed' ? edit.state.reason : ''} If you leave this page, they are lost.`}
         confirmLabel="Leave without saving"
         cancelLabel="Keep editing"
         danger
         onConfirm={() => blocker.proceed?.()}
-        onClose={() => blocker.reset?.()}
+        onClose={() => { setAsking(false); blocker.reset?.(); }}
       />
     </div>
   );
 }
 
-function focusLater(id: string) {
-  requestAnimationFrame(() => document.getElementById(id)?.focus());
-}
-
-function onReorderKey(e: React.KeyboardEvent, dir: (d: -1 | 1) => void) {
-  if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); dir(e.key === 'ArrowUp' ? -1 : 1); }
-}
-
-function Lines({ id, label, value, onChange, rows = 2 }: { id: string; label: string; value: string[]; onChange: (v: string[]) => void; rows?: number }) {
+function SaveLine({ state, onRetry, hidden }: { state: SaveState; onRetry: () => void; hidden: boolean }) {
+  if (hidden) return null;
   return (
-    <div className="ui-field">
-      <label className="ui-field__label ol-small-label" htmlFor={id}>{label}</label>
-      <textarea id={id} className="ui-textarea ol-lines" rows={Math.max(rows, value.length)} value={value.join('\n')} onChange={(e) => onChange(e.target.value.split('\n'))} onBlur={(e) => onChange(e.target.value.split('\n').map((l) => l.trim()).filter(Boolean))} />
-      <span className="ui-field__hint">One per line.</span>
-    </div>
+    <p className={`ol-save${state.kind === 'failed' ? ' is-failed' : ''}`} role="status">
+      {state.kind === 'failed'
+        ? <>Not saved. {state.reason} <button type="button" className="ui-btn ui-btn--link" onClick={onRetry}>Try again</button></>
+        : state.kind === 'saved' ? 'Changes are saved as you type.' : 'Saving…'}
+    </p>
   );
 }
 
-function ChapterCard({ chapter, index, count, topics, programItems, programKnown, onChange, onMove, onRemove }: {
-  chapter: OutlineChapter; index: number; count: number; topics: Topic[]; programItems: ProgramItem[]; programKnown: boolean;
-  onChange: (c: OutlineChapter) => void; onMove: (d: -1 | 1) => void; onRemove: () => void;
-}) {
-  const [open, setOpen] = useState(true);
-  const setSections = (sections: OutlineSection[]) => onChange({ ...chapter, sections });
-  const retitle = (title: string) => {
-    const auto = chapter.slug === '' || chapter.slug === slugify(chapter.title);
-    onChange({ ...chapter, title, slug: auto ? slugify(title) || `capitolo-${index + 1}` : chapter.slug });
+/** How many sections have source material, what the rest need, and the coverage of the program and the topics. */
+function Standing({ ctx, outline, onShow }: { ctx: OutlineContext; outline: Outline; onShow: (panel: string) => void }) {
+  const { standing, programItems, programLinked, topics, readOnly } = ctx;
+  const program = useMemo(() => programCoverage(outline, programItems), [outline, programItems]);
+  const covered = useMemo(() => coverage(outline, topics), [outline, topics]);
+  if (!standing) return <div className="ui-skeleton" style={{ height: 96 }} />;
+  const open = [...standing.open];
+  const bare = outline.chapters.flatMap((c) => c.sections).filter((s) => standing.open.has(s.id));
+  const chapters = outline.chapters.flatMap((c, i) => (c.sections.some((s) => standing.open.has(s.id)) ? [i + 1] : []));
+  const outside = outline.chapters.flatMap((c) => c.sections).filter((s) => !standing.covered.has(s.id) && s.outside).length;
+  const inSection = (rows: { sections: unknown[]; excludedReason: string | null }[]) => ({ done: rows.filter((r) => r.sections.length).length, gaps: rows.filter((r) => !r.sections.length && r.excludedReason === null).length });
+  const p = inSection(program);
+  const t = inSection(covered);
+  return (
+    <section className="ui-card ui-card--pad ol-standing" aria-label="Source material">
+      <h2 className="ui-panel-title">{standing.covered.size} of {standing.total} sections have source material.</h2>
+      {outside > 0 && <p>{plural(outside, 'section')} {outside === 1 ? 'uses' : 'use'} outside material, as you allowed.</p>}
+      {!readOnly && open.length > 0 && (
+        <>
+          <p><strong>{plural(open.length, 'section')} in {chapterList(chapters)} {open.length === 1 ? 'has' : 'have'} none.</strong> {whyBare(bare)} The writer would have nothing to write from.</p>
+          <p>{open.length === 1 ? 'Choose here, or in its chapter below:' : `Choose for ${open.length === 2 ? 'both' : `all ${open.length}`} here, or chapter by chapter below:`}</p>
+          <SourceChoice ctx={ctx} ids={open} removeLabel={open.length === 1 ? 'Remove it' : 'Remove them'} them={open.length > 1} />
+          <p className="ui-muted ol-hint">If you add sources, map the topics again on Sources. Then link the new topics to the sections here, or generate the outline again.</p>
+        </>
+      )}
+      <div className="ui-muted">
+        {programItems.length > 0 && <p>{programLinked || p.done * 2 > programItems.length ? `Course program: ${p.done} of ${programItems.length} items have a section.` : `Course program: only ${p.done} of ${programItems.length} items are linked to a section. To see whether the book covers the others, use "Check against the course program" on Review.`}{p.gaps > 0 && <> <button type="button" className="ui-btn ui-btn--link" onClick={() => onShow('ol-program')}>See the {p.gaps === 1 ? 'one' : p.gaps} without</button></>}</p>}
+        {topics.length > 0 && <p>Topics: {t.done} of {topics.length} are in a section.{t.gaps > 0 && <> <button type="button" className="ui-btn ui-btn--link" onClick={() => onShow('ol-topics')}>See the {t.gaps === 1 ? 'one' : t.gaps} without</button></>}</p>}
+      </div>
+    </section>
+  );
+}
+
+function Panels({ ctx, outline, open, onToggle, update, examSessions }: { ctx: OutlineContext; outline: Outline; open: Set<string>; onToggle: (id: string, on: boolean) => void; update: (fn: (o: Outline) => Outline) => void; examSessions: number }) {
+  const { programItems, topics, resources, readOnly } = ctx;
+  const line = (rows: { sections: unknown[]; excludedReason: string | null }[]) => {
+    const gaps = rows.filter((r) => !r.sections.length && r.excludedReason === null).length;
+    return gaps ? <span className="ui-badge ui-badge--warning">{gaps} without a section</span> : 'All covered or left out';
   };
-  return (
-    <li className="ol-chapter ui-card">
-      <div className="ol-chapter__head">
-        <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-expanded={open} aria-label={open ? 'Collapse chapter' : 'Expand chapter'} onClick={() => setOpen((o) => !o)}><Icon name={open ? 'chevron-down' : 'chevron-right'} /></button>
-        <span className="ol-num ui-mono">{index + 1}</span>
-        <input id={`ol-ch-${chapter.id}`} className="ui-input ol-title ol-title--chapter" aria-label={`Title of chapter ${index + 1}`} value={chapter.title} onChange={(e) => retitle(e.target.value)} onKeyDown={(e) => onReorderKey(e, onMove)} />
-        <div className="ol-ctl">
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label={`Move chapter ${index + 1} up`} disabled={index === 0} onClick={() => onMove(-1)}><Icon name="arrow-up" /></button>
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label={`Move chapter ${index + 1} down`} disabled={index === count - 1} onClick={() => onMove(1)}><Icon name="arrow-down" /></button>
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm ui-btn--danger" aria-label={`Delete chapter ${index + 1}`} onClick={() => { if (chapter.sections.length === 0 || window.confirm(`Delete chapter ${index + 1} and its ${chapter.sections.length} sections from the outline?`)) onRemove(); }}><Icon name="trash" /></button>
-        </div>
-      </div>
-      {open && (
-        <div className="ol-chapter__body">
-          <div className="ol-two">
-            <Lines id={`ol-obj-${chapter.id}`} label="Objectives" value={chapter.objectives} onChange={(objectives) => onChange({ ...chapter, objectives })} />
-            <div className="ui-field">
-              <label className="ui-field__label ol-small-label" htmlFor={`ol-slug-${chapter.id}`}>Slug</label>
-              <input id={`ol-slug-${chapter.id}`} className="ui-input ui-input--mono ui-input--sm" value={chapter.slug} onChange={(e) => onChange({ ...chapter, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') })} />
-            </div>
-          </div>
-          <ol className="ol-sections">
-            {chapter.sections.map((s, si) => (
-              <SectionRow
-                key={s.id}
-                section={s}
-                label={`${index + 1}.${si + 1}`}
-                count={chapter.sections.length}
-                index={si}
-                topics={topics}
-                programItems={programItems}
-                programKnown={programKnown}
-                onChange={(next) => setSections(chapter.sections.map((x, i) => (i === si ? next : x)))}
-                onMove={(d) => { setSections(move(chapter.sections, si, d)); focusLater(`ol-sec-${s.id}`); }}
-                onRemove={() => setSections(chapter.sections.filter((_, i) => i !== si))}
-                onMerge={(dir) => setSections(mergeSections(chapter.sections, si, si + dir))}
-                canMerge={(dir) => chapter.sections[si].role === 'content' && chapter.sections[si + dir]?.role === 'content'}
-              />
-            ))}
-          </ol>
-          <button type="button" className="ui-btn ui-btn--sm" onClick={() => setSections([...chapter.sections, newSection()])}><Icon name="plus" />Add section</button>
-        </div>
-      )}
-    </li>
-  );
-}
-
-function SectionRow({ section, label, index, count, topics, programItems, programKnown, onChange, onMove, onRemove, onMerge, canMerge }: {
-  section: OutlineSection; label: string; index: number; count: number; topics: Topic[]; programItems: ProgramItem[]; programKnown: boolean;
-  onChange: (s: OutlineSection) => void; onMove: (d: -1 | 1) => void; onRemove: () => void; onMerge: (dir: -1 | 1) => void; canMerge: (dir: -1 | 1) => boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const guide = section.role === 'exam-guide';
-  const itemTitle = new Map(programItems.map((i) => [i.key, i.title]));
-  const setSubs = (subsections: OutlineSection['subsections']) => onChange({ ...section, subsections });
-  return (
-    <li className="ol-section">
-      <div className="ol-section__head">
-        <span className="ol-num ui-mono">{label}</span>
-        <input id={`ol-sec-${section.id}`} className="ui-input ol-title" aria-label={`Title of section ${label}`} value={section.title} onChange={(e) => onChange({ ...section, title: e.target.value })} onKeyDown={(e) => onReorderKey(e, onMove)} />
-        {guide && <span className="ui-badge ui-badge--accent ol-role">Exam guide</span>}
-        <select className="ui-select ui-select--sm ol-depth" aria-label={`Depth of section ${label}`} value={section.depth} onChange={(e) => onChange({ ...section, depth: e.target.value as OutlineSection['depth'] })}>
-          <option value="brief">Brief</option><option value="standard">Standard</option><option value="deep">Deep</option>
-        </select>
-        <button type="button" className={`ui-btn ui-btn--sm${section.topicIds.length ? '' : ' ui-btn--ghost'}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-          {section.topicIds.length} {section.topicIds.length === 1 ? 'topic' : 'topics'}, {section.subsections.length} sub
-        </button>
-        <div className="ol-ctl">
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label={`Move section ${label} up`} disabled={index === 0} onClick={() => onMove(-1)}><Icon name="arrow-up" /></button>
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label={`Move section ${label} down`} disabled={index === count - 1} onClick={() => onMove(1)}><Icon name="arrow-down" /></button>
-        </div>
-      </div>
-      {programItems.length > 0 && !guide && (
-        <p className="ol-section__items" aria-label={`Program items of section ${label}`}>
-          {section.programItems.length === 0
-            ? <span className="ui-badge ui-badge--warning">No program item</span>
-            : section.programItems.map((k) => <span key={k} className={`ui-badge ol-chip${itemTitle.has(k) ? '' : ' ui-badge--warning'}`} title={itemTitle.get(k) ?? 'This item is not in the program'}>{itemTitle.get(k) ?? k}</span>)}
-        </p>
-      )}
-      {open && (
-        <div className="ol-section__body">
-          {guide && <p className="ui-muted ol-hint">Closes the chapter. Written from the chapter’s exam questions: how often its topics came up, the exercise types, a method for each and the usual mistakes.</p>}
-          <Lines id={`ol-sobj-${section.id}`} label="Objectives" value={section.objectives} onChange={(objectives) => onChange({ ...section, objectives })} />
-          {!guide && programKnown && (programItems.length > 0 || section.programItems.length > 0) && <ProgramPicker items={programItems} value={section.programItems} onChange={(next) => onChange({ ...section, programItems: next })} id={section.id} />}
-          {!guide && <TopicPicker topics={topics} value={section.topicIds} onChange={(topicIds) => onChange({ ...section, topicIds })} id={section.id} />}
-          <div className="ol-subs">
-            <div className="ui-field__label ol-small-label">Subsections</div>
-            {section.subsections.map((sub, i) => (
-              <div key={sub.id} className="ol-sub">
-                <input className="ui-input ui-input--sm" aria-label={`Subsection ${i + 1} title`} value={sub.title} onChange={(e) => setSubs(section.subsections.map((x, k) => (k === i ? { ...x, title: e.target.value } : x)))} onKeyDown={(e) => onReorderKey(e, (d) => setSubs(move(section.subsections, i, d)))} />
-                <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label={`Move subsection ${i + 1} up`} disabled={i === 0} onClick={() => setSubs(move(section.subsections, i, -1))}><Icon name="arrow-up" /></button>
-                <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label={`Move subsection ${i + 1} down`} disabled={i === section.subsections.length - 1} onClick={() => setSubs(move(section.subsections, i, 1))}><Icon name="arrow-down" /></button>
-                <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm ui-btn--danger" aria-label={`Delete subsection ${i + 1}`} onClick={() => setSubs(section.subsections.filter((_, k) => k !== i))}><Icon name="trash" /></button>
-              </div>
-            ))}
-            <button type="button" className="ui-btn ui-btn--sm ui-btn--ghost" style={{ alignSelf: 'flex-start' }} onClick={() => setSubs([...section.subsections, { id: newId('ss'), title: 'New subsection', objectives: [] }])}><Icon name="plus" />Add subsection</button>
-          </div>
-          <div className="ui-row ol-danger-row">
-            <button type="button" className="ui-btn ui-btn--sm" disabled={index === 0 || !canMerge(-1)} onClick={() => onMerge(-1)}><Icon name="merge" />Merge into previous section</button>
-            <button type="button" className="ui-btn ui-btn--sm" disabled={index === count - 1 || !canMerge(1)} onClick={() => onMerge(1)}><Icon name="merge" />Merge into next section</button>
-            <button type="button" className="ui-btn ui-btn--sm ui-btn--danger" onClick={onRemove}><Icon name="trash" />Remove section</button>
-          </div>
-        </div>
-      )}
-    </li>
-  );
-}
-
-function TopicPicker({ topics, value, onChange, id }: { topics: Topic[]; value: string[]; onChange: (v: string[]) => void; id: string }) {
-  const [q, setQ] = useState('');
-  const shown = topics.filter((t) => t.name.toLowerCase().includes(q.toLowerCase()));
-  if (topics.length === 0) return <p className="ui-muted ol-hint">No topics yet. Use Map topics on the Sources screen to find them.</p>;
-  return (
-    <div className="ui-field">
-      <label className="ui-field__label ol-small-label" htmlFor={`ol-tq-${id}`}>Linked topics</label>
-      <input id={`ol-tq-${id}`} className="ui-input ui-input--sm" type="search" placeholder="Filter topics" value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="ol-topic-list" role="group" aria-label="Topics">
-        {shown.map((t) => (
-          <label key={t.id} className="ui-check">
-            <input type="checkbox" checked={value.includes(t.id)} onChange={(e) => onChange(e.target.checked ? [...value, t.id] : value.filter((x) => x !== t.id))} />
-            <span className="ui-wrap">{t.name}</span>
-          </label>
-        ))}
-        {shown.length === 0 && <span className="ui-muted">No topic matches.</span>}
-      </div>
-    </div>
-  );
-}
-
-function ProgramPicker({ items, value, onChange, id }: { items: ProgramItem[]; value: string[]; onChange: (v: string[]) => void; id: string }) {
-  const [q, setQ] = useState('');
-  const shown = items.filter((t) => t.title.toLowerCase().includes(q.toLowerCase()));
-  // Keys the program no longer has stay listed, so the author can untick them.
-  const stale = value.filter((k) => !items.some((t) => t.key === k));
-  return (
-    <div className="ui-field">
-      <label className="ui-field__label ol-small-label" htmlFor={`ol-pq-${id}`}>Program items taught here</label>
-      <input id={`ol-pq-${id}`} className="ui-input ui-input--sm" type="search" placeholder="Filter program items" value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="ol-topic-list" role="group" aria-label="Program items">
-        {shown.map((t) => (
-          <label key={t.key} className="ui-check">
-            <input type="checkbox" checked={value.includes(t.key)} onChange={(e) => onChange(e.target.checked ? [...value, t.key] : value.filter((x) => x !== t.key))} />
-            <span className="ui-wrap">{t.title}</span>
-          </label>
-        ))}
-        {stale.map((k) => (
-          <label key={k} className="ui-check">
-            <input type="checkbox" checked onChange={() => onChange(value.filter((x) => x !== k))} />
-            <span className="ui-wrap">{k} <span className="ui-muted">(no longer in the program)</span></span>
-          </label>
-        ))}
-        {shown.length === 0 && stale.length === 0 && <span className="ui-muted">No item matches.</span>}
-      </div>
-    </div>
-  );
-}
-
-function SourceIndexes({ resources }: { resources: Resource[] }) {
-  const results = useQueries({ queries: resources.map((r) => ({ queryKey: qk.sourceIndex(r.id), queryFn: () => api('GET /api/resources/:rid/index', { params: { rid: r.id } }) })) });
-  if (resources.length === 0) return <p className="ui-muted ol-hint">Sources appear here once they are read.</p>;
-  return (
-    <div className="ol-src-list">
-      {resources.map((r, i) => {
-        const idx = results[i]?.data;
-        return (
-          <details key={r.id} className="ol-src" open={resources.length <= 2}>
-            <summary><span className="ui-wrap">{r.filename}</span></summary>
-            {results[i]?.isLoading && <div className="ui-skeleton" style={{ height: 40 }} />}
-            {idx === null && <p className="ui-muted ol-hint">No index found in this file.</p>}
-            {idx && (
-              <ul className="ol-tree">
-                {idx.entries.map((e, k) => <li key={k} style={{ paddingLeft: Math.max(0, e.level - 1) * 12 }}><span className="ui-wrap">{e.title}</span> <span className="ui-mono ui-muted">p.{e.page + 1}</span></li>)}
-              </ul>
-            )}
-          </details>
-        );
-      })}
-    </div>
-  );
-}
-
-function Coverage({ outline, topics, total, onExclude, loading, error }: { outline: Outline | null; topics: Topic[]; total: number; onExclude: (topicId: string, reason: string | null) => void; loading: boolean; error: Error | null }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const pid = useBookId();
-  const [onlyGaps, setOnlyGaps] = useState(false);
-  const [excluding, setExcluding] = useState<string | null>(null);
-  const [reason, setReason] = useState('');
-  const rows = useMemo(() => {
-    const cov = outline ? coverage(outline, topics) : topics.map((topic) => ({ topic, sections: [], excludedReason: null as string | null }));
-    const weight = { high: 2, normal: 1, low: 0 };
-    return cov.sort((a, b) => {
-      const ga = a.sections.length === 0 && a.excludedReason === null ? 1 : 0;
-      const gb = b.sections.length === 0 && b.excludedReason === null ? 1 : 0;
-      return gb - ga || weight[b.topic.priority] - weight[a.topic.priority] || b.topic.examSessions - a.topic.examSessions;
-    });
-  }, [outline, topics]);
-  const gaps = rows.filter((r) => r.sections.length === 0 && r.excludedReason === null).length;
-  const shown = onlyGaps ? rows.filter((r) => r.sections.length === 0 && r.excludedReason === null) : rows;
-
-  const setPriority = useMutation({
-    mutationFn: (v: { id: string; priority: Topic['priority'] }) => api('PATCH /api/topics/:tid', { params: { tid: v.id }, body: { priority: v.priority } }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.topics(pid) }),
-    onError: (e) => toast(errorText(e), { tone: 'danger' }),
-  });
-
+  const props = (id: string) => ({ id, open: open.has(id), onToggle: (on: boolean) => onToggle(id, on) });
   return (
     <>
-      <div className="ol-cov-head">
-        <h2 className="ui-panel-title">Topic coverage</h2>
-        {topics.length > 0 && <span className={`ui-badge ${gaps ? 'ui-badge--warning' : 'ui-badge--success'}`}>{gaps ? `${gaps} uncovered` : 'All covered'}</span>}
-      </div>
-      {loading && <div className="ui-skeleton" style={{ height: 120 }} />}
-      {error && <div className="ui-banner ui-banner--danger" role="alert">The topics could not be loaded. {errorText(error)} Reload the page to try again.</div>}
-      {!loading && !error && topics.length === 0 && <p className="ui-muted ol-hint">Topics are found when sources are mapped. Run Map topics on the Sources screen.</p>}
-      {topics.length > 0 && (
-        <label className="ui-check"><input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} />Show uncovered only</label>
+      {programItems.length > 0 && (
+        <Fold {...props('ol-program')} title="Program coverage" meta={line(programCoverage(outline, programItems))}>
+          <ProgramCoverage outline={outline} items={programItems} onExclude={readOnly ? undefined : (item, reason) => update((o) => ({ ...o, programExclusions: [...o.programExclusions.filter((e) => e.item !== item), ...(reason !== null ? [{ item, reason }] : [])] }))} />
+        </Fold>
       )}
-      <ul className="ol-cov">
-        {shown.map(({ topic, sections, excludedReason }) => {
-          const gap = sections.length === 0 && excludedReason === null;
-          return (
-            <li key={topic.id} className={`ol-topic${gap ? ' is-gap' : ''}`}>
-              <div className="ol-topic__top">
-                <span className="ol-topic__name ui-wrap">{topic.name}</span>
-                {gap && <span className="ui-badge ui-badge--warning">Uncovered</span>}
-                {excludedReason !== null && <span className="ui-badge">Excluded</span>}
-              </div>
-              <div className="ui-muted ol-topic__sessions">{sessionsPhrase(topic.examSessions, total)}</div>
-              <div className="ol-topic__row">
-                <label className="ol-topic__prio">
-                  <span className="ui-sr">Priority of {topic.name}</span>
-                  <select className="ui-select ui-select--sm" value={topic.priority} onChange={(e) => setPriority.mutate({ id: topic.id, priority: e.target.value as Topic['priority'] })}>
-                    <option value="low">Low priority</option><option value="normal">Normal priority</option><option value="high">High priority</option>
-                  </select>
-                </label>
-                {gap && excluding !== topic.id && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => { setExcluding(topic.id); setReason(''); }}>Exclude</button>}
-                {excludedReason !== null && <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => onExclude(topic.id, null)}>Include again</button>}
-              </div>
-              {excluding === topic.id && (
-                <form className="ol-exclude" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) { onExclude(topic.id, reason.trim()); setExcluding(null); } }}>
-                  <input className="ui-input ui-input--sm" aria-label={`Reason for excluding ${topic.name}`} placeholder="Why leave it out" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
-                  <button type="submit" className="ui-btn ui-btn--sm" disabled={!reason.trim()}>Exclude</button>
-                  <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setExcluding(null)}>Cancel</button>
-                </form>
-              )}
-              {excludedReason !== null && <p className="ol-topic__where">Left out: {excludedReason}</p>}
-              {sections.length > 0 && <p className="ol-topic__where">Covered in {sections.map((s) => `${s.number} ${s.title}`).join('; ')}</p>}
-            </li>
-          );
-        })}
-      </ul>
+      {topics.length > 0 && (
+        <Fold {...props('ol-topics')} title="Topic coverage" meta={line(coverage(outline, topics))}>
+          <TopicCoverage outline={outline} topics={topics} total={examSessions} onExclude={readOnly ? undefined : (topicId, reason) => update((o) => ({ ...o, exclusions: [...o.exclusions.filter((e) => e.topicId !== topicId), ...(reason !== null ? [{ topicId, reason }] : [])] }))} />
+        </Fold>
+      )}
+      <Fold {...props('ol-notation')} title="Notation" meta={outline.notation.trim() ? undefined : 'Not set'}>
+        {readOnly ? <p className="ol-notation">{outline.notation.trim() || 'No notation is set for this book.'}</p> : (
+          <textarea className="ui-textarea" rows={4} aria-label="Notation" value={outline.notation} onChange={(e) => { const notation = e.target.value; update((o) => ({ ...o, notation })); }} placeholder="Symbols and conventions used across the book" />
+        )}
+      </Fold>
+      {resources.length > 0 && <Fold {...props('ol-indexes')} title="Source indexes" meta={plural(resources.length, 'file')}><SourceIndexes resources={resources.filter((r) => r.status === 'ready')} /></Fold>}
     </>
   );
 }
 
-/** Which program items the outline teaches, which it leaves out with a reason, and which nothing covers yet. */
-function ProgramCoverage({ outline, items, onExclude }: { outline: Outline | null; items: ProgramItem[]; onExclude: (item: string, reason: string | null) => void }) {
-  const pid = useBookId();
-  const [excluding, setExcluding] = useState<string | null>(null);
-  const [reason, setReason] = useState('');
-  const rows = useMemo(() => (outline ? programCoverage(outline, items) : items.map((item) => ({ item, sections: [], excludedReason: null as string | null }))), [outline, items]);
-  const gaps = rows.filter((r) => r.sections.length === 0 && r.excludedReason === null);
-  const left = rows.filter((r) => r.excludedReason !== null);
-  const covered = rows.filter((r) => r.sections.length > 0);
+/** What generating sends, and where. */
+function PlanSends() {
+  const models = modelsPhrase([useRouteLabel('planner')]);
+  return <span>Generating sends the topics, the indexes of the files and the course program to {models || 'the planning model'}.</span>;
+}
+
+function FirstOutline({ pid, hasSources, sourcesKnown, topics, topicsFailed, items, busy, onGenerate, onStart }: { pid: string; hasSources: boolean; sourcesKnown: boolean; topics: number | undefined; topicsFailed: boolean; items: number; busy: boolean; onGenerate: () => void; onStart: () => void }) {
+  const last = useRuns(pid).data?.find((r) => r.kind === 'plan');
+  const byHand = <button type="button" className="ui-btn" onClick={onStart}>Write it by hand</button>;
+  if (sourcesKnown && !hasSources) {
+    return (
+      <NextBlock action={<><Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Go to Sources</Link>{byHand}</>}>
+        <strong>An outline needs sources first.</strong>
+        <span>Add the course material in step 2, Sources, and map its topics. The builder plans the outline from them.</span>
+      </NextBlock>
+    );
+  }
+  if (topics === 0 && !topicsFailed) {
+    return (
+      <NextBlock action={<><Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Go to Sources</Link>{byHand}</>}>
+        <strong>The topics are not mapped yet.</strong>
+        <span>The builder plans the outline from the topics in your sources. Map them in step 2, Sources, then come back here.</span>
+      </NextBlock>
+    );
+  }
+  const failed = last && (last.status === 'failed' || last.status === 'cancelled') ? last : null;
   return (
-    <section className="ol-prog" aria-labelledby="ol-prog-title">
-      <div className="ol-cov-head">
-        <h2 id="ol-prog-title" className="ui-panel-title">Program coverage</h2>
-        <span className={`ui-badge ${gaps.length ? 'ui-badge--warning' : 'ui-badge--success'}`}>{gaps.length ? `${gaps.length} uncovered` : 'All covered'}</span>
-      </div>
-      <p className="ui-muted ol-hint">{covered.length} of {items.length} program items have a section{left.length ? `, ${left.length} left out` : ''}. <Link to={`/books/${pid}/settings`}>Edit the program</Link></p>
-      <ul className="ol-cov">
-        {gaps.map(({ item }) => (
-          <li key={item.key} className="ol-topic is-gap">
-            <div className="ol-topic__top">
-              <span className="ol-topic__name ui-wrap">{item.title}</span>
-              <span className="ui-badge ui-badge--warning">Uncovered</span>
-            </div>
-            {!outline ? null : excluding !== item.key ? (
-              <div className="ol-topic__row"><button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => { setExcluding(item.key); setReason(''); }}>Leave out</button></div>
-            ) : (
-              <form className="ol-exclude" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) { onExclude(item.key, reason.trim()); setExcluding(null); } }}>
-                <input className="ui-input ui-input--sm" aria-label={`Reason for leaving out ${item.title}`} placeholder="Why leave it out" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
-                <button type="submit" className="ui-btn ui-btn--sm" disabled={!reason.trim()}>Leave out</button>
-                <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setExcluding(null)}>Cancel</button>
-              </form>
-            )}
-          </li>
-        ))}
-        {left.map(({ item, excludedReason }) => (
-          <li key={item.key} className="ol-topic">
-            <div className="ol-topic__top">
-              <span className="ol-topic__name ui-wrap">{item.title}</span>
-              <span className="ui-badge">Left out</span>
-            </div>
-            <p className="ol-topic__where">{excludedReason}</p>
-            <div className="ol-topic__row"><button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => onExclude(item.key, null)}>Include again</button></div>
-          </li>
-        ))}
-      </ul>
-      {covered.length > 0 && (
-        <details className="ol-src">
-          <summary><span>Covered ({covered.length})</span></summary>
-          <ul className="ol-tree ol-covered">
-            {covered.map(({ item, sections }) => (
-              <li key={item.key}><span className="ui-wrap">{item.title}</span> <span className="ui-mono ui-muted">{sections.map((s) => s.number).join(', ')}</span></li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </section>
+    <NextBlock action={<><button type="button" className="ui-btn ui-btn--accent" onClick={onGenerate} disabled={busy || (topics === undefined && !topicsFailed) || !sourcesKnown}>Generate outline</button>{byHand}</>}>
+      <strong>No outline yet.</strong>
+      {failed && <span>The last try {failed.status === 'failed' ? 'failed' : 'was cancelled'}. <Link to={`/books/${pid}/run/${failed.id}`}>Open job</Link></span>}
+      <span>The builder proposes chapters and sections from {topics ? `the ${plural(topics, 'mapped topic')}` : 'the mapped topics'}{items ? ` and the ${plural(items, 'item')} of the course program` : ''}. After that you check the proposal and approve it.</span>
+      <PlanSends />
+    </NextBlock>
+  );
+}
+
+const NEXT_STEP = {
+  drafting: { to: 'manuscript', label: 'Go to Write', text: 'Next: step 4, Write.' },
+  review: { to: 'review', label: 'Go to Review', text: 'Next: step 5, Review.' },
+  export: { to: 'export', label: 'Go to Export', text: 'Next: step 6, Export.' },
+} as const;
+
+function ApprovedNext({ pid, project, at, chapters, sections, editing, onEdit, onStop, onReplan }: { pid: string; project: ProjectSummary | undefined; at: string; chapters: number; sections: number; editing: boolean; onEdit: () => void; onStop: () => void; onReplan: () => void }) {
+  const stage = project?.stage === 'review' || project?.stage === 'export' ? project.stage : 'drafting';
+  const next = NEXT_STEP[stage];
+  return (
+    <NextBlock action={<>
+      <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/${next.to}`}>{next.label}</Link>
+      {editing ? <><button type="button" className="ui-btn" onClick={onStop}>Stop editing</button><button type="button" className="ui-btn" onClick={onReplan}>Generate again</button></> : <button type="button" className="ui-btn" onClick={onEdit}>Back to editing</button>}
+    </>}>
+      <strong>Outline approved on {dateTime(at)}: {plural(chapters, 'chapter')}, {plural(sections, 'section')}.</strong>
+      <span>{editing ? 'Once you change something, the new version needs your approval. Until then the book keeps this one.' : <>The book is written from it. {next.text}{stage === 'drafting' && project ? ` ${project.counts.drafted} of ${project.counts.sections} sections are written.` : ''}</>}</span>
+    </NextBlock>
   );
 }

@@ -170,7 +170,7 @@ export function buildContents(ctx: AppContext, projectId: string): BookContents 
   return {
     chapters: outline.chapters.map((c, i) => ({
       chapterId: c.id, number: i + 1, title: c.title, hasIntro: heads.has(c.id), hasText: hasText(c.id) || c.sections.some((s) => hasText(s.id)), intro: introMarks(c.id),
-      sections: c.sections.map((s) => ({ sectionId: s.id, title: s.title, drafted: heads.has(s.id), proposal: proposals.has(s.id), openIssues: issues.get(s.id)?.length ?? 0, ...marks(s.id) })),
+      sections: c.sections.map((s) => ({ sectionId: s.id, title: s.title, drafted: heads.has(s.id), proposal: proposals.has(s.id), openIssues: issues.get(s.id)?.length ?? 0, outside: s.outside || undefined, ...marks(s.id) })),
     })),
     formulaNumbers: bookNumbering(outline, heads, getProject(ctx, projectId).language).formulaNumbers,
   };

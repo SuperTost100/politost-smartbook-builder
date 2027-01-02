@@ -94,7 +94,8 @@ function stepOf(job: Job, t: Task, failed: boolean): string {
   const words = (job.fixes ? FIX_STEPS[t.kind] : undefined) ?? STEPS[t.kind] ?? [t.label, t.label, t.label];
   if (failed) return words[0];
   switch (t.state) {
-    case 'succeeded': return words[2];
+    // An outline whose sections need a choice was not approved by the job.
+    case 'succeeded': return t.kind === 'outline.autoapprove' && t.warning ? 'Waits for your approval' : words[2];
     case 'skipped': return 'Skipped';
     // The job was stopped before this, and the finding was fixed or answered since.
     case 'cancelled': return 'Settled outside this job';

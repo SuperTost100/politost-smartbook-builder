@@ -1,8 +1,9 @@
-import { examFormatSchema, programItemSchema, type AlignmentFinding, type AlignmentReport, type CourseProgram, type ExamFormat, type ProgramItem } from '@smartbuilder/domain';
+import { examFormatSchema, programItemSchema, type BookOptions, type AlignmentFinding, type AlignmentReport, type CourseProgram, type ExamFormat, type ProgramItem } from '@smartbuilder/domain';
 import { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { notFound } from './errors.ts';
+import { getProject } from './projects.ts';
 import type { Rec } from './util.ts';
 
 const itemsSchema = z.array(programItemSchema);
@@ -26,20 +27,41 @@ export function getProgram(ctx: AppContext, projectId: string): CourseProgram | 
 /** The program when it has items to plan, write and align with. Items from an earlier reading stay usable while a new one runs or fails. */
 export function readyProgram(ctx: AppContext, projectId: string): CourseProgram | null {
   const p = getProgram(ctx, projectId);
-  return p && p.items.length ? p : null;
+  if (!p?.items.length) return null;
+  const { options } = getProject(ctx, projectId);
+  const answer = examAnswer(options);
+  if (!answer) return p;
+  return { ...p, examFormat: { ...p.examFormat, oral: p.examFormat.oral || !!options.examKinds?.includes('oral'), summary: [p.examFormat.summary, answer].filter(Boolean).join(' ') } };
 }
 
-/** Saves what the author pasted and marks the program as being read. Parsed items stay until the new ones arrive. */
-export function saveProgramInput(ctx: AppContext, projectId: string, input: { text: string; url: string | null }): CourseProgram {
+const EXAM_KIND_NAMES = { exercises: 'written exercises to solve', open: 'open questions', quiz: 'multiple choice questions', oral: 'an oral exam', project: 'a project or a report' } as const;
+
+/** What the author answered to "How is the exam?" in Setup, as a sentence for the prompts. Empty without an answer. */
+export function examAnswer(o: Pick<BookOptions, 'examKinds' | 'examNotes'>): string {
+  const kinds = o.examKinds?.length ? `The author says the exam has ${o.examKinds.map((k) => EXAM_KIND_NAMES[k]).join(', ')}.` : '';
+  return [kinds, o.examNotes?.trim() ? `The author's note on the exam: ${o.examNotes.trim()}` : ''].filter(Boolean).join(' ');
+}
+
+/** Saves what the author pasted and marks the program as being read, or as idle when it is read later. Parsed items stay until the new ones arrive. */
+export function saveProgramInput(ctx: AppContext, projectId: string, input: { text: string; url: string | null }, read = true): CourseProgram {
+  const status = read ? 'parsing' : 'idle';
   ctx.db.run(
-    `INSERT INTO course_programs (project_id, text, url, status, error, updated_at) VALUES (?, ?, ?, 'parsing', NULL, ?)
-     ON CONFLICT(project_id) DO UPDATE SET text = excluded.text, url = excluded.url, status = 'parsing', error = NULL, updated_at = excluded.updated_at`,
-    projectId, input.text, input.url, now());
+    `INSERT INTO course_programs (project_id, text, url, status, error, updated_at) VALUES (?, ?, ?, ?, NULL, ?)
+     ON CONFLICT(project_id) DO UPDATE SET text = excluded.text, url = excluded.url, status = excluded.status, error = NULL, updated_at = excluded.updated_at`,
+    projectId, input.text, input.url, status, now());
   return getProgram(ctx, projectId)!;
 }
 
 export function setProgramStatus(ctx: AppContext, projectId: string, status: CourseProgram['status'], error: string | null = null) {
   ctx.db.run('UPDATE course_programs SET status = ?, error = ?, updated_at = ? WHERE project_id = ?', status, error, now(), projectId);
+}
+
+/** After a cancel: a program that waited for a reading that will not start any more is as it was saved, not "being read". A reading that already runs sets its own status when it stops. */
+export function stopReading(ctx: AppContext, projectId: string) {
+  ctx.db.run(
+    `UPDATE course_programs SET status = 'idle', updated_at = ? WHERE project_id = ? AND status = 'parsing'
+     AND NOT EXISTS (SELECT 1 FROM tasks WHERE project_id = course_programs.project_id AND kind = 'program.parse' AND state NOT IN ('succeeded', 'failed', 'cancelled', 'skipped'))`,
+    now(), projectId);
 }
 
 /** Stores the items and exam format the author edited or the parser read. */

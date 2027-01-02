@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
-import { getRunSummary, getTask, jobPieces, jobView, listRuns, usageForRun } from '../repo/index.ts';
+import { getRunSummary, getTask, jobPieces, jobView, listRuns, stopReading, usageForRun } from '../repo/index.ts';
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
 
@@ -54,6 +54,7 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext) {
     const run = getRunSummary(ctx, idParam(req, 'runId'));
     if (['completed', 'failed', 'cancelled'].includes(run.status)) throw new HttpError(409, 'run_finished', 'This run has already finished.');
     ctx.queue.cancel(run.id);
+    stopReading(ctx, run.projectId);
     return getRunSummary(ctx, run.id);
   });
 

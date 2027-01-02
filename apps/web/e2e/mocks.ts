@@ -30,7 +30,7 @@ const resources = [
 const topics = [
   ['t1', 'Limiti di successioni', 14, 'high'], ['t2', 'Limiti di funzioni', 22, 'high'], ['t3', 'Continuità', 9, 'normal'], ['t4', 'Derivate', 27, 'high'],
   ['t5', 'Studio di funzione', 25, 'high'], ['t6', 'Integrali impropri', 7, 'normal'], ['t7', 'Serie numeriche', 3, 'low'], ['t8', 'Equazioni differenziali', 0, 'low'],
-].map(([id, name, examSessions, priority]) => ({ id, projectId: 'p1', name, aliases: [], description: '', prerequisites: [], sources: [], examSessions, priority }));
+].map(([id, name, examSessions, priority], i) => ({ id, projectId: 'p1', name, aliases: [], description: '', prerequisites: [], sources: i < 5 ? [{ resourceId: 'rs1', pageFrom: i * 10, pageTo: i * 10 + 9 }] : [], examSessions, priority }));
 
 const outline = {
   chapters: [
@@ -160,6 +160,36 @@ const pageSvg = (label: string) => `<svg xmlns="http://www.w3.org/2000/svg" widt
 
 export function mockData() { return { projects, resources, topics, outline, chapters, programData, alignmentData }; }
 
+type MockRow = Record<string, any>;
+
+/** GET /sources/state worked out from a test's own files, page lists and links, by the service's rule for "needs you". */
+export function sourcesStateOf(files: MockRow[], pagesOf: (rid: string) => MockRow[] = () => [], links: MockRow[] = [], over: { mapRun?: unknown; topics?: unknown; leftOut?: Record<string, number[]> } = {}) {
+  return {
+    sources: files.map((f) => {
+      const pages = pagesOf(f.id);
+      const left = over.leftOut?.[f.id] ?? [];
+      const waits = pages.filter((p) => !p.reading && p.quality !== 'good' && !p.transcribed && !left.includes(p.idx));
+      const mine = links.filter((l) => l.resourceId === f.id);
+      const at = (...states: string[]) => mine.filter((l) => l.ticked && states.includes(l.state)).length;
+      const counts = { total: mine.length, read: mine.filter((l) => l.state === 'read').length, reading: mine.filter((l) => l.state === 'reading').length, toOpen: at('found', 'unreadable'), choice: at('offered'), failed: at('blocked', 'dead', 'failed'), notChosen: mine.filter((l) => !l.ticked && !['read', 'reading'].includes(l.state)).length };
+      const failed = pages.filter((p) => p.reading?.state === 'failed' && !left.includes(p.idx)).map((p) => ({ idx: p.idx, label: p.label, error: p.reading.error, retryAt: p.reading.retryAt }));
+      const image = waits.filter((p) => p.quality === 'empty').map((p) => p.idx);
+      const garbled = waits.filter((p) => p.quality === 'garbled').map((p) => p.idx);
+      const badSplit = f.role === 'exams' && !!f.splitWarning;
+      return {
+        resourceId: f.id, pages: pages.length, read: pages.filter((p) => p.quality === 'good' || p.transcribed).length, reading: pages.filter((p) => ['queued', 'reading'].includes(p.reading?.state)).length,
+        image, garbled, failed, leftOut: left, links: counts,
+        needsYou: (f.inBook ?? f.included) && (f.status === 'failed' || badSplit || image.length + garbled.length + failed.length + counts.toOpen + counts.choice + counts.failed > 0),
+      };
+    }),
+    topics: over.topics === undefined ? { count: topics.length, mappedAt: ago(300), sources: 2 } : over.topics,
+    mapRun: over.mapRun ?? null,
+  };
+}
+
+/** The pages the mock gives for every file: 142, one in 23 garbled. */
+const mockPages = () => Array.from({ length: 142 }, (_, i) => ({ id: `pg${i}`, idx: i, label: String(i + 1), quality: i % 23 === 5 ? 'garbled' : 'good', transcribed: false, reading: null }));
+
 type MockSection = { sectionId: string; title: string; current: unknown; proposal: unknown; issues: unknown[] };
 
 /** GET /contents for chapters given as section views, as the service lists them. */
@@ -237,6 +267,7 @@ export async function mockApi(page: Page, opts: { questions?: MockQuestion[]; ga
     report: opts.alignment === false ? null : { ...structuredClone(alignmentData), ...(opts.staleReport ? { outlineRevId: 'o0' } : {}) },
     parsePolls: 0,
   };
+  let outlineRev = { id: 'o1', projectId: 'p1', outline: structuredClone(outline), origin: 'ai', createdAt: ago(300), approvedAt: null as string | null, note: '' };
   const runSummary = (kind: string) => ({ id: 'r9', projectId: 'p1', kind, status: 'running', createdAt: new Date().toISOString(), finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] });
   await page.route('**/api/**', async (route: Route) => {
     const req = route.request();
@@ -252,16 +283,23 @@ export async function mockApi(page: Page, opts: { questions?: MockQuestion[]; ga
         return json(st.program);
       }
       if (method === 'PUT') {
-        const body = req.postDataJSON() as { text: string; url: string | null };
+        const body = req.postDataJSON() as { text: string; url: string | null; read?: boolean; existing?: boolean };
+        if (body.existing && !st.program) return json({ error: { code: 'program_removed', message: 'The course program was removed, so this was not saved.', action: 'To add the program again, save its text once more.' } }, 409);
+        // Saved without reading, as New book and Save changes do: no job starts.
+        if (body.read === false) {
+          st.program = { ...(st.program ?? { ...programData, items: [], sourceText: '', parsedAt: null }), text: body.text, url: body.url, status: 'idle', updatedAt: new Date().toISOString() };
+          return json({ program: st.program, run: null });
+        }
         st.parsePolls = 0;
         st.program = { ...(st.program ?? { ...programData, items: [], examFormat: { written: true, oral: false, proofs: 'some', summary: '' } }), text: body.text, url: body.url, status: 'parsing', updatedAt: new Date().toISOString() };
         return json({ program: st.program, run: runSummary('program') });
       }
       if (method === 'DELETE') { st.program = null; return json({ ok: true }); }
     }
-    if (/^\/api\/projects\/\w+\/program\/items$/.test(path) && method === 'PUT' && st.program) {
-      const body = req.postDataJSON() as { items: Program['items']; examFormat: Program['examFormat'] };
-      st.program = { ...st.program, items: body.items, examFormat: body.examFormat, updatedAt: new Date().toISOString() };
+    if (/^\/api\/projects\/\w+\/program\/items$/.test(path) && method === 'PUT') {
+      const body = req.postDataJSON() as { items: Program['items']; examFormat: Program['examFormat']; existing?: boolean };
+      if (body.existing && !st.program) return json({ error: { code: 'program_removed', message: 'The course program was removed, so this was not saved.', action: 'To add the program again, save its text once more.' } }, 409);
+      st.program = { ...(st.program ?? { ...programData, text: '', url: null, sourceText: '', parsedAt: null }), items: body.items, examFormat: body.examFormat, updatedAt: new Date().toISOString() };
       return json(st.program);
     }
     if (/^\/api\/projects\/\w+\/alignment$/.test(path)) return json(st.report);
@@ -279,13 +317,22 @@ export async function mockApi(page: Page, opts: { questions?: MockQuestion[]; ga
     if (path === '/api/projects') return json(opts.empty ? [] : projects);
     const proj = /^\/api\/projects\/(\w+)$/.exec(path);
     if (proj) return json(projects.find((p) => p.id === proj[1]) ?? projects[0]);
+    if (/^\/api\/projects\/\w+\/sources\/state$/.test(path)) return json(sourcesStateOf(resources, (rid) => (rid === 'rs1' ? mockPages() : [])));
     if (/\/resources$/.test(path)) return json(resources);
     if (/\/resources\/[^/]+$/.test(path) || /\/index$/.test(path)) return json(path.endsWith('/index') ? { resourceId: 'rs1', origin: 'extracted', entries: [{ title: 'Capitolo 1. Limiti', level: 1, page: 8 }, { title: '1.1 Intorni', level: 2, page: 9 }, { title: '1.2 Definizione di limite', level: 2, page: 11 }, { title: 'Capitolo 2. Derivate', level: 1, page: 30 }] } : null);
-    if (/\/api\/resources\/[^/]+\/pages$/.test(path)) return json(Array.from({ length: 142 }, (_, i) => ({ id: `pg${i}`, idx: i, label: String(i + 1), quality: i % 23 === 5 ? 'garbled' : 'good', transcribed: false, reading: null })));
+    if (/\/api\/resources\/[^/]+\/pages$/.test(path)) return json(mockPages());
     if (/\/api\/projects\/\w+\/links$/.test(path)) return json([]);
     if (/\/api\/resources\/[^/]+\/pages\/\d+$/.test(path)) return json({ id: 'pg', resourceId: 'rs1', idx: 11, label: '12', text: 'Definizione 2.3. Sia f : A → R e x0 punto di accumulazione di A. Si dice che f ha limite L per x che tende a x0 se per ogni ε > 0 esiste δ > 0 tale che |f(x) − L| < ε per ogni x ∈ A con 0 < |x − x0| < δ.\n\nEsempio. La funzione f(x) = 2x + 1 ha limite 5 per x → 2.', quality: 'good', transcript: 'Definizione. Sia $f: A \\to \\mathbb{R}$. Si scrive $\\lim_{x\\to x_0} f(x)=L$ se $\\forall \\varepsilon>0\\ \\exists\\delta>0$.', transcriptModel: 'gpt-6-luna' });
     if (/\/topics$/.test(path)) return json(topics);
-    if (/\/outline$/.test(path)) return json({ current: { id: 'o1', projectId: 'p1', outline, origin: 'ai', createdAt: ago(300), approvedAt: null, note: '' }, history: [] });
+    if (/\/outline$/.test(path)) {
+      if (method === 'PUT') {
+        const body = req.postDataJSON() as { outline: typeof outline; baseRevId: string | null };
+        if (body.baseRevId !== outlineRev.id) return json({ error: { code: 'conflict', message: 'The outline was changed somewhere else since you opened it.' } }, 409);
+        outlineRev = { ...outlineRev, id: `o${Number(outlineRev.id.slice(1)) + 1}`, outline: body.outline, origin: 'human', approvedAt: null };
+        return json(outlineRev);
+      }
+      return json({ current: outlineRev, history: [], examSessions: 30 });
+    }
     const questions = opts.questions ?? defaultQuestions;
     if (/\/questions$/.test(path)) return json(questions);
     const view = method === 'GET' && /\/questions\/\w+$/.test(path) ? questionViews(questions, path, url.searchParams, opts.garbled) : null;

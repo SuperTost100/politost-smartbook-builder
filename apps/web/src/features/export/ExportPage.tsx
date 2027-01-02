@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ExportOverview, IssueSeverity, ProjectSummary } from '@smartbuilder/domain';
+import { plainMessage, type ExportOverview, type IssueSeverity, type ProjectSummary } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk, useOutline, useProject } from '../../lib/queries';
 import { plural } from '../../lib/format';
@@ -205,7 +205,7 @@ function AcceptedList({ pid }: { pid: string }) {
           <li key={i.id}>
             <Link to={`/books/${pid}/review?finding=${i.id}`}>{where(i.nodeId, i.questionId)}</Link>
             <span className="ui-muted"> ({SEVERITY[i.severity]})</span>
-            <p className="ui-wrap"><MathText text={i.message} /></p>
+            <p className="ui-wrap"><MathText text={plainMessage(i.category, i.message)} /></p>
           </li>
         ))}
       </ul>

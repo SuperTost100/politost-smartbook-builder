@@ -189,6 +189,23 @@ describe('links found in a deck', () => {
     assert.ok(!fetched.includes('https://law.example.eu/doc?id=1'), 'links that are not ticked are not opened');
   });
 
+  it('opens the ticked links of the files it is given, and never ticks one', async () => {
+    const other = newId();
+    const rows = [['ticked', deckId, 1], ['unticked', deckId, 0], ['elsewhere', other, 1]] as const;
+    t.ctx.db.insert('resources', { id: other, project_id: projectId, kind: 'md', role: 'theory', filename: 'other.md', sha256: other, size: 1, path: 'x', status: 'ready', created_at: now(), meta: { linksScannedAt: now() } });
+    for (const [key, resourceId, ticked] of rows) t.ctx.db.insert('resource_links', { id: `by-file-${key}`, project_id: projectId, resource_id: resourceId, page: 0, key, origin: 'annotation', address: 'mailto:a@example.org', printed: key, ticked, state: 'found', created_at: now(), updated_at: now() });
+    try {
+      const mine = () => t.ctx.db.all<{ id: string; ticked: number; state: string }>(`SELECT id, ticked, state FROM resource_links WHERE id LIKE 'by-file-%' ORDER BY id`).map((l) => [l.id.slice(8), l.ticked, l.state]);
+      const res = await t.req('POST', `/api/projects/${projectId}/links/read`, { resourceIds: [deckId] });
+      assert.deepEqual(res.body.filter((l: ResourceLink) => l.id.startsWith('by-file-')).map((l: ResourceLink) => l.id), ['by-file-ticked']);
+      await linksIdle(projectId);
+      assert.deepEqual(mine(), [['elsewhere', 1, 'found'], ['ticked', 1, 'failed'], ['unticked', 0, 'found']]);
+    } finally {
+      t.ctx.db.run(`DELETE FROM resource_links WHERE id LIKE 'by-file-%'`);
+      t.ctx.db.run('DELETE FROM resources WHERE id = ?', other);
+    }
+  });
+
   it('reads a link the author picks: a site that blocks readers, a dead page with an archived copy, a login page', async () => {
     const pick = await Promise.all(['law.example.eu', 'stats.example.eu', 'portal.example.edu'].map(byAddress));
     const started = await t.req('POST', `/api/projects/${projectId}/links/read`, { linkIds: pick.map((l) => l.id) });

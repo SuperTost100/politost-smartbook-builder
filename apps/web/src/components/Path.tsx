@@ -3,13 +3,13 @@ import { STEPS, STEP_LABEL, type StepId } from '@smartbuilder/domain';
 import { Icon } from './Icon';
 import './path.css';
 
-/** The head of a step's screen: "Step 5 of 6", the name, one line that says what the screen is for, and its switch or actions on the right. */
-export function StepHead({ step, lede, children }: { step: StepId; lede: string; children?: ReactNode }) {
+/** The head of a step's screen: "Step 5 of 6", the name (or `title`, as in "New book"), one line that says what the screen is for, and its switch or actions on the right. */
+export function StepHead({ step, title, lede, children }: { step: StepId; title?: string; lede: string; children?: ReactNode }) {
   return (
     <div className="ui-page__head">
       <div>
         <p className="pt-stepno">Step {STEPS.indexOf(step) + 1} of {STEPS.length}</p>
-        <h1 className="ui-screen-title">{STEP_LABEL[step]}</h1>
+        <h1 className="ui-screen-title">{title ?? STEP_LABEL[step]}</h1>
         <p className="ui-lede">{lede}</p>
       </div>
       {children && <div className="ui-page__actions">{children}</div>}
@@ -30,11 +30,19 @@ export function NextBlock({ children, action }: { children: ReactNode; action?: 
   );
 }
 
+/** Whether something is open. It opens each time `openFor` takes a new value, also after it was closed, and stays closed once closed. */
+export function useOpenFor(openFor: string | null | undefined, initial = false) {
+  const [open, setOpen] = useState(initial || !!openFor);
+  const [last, setLast] = useState(openFor);
+  if (openFor !== last) { setLast(openFor); if (openFor) setOpen(true); }
+  return [open, setOpen] as const;
+}
+
 /** One line that opens in place. The content is mounted only while it is open, so a query inside it runs when the author opens the line. */
-export function Fold({ title, meta, badge, children, defaultOpen = false, open: controlled, onToggle, id, level = 3 }: {
-  title: ReactNode; meta?: ReactNode; badge?: ReactNode; children: ReactNode; defaultOpen?: boolean; open?: boolean; onToggle?: (open: boolean) => void; id?: string; level?: 2 | 3 | 4;
+export function Fold({ title, meta, badge, children, defaultOpen = false, openFor, open: controlled, onToggle, id, level = 3 }: {
+  title: ReactNode; meta?: ReactNode; badge?: ReactNode; children: ReactNode; defaultOpen?: boolean; openFor?: string | null; open?: boolean; onToggle?: (open: boolean) => void; id?: string; level?: 2 | 3 | 4;
 }) {
-  const [own, setOwn] = useState(defaultOpen);
+  const [own, setOwn] = useOpenFor(openFor, defaultOpen);
   const open = controlled ?? own;
   const body = useId();
   const Heading = `h${level}` as 'h3';

@@ -1,0 +1,90 @@
+// Step 2, Sources: a file opened by its address, what Map topics says it sends, and the search field. On the mock API.
+import { expect, test, type Page, type Route } from '@playwright/test';
+import { mockApi, mockData, sourcesStateOf } from './mocks';
+
+const answer = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+const file = (id: string) => ({ ...mockData().resources[0], id, filename: `${id}.pdf`, status: 'ready', splitWarning: null });
+const many = (n: number) => Array.from({ length: n }, (_, i) => file(`f${i + 1}`));
+/** The files of the book as a test keeps them. `bad` has one page that waits for the AI reading, so it needs the author. */
+async function keep(page: Page, files: ReturnType<typeof file>[]) {
+  const state = { files };
+  const pagesOf = (rid: string) => [{ id: `${rid}-p`, idx: 0, label: '1', quality: rid === 'bad' ? 'garbled' : 'good', transcribed: false, reading: null }];
+  await page.route(/\/api\/projects\/p1\/resources$/, (route) => answer(route, state.files));
+  await page.route(/\/api\/projects\/p1\/sources\/state$/, (route) => answer(route, sourcesStateOf(state.files, pagesOf, [], { topics: null })));
+  await page.route(/\/api\/resources\/\w+\/pages$/, (route) => answer(route, pagesOf(route.request().url().split('/').at(-2)!)));
+  await page.route(/\/api\/resources\/\w+$/, (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    state.files = state.files.filter((f) => !route.request().url().endsWith(`/${f.id}`));
+    return answer(route, { removedQuestions: 0, keptQuestions: 0 });
+  });
+}
+/** Another address of the same screen, as Back and Forward reach it. */
+const go = (page: Page, path: string) => page.evaluate((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); }, path);
+const line = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`^${name}\\.pdf`) });
+const group = (page: Page) => page.getByRole('button', { name: /^Theory/ });
+
+test.beforeEach(async ({ page }) => { await mockApi(page); });
+
+test('a file opened by its address is open, also in a closed group, and stays closed once the author closes it', async ({ page }) => {
+  await keep(page, many(10));
+  await page.goto('/books/p1/sources/f3');
+  await expect(line(page, 'f3')).toHaveAttribute('aria-expanded', 'true');
+  await line(page, 'f3').click();
+  await group(page).click();
+  await group(page).click();
+  await expect(line(page, 'f3')).toHaveAttribute('aria-expanded', 'false');
+
+  // The address changes while the screen stays: the group the author closed opens for the new file.
+  await group(page).click();
+  await go(page, '/books/p1/sources/f5');
+  await expect(line(page, 'f5')).toHaveAttribute('aria-expanded', 'true');
+  await expect(line(page, 'f5')).toBeInViewport();
+  // A file line that is on screen and closed opens too.
+  await go(page, '/books/p1/sources/f3');
+  await expect(line(page, 'f3')).toHaveAttribute('aria-expanded', 'true');
+
+  // A search that hides the file gives way to the address.
+  await page.getByPlaceholder('Find a file').fill('f10');
+  await go(page, '/books/p1/sources/f7');
+  await expect(line(page, 'f7')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByPlaceholder('Find a file')).toHaveValue('');
+});
+
+test('a file that needs the author opens its card again when its address comes back', async ({ page }) => {
+  await keep(page, [...many(2), file('bad')]);
+  await page.goto('/books/p1/sources/bad');
+  const card = page.getByRole('list', { name: 'Files that need you' }).getByRole('listitem');
+  const detail = card.getByRole('button', { name: /^See the/ });
+  await expect(detail).toHaveAttribute('aria-expanded', 'true');
+  await detail.click();
+  await expect(detail).toHaveAttribute('aria-expanded', 'false');
+  await go(page, '/books/p1/sources/f1');
+  await expect(line(page, 'f1')).toHaveAttribute('aria-expanded', 'true');
+  await expect(detail).toHaveAttribute('aria-expanded', 'false');
+  await go(page, '/books/p1/sources/bad');
+  await expect(detail).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('a mapped book says that Map topics again also sends a program not read yet', async ({ page }) => {
+  await page.route(/\/api\/projects\/p1\/sources\/state$/, (route) => answer(route, sourcesStateOf(mockData().resources, () => [])));
+  await page.route(/\/api\/projects\/p1\/program$/, (route) => answer(route, { ...mockData().programData, status: 'idle', parsedAt: null, items: [], text: 'Modulo 1', url: null }));
+  await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], stage: 'outline', activeRun: null, topicsOutdated: false }));
+  await page.goto('/books/p1/sources');
+  const end = page.getByRole('region', { name: 'Next action' });
+  await expect(end).toContainText('in and the topics are mapped.');
+  await expect(end).toContainText('It also sends the course program you saved with the book to');
+});
+
+test('the search field stays while it filters, also when a deletion leaves few files', async ({ page }) => {
+  await keep(page, many(9));
+  await page.goto('/books/p1/sources');
+  const find = page.getByPlaceholder('Find a file');
+  await find.fill('f9');
+  await line(page, 'f9').click();
+  await page.getByRole('button', { name: 'Delete f9.pdf' }).click();
+  await page.getByRole('dialog', { name: 'Delete source' }).getByRole('button', { name: 'Delete source' }).click();
+  await expect(page.getByText('No file has "f9" in its name.')).toBeVisible();
+  await expect(find).toHaveValue('f9');
+  await find.fill('');
+  await expect(group(page)).toBeVisible();
+});

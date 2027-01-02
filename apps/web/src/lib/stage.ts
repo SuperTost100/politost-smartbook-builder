@@ -116,8 +116,9 @@ export function bookPath(p: ProjectSummary, now = new Date()): BookPath {
   // ---------- open points ----------
 
   const open: OpenPoint[] = [];
+  // Also in a book with an approved outline: the sections are then those of a newer one, which waits for its own approval.
+  if (points.sectionsWithoutSource) open.push({ step: 'outline', text: `${plural(points.sectionsWithoutSource, 'section')} ${approved ? 'of the new outline ' : ''}${points.sectionsWithoutSource === 1 ? 'has' : 'have'} no source material and ${points.sectionsWithoutSource === 1 ? 'needs' : 'need'} a choice`, action: goTo('outline') });
   if (!approved) {
-    if (points.sectionsWithoutSource) open.push({ step: 'outline', text: `${plural(points.sectionsWithoutSource, 'section')} ${points.sectionsWithoutSource === 1 ? 'has' : 'have'} no source material and ${points.sectionsWithoutSource === 1 ? 'needs' : 'need'} a choice`, action: goTo('outline') });
     // Once the book is written from the pages that were read, a page that was not read no longer asks for anything.
     if (points.sources) open.push({ step: 'sources', text: `${plural(points.sources, 'source')} ${points.sources === 1 ? 'needs' : 'need'} you`, action: goTo('sources') });
   }

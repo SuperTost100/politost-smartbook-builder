@@ -12,8 +12,8 @@ afterEach(async () => { await t.close(); });
 test('preview numbers other chapters\' sections the way the compiler does, introductions included', async () => {
   const p = (await t.req('POST', '/api/projects', projectBody('numbering'))).body;
   const outline = { chapters: [
-    { id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }] },
-    { id: 'c2', slug: 'due', title: 'Due', sections: [{ id: 's2', title: 'Seconda' }] },
+    { id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima', outside: true }] },
+    { id: 'c2', slug: 'due', title: 'Due', sections: [{ id: 's2', title: 'Seconda', outside: true }] },
   ] };
   const rev = (await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null })).body;
   await t.req('POST', `/api/projects/${p.id}/outline/approve`, { revId: rev.id });
@@ -31,7 +31,7 @@ test('preview numbers other chapters\' sections the way the compiler does, intro
 
 test('figures: preview keys are the compiled paths, and the asset record the text points at is canonical for caption and alt in preview and export', async () => {
   const p = (await t.req('POST', '/api/projects', projectBody('figures'))).body;
-  const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }] }] };
+  const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima', outside: true }] }] };
   const rev = (await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null })).body;
   await t.req('POST', `/api/projects/${p.id}/outline/approve`, { revId: rev.id });
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>';
@@ -65,7 +65,7 @@ test('figures: preview keys are the compiled paths, and the asset record the tex
 
 test('items from exercise collections, which are never placed in a chapter, do not reach the book', async () => {
   const p = (await t.req('POST', '/api/projects', projectBody('quiz-source'))).body;
-  const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }] }] };
+  const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima', outside: true }] }] };
   const rev = (await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null })).body;
   await t.req('POST', `/api/projects/${p.id}/outline/approve`, { revId: rev.id });
   t.ctx.db.insert('content_revisions', { id: newId(), project_id: p.id, node_id: 's1', kind: 'section', markdown: 'Testo della prima sezione.', origin: 'human', status: 'current', citations: {}, created_at: now() });
@@ -128,7 +128,7 @@ test('the compiled text of an introduction is its heading and its own blocks, wi
   // showed "chapter: 1 title: Uno" as its first block, shifted every block after it and lost the last paragraphs.
   const { splitBlocks } = await import('@smartbuilder/content/blocks');
   const p = (await t.req('POST', '/api/projects', projectBody('intro'))).body;
-  const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }] }] };
+  const outline = { chapters: [{ id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima', outside: true }] }] };
   const rev = (await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null })).body;
   await t.req('POST', `/api/projects/${p.id}/outline/approve`, { revId: rev.id });
   const put = (node: string, markdown: string, kind = 'section') =>
@@ -145,8 +145,8 @@ test('the compiled text of an introduction is its heading and its own blocks, wi
 test('the contents, the placed figures and the issue quotes carry what the screens need without the text of the book', async () => {
   const p = (await t.req('POST', '/api/projects', projectBody('contents'))).body;
   const outline = { chapters: [
-    { id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }, { id: 's2', title: 'Seconda' }] },
-    { id: 'c2', slug: 'due', title: 'Due', sections: [{ id: 's3', title: 'Terza' }] },
+    { id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima', outside: true }, { id: 's2', title: 'Seconda', outside: true }] },
+    { id: 'c2', slug: 'due', title: 'Due', sections: [{ id: 's3', title: 'Terza', outside: true }] },
   ] };
   const rev = (await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null })).body;
   await t.req('POST', `/api/projects/${p.id}/outline/approve`, { revId: rev.id });
@@ -168,10 +168,10 @@ test('the contents, the placed figures and the issue quotes carry what the scree
   assert.deepEqual(res.body, {
     chapters: [
       { chapterId: 'c1', number: 1, title: 'Uno', hasIntro: true, hasText: true, sections: [
-        { sectionId: 's1', title: 'Prima', drafted: true, proposal: true, openIssues: 3 },
-        { sectionId: 's2', title: 'Seconda', drafted: false, proposal: false, openIssues: 0 },
+        { sectionId: 's1', title: 'Prima', drafted: true, proposal: true, openIssues: 3, outside: true },
+        { sectionId: 's2', title: 'Seconda', drafted: false, proposal: false, openIssues: 0, outside: true },
       ] },
-      { chapterId: 'c2', number: 2, title: 'Due', hasIntro: false, hasText: false, sections: [{ sectionId: 's3', title: 'Terza', drafted: false, proposal: false, openIssues: 0 }] },
+      { chapterId: 'c2', number: 2, title: 'Due', hasIntro: false, hasText: false, sections: [{ sectionId: 's3', title: 'Terza', drafted: false, proposal: false, openIssues: 0, outside: true }] },
     ],
     formulaNumbers: { guadagno: '1.1' },
   });

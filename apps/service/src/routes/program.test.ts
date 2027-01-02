@@ -50,6 +50,16 @@ describe('course program', () => {
     assert.equal((await t.req('PUT', `/api/projects/${id}/program/items`, { items, examFormat: fmt })).status, 200);
   });
 
+  it('a reading cancelled before it starts leaves the program to be read again, not "being read"', async () => {
+    const id = await newProject('prog-cancelled');
+    assert.equal((await t.req('PUT', `/api/projects/${id}/program`, { text: 'Programma: limiti.', url: null })).body.program.status, 'parsing');
+    const at = new Date().toISOString();
+    t.ctx.db.run(`INSERT INTO runs (id, project_id, kind, status, created_at) VALUES ('early-run', ?, 'program', 'paused', ?)`, id, at);
+    t.ctx.db.run(`INSERT INTO tasks (id, run_id, project_id, kind, label, key, state, created_at) VALUES ('early-task', 'early-run', ?, 'program.parse', 'Reading', 'parse', 'queued', ?)`, id, at);
+    assert.equal((await t.req('POST', '/api/runs/early-run/cancel')).status, 200);
+    assert.equal((await t.req('GET', `/api/projects/${id}/program`)).body.status, 'idle');
+  });
+
   it('refuses an empty program, a bad address, and an unknown book', async () => {
     const id = await newProject('prog-2');
     const empty = await t.req('PUT', `/api/projects/${id}/program`, { text: '  ', url: null });
@@ -95,6 +105,31 @@ describe('course program', () => {
 
     assert.deepEqual((await t.req('DELETE', `/api/projects/${id}/program`)).body, { ok: true });
     assert.equal((await t.req('GET', `/api/projects/${id}/program`)).body, null);
+  });
+
+  it('a save of a program that was removed meanwhile does not bring it back', async () => {
+    const id = await newProject('prog-removed');
+    const input = { text: 'Programma: limiti.', url: null, read: false };
+    await t.req('PUT', `/api/projects/${id}/program`, input);
+    assert.equal((await t.req('PUT', `/api/projects/${id}/program`, { ...input, existing: true })).status, 200);
+    assert.equal((await t.req('PUT', `/api/projects/${id}/program/items`, { items, examFormat: fmt, existing: true })).status, 200);
+
+    await t.req('DELETE', `/api/projects/${id}/program`);
+    const before = fakes.calls.startRun.length;
+    for (const late of [
+      await t.req('PUT', `/api/projects/${id}/program`, { ...input, existing: true }),
+      await t.req('PUT', `/api/projects/${id}/program`, { ...input, read: true, existing: true }),
+      await t.req('PUT', `/api/projects/${id}/program/items`, { items, examFormat: fmt, existing: true }),
+    ]) {
+      assert.equal(late.status, 409);
+      assert.equal(late.body.error.code, 'program_removed');
+    }
+    assert.equal((await t.req('GET', `/api/projects/${id}/program`)).body, null);
+    assert.equal(fakes.calls.startRun.length, before, 'nothing is sent to be read');
+
+    // Without the flag a save creates the program, as New book does.
+    assert.equal((await t.req('PUT', `/api/projects/${id}/program`, input)).status, 200);
+    assert.equal((await t.req('GET', `/api/projects/${id}/program`)).body.text, 'Programma: limiti.');
   });
 });
 
@@ -161,7 +196,7 @@ describe('alignment', () => {
     assert.equal(all.status, 200);
 
     // The outline moves on: the report is stale.
-    const rev = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline: { chapters: [{ id: 'c1', slug: 'limiti', title: 'Limiti', sections: [{ id: 's1', title: 'A' }, { id: 's2', title: 'B' }] }] }, baseRevId: outlineRevId })).body;
+    const rev = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline: { chapters: [{ id: 'c1', slug: 'limiti', title: 'Limiti', sections: [{ id: 's1', title: 'A', outside: true }, { id: 's2', title: 'B', outside: true }] }] }, baseRevId: outlineRevId })).body;
     await t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: rev.id });
     const stale = await t.req('POST', `/api/projects/${projectId}/alignment/apply`, { reportId: r.id });
     assert.equal(stale.status, 409);
