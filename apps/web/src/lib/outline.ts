@@ -1,4 +1,4 @@
-import { coveredTopics, hasSourceMaterial, needsSourceChoice, type Outline, type OutlineChapter, type OutlineSection, type ProgramItem, type Resource, type Topic } from '@smartbuilder/domain';
+import { coveredTopics, hasSourceMaterial, needsSourceChoice, type Outline, type OutlineChapter, type OutlineSection, type ProgramItem, type RemovedOutlineNode, type Resource, type Topic } from '@smartbuilder/domain';
 import { newId, slugify } from './format.ts';
 
 export function emptyOutline(): Outline {
@@ -149,6 +149,34 @@ export function putBack(now: Outline, before: Outline, removed: Outline): Outlin
     chapters[at] = { ...chapters[at], sections };
   });
   return { ...now, chapters };
+}
+
+/**
+ * Puts a section back that left the outline, under its old id, so its text and history come back with it. It goes after the
+ * nearest section that stood before it and is still there. A chapter that left too comes back around it under its own old
+ * id, because its introduction and questions belong to that id.
+ */
+export function putBackRemoved(o: Outline, n: RemovedOutlineNode): Outline {
+  if (o.chapters.some((c) => c.id === n.nodeId || c.sections.some((s) => s.id === n.nodeId))) return o;
+  const chapters = [...o.chapters];
+  let at = chapters.findIndex((c) => c.id === n.chapter.id);
+  if (at < 0) {
+    const taken = new Set(chapters.map((c) => c.slug));
+    let slug = n.chapter.slug;
+    for (let k = 2; taken.has(slug); k++) slug = `${n.chapter.slug}-${k}`;
+    at = Math.min(n.chapterIndex, chapters.length);
+    chapters.splice(at, 0, { ...n.chapter, slug, sections: [] });
+  }
+  const { section } = n;
+  if (!section) return { ...o, chapters };
+  const sections = [...chapters[at].sections];
+  const after = n.earlier.map((id) => sections.findIndex((s) => s.id === id)).find((i) => i >= 0) ?? -1;
+  // The exam guide closes its chapter.
+  const guide = sections.findIndex((s) => s.role === 'exam-guide');
+  sections.splice(section.role === 'exam-guide' ? sections.length : Math.min(after + 1, guide < 0 ? sections.length : guide), 0, section);
+  chapters[at] = { ...chapters[at], sections };
+  // An item the section teaches again is no longer left out.
+  return { ...o, chapters, programExclusions: o.programExclusions.filter((e) => !section.programItems.includes(e.item)) };
 }
 
 /** What stops the outline from being saved, in words, or null. The service would refuse it with a message about the data. */

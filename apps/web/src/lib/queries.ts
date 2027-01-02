@@ -18,6 +18,7 @@ export const qk = {
   sourceIndex: (rid: string) => ['source-index', rid] as const,
   topics: (pid: string) => ['topics', pid] as const,
   outline: (pid: string) => ['outline', pid] as const,
+  outlineRemoved: (pid: string) => ['outline-removed', pid] as const,
   runs: (pid: string) => ['runs', pid] as const,
   run: (rid: string) => ['run', rid] as const,
   contents: (pid: string) => ['contents', pid] as const,

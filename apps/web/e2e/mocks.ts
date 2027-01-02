@@ -324,6 +324,7 @@ export async function mockApi(page: Page, opts: { questions?: MockQuestion[]; ga
     if (/\/api\/projects\/\w+\/links$/.test(path)) return json([]);
     if (/\/api\/resources\/[^/]+\/pages\/\d+$/.test(path)) return json({ id: 'pg', resourceId: 'rs1', idx: 11, label: '12', text: 'Definizione 2.3. Sia f : A → R e x0 punto di accumulazione di A. Si dice che f ha limite L per x che tende a x0 se per ogni ε > 0 esiste δ > 0 tale che |f(x) − L| < ε per ogni x ∈ A con 0 < |x − x0| < δ.\n\nEsempio. La funzione f(x) = 2x + 1 ha limite 5 per x → 2.', quality: 'good', transcript: 'Definizione. Sia $f: A \\to \\mathbb{R}$. Si scrive $\\lim_{x\\to x_0} f(x)=L$ se $\\forall \\varepsilon>0\\ \\exists\\delta>0$.', transcriptModel: 'gpt-6-luna' });
     if (/\/topics$/.test(path)) return json(topics);
+    if (/\/outline\/removed$/.test(path)) return json([]);
     if (/\/outline$/.test(path)) {
       if (method === 'PUT') {
         const body = req.postDataJSON() as { outline: typeof outline; baseRevId: string | null };

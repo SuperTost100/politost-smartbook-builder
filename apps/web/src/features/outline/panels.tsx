@@ -1,13 +1,94 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Outline, ProgramItem, Resource, Topic } from '@smartbuilder/domain';
+import type { Outline, OutlineGoneNode, OutlineLoss, ProgramItem, RemovedOutlineNode, Resource, Topic } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk } from '../../lib/queries';
-import { coverage, programCoverage, sessionsPhrase } from '../../lib/outline';
+import { coverage, programCoverage, putBackRemoved, sessionsPhrase } from '../../lib/outline';
+import { plural } from '../../lib/format';
 import { useBookId } from '../../lib/hooks';
 import { Fold } from '../../components/Path';
+import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
+import { listAnd } from '../sources/model';
+import { focusFirst } from './fields';
+
+/** "1.2 Limiti notevoli", or "Chapter 2, Derivate". */
+const goneName = (n: OutlineGoneNode) => (n.kind === 'section' ? `${n.number} ${n.title}` : `Chapter ${n.number}, ${n.title}`);
+/** What it holds: "4 versions of its text", "its introduction and 12 questions". */
+const goneHolds = (n: OutlineGoneNode) => (n.kind === 'section' ? `${plural(n.versions, 'version')} of its text` : listAnd([n.versions ? 'its introduction' : '', n.questions ? plural(n.questions, 'question') : ''].filter(Boolean)));
+
+const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Asked before an approval that takes written text out of the book, or leaves a chapter empty. */
+export function LossDialog({ loss, busy, onConfirm, onClose }: { loss: OutlineLoss | null; busy: boolean; onConfirm: () => void; onClose: () => void }) {
+  const left = loss?.leavesOut ?? [];
+  const empty = loss?.emptyChapters ?? [];
+  const one = left.length === 1;
+  return (
+    <ConfirmDialog
+      open={!!loss}
+      title={left.length ? 'Approve without this text?' : empty.length === 1 ? 'Approve with an empty chapter?' : 'Approve with empty chapters?'}
+      message={<div className="ol-loss">
+        {left.length > 0 && (
+          <>
+            <p>The book has text that this outline leaves out:</p>
+            <ul>{left.map((n) => <li key={n.nodeId} className="ui-wrap"><strong>{goneName(n)}</strong>, {goneHolds(n)}</li>)}</ul>
+            <p>{one ? 'It leaves' : 'They leave'} Write and the book you export, and links to {one ? 'it' : 'them'} stop working. Nothing is deleted: you can put {one ? 'it' : 'them'} back from Removed sections, which is on this screen while you edit the outline.</p>
+          </>
+        )}
+        {empty.length > 0 && (
+          <>
+            <p>{empty.length === 1 ? 'This chapter has no sections:' : 'These chapters have no sections:'}</p>
+            <ul>{empty.map((c) => <li key={c.id} className="ui-wrap"><strong>Chapter {c.number}, {c.title}</strong></li>)}</ul>
+            <p>{empty.length === 1 ? 'It stays' : 'They stay'} out of the book you export while nothing is written in {empty.length === 1 ? 'it' : 'them'}.</p>
+          </>
+        )}
+      </div>}
+      confirmLabel="Approve outline"
+      cancelLabel="Keep editing"
+      busy={busy}
+      onConfirm={onConfirm}
+      onClose={onClose}
+    />
+  );
+}
+
+/** Sections with text that are not in the outline any more, each with its way back. Nothing while there are none. `saved` is the outline the service has. */
+export function RemovedSections({ outline, saved, update, onBack, ...fold }: { outline: Outline; saved: Outline | undefined; update: (fn: (o: Outline) => Outline) => void; onBack: (n: RemovedOutlineNode) => void; id: string; open: boolean; onToggle: (on: boolean) => void }) {
+  const pid = useBookId();
+  const toast = useToast();
+  const idsOf = (o: Outline | undefined) => (o?.chapters ?? []).flatMap((c) => [c.id, ...c.sections.map((s) => s.id)]);
+  // Typing saves the outline many times. Only a section that comes or goes changes this list.
+  const q = useQuery({ queryKey: [...qk.outlineRemoved(pid), idsOf(saved).join()], queryFn: () => api('GET /api/projects/:id/outline/removed', { params: { id: pid } }), placeholderData: (old) => old });
+  const here = new Set(idsOf(outline));
+  const list = (q.data ?? []).filter((n) => !here.has(n.nodeId));
+  if (q.error && !q.data) return <p className="ui-muted ol-hint" role="alert">The removed sections could not be loaded. {errorText(q.error)} <button type="button" className="ui-btn ui-btn--link" onClick={() => void q.refetch()}>Try again</button></p>;
+  if (!list.length) return null;
+  const back = (n: RemovedOutlineNode, i: number) => {
+    update((o) => putBackRemoved(o, n));
+    onBack(n);
+    toast(`${n.title} is back in the outline`);
+    // The line of its chapter can go with it, so the first one still there takes focus.
+    focusFirst(...[...list.slice(i + 1), ...list.slice(0, i).reverse()].map((x) => `#ol-back-${x.nodeId}`), `#ol-edit-${n.nodeId}`, `#ol-chapter-${n.chapter.id} .pt-fold__btn`);
+  };
+  return (
+    <Fold {...fold} title="Removed sections" meta={`${list.length} with text`}>
+      <p className="ui-muted ol-hint">These are not in the outline, and their text and history are kept. Put one back and approve the outline, and it is in Write again as it was.</p>
+      <ul className="ol-cov">
+        {list.map((n, i) => (
+          <li key={n.nodeId} className="ol-topic">
+            <div className="ol-topic__top">
+              <span className="ol-topic__name ui-wrap">{goneName(n)}</span>
+              <button type="button" id={`ol-back-${n.nodeId}`} className="ui-btn ui-btn--sm" aria-label={`Put it back: ${goneName(n)}`} onClick={() => back(n, i)}>Put it back</button>
+            </div>
+            <p className="ol-topic__where">{upper(goneHolds(n))}.{n.section && !outline.chapters.some((c) => c.id === n.chapter.id) && ` Its chapter, ${n.chapter.title}, comes back with it.`}</p>
+          </li>
+        ))}
+      </ul>
+    </Fold>
+  );
+}
 
 /** The index of each file, asked for when its line is opened. */
 export function SourceIndexes({ resources }: { resources: Resource[] }) {

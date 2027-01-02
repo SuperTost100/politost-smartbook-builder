@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Outline, OutlineSection, Resource, Topic } from '@smartbuilder/domain';
-import { cannotSave, chapterMeta, mergeSections, putBack, removeSections, sectionSources, sourceStanding } from './outline.ts';
+import type { Outline, OutlineSection, RemovedOutlineNode, Resource, Topic } from '@smartbuilder/domain';
+import { cannotSave, chapterMeta, mergeSections, putBack, putBackRemoved, removeSections, sectionSources, sourceStanding } from './outline.ts';
 
 const sec = (id: string, topicIds: string[] = [], over: Partial<OutlineSection> = {}): OutlineSection => ({ id, title: id, objectives: [], topicIds, depth: 'standard', subsections: [], programItems: [], role: 'content', ...over });
 const ch = (id: string, sections: OutlineSection[]) => ({ id, slug: id, title: id, objectives: [], prerequisites: [], sections });
@@ -36,6 +36,21 @@ test('a removal can be undone after other edits, and a chapter left with only it
   const back = putBack(edited, before, removed);
   assert.deepEqual(ids(back), ['c1:a,b,c,z', 'c2:d,g', 'c3:e']);
   assert.equal(back.chapters[0].title, 'Nuovo');
+});
+
+test('a section that left goes back beside its old neighbours, before the exam guide, and brings its chapter when that left too', () => {
+  const gone = (chapter: string, section: OutlineSection | null, earlier: string[] = [], chapterIndex = 0): RemovedOutlineNode => ({
+    nodeId: section?.id ?? chapter, kind: section ? 'section' : 'chapter-intro', title: '', number: '', versions: 1, questions: 0, section, chapter: ch(chapter, []), chapterIndex, earlier,
+  });
+  const now = { ...book(ch('c1', [sec('a'), sec('d'), sec('g', [], { role: 'exam-guide' })])), programExclusions: [{ item: 'p1', reason: 'x' }, { item: 'p2', reason: 'x' }] };
+  assert.deepEqual(ids(putBackRemoved(now, gone('c1', sec('c'), ['b', 'a']))), ['c1:a,c,d,g'], 'b is gone, so it follows a');
+  assert.deepEqual(ids(putBackRemoved(now, gone('c1', sec('z'), ['d', 'a']))), ['c1:a,d,z,g']);
+  assert.deepEqual(ids(putBackRemoved(now, gone('c1', sec('z'), ['g', 'd']))), ['c1:a,d,z,g'], 'the guide stays last');
+  assert.deepEqual(putBackRemoved(now, gone('c1', sec('c', [], { programItems: ['p1'] }))).programExclusions.map((e) => e.item), ['p2']);
+  const back = putBackRemoved({ ...now, chapters: [{ ...now.chapters[0], slug: 'c0' }] }, gone('c0', sec('x')));
+  assert.deepEqual([ids(back), back.chapters.map((c) => c.slug)], [['c0:x', 'c1:a,d,g'], ['c0-2', 'c0']]);
+  assert.deepEqual(ids(putBackRemoved(now, gone('c2', null, [], 5))), ['c1:a,d,g', 'c2:']);
+  assert.equal(putBackRemoved(now, gone('c1', sec('a'))), now, 'one that is there already changes nothing');
 });
 
 test('merging keeps the outside material the author allowed', () => {

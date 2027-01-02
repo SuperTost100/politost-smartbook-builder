@@ -1,23 +1,38 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Outline, OutlineChapter, ProjectSummary } from '@smartbuilder/domain';
-import { api, errorText, isConflict } from '../../lib/api';
+import { STEP_LABEL, type Outline, type OutlineChapter, type OutlineLoss, type ProjectSummary } from '@smartbuilder/domain';
+import { ApiRequestError, api, errorText, isConflict } from '../../lib/api';
 import { qk, useProgram, useProject, useResources, useRuns, useTopics } from '../../lib/queries';
 import { coverage, emptyOutline, move, newChapter, programCoverage, putBack, removeSections, sourceStanding } from '../../lib/outline';
-import { dateTime, plural, TERMINAL_RUN } from '../../lib/format';
+import { onDay, plural, TERMINAL_RUN } from '../../lib/format';
+import { bookPath, jobHold, STEP_SCREEN, stepNumber } from '../../lib/stage';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
-import { AiWorking, Fold, NextBlock, StepHead } from '../../components/Path';
+import { AiWorking, Fold, NextBlock, StepHead, WaitsForYou } from '../../components/Path';
 import { useToast } from '../../components/Toast';
 import { useRouteLabel } from '../sources/data';
 import { inBook, modelsPhrase } from '../sources/model';
 import { chapterList, ChapterFold, SourceChoice, whyBare, type OutlineContext } from './ChapterFold';
-import { focusLater } from './fields';
-import { ProgramCoverage, SourceIndexes, TopicCoverage } from './panels';
+import { focusFirst, focusLater } from './fields';
+import { LossDialog, ProgramCoverage, RemovedSections, SourceIndexes, TopicCoverage } from './panels';
 import { useOutlineDraft, type SaveState } from './useOutlineDraft';
 import './outline.css';
+
+/** The list an approval was refused with, when it waits for the author's yes. */
+const lossOf = (e: unknown) => (e instanceof ApiRequestError && e.code === 'confirm_approval' ? e.details as OutlineLoss : null);
+const chapterButton = (c: OutlineChapter | undefined) => (c ? [`#ol-chapter-${c.id} .pt-fold__btn`] : []);
+const ADD_CHAPTER = '.ol-chapters > .ol-add';
+
+/** Where focus goes after sections left: to the section beside the one removed, then to their chapter or the one beside it. */
+function besideRemoved(o: Outline, ids: string[]): string[] {
+  const ci = o.chapters.findIndex((c) => c.sections.some((s) => ids.includes(s.id)));
+  const sections = o.chapters[ci]?.sections ?? [];
+  const i = sections.findIndex((s) => ids.includes(s.id));
+  const near = ids.length === 1 ? [sections[i + 1], sections[i - 1]].filter((s) => s).map((s) => `#ol-edit-${s.id}`) : [];
+  return [...near, ...[ci, ci + 1, ci - 1].flatMap((k) => chapterButton(o.chapters[k])), ADD_CHAPTER];
+}
 
 export default function OutlinePage() {
   useDocumentTitle('Outline');
@@ -60,18 +75,29 @@ export default function OutlinePage() {
   const approvedBefore = !!current?.approvedAt || (outlineQ.data?.history ?? []).some((h) => h.approvedAt);
   const run = project.data?.activeRun;
   const planning = run?.kind === 'plan' && !TERMINAL_RUN.has(run.status) ? run : null;
+  const hold = planning && jobHold(planning);
 
   const refresh = () => { for (const key of [qk.outline(pid), qk.project(pid), qk.contents(pid), ['section', pid]]) void qc.invalidateQueries({ queryKey: key }); };
 
+  const [loss, setLoss] = useState<OutlineLoss | null>(null);
   const approve = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (confirmed: string[]) => {
       // A save that fails has already said why, and one that is still open shows as Saving.
       if (!(await edit.flush())) return null;
-      return api('POST /api/projects/:id/outline/approve', { params: { id: pid }, body: { revId: edit.revId()! } });
+      return api('POST /api/projects/:id/outline/approve', { params: { id: pid }, body: { revId: edit.revId()!, confirmed } });
     },
-    onSuccess: (rev) => { if (!rev) return; setReopened(false); setEditing(null); toast('Outline approved'); refresh(); },
-    onError: (e) => { toast(errorText(e), { tone: 'danger' }); if (isConflict(e)) void outlineQ.refetch(); },
+    onSuccess: (rev) => { setLoss(null); if (!rev) return; justApproved.current = true; setReopened(false); setEditing(null); toast('Outline approved'); refresh(); },
+    onError: (e) => {
+      const asks = lossOf(e);
+      setLoss(asks);
+      if (asks) return;
+      toast(errorText(e), { tone: 'danger' });
+      if (isConflict(e)) void outlineQ.refetch();
+    },
   });
+  // Approve goes away when the approved outline arrives, so focus moves to the next step.
+  const justApproved = useRef(false);
+  useEffect(() => { if (readOnly && justApproved.current) { justApproved.current = false; focusFirst('#ol-next'); } }, [readOnly]);
 
   const plan = useMutation({
     mutationFn: async () => {
@@ -95,10 +121,11 @@ export default function OutlinePage() {
   useEffect(() => { if (asking && !edit.waiting) blocker.proceed?.(); }, [asking, edit.waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Takes sections or a chapter out, with a way back that keeps the edits made meanwhile. */
-  const takeOut = (after: Outline, what: string) => {
+  const takeOut = (after: Outline, what: string, focus: string[]) => {
     const before = draft!;
     update(() => after);
     setEditing(null);
+    focusFirst(...focus);
     toast(`${what} removed`, { ms: 10_000, action: { label: 'Undo', onClick: () => update((o) => putBack(o, before, after)) } });
   };
 
@@ -108,7 +135,8 @@ export default function OutlinePage() {
       ...o,
       chapters: o.chapters.map((c) => ({ ...c, sections: c.sections.map((s) => { if (!ids.includes(s.id)) return s; const { outside: _, ...rest } = s; return allow ? { ...rest, outside: true } : rest; }) })),
     })),
-    remove: (ids) => takeOut(removeSections(draft!, new Set(ids)), plural(ids.length, 'section')),
+    remove: (ids, from) => takeOut(removeSections(draft!, new Set(ids)), plural(ids.length, 'section'), from ? ['#ol-standing', ADD_CHAPTER] : besideRemoved(draft!, ids)),
+    chosen: (ids, from) => focusFirst(...(from ? ['#ol-standing'] : [...(ids.length === 1 ? [`#ol-edit-${ids[0]}`] : []), ...chapterButton(draft!.chapters.find((c) => c.sections.some((s) => s.id === ids[0])))])),
   };
 
   const toggle = (set: Set<string>, id: string, on: boolean) => { const next = new Set(set); if (on) next.add(id); else next.delete(id); return next; };
@@ -174,13 +202,14 @@ export default function OutlinePage() {
                 takenSlugs={draft.chapters.filter((c) => c.id !== ch.id).map((c) => c.slug)}
                 onChange={(next) => changeChapter(ci, next)}
                 onMove={(dir) => { update((o) => ({ ...o, chapters: move(o.chapters, ci, dir) })); focusLater(`ol-ch-${ch.id}`); }}
-                onDelete={() => takeOut({ ...draft, chapters: draft.chapters.filter((c) => c.id !== ch.id) }, `Chapter ${ci + 1}`)}
+                onDelete={() => takeOut({ ...draft, chapters: draft.chapters.filter((c) => c.id !== ch.id) }, `Chapter ${ci + 1}`, [...chapterButton(draft.chapters[ci + 1]), ...chapterButton(draft.chapters[ci - 1]), ADD_CHAPTER])}
               />
             ))}
             {!readOnly && <button type="button" className="ui-btn ol-add" onClick={addChapter}><Icon name="plus" />Add chapter</button>}
           </div>
 
           <div className="ol-panels" role="group" aria-label="Checks and reference">
+            {!readOnly && <RemovedSections id="ol-removed" open={openPanel.has('ol-removed')} onToggle={(on) => setOpenPanel((s) => toggle(s, 'ol-removed', on))} outline={draft} saved={current?.outline} update={update} onBack={(n) => setOpenChapters((s) => toggle(s, n.chapter.id, true))} />}
             <Panels ctx={ctx} outline={draft} open={openPanel} onToggle={(id, on) => setOpenPanel((s) => toggle(s, id, on))} update={update} examSessions={outlineQ.data?.examSessions ?? 0} />
           </div>
         </>
@@ -189,17 +218,17 @@ export default function OutlinePage() {
       {!outlineQ.isLoading && (draft || !outlineQ.error) && (
         planning ? (
           <NextBlock action={<Link className="ui-btn" to={`/books/${pid}/run/${planning.id}`}>Open job</Link>}>
-            <span><AiWorking /></span>
-            <strong>The outline is being planned from your sources.</strong>
+            <span>{hold?.tone === 'waiting' ? <WaitsForYou>{sentence(hold.text)}</WaitsForYou> : hold?.tone === 'paused' ? <span className="ui-badge">{sentence(hold.text)}</span> : <AiWorking />}</span>
+            <strong>{hold?.tone === 'waiting' ? `The job that plans the outline ${hold.text}.` : hold?.tone === 'paused' ? `The job that plans the outline is ${hold.text}.` : 'The outline is being planned from your sources.'}</strong>
             <span>{planning.waiting ? planning.waiting.reason : draft ? 'It takes the place of this one when the job ends.' : 'It shows here when the job ends. You can leave this page.'}</span>
           </NextBlock>
         ) : !draft ? (
           <FirstOutline pid={pid} hasSources={resources.some((r) => r.status === 'ready')} sourcesKnown={!!resourcesQ.data} topics={topicsQ.data?.length} topicsFailed={!!topicsQ.error} items={programItems.length} busy={plan.isPending} onGenerate={() => plan.mutate()} onStart={startEmpty} />
         ) : approved ? (
-          <ApprovedNext pid={pid} project={project.data} at={current!.approvedAt!} chapters={draft.chapters.length} sections={sections} editing={reopened} onEdit={() => setReopened(true)} onStop={() => { setReopened(false); setEditing(null); }} onReplan={() => setReplan(true)} />
+          <ApprovedNext pid={pid} project={project.data} at={current!.approvedAt!} chapters={draft.chapters.length} sections={sections} editing={reopened} onEdit={() => { setReopened(true); focusFirst('#ol-stop'); }} onStop={() => { setReopened(false); setEditing(null); focusFirst('#ol-reopen'); }} onReplan={() => setReplan(true)} />
         ) : (
           <NextBlock action={<>
-            <button type="button" className="ui-btn ui-btn--accent" onClick={() => approve.mutate()} disabled={!sections || openCount > 0 || !!conflict || approve.isPending} aria-describedby="ol-why">Approve outline</button>
+            <button type="button" id="ol-approve" className="ui-btn ui-btn--accent" onClick={() => approve.mutate([])} disabled={!sections || openCount > 0 || !!conflict || approve.isPending} aria-describedby="ol-why">Approve outline</button>
             {topics.length > 0 && <button type="button" className="ui-btn" onClick={() => setReplan(true)}>Generate again</button>}
           </>}>
             <strong id="ol-why">{!sections ? 'The outline has no sections yet.' : openCount ? `The outline is not approved, and ${plural(openCount, 'section')} still ${openCount === 1 ? 'needs' : 'need'} a choice.` : 'The outline is not approved.'}</strong>
@@ -219,6 +248,12 @@ export default function OutlinePage() {
         busy={plan.isPending}
         onConfirm={() => plan.mutate()}
         onClose={() => setReplan(false)}
+      />
+      <LossDialog
+        loss={loss}
+        busy={approve.isPending}
+        onConfirm={() => loss && approve.mutate([...loss.leavesOut.map((n) => n.nodeId), ...loss.emptyChapters.map((c) => c.id)])}
+        onClose={() => { setLoss(null); focusFirst('#ol-approve'); }}
       />
       <ConfirmDialog
         open={asking}
@@ -260,13 +295,13 @@ function Standing({ ctx, outline, onShow }: { ctx: OutlineContext; outline: Outl
   const t = inSection(covered);
   return (
     <section className="ui-card ui-card--pad ol-standing" aria-label="Source material">
-      <h2 className="ui-panel-title">{standing.covered.size} of {standing.total} sections have source material.</h2>
+      <h2 id="ol-standing" tabIndex={-1} className="ui-panel-title">{standing.covered.size} of {standing.total} sections have source material.</h2>
       {outside > 0 && <p>{plural(outside, 'section')} {outside === 1 ? 'uses' : 'use'} outside material, as you allowed.</p>}
       {!readOnly && open.length > 0 && (
         <>
           <p><strong>{plural(open.length, 'section')} in {chapterList(chapters)} {open.length === 1 ? 'has' : 'have'} none.</strong> {whyBare(bare)} The writer would have nothing to write from.</p>
           <p>{open.length === 1 ? 'Choose here, or in its chapter below:' : `Choose for ${open.length === 2 ? 'both' : `all ${open.length}`} here, or chapter by chapter below:`}</p>
-          <SourceChoice ctx={ctx} ids={open} removeLabel={open.length === 1 ? 'Remove it' : 'Remove them'} them={open.length > 1} />
+          <SourceChoice ctx={ctx} ids={open} removeLabel={open.length === 1 ? 'Remove it' : 'Remove them'} them={open.length > 1} from="standing" />
           <p className="ui-muted ol-hint">If you add sources, map the topics again on Sources. Then link the new topics to the sections here, or generate the outline again.</p>
         </>
       )}
@@ -343,22 +378,20 @@ function FirstOutline({ pid, hasSources, sourcesKnown, topics, topicsFailed, ite
   );
 }
 
-const NEXT_STEP = {
-  drafting: { to: 'manuscript', label: 'Go to Write', text: 'Next: step 4, Write.' },
-  review: { to: 'review', label: 'Go to Review', text: 'Next: step 5, Review.' },
-  export: { to: 'export', label: 'Go to Export', text: 'Next: step 6, Export.' },
-} as const;
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function ApprovedNext({ pid, project, at, chapters, sections, editing, onEdit, onStop, onReplan }: { pid: string; project: ProjectSummary | undefined; at: string; chapters: number; sections: number; editing: boolean; onEdit: () => void; onStop: () => void; onReplan: () => void }) {
-  const stage = project?.stage === 'review' || project?.stage === 'export' ? project.stage : 'drafting';
-  const next = NEXT_STEP[stage];
+  const path = project && bookPath(project);
+  // The step the line above the page names. This outline is approved, so the book is at Write or later, also before its summary says so.
+  const step = path && (path.at === null || path.at === 'review' || path.at === 'export') ? path.at : 'write';
+  const to = step ?? 'export';
   return (
     <NextBlock action={<>
-      <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/${next.to}`}>{next.label}</Link>
-      {editing ? <><button type="button" className="ui-btn" onClick={onStop}>Stop editing</button><button type="button" className="ui-btn" onClick={onReplan}>Generate again</button></> : <button type="button" className="ui-btn" onClick={onEdit}>Back to editing</button>}
+      <Link id="ol-next" className="ui-btn ui-btn--accent" to={`/books/${pid}/${STEP_SCREEN[to]}`}>Go to {STEP_LABEL[to]}</Link>
+      {editing ? <><button type="button" id="ol-stop" className="ui-btn" onClick={onStop}>Stop editing</button><button type="button" className="ui-btn" onClick={onReplan}>Generate again</button></> : <button type="button" id="ol-reopen" className="ui-btn" onClick={onEdit}>Back to editing</button>}
     </>}>
-      <strong>Outline approved on {dateTime(at)}: {plural(chapters, 'chapter')}, {plural(sections, 'section')}.</strong>
-      <span>{editing ? 'Once you change something, the new version needs your approval. Until then the book keeps this one.' : <>The book is written from it. {next.text}{stage === 'drafting' && project ? ` ${project.counts.drafted} of ${project.counts.sections} sections are written.` : ''}</>}</span>
+      <strong>Outline approved {onDay(at)}: {plural(chapters, 'chapter')}, {plural(sections, 'section')}.</strong>
+      <span>{editing ? 'Once you change something, the new version needs your approval. Until then the book keeps this one.' : <>The book is written from it. {step ? `Next: step ${stepNumber(step)}, ${STEP_LABEL[step]}.` : 'All six steps are done.'}{step === 'write' && project ? ` ${project.counts.drafted} of ${project.counts.sections} sections are written.` : ''}</>}</span>
     </NextBlock>
   );
 }

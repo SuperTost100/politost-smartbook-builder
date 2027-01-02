@@ -103,7 +103,7 @@ test('seed an outline through the API and approve it', async ({ page, request })
   await page.getByRole('button', { name: 'Allow outside material for them' }).click();
   await approve.click();
   await expect(page.locator('.ui-toast')).toContainText('Outline approved');
-  await expect(page.getByText(/^Outline approved on .*: 1 chapter, 2 sections\.$/)).toBeVisible();
+  await expect(page.getByText(/^Outline approved today: 1 chapter, 2 sections\.$/)).toBeVisible();
 });
 
 test('open the manuscript, edit and save a passage', async ({ page }) => {

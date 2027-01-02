@@ -293,3 +293,73 @@ test('another book opened over an outline with unsaved changes shows its own out
   await page.getByLabel('Title of section 1.1').fill('Calore');
   await expect.poll(() => sent).toEqual(['x1']);
 });
+
+test.describe('where focus goes, and what the last block says', () => {
+  const focused = (page: Page) => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
+  /** The outline of the mock book, approved on 2 Jan of a past year. */
+  const approvedBook = async (page: Page, project: Record<string, unknown> = {}) => {
+    const rev = { id: 'o1', projectId: 'p1', outline: mockData().outline, origin: 'ai', createdAt: '2025-01-02T12:57:00.000Z', approvedAt: '2025-01-02T12:57:00.000Z', note: '' };
+    await page.route(/\/api\/projects\/p1\/outline$/, (route) => (route.request().method() === 'GET' ? answer(route, { current: rev, history: [rev], examSessions: 0 }) : route.fallback()));
+    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: null, ...project }));
+    await page.goto('/books/p1/outline');
+  };
+
+  test('removing a section moves focus to the one after it, and removing a chapter to the next chapter', async ({ page }) => {
+    await page.goto('/books/p1/outline');
+    await openChapter(page, /Limiti e continuità/);
+    await page.getByRole('button', { name: 'Edit section 1.1' }).click();
+    await page.getByRole('button', { name: 'Remove section' }).press('Enter');
+    await expect(page.locator('.ol-section')).toHaveCount(3);
+    await expect(page.getByRole('button', { name: 'Edit section 1.1' })).toBeFocused();
+    await page.getByRole('button', { name: 'Edit section 1.3' }).click();
+    await page.getByRole('button', { name: 'Remove section' }).press('Enter');
+    await expect(page.getByRole('button', { name: 'Edit section 1.2' })).toBeFocused();
+    await page.getByRole('button', { name: 'Edit chapter 1' }).click();
+    await page.getByRole('button', { name: 'Delete chapter' }).press('Enter');
+    await expect(page.getByRole('button', { name: /Calcolo differenziale/ })).toBeFocused();
+  });
+
+  test('removing every section without a source moves focus to what is left', async ({ page }) => {
+    const topics = mockData().topics.map((t) => (t.id === 't4' || t.id === 't5' ? { ...t, sources: [] } : t));
+    await page.route(/\/api\/projects\/p1\/topics$/, (route) => answer(route, topics));
+    await page.goto('/books/p1/outline');
+    await page.getByRole('button', { name: 'Remove them' }).press('Enter');
+    await expect(page.getByRole('heading', { name: '4 of 4 sections have source material.' })).toBeFocused();
+  });
+
+  test('an approved outline names the step the book is at, and the day in the words of the app', async ({ page }) => {
+    const points = { gate: null, toAnswer: 15, beingFixed: 0, groups: [], rewrites: 0, sources: 0, sectionsWithoutSource: 0, garbledQuestions: 0, textChanged: null, lastExport: null, lastFinalExport: '2025-01-05T10:00:00.000Z', changedSinceExport: 0 };
+    const counts = { resources: 1, sections: 6, drafted: 6, questions: 0, openIssues: 15 };
+    // The stage says export, as in a book exported before; the findings came after.
+    await approvedBook(page, { stage: 'export', counts, points });
+    const end = page.getByRole('region', { name: 'Next action' });
+    await expect(end).toContainText('Outline approved on 2 Jan 2025: 2 chapters, 6 sections.');
+    await expect(end).toContainText('Next: step 5, Review.');
+    await expect(end.getByRole('link', { name: 'Go to Review' })).toHaveAttribute('href', '/books/p1/review');
+    await end.getByRole('button', { name: 'Back to editing' }).press('Enter');
+    await expect(end.getByRole('button', { name: 'Stop editing' })).toBeFocused();
+    await end.getByRole('button', { name: 'Stop editing' }).press('Enter');
+    await expect.poll(() => focused(page)).toBe('ol-reopen');
+
+    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: null, stage: 'export', counts: { ...counts, drafted: 5 }, points }));
+    await page.reload();
+    await expect(end).toContainText('Next: step 4, Write. 5 of 6 sections are written.');
+    await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: null, stage: 'export', counts, points: { ...points, toAnswer: 0 } }));
+    await page.reload();
+    await expect(end).toContainText('All six steps are done.');
+  });
+
+  test('a planning job that waits for the author does not say that the AI is working', async ({ page }) => {
+    const job = { id: 'r1', projectId: 'p1', kind: 'plan', status: 'running', createdAt: new Date().toISOString(), finishedAt: null, counts: {}, waiting: null, warnings: [] };
+    await approvedBook(page, { activeRun: job });
+    const end = page.getByRole('region', { name: 'Next action' });
+    await expect(end).toContainText('AI working');
+    await approvedBook(page, { activeRun: { ...job, status: 'waiting', waiting: { taskId: 't', reason: 'Codex CLI is not installed.', action: '', kind: 'author', retryAt: null } } });
+    await expect(end).toContainText('The job that plans the outline waits for you.');
+    await expect(end).toContainText('Codex CLI is not installed.');
+    await expect(end).not.toContainText('AI working');
+    await approvedBook(page, { activeRun: { ...job, status: 'paused' } });
+    await expect(end).toContainText('The job that plans the outline is paused.');
+    await expect(end).not.toContainText('AI working');
+  });
+});

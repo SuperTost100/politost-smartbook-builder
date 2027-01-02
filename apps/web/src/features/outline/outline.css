@@ -57,6 +57,10 @@
 .ol-topic__sessions { font-size: 13px; }
 .ol-topic__row { display: flex; gap: 6px; align-items: center; }
 .ol-topic__where { font-size: 13px; color: var(--ink-muted); overflow-wrap: anywhere; margin: 0; }
+/* The question before an approval that leaves text out. */
+.ol-loss { display: flex; flex-direction: column; gap: var(--space-3); }
+.ol-loss p, .ol-loss ul { margin: 0; }
+.ol-loss ul { padding-left: var(--space-5); }
 .ol-exclude { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .ol-exclude .ui-input { flex: 1; min-width: 120px; max-width: 420px; }
 
