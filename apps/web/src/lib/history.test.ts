@@ -65,9 +65,16 @@ test('two Restores of versions written in the same minute name them with the sec
   const second = restoredNote('b', revs);
   assert.notEqual(first, second);
   // The expected times are written in the machine's time zone, as the note writes them.
-  const local = (iso: string, second: boolean) => new Date(iso).toLocaleString('en', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...(second ? { second: '2-digit' } : {}) });
+  const local = (iso: string, second: boolean) => new Date(iso).toLocaleString('en-GB', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...(second ? { second: '2-digit' } : {}) });
   assert.equal(first, `Restored the version of ${local(a.createdAt, true)}`);
   assert.equal(second, `Restored the version of ${local(b.createdAt, true)}`);
   assert.equal(restoredNote('c', revs), `Restored the version of ${local(c.createdAt, false)}`, 'a version alone in its minute keeps the short time');
   assert.equal(restoredNote('gone', revs), 'Restored an earlier version');
+});
+
+test('a figure in a snippet reads as its caption, and no ::: line shows as written', () => {
+  const figure = (caption: string) => `:::image{src="assets/a.svg" alt="x"${caption}}\n:::`;
+  assert.equal(changeSnippet(rev('i', figure(' caption="Il circuito di prova"')), []), 'Il circuito di prova');
+  assert.equal(changeSnippet(rev('j', figure('')), []), 'Picture');
+  assert.equal(changeSnippet(rev('f', ':::formula{key="v" label="Velocità"}\n$$v = s/t$$\n:::'), []), '$$v = s/t$$');
 });
