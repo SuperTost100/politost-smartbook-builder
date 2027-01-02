@@ -2,7 +2,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AiChange, Asset, ReviewIssue, RunSummary } from '@smartbuilder/domain';
 import { mockApi, mockData } from './mocks';
-import { jobRoutes, jobView, runOf } from './jobMock';
+import { jobRoutes, jobView, pieceOf, runOf } from './jobMock';
 import { overviewOf, reviewRoutes, type ReviewState } from './reviewMocks';
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -444,6 +444,21 @@ test.describe('the other tabs, the checks and the next action', () => {
     await expect(block.getByRole('button', { name: 'Check what changed' })).toBeDisabled();
     await expect(block.getByRole('link', { name: 'See the job' })).toHaveAttribute('href', '/books/p1/run/r7');
     await expect(page.getByText('Go to Export')).toHaveCount(0);
+  });
+
+  test('a check that waits can be continued on Review, every chapter that waits for that reason at once', async ({ page }) => {
+    const reason = 'Codex CLI is not installed.';
+    const action = 'Install the CLI or pick another model in Connections, then press Continue.';
+    const run = runOf({ id: 'r7', kind: 'review', title: 'Checking what changed', status: 'waiting', waiting: { taskId: 'c1', reason, action, kind: 'author', retryAt: null } });
+    const step = (id: string, why = reason) => pieceOf(id, null, { state: 'waiting', title: id, reason: why, action, waitingTaskId: id });
+    await open(page, { issues: [], overview: { job: run } });
+    await jobRoutes(page, jobView(run, { waiting: [step('c1'), step('c2'), step('x', 'Claude Code CLI is not installed.')] }));
+    const asked: string[] = [];
+    await page.route(/\/api\/tasks\/\w+\/resolve$/, (route) => { asked.push(/tasks\/(\w+)\//.exec(route.request().url())![1]!); return route.fulfill({ json: {} }); });
+    await page.reload();
+    await page.getByRole('region', { name: 'Check the book' }).getByRole('button', { name: 'Continue' }).click();
+    await expect(toast(page, 'Continuing 2 steps')).toBeVisible();
+    expect(asked).toEqual(['c1', 'c2']);
   });
 
   test('a book that was never checked offers the first check', async ({ page }) => {

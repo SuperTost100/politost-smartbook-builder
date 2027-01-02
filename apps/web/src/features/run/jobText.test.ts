@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { BookPlace, JobProgress, RunSummary } from '@smartbuilder/domain';
+import type { BookPlace, JobPiece, JobProgress, RunSummary } from '@smartbuilder/domain';
 import {
-  controlsLine, countsLine, findingsLine, headline, jobState, minutesText, nextStep, paceLine, partLine, pieceName, stopQuestion, textLink, whenText, whichRun,
+  controlsLine, countsLine, findingsLine, headline, jobState, minutesText, nextStep, paceLine, partLine, pieceName, resolvedText, stopQuestion, textLink, waitingGroups, whenText, whichRun,
 } from './jobText.ts';
 
 const run = (over: Partial<RunSummary> = {}): RunSummary => ({ id: 'r1', projectId: 'p1', kind: 'regenerate', status: 'running', createdAt: '2026-12-31T14:20:00', finishedAt: null, counts: {}, waiting: null, warnings: [], ...over });
@@ -63,6 +63,20 @@ test('Stop says what it really does, with the findings it gives back', () => {
   assert.equal(stopQuestion(0), 'Queued work is dropped, what is in work now is stopped too, finished work is kept.');
   assert.match(controlsLine({ progress: progress(), held: 1, run: run() }), /^Pause finishes .* gives the 1 finding that is left back to Review\./);
   assert.doesNotMatch(controlsLine({ progress: progress(), held: 1, run: run({ status: 'paused' }) }), /Pause/);
+});
+
+test('steps that wait for the same reason come together, and a refused Continue is said', () => {
+  const piece = (id: string, reason: string | null, action: string | null = 'Press Continue.') => ({ id, reason, action, waitingTaskId: id }) as JobPiece;
+  const groups = waitingGroups([piece('a', 'No Codex.'), piece('b', 'Sign in.'), piece('c', 'No Codex.'), piece('d', 'No Codex.', 'Other.'), piece('e', null, null), piece('f', null, null)]);
+  assert.deepEqual(groups.map((g) => g.map((p) => p.id)), [['a', 'c'], ['b'], ['d'], ['e'], ['f']]);
+
+  assert.equal(resolvedText('continue', 1, 0), 'Continuing');
+  assert.equal(resolvedText('continue', 14, 0), 'Continuing 14 steps');
+  assert.equal(resolvedText('skip', 1, 0), 'Skipped');
+  assert.equal(resolvedText('continue', 14, 5, 'Not waiting any more.'), '9 steps continue. 5 of 14 did not: Not waiting any more.');
+  assert.equal(resolvedText('continue', 2, 1, 'Gone.'), '1 step continues. 1 of 2 did not: Gone.');
+  assert.equal(resolvedText('continue', 3, 3, 'No answer.'), '3 of 3 did not: No answer.');
+  assert.equal(resolvedText('continue', 1, 1, 'No answer.'), 'No answer.');
 });
 
 test('a piece has a name, a place to open and its findings in words', () => {

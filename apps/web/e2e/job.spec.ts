@@ -156,6 +156,39 @@ test('a job that waits for the author offers Continue and Skip, and Continue is 
   await expect.poll(() => resolved).toEqual([{ decision: 'skip' }, { decision: 'continue' }]);
 });
 
+test('steps that wait for one reason say it once, Continue goes to all of them and a refusal is said', async ({ page }) => {
+  await mockApi(page);
+  const reason = 'Codex CLI is not installed.';
+  const action = 'Install the CLI or pick another model in Connections, then press Continue.';
+  const step = (id: string, title: string, why = reason) => pieceOf(id, null, { state: 'waiting', title, reason: why, action, waitingTaskId: id });
+  const waiting = { taskId: 'c1', reason, action, kind: 'author' as const, retryAt: null };
+  await jobRoutes(page, jobView(runOf({ kind: 'review', status: 'waiting', waiting, counts: { waiting_for_user: 4 } }), {
+    waiting: [step('c1', 'Chapter 1: Misure'), step('c2', 'Chapter 2: Cinematica'), step('x', 'Chapter 3: Dinamica', 'Claude Code CLI is not installed.'), step('c4', 'Chapter 4: Lavoro')],
+  }));
+  const asked: string[] = [];
+  await page.route(/\/api\/tasks\/\w+\/resolve$/, (route) => {
+    const id = /tasks\/(\w+)\//.exec(route.request().url())![1]!;
+    asked.push(`${id} ${route.request().postDataJSON().decision}`);
+    return id === 'c2'
+      ? route.fulfill({ status: 409, json: { error: { code: 'not_waiting', message: 'This step is not waiting for you any more.', action: 'Reload to see its current state.' } } })
+      : route.fulfill({ json: {} });
+  });
+  await page.goto('/books/p1/run/r9');
+  const box = page.getByRole('region', { name: 'Waiting for you' });
+  await expect(box.getByRole('heading', { name: '3 steps wait for the same reason' })).toBeVisible();
+  await expect(box.getByText(reason, { exact: true })).toHaveCount(1);
+  await expect(box.getByRole('listitem')).toHaveText(['Chapter 1: MisureSkip', 'Chapter 2: CinematicaSkip', 'Chapter 4: LavoroSkip']);
+  await expect(box.getByRole('button', { name: 'Continue' })).toHaveCount(2);
+  await box.getByRole('button', { name: 'Continue' }).first().click();
+  await expect(page.locator('.ui-toast')).toContainText('2 steps continue. 1 of 3 did not: This step is not waiting for you any more. Reload to see its current state.');
+  expect(asked).toEqual(['c1 continue', 'c2 continue', 'c4 continue']);
+  await box.getByRole('button', { name: 'Skip Chapter 4: Lavoro' }).click();
+  await expect.poll(() => asked.at(-1)).toBe('c4 skip');
+  await noSideways(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await noSideways(page);
+});
+
 test('a provider limit says when it resets and asks nothing', async ({ page }) => {
   await mockApi(page);
   const waiting = { taskId: 't-q', reason: 'Claude: usage limit reached.', action: '', kind: 'quota' as const, retryAt: new Date(Date.now() + 3 * 3600_000).toISOString() };

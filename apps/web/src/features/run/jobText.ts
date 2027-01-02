@@ -125,6 +125,30 @@ export function pieceName(piece: Pick<JobPiece, 'place' | 'title'>): { name: str
   return { name: p.number ? `${what} ${p.number}` : piece.title || what, where: p.title ? `In ${p.title}.` : '' };
 }
 
+/** The steps that wait. Those with the same reason and the same thing to do come together, in the order of the first. */
+export function waitingGroups(pieces: JobPiece[]): JobPiece[][] {
+  const groups = new Map<string, JobPiece[]>();
+  for (const p of pieces) {
+    const key = p.waitingTaskId && (p.reason || p.action) ? JSON.stringify([p.reason, p.action]) : p.id;
+    const group = groups.get(key);
+    if (group) group.push(p);
+    else groups.set(key, [p]);
+  }
+  return [...groups.values()];
+}
+
+/** What to say after Continue or Skip was sent for several steps, one by one. `why`: the error of one that was refused. */
+export function resolvedText(decision: 'continue' | 'skip', sent: number, refused: number, why = ''): string {
+  const done = sent - refused;
+  if (!refused) {
+    const word = decision === 'continue' ? 'Continuing' : 'Skipped';
+    return sent === 1 ? word : `${word} ${done} steps`;
+  }
+  if (sent === 1) return why;
+  const what = done ? `${plural(done, 'step')} ${decision === 'continue' ? (done === 1 ? 'continues' : 'continue') : (done === 1 ? 'is skipped' : 'are skipped')}. ` : '';
+  return `${what}${refused} of ${sent} did not: ${why}`;
+}
+
 /** Where "Open in the text" goes. Null when the piece has no place to open. */
 export function textLink(projectId: string, piece: Pick<JobPiece, 'place' | 'findings'>): string | null {
   const p = piece.place;

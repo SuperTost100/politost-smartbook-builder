@@ -14,8 +14,9 @@ import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { JobList, Steps, toneClass } from './Details';
 import { PartList, PieceRow } from './Pieces';
-import { controlsLine, countsLine, failedTitle, headline, jobState, nextStep, paceLine, partLine, pieceName, sentence, startedLine, stopQuestion, whenText } from './jobText';
+import { controlsLine, countsLine, failedTitle, headline, jobState, nextStep, paceLine, partLine, pieceName, sentence, startedLine, stopQuestion, waitingGroups, whenText } from './jobText';
 import { Tx } from './parts';
+import { useResolve } from './resolve';
 
 export function JobScreen({ pid, runId }: { pid: string; runId: string }) {
   const job = useJob(runId);
@@ -116,11 +117,7 @@ function Job({ pid, job }: { pid: string; job: JobView }) {
     onError: fail,
   });
   const tryAgain = (p: JobPiece) => (p.retryTaskIds.length ? retryTasks.mutate(p.retryTaskIds) : fixAgain.mutate(p.findings.map((f) => f.id)));
-  const resolve = useMutation({
-    mutationFn: (v: { taskId: string; decision: 'continue' | 'skip' }) => api('POST /api/tasks/:taskId/resolve', { params: { taskId: v.taskId }, body: { decision: v.decision } }),
-    onSuccess: (_d, v) => { toast(v.decision === 'continue' ? 'Continuing' : 'Skipped'); refresh(); },
-    onError: fail,
-  });
+  const resolve = useResolve(refresh);
   const start = useMutation({
     mutationFn: () => api('POST /api/projects/:id/runs', { params: { id: pid }, body: { kind: 'generate' } }),
     onSuccess: (r) => { toast('Writing the sections started'); refresh(); navigate(`/books/${pid}/run/${r.id}`); },
@@ -142,6 +139,7 @@ function Job({ pid, job }: { pid: string; job: JobView }) {
     retryTaskIds: [], waitingTaskId: run.waiting.taskId, at: null,
   }];
   const firstGate = gates.find((g) => g.waitingTaskId)?.id;
+  const skip = (g: JobPiece) => resolve.mutate({ taskIds: [g.waitingTaskId!], decision: 'skip' });
 
   // After a job has ended, drafting again only makes sense while sections are missing.
   const undrafted = !live && project.data?.outlineRevId ? Math.max(0, project.data.counts.sections - project.data.counts.drafted) : 0;
@@ -188,19 +186,36 @@ function Job({ pid, job }: { pid: string; job: JobView }) {
 
       {gates.length > 0 && (
         <section className="rn-waiting" aria-label="Waiting for you">
-          {gates.map((g) => {
+          {waitingGroups(gates).map((group) => {
+            const g = group[0]!;
+            const many = group.length > 1;
             const { name, where } = pieceName(g);
+            const taskIds = group.flatMap((p) => p.waitingTaskId ?? []);
             return (
               <div key={g.id} className="rn-gate">
-                <h2 className="ui-panel-title ui-wrap"><Tx text={name || g.action || 'The job waits for you'} /></h2>
-                {where && <p className="ui-wrap"><Tx text={where} /></p>}
+                <h2 className="ui-panel-title ui-wrap">{many ? `${group.length} steps wait for the same reason` : <Tx text={name || g.action || 'The job waits for you'} />}</h2>
+                {!many && where && <p className="ui-wrap"><Tx text={where} /></p>}
                 {g.reason && <p className="ui-wrap"><Tx text={g.reason} /></p>}
-                {g.action && name && <p className="ui-wrap"><Tx text={g.action} /></p>}
+                {g.action && (many || name) && <p className="ui-wrap"><Tx text={g.action} /></p>}
                 {g.waitingTaskId && (
                   <div className="ui-row">
-                    <button type="button" className={`ui-btn${g.id === firstGate ? ' ui-btn--accent' : ''}`} disabled={resolve.isPending} onClick={() => resolve.mutate({ taskId: g.waitingTaskId!, decision: 'continue' })}>Continue</button>
-                    <button type="button" className="ui-btn" disabled={resolve.isPending} onClick={() => resolve.mutate({ taskId: g.waitingTaskId!, decision: 'skip' })}>Skip</button>
+                    <button type="button" className={`ui-btn${g.id === firstGate ? ' ui-btn--accent' : ''}`} disabled={resolve.isPending} onClick={() => resolve.mutate({ taskIds, decision: 'continue' })}>Continue</button>
+                    {!many && <button type="button" className="ui-btn" disabled={resolve.isPending} onClick={() => skip(g)}>Skip</button>}
                   </div>
+                )}
+                {many && (
+                  <ul className="rn-waitsteps">
+                    {group.map((p) => {
+                      const step = pieceName(p);
+                      const label = step.name || 'The job waits for you';
+                      return (
+                        <li key={p.id}>
+                          <span className="ui-wrap"><Tx text={[label, step.where].filter(Boolean).join('. ')} /></span>
+                          <button type="button" className="ui-btn ui-btn--sm" disabled={resolve.isPending} aria-label={`Skip ${readable(label)}`} onClick={() => skip(p)}>Skip</button>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
               </div>
             );
