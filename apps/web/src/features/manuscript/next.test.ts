@@ -35,6 +35,7 @@ test('a rewrite that waits, then the job, then what is open in the section', () 
   assert.equal(`${locked.lead} ${locked.text}`, 'The AI is working: fixing 39 findings. 2 passages of this section are locked until the job is done with them. You can read and edit the rest.');
   assert.equal(target({ job }), 'run/r9');
   assert.equal(step({ job, section: { ...clear, written: false, job: 'queued' } }).text, 'This section is in the queue.');
+  assert.equal(step({ job: { ...job, moving: false }, section: { ...clear, written: false, job: 'queued' } }).text, 'This section waits with the job.');
   assert.equal(target({ section: { ...clear, written: false } }), 'write');
   assert.equal(step({ points: { ...points, toAnswer: 20 }, section: { ...clear, findings: 3, changes: 1 } }).lead, '3 findings are open in this section, 20 in the whole book.');
 });
@@ -48,7 +49,7 @@ test('with nothing open in the section the block names what the book needs next'
   assert.equal(target({}), undefined);
   // The change stays marked, and the next action is still the book's.
   const changed = step({ section: { ...clear, changes: 1 }, points: { ...points, changedSinceExport: 1 } });
-  assert.deepEqual([changed.kind, changed.more], ['changes', 'Next: step 6, Export. 1 section changed since the last export.']);
+  assert.deepEqual([changed.kind, changed.more], ['changes', 'Next: step 6, Export. The book changed in 1 place since the last export.']);
   // A draft for proofreading is not the export of step 6, also when nothing counts as changed since.
   const draft = { ...points.lastExport!, approved: false };
   assert.equal(target({ points: { ...points, lastExport: draft, lastFinalExport: null } }), 'export');

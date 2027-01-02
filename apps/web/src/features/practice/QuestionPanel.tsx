@@ -168,7 +168,7 @@ function Body({ pid, d, chapters, onFilled, onDirty, onDeleted }: { pid: string;
           <div className="ui-banner__actions"><button type="button" className="ui-btn ui-btn--sm" onClick={() => void loadLatest()}>Load the latest text</button></div></div></div>
       )}
       {d.busy && (
-        <div className="ui-banner ui-banner--info" role="status"><div className="ui-banner__body"><span className="pr-tags">{d.busy.state === 'now' ? <AiWorking /> : <InQueue />}<span>{d.busy.state === 'now' ? `The AI is ${DOING[d.busy.doing]}.` : `Waiting for its turn: ${{ read: 'to be read again', check: 'to be checked', fix: 'to be fixed' }[d.busy.doing]}.`}{locked ? ' The text can be edited again after that.' : ''}</span></span>
+        <div className="ui-banner ui-banner--info" role="status"><div className="ui-banner__body"><span className="pr-tags">{d.busy.state === 'now' ? <AiWorking /> : <InQueue />}<span>{d.busy.state === 'now' ? `The AI is ${DOING[d.busy.doing]}.` : `This question is still ${{ read: 'to be read again', check: 'to be checked', fix: 'to be fixed' }[d.busy.doing]}.`}{locked ? ' The text can be edited again after that.' : ''}</span></span>
           <div className="ui-banner__actions"><Link className="ui-btn ui-btn--sm" to={`/books/${pid}/run/${d.busy.runId}`}>See the job</Link></div></div></div>
       )}
       {changes.length > 0 && !d.busy && <Changes pid={pid} items={changes} locked={dirty} />}
