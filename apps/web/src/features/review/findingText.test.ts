@@ -36,6 +36,11 @@ test('the next action follows the state of the findings', () => {
   const largest = nextAction(overview(waiting), null, true);
   assert.deepEqual(largest.main, { do: 'fix-group', kind: 'clarity', label: 'Fix all 3' });
   assert.match(largest.more, /sends 2 sections and 1 exercise to the AI/);
+  assert.match(largest.more, /^Next: the largest group, "/);
+  // A larger group that Fix cannot help with is not hidden behind "the largest".
+  const graphs = group({ count: 15, key: 'graph-note', fix: null });
+  assert.match(nextAction(overview({ ...waiting, groups: [graphs, group({ count: 1 })] }), null, true).more, /^Next: the only group that Fix can help with, "/);
+  assert.match(nextAction(overview({ ...waiting, groups: [graphs, group({ count: 1 }), group({ count: 2, key: 'a' })] }), null, true).more, /^Next: the largest group that Fix can help with, "/);
   assert.equal(nextAction(overview({ ...waiting, groups: [waiting.groups[0]!] }), null, true).main.do, 'next-finding');
   assert.equal(nextAction(overview({ ...waiting, fixJob: { runId: 'r1', status: 'running' } }), null, true).also?.do, 'see-job');
   assert.equal(nextAction(overview({ job: run({ kind: 'review' }) }), null, true).main.do, 'see-job');

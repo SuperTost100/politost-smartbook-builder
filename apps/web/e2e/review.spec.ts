@@ -452,6 +452,19 @@ test.describe('the other tabs, the checks and the next action', () => {
     await expect(next(page).getByRole('button', { name: 'Check the book' })).toBeVisible();
   });
 
+  test('on a phone the row of tabs fades where it goes on, and the selected tab is in view', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await open(page, { issues: Array.from({ length: 668 }, (_, i) => label(i + 1)) });
+    const tabs = page.getByRole('tablist', { name: 'Findings' });
+    await expect(tabs).toHaveAttribute('data-more', 'end');
+    await tabs.getByRole('tab', { name: 'All (668)' }).click();
+    await expect(tabs).toHaveAttribute('data-more', 'start');
+    await expect(tabs.getByRole('tab', { name: 'All (668)' })).toBeInViewport({ ratio: 1 });
+    await page.reload();
+    await expect(tabs.getByRole('tab', { name: 'All (668)', selected: true })).toBeInViewport({ ratio: 1 });
+    await noSideways(page);
+  });
+
   test('the three answers are explained in a fold, and the screen fits a phone', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, { issues: [label(1), issue('h1', 'minor', { quote: 'Una formula lunga $\\sum_{k=0}^{n} \\binom{n}{k} a^k b^{n-k} + \\int_0^1 f(x)\\,dx = \\lim_{m\\to\\infty} s_m$ nel testo.' })], changes: [change('ch1')] }, '/books/p1/review?finding=h1');
@@ -459,5 +472,41 @@ test.describe('the other tabs, the checks and the next action', () => {
     await expect(page.getByText('The final export waits until every finding has one of these answers.', { exact: false })).toBeVisible();
     await expect(page.locator('[data-finding="h1"]').getByText('What is wrong.')).toBeVisible();
     await noSideways(page);
+  });
+});
+
+test.describe('messages', () => {
+  const dismissed = async (page: Page) => {
+    await page.clock.install();
+    await open(page, { issues: [label(1), label(2), issue('h1', 'minor')] }, '/books/p1/review?kind=difficulty-label');
+    await group(page, 'Difficulty label').getByRole('button', { name: 'Dismiss all' }).click();
+    const message = toast(page, '2 findings dismissed.');
+    await expect(message).toBeVisible();
+    return message;
+  };
+
+  test('a message stays under the pointer, and its time starts again afterwards', async ({ page }) => {
+    const message = await dismissed(page);
+    await message.hover();
+    await page.clock.runFor(30_000);
+    await expect(message).toBeVisible();
+    await page.mouse.move(5, 5);
+    await page.clock.runFor(3_000);
+    await expect(message).toBeVisible();
+    await page.clock.runFor(10_000);
+    await expect(message).toHaveCount(0);
+  });
+
+  test('a message stays while focus is in it, and closing it gives focus back', async ({ page }) => {
+    const message = await dismissed(page);
+    const before = page.getByRole('tab', { name: /^All/ });
+    await before.focus();
+    await message.getByRole('button', { name: 'Take it back' }).focus();
+    await page.clock.runFor(30_000);
+    await expect(message).toBeVisible();
+    await message.getByRole('button', { name: 'Dismiss' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(message).toHaveCount(0);
+    await expect(before).toBeFocused();
   });
 });

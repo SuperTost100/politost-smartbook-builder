@@ -5,7 +5,7 @@ import { TextWithMath } from '../../reader/TextWithMath';
 import type { Asset, ChapterEntry, Enrichment, PlacedFigure, QuestionCheck } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
 import { qk, useAssets, useContents } from '../../lib/queries';
-import { useBookId, useDocumentTitle, useFocusWhenLost } from '../../lib/hooks';
+import { useBookId, useDocumentTitle, useFocusWhenLost, useTabRow } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
@@ -19,9 +19,6 @@ export default function ExtrasPage() {
   const pid = useBookId();
   const [params, setParams] = useSearchParams();
   const tab = (['figures', 'ide', 'graphs'].includes(params.get('tab') ?? '') ? params.get('tab') : 'figures') as Tab;
-  // On a phone the tabs scroll sideways, so the selected one is brought into view.
-  const tabList = useRef<HTMLDivElement>(null);
-  useEffect(() => { tabList.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [tab]);
   const assets = useAssets(pid);
   const contents = useContents(pid);
   const figures = useQuery({ queryKey: qk.placedFigures(pid), queryFn: () => api('GET /api/projects/:id/placed-figures', { params: { id: pid } }) });
@@ -29,6 +26,7 @@ export default function ExtrasPage() {
   const enr = useQuery({ queryKey: qk.enrichments(pid), queryFn: () => api('GET /api/projects/:id/enrichments', { params: { id: pid } }) });
   const ide = (enr.data ?? []).filter((e) => e.kind === 'ide');
   const graphs = (enr.data ?? []).filter((e) => e.kind === 'graph');
+  const tabList = useTabRow(tab, `${placed.length}:${ide.length}:${graphs.length}`);
   // A deleted card takes its Delete button with it, so focus goes to the selected tab, which reads the new count.
   const selectedTab = useRef<HTMLButtonElement>(null);
   useFocusWhenLost(selectedTab, `${ide.length}:${graphs.length}`);
@@ -42,7 +40,7 @@ export default function ExtrasPage() {
           <p className="ui-lede">What goes with the text of the book, in one place.</p>
         </div>
       </div>
-      <div ref={tabList} className="ui-tabs" role="tablist" aria-label="Extras">
+      <div ref={tabList} className="ui-tabs ui-more" role="tablist" aria-label="Extras">
         {([['figures', `Figures (${placed.length})`], ['ide', `Code examples (${ide.length})`], ['graphs', `Graphs (${graphs.length})`]] as const).map(([t, l]) => (
           <button key={t} ref={tab === t ? selectedTab : undefined} type="button" role="tab" className="ui-tab" aria-selected={tab === t} onClick={() => setParams({ tab: t }, { replace: true })}>{l}</button>
         ))}
