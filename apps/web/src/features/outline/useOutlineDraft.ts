@@ -119,8 +119,11 @@ export function useOutlineDraft(pid: string) {
   /** The first outline of a book, written by hand. */
   const start = useCallback((o: Outline) => { live.current = o; setDraft(o); setState({ kind: 'waiting' }); later(); }, [later]);
 
-  const loadLatest = async () => { const latest = (await query.refetch()).data?.current; if (latest) adopt(latest); };
-  const saveOver = async () => { const fresh = await query.refetch(); return flush(fresh.data?.current?.id ?? null); };
+  // One answer to a conflict at a time: the other one would swap the text the first is working with.
+  const [resolving, setResolving] = useState(false);
+  const resolve = async (answer: () => Promise<unknown>) => { setResolving(true); try { await answer(); } finally { setResolving(false); } };
+  const loadLatest = () => resolve(async () => { const latest = (await query.refetch()).data?.current; if (latest) adopt(latest); });
+  const saveOver = () => resolve(async () => flush((await query.refetch()).data?.current?.id ?? null));
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -132,5 +135,5 @@ export function useOutlineDraft(pid: string) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [waiting]);
 
-  return { query, current, draft, state, conflict, waiting, update, start, flush, loadLatest, saveOver, revId: () => saved.current.revId };
+  return { query, current, draft, state, conflict, waiting, update, start, flush, loadLatest, saveOver, resolving, revId: () => saved.current.revId };
 }

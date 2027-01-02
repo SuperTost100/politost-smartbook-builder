@@ -217,3 +217,64 @@ test('the screen fits a phone, with a chapter and a section open', async ({ page
   await expect(page.getByLabel('Title of section 1.1')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
+
+test('the two answers to a conflict wait for each other', async ({ page }) => {
+  await page.goto('/books/p1/outline');
+  await openChapter(page, /Limiti e continuità/);
+  await page.getByRole('button', { name: 'Edit section 1.1' }).click();
+  await page.evaluate(async (outline) => { await fetch('/api/projects/p1/outline', { method: 'PUT', body: JSON.stringify({ outline, baseRevId: 'o1' }) }); }, mockData().outline);
+  await page.getByLabel('Title of section 1.1').fill('La mia versione');
+  const banner = page.getByRole('alert').filter({ hasText: 'The outline changed somewhere else' });
+  await expect(banner).toBeVisible();
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route(/\/api\/projects\/p1\/outline$/, async (route) => { if (route.request().method() === 'PUT') await held; return route.fallback(); });
+  await banner.getByRole('button', { name: 'Save my version over it' }).click();
+  await expect(banner.getByRole('button', { name: 'Load the other version' })).toBeDisabled();
+  await expect(banner.getByRole('button', { name: 'Save my version over it' })).toBeDisabled();
+  release();
+  await expect(banner).toBeHidden();
+  await expect(page.getByLabel('Title of section 1.1')).toHaveValue('La mia versione');
+  await expect(page.getByText('Changes are saved as you type.')).toBeVisible();
+});
+
+test('the link after an approval names the book also when the book itself did not load', async ({ page }) => {
+  const rev = { id: 'o1', projectId: 'p1', outline: mockData().outline, origin: 'ai', createdAt: new Date().toISOString(), approvedAt: new Date().toISOString(), note: '' };
+  await page.route(/\/api\/projects\/p1\/outline$/, (route) => answer(route, { current: rev, history: [rev], examSessions: 0 }));
+  await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { error: { code: 'down', message: 'The service is down.' } }, 500));
+  await page.goto('/books/p1/outline');
+  await expect(page.getByRole('region', { name: 'Next action' }).getByRole('link', { name: /Write|Go to/ })).toHaveAttribute('href', '/books/p1/manuscript');
+});
+
+test('another book opened over an outline with unsaved changes shows its own outline', async ({ page }) => {
+  const other = structuredClone(mockData().outline);
+  other.chapters[0].title = 'Termodinamica';
+  const rev = { id: 'x1', projectId: 'p2', outline: other, origin: 'ai', createdAt: new Date().toISOString(), approvedAt: null, note: '' };
+  const sent: string[] = [];
+  await page.route(/\/api\/projects\/p2\/outline$/, (route) => {
+    if (route.request().method() !== 'PUT') return answer(route, { current: rev, history: [rev], examSessions: 0 });
+    const body = route.request().postDataJSON() as { outline: typeof other; baseRevId: string };
+    sent.push(body.baseRevId);
+    return answer(route, { ...rev, id: 'x2', outline: body.outline, origin: 'human' });
+  });
+  await page.route(/\/api\/projects\/p1\/outline$/, (route) => (route.request().method() === 'PUT' ? answer(route, { error: { code: 'boom', message: 'The disk is full.' } }, 500) : route.fallback()));
+  await page.goto('/books/p2/outline');
+  await expect(page.getByRole('button', { name: /Termodinamica/ })).toBeVisible();
+  // To the other book inside the app, so that Back goes from one outline straight to the other.
+  await page.getByRole('button', { name: /^Switch book/ }).click();
+  await page.getByRole('menuitem', { name: /^Analisi matematica 1/ }).click();
+  await page.getByRole('navigation').getByRole('link', { name: /Outline/ }).click();
+  await openChapter(page, /Limiti e continuità/);
+  await page.getByRole('button', { name: 'Edit section 1.1' }).click();
+  await page.getByLabel('Title of section 1.1').fill('Non salvato');
+  await expect(page.getByText(/The disk is full/)).toBeVisible();
+  const steps = await page.evaluate(() => (history.state as { idx: number }).idx);
+  await page.evaluate((n) => history.go(-n), steps);
+  await page.getByRole('button', { name: 'Leave without saving' }).click();
+  await expect(page).toHaveURL(/\/books\/p2\/outline$/);
+  await expect(page.getByRole('button', { name: /Termodinamica/ })).toBeVisible();
+  await page.getByRole('button', { name: /Termodinamica/ }).click();
+  await page.getByRole('button', { name: 'Edit section 1.1' }).click();
+  await page.getByLabel('Title of section 1.1').fill('Calore');
+  await expect.poll(() => sent).toEqual(['x1']);
+});

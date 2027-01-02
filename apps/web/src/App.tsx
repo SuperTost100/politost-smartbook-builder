@@ -1,5 +1,5 @@
-import { lazy } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Fragment, lazy } from 'react';
+import { Outlet, Route, Routes } from 'react-router-dom';
 import { Shell } from './features/shell/Shell';
 import { BookStart } from './features/shell/BookPath';
 import { useBookId } from './lib/hooks';
@@ -22,6 +22,11 @@ function StartOfBook() {
   return <BookStart bookId={useBookId()} />;
 }
 
+/** The screens of one book. Another book mounts them again, so no draft, choice or open line of one is carried to the other. */
+function BookScreens() {
+  return <Fragment key={useBookId()}><Outlet /></Fragment>;
+}
+
 export function App() {
   return (
     <Routes>
@@ -29,7 +34,7 @@ export function App() {
         <Route index element={<ProjectsPage />} />
         <Route path="new" element={<BookSetup />} />
         <Route path="connections" element={<ConnectionsPage />} />
-        <Route path="books/:id">
+        <Route path="books/:id" element={<BookScreens />}>
           <Route index element={<StartOfBook />} />
           <Route path="settings" element={<BookSetup />} />
           <Route path="sources/:rid?" element={<SourcesPage />} />

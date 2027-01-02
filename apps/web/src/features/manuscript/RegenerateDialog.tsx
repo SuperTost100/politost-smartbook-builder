@@ -63,7 +63,7 @@ export function RegenerateDialog({ pid, target, onClose }: { pid: string; target
         )}
         <div className="ui-field">
           <label className="ui-field__label" htmlFor="rg-inst">What to change {selection && <span className="ui-muted">(optional)</span>}</label>
-          <textarea id="rg-inst" className="ui-textarea" rows={3} autoFocus value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="Explain the limit with an example before the definition" />
+          <textarea id="rg-inst" className="ui-textarea" rows={3} autoFocus aria-required={!selection} value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="Explain the limit with an example before the definition" />
         </div>
         <p className="ui-muted">
           This sends {selection ? 'the passage, the rest of its section' : 'the section'} and its source notes to {writer}. The new text replaces the current one when it passes the checks, marked with what changed and an Undo. If you edit the section while the AI writes, the new text waits for your choice instead.

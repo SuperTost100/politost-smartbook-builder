@@ -216,6 +216,7 @@ test('a whole section is rewritten only with an instruction, a passage also with
   await page.getByRole('button', { name: 'Regenerate section' }).click();
   const dialog = page.getByRole('dialog', { name: 'Regenerate section' });
   await expect(dialog).not.toContainText('(optional)');
+  await expect(dialog.getByLabel('What to change')).toHaveAttribute('aria-required', 'true');
   await dialog.getByRole('button', { name: 'Regenerate section' }).click();
   await expect(dialog.getByRole('alert')).toHaveText('Say what to change first.');
   expect(asked).toEqual([]);
