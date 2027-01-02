@@ -327,3 +327,10 @@ export function onward(stage: ProjectStage | undefined): { step: number; name: s
 /** A program saved with a new book and never read: Map topics reads it too. */
 export const programWaits = (p: { status: string; parsedAt: string | null; items: unknown[]; text: string; url: string | null } | null | undefined) =>
   !!p && p.status === 'idle' && !p.parsedAt && !p.items.length && !!(p.text.trim() || p.url);
+
+/** What the toast says about files of a kind the builder does not read, by name. */
+export function skippedText(names: string[]): string {
+  const shown = names.slice(0, 5);
+  const more = names.length - shown.length;
+  return `Skipped ${count(names.length, 'file')}: ${listAnd([...shown, more ? `${more} more` : ''])}. Only PDF, DOCX, PPTX and Markdown are read.`;
+}
