@@ -87,3 +87,21 @@ export function changeSnippet(r: HistoryRevision, revs: HistoryRevision[]): stri
   }
   return cut(flat(plain(r.markdown)));
 }
+
+/** Versions are newest first. Edits by the author within this long of the previous one count as one sitting. */
+const SITTING_MS = 10 * 60 * 1000;
+
+/**
+ * Newest first; each group is a run of consecutive edits by hand, the latest first. Everything else stands alone, and so does
+ * the text in the book: the version before it opens the next group, so the first Restore on screen goes back one step.
+ */
+export function groupVersions(revs: HistoryRevision[]): HistoryRevision[][] {
+  const groups: HistoryRevision[][] = [];
+  const mine = (r: HistoryRevision) => r.origin === 'human' && !r.restoredFromId && r.status === 'superseded';
+  for (const r of revs) {
+    const prev = groups.at(-1)?.at(-1);
+    if (prev && mine(prev) && mine(r) && Date.parse(prev.createdAt) - Date.parse(r.createdAt) <= SITTING_MS) groups.at(-1)!.push(r);
+    else groups.push([r]);
+  }
+  return groups;
+}

@@ -368,9 +368,8 @@ test('History stands in the place of the text, shows what each version changed, 
   await latest.getByRole('button', { name: 'See what changed' }).click();
   await expect(latest.locator('del')).toHaveText('comuni.');
   await expect(latest.locator('ins')).toHaveText('in comune.');
-  // Edits by hand within ten minutes are one sitting, so the earlier ones are behind one line.
-  await latest.getByRole('button', { name: /earlier edits? by you/ }).click();
-  await latest.getByRole('button', { name: 'Restore this version' }).first().click();
+  // The first Restore on screen goes back one step.
+  await page.getByRole('button', { name: 'Restore this version' }).first().click();
   await expect(page.locator('.hi-item').first()).toContainText('restored by you', { ignoreCase: true });
   expect((await read(request)).current.markdown).toBe(before);
   await page.getByRole('link', { name: 'Back to the text' }).click();
