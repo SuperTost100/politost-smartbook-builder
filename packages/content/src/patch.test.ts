@@ -456,3 +456,16 @@ test('a fix may remove the two lines of an empty :::solution block, as lint asks
   const r = applyGuardedChanges(['Prima.', empty], [{ block: 1, text: ':::example\nUn caso: $f(x) = x^2$.\n:::' }], lint);
   assert.deepEqual(r.kept, [1]);
 });
+
+test('an image block is recognised when a caption before its file name has braces', () => {
+  const img = ':::image{alt="Curva e^{x}" caption="Vale $e^{x}$" src="assets/a.svg"}\n:::';
+  const blocks = ['Testo.', img];
+  assert.deepEqual(applyGuardedChanges(blocks, [{ block: 1, text: 'Solo testo.' }], lint).reverted.map((r) => r.reason), ['it would remove a figure']);
+  assert.deepEqual(applyGuardedChanges(blocks, [{ block: 1, text: '' }], lint, { figures: true }).kept, [1]);
+});
+
+test('the guard compares the file a figure shows (src), not a data-src beside it', () => {
+  const img = (src: string) => `:::image{data-src="assets/missing.svg" src="assets/${src}.svg" alt="Grafico"}\n:::`;
+  const blocks = ['Testo.', img('shown')];
+  assert.deepEqual(applyGuardedChanges(blocks, [{ block: 1, text: img('other') }], lint).reverted.map((r) => r.reason), ['it would remove a figure']);
+});

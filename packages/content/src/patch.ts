@@ -1,5 +1,6 @@
 // Guards for model patches: block changes are applied one at a time and a change that would damage the section is dropped. Pure.
-import { boxOpening, lineRoles } from './blocks.ts';
+import { boxOpening, IMAGE_ATTRS, lineRoles } from './blocks.ts';
+import { parseAttrs } from './scan.ts';
 import { LATEX_COMMAND_N_T, UNICODE_MATH } from './lint.ts';
 import { rewriteLatexNames } from './sanitize.ts';
 import type { LintFinding } from './types.ts';
@@ -52,7 +53,7 @@ const solutionCount = (s: string) => {
   return count;
 };
 /** A block that is one :::image directive and nothing else. */
-const onlyImage = (s: string) => /^\s*:::image\{[^}]*\}\s*\n\s*:::\s*$/.test(s);
+const onlyImage = (s: string) => new RegExp(`^\\s*:::image\\{${IMAGE_ATTRS}\\}\\s*\\n\\s*:::\\s*$`).test(s);
 const fenceBalance = (s: string) => {
   let n = 0;
   for (const line of s.split('\n')) {
@@ -238,7 +239,7 @@ export function parsePatchAnswer(text: string, limits: { blocks: number; issues:
 
 /** Opening lines of ::: blocks, by block name. */
 const directiveNames = (s: string) => [...s.matchAll(/^[ \t]*:::[ \t]*([A-Za-z][\w-]*)/gm)].map((m) => m[1]);
-const imageSources = (s: string) => [...s.matchAll(/:::image\{[^}]*\bsrc="([^"]+)"/g)].map((m) => m[1]);
+const imageSources = (s: string) => [...s.matchAll(new RegExp(`:::image\\{(${IMAGE_ATTRS})\\}`, 'g'))].map((m) => parseAttrs(m[1]).src).filter(Boolean);
 
 /**
  * Why a rewrite of a whole section must not replace the original, or null when it may. A rewrite loses structure when it

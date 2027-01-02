@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fenceProblem, figureNumber, imageFilename, joinBlocks, proseLines, splitBlocks, boxOpening, hasBox, hasExampleSolution, lineRoles } from './blocks.ts';
+import { fenceProblem, figureNumber, imageFiles, imageFilename, joinBlocks, proseLines, splitBlocks, boxOpening, hasBox, hasExampleSolution, lineRoles } from './blocks.ts';
 
 const NESTED = `Testo introduttivo.
 
@@ -156,4 +156,12 @@ test('fenceProblem: a block left open and a closing line with nothing to close, 
   assert.deepEqual(fenceProblem('X.\n\n:::'), { kind: 'stray', line: 3 });
   assert.deepEqual(fenceProblem(':::definition\nX.\n```'), { kind: 'open' }, 'a code block left open inside a box');
   assert.equal(fenceProblem('X.\n\n```\n:::definition'), null, 'only the code is open');
+});
+
+test('an image block is read as the compiler reads it: data-src is not src, and a repeated attribute keeps its last value', () => {
+  const block = ':::image{data-src="assets/old.svg" src="assets/new.svg" data-caption="Fig. 1.1: a" caption="Fig. 2.2: b"}\n:::';
+  assert.equal(imageFilename(block), 'new.svg');
+  assert.deepEqual(imageFiles(`${block}\ntesto\n:::image{src="assets/a.png" src="assets/b.png"}\n:::`), ['new.svg', 'b.png']);
+  assert.equal(imageFilename(':::image{src="assets/new.svg" data-src="assets/old.svg"}\n:::'), 'new.svg');
+  assert.equal(figureNumber(block), '2.2');
 });

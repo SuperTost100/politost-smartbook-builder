@@ -1,7 +1,7 @@
 // The check of a function plot against its section. A program measures what the plot shows (plotFacts), a model compares that
 // with the text, and a second call confirms each problem and corrects the plot. A corrected plot is compared again, so a
 // correction that is wrong too never reaches the book.
-import { canEqualizeUnits, parseAttrs, plotFacts, plotSlips, splitBlocks, unitsLookEqual, validatePlotSpec, withEqualUnits, type PlotSpec } from '@smartbuilder/content';
+import { canEqualizeUnits, imageFilename, parseAttrs, plotFacts, plotSlips, splitBlocks, unitsLookEqual, validatePlotSpec, withEqualUnits, type PlotSpec } from '@smartbuilder/content';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
 import { asPlotSpec } from '../figures/plotRequest.ts';
@@ -122,7 +122,7 @@ export function plotsOf(ctx: AppContext, projectId: string, markdown: string): {
   const text: string[] = [];
   const found: { at: number; filename: string; attrs: Record<string, string> }[] = [];
   for (const b of cutAtImages(splitBlocks(markdown).map((x) => x.text))) {
-    const filename = /^\s*:::image\{[^\n]*\bsrc="assets\/([^"]+)"/.exec(b)?.[1];
+    const filename = imageFilename(b.trimStart());
     if (filename) found.push({ at: text.length, filename, attrs: parseAttrs(b) }); else text.push(b);
   }
   for (const f of found) {
