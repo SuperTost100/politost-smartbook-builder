@@ -382,3 +382,83 @@ test.describe('on a phone', () => {
     await noOverflow(page);
   });
 });
+
+test.describe('course program in Setup, changed from two places', () => {
+  test.beforeEach(async ({ page }) => { await mockApi(page); });
+
+  const removeElsewhere = (page: Page) => page.evaluate(async () => { await fetch('/api/projects/p1/program', { method: 'DELETE' }); });
+  function programWrites(page: Page) {
+    const list: { method: string; path: string; body: any }[] = [];
+    page.on('request', (r) => { const path = new URL(r.url()).pathname; if (r.method() !== 'GET' && path.includes('/program')) list.push({ method: r.method(), path, body: r.postDataJSON() }); });
+    return list;
+  }
+
+  test('item edits of a program removed elsewhere are not called saved, and the author brings them back or discards them', async ({ page }) => {
+    await page.goto('/books/p1/settings');
+    const card = await openProgram(page);
+    const text = await card.getByLabel('Program text').inputValue();
+    await card.getByLabel('Title of item 1').fill('Titolo cambiato');
+    await removeElsewhere(page);
+    const writes = programWrites(page);
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Setup was not saved' })).toContainText('removed somewhere else');
+    await expect(page.getByText('Setup saved')).toHaveCount(0);
+    const gone = card.getByRole('alert').filter({ hasText: 'The course program was removed somewhere else' });
+    await expect(gone).toBeVisible();
+    await expect(card.getByLabel('Title of item 1')).toHaveValue('Titolo cambiato');
+    // Save changes again sends nothing until the author chooses.
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect(gone.getByRole('button', { name: 'Bring it back with my edits' })).toBeFocused();
+    expect(writes).toEqual([]);
+
+    await gone.getByRole('button', { name: 'Bring it back with my edits' }).click();
+    await expect(page.getByText('Course program saved')).toBeVisible();
+    await expect(gone).toHaveCount(0);
+    expect(writes.map((w) => [w.method, w.path])).toEqual([['PUT', '/api/projects/p1/program'], ['PUT', '/api/projects/p1/program/items']]);
+    expect(writes[0].body).toMatchObject({ text, read: false });
+    expect(writes[1].body.items).toHaveLength(8);
+    expect(writes[1].body.items[0].title).toBe('Titolo cambiato');
+    await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+
+  test('discarding the edits of a removed program leaves it removed', async ({ page }) => {
+    await page.goto('/books/p1/settings');
+    const card = await openProgram(page);
+    await card.getByLabel('Title of item 1').fill('Titolo cambiato');
+    await removeElsewhere(page);
+    const writes = programWrites(page);
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await card.getByRole('button', { name: 'Discard my edits' }).click();
+    await expect(card.getByLabel('Title of item 1')).toHaveCount(0);
+    await expect(card.getByLabel('Program text')).toHaveValue('');
+    await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(writes).toEqual([]);
+  });
+
+  test('Remove program and a save of the page wait for each other', async ({ page }) => {
+    let release = () => {};
+    let held = new Promise<void>((r) => { release = r; });
+    await page.route(/\/api\/projects\/p1\/program$/, async (route) => { if (route.request().method() !== 'GET') await held; return route.fallback(); });
+    await page.goto('/books/p1/settings');
+    const card = await openProgram(page);
+    const remove = card.getByRole('button', { name: 'Remove program' });
+    const save = page.getByRole('button', { name: 'Save changes' });
+    await card.getByLabel('Program text').fill('Un altro programma');
+    await save.click();
+    await expect(remove).toBeDisabled();
+    release();
+    await expect(page.getByText('Setup saved')).toBeVisible();
+    await expect(remove).toBeEnabled();
+
+    held = new Promise<void>((r) => { release = r; });
+    await card.getByLabel('Program text').fill('Ancora un altro');
+    await remove.click();
+    const dialog = page.getByRole('dialog', { name: 'Remove the course program' });
+    await dialog.getByRole('button', { name: 'Remove program' }).click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(save).toBeDisabled();
+    release();
+    await expect(page.getByText('Course program removed')).toBeVisible();
+  });
+});
+

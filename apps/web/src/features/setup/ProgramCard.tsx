@@ -25,7 +25,11 @@ interface State {
   saved: ProgramDraft;
   draft: ProgramDraft;
   adopted: boolean;
+  /** The program was removed elsewhere while its list had edits here. They stay until the author chooses. */
+  removed?: boolean;
 }
+
+const REMOVED = 'It was removed somewhere else. Open the Course program line and choose what to do with your edits.';
 
 /** `carried` is what New book could not save: the text and address show up as unsaved. */
 export function useProgramForm(pid: string, carried?: { text: string; url: string }) {
@@ -39,10 +43,14 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
   useEffect(() => {
     if (query.data === undefined) return;
     const next = programDraftOf(query.data);
-    setState((s) => ({ saved: next, draft: adoptProgram(s.saved, s.draft, next), adopted: true }));
+    setState((s) => {
+      // A removed program takes its text with it only when the list was left alone: edits of the list stay with their text.
+      const removed = !query.data && programEdits(s.saved, s.draft).items;
+      return { saved: next, draft: removed ? s.draft : adoptProgram(s.saved, s.draft, next), adopted: true, removed };
+    });
   }, [query.data]);
 
-  const { draft, saved, adopted } = state;
+  const { draft, saved, adopted, removed = false } = state;
   const edits = programEdits(saved, draft);
   const set = useCallback((patch: Partial<ProgramDraft>) => setState((s) => ({ ...s, draft: { ...s.draft, ...patch } })), []);
   const setRow = (rid: string, patch: Partial<ProgramItem>) => setState((s) => ({ ...s, draft: { ...s.draft, rows: s.draft.rows.map((r) => (r.rid === rid ? { ...r, ...patch } : r)) } }));
@@ -90,6 +98,7 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
 
   const problems: Problem[] = [];
   const problem = (control: string, message: string) => problems.push({ line: 'program', control, message });
+  if (removed && dirty) problem('pg-restore', 'Choose what to do with the edits of the removed course program.');
   if (edits.input && urlBad) problem('pg-url', 'Fix the course guide address.');
   else if (edits.input && nothing && program) problem('pg-text', 'The program has no text and no address. To take it away, open the line and press Remove program.');
   if (edits.items && missingTitle) problem('pg-items', 'Every program item needs a title.');
@@ -98,16 +107,24 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
    * Saves what was edited, without asking any model to read it. The text goes first, so the items saved after it keep the
    * status of a read program. The fields stay open during the save, so each answer replaces only what was sent.
    */
-  const save = async () => {
-    if (!dirty) return;
+  const save = async (bringBack = false) => {
+    if (!dirty && !bringBack) return;
+    if (removed && !bringBack) throw new Error(REMOVED);
     const sent = draft;
-    const items = edits.items && program ? { items: withKeys(sent.rows, program.items), examFormat: sent.exam } : null;
+    // The service would take the items of a removed program and make one with no text, so a removal not seen here yet is looked for first.
+    if (edits.items && program && !(await api('GET /api/projects/:id/program', { params: { id: pid } }))) {
+      qc.setQueryData(qk.program(pid), null);
+      throw new Error(REMOVED);
+    }
+    let stored = program;
     if (edits.input && nothing) setState((s) => ({ ...s, saved: { ...s.saved, text: sent.text, url: sent.url } }));
     else if (edits.input) {
       const r = await api('PUT /api/projects/:id/program', { params: { id: pid }, body: { ...input(sent), read: false } });
       qc.setQueryData(qk.program(pid), r.program);
+      stored = r.program;
       settle(r.program, (s) => ({ ...s.saved, text: sent.text, url: sent.url }));
     }
+    const items = edits.items && (stored || bringBack) ? { items: withKeys(sent.rows, stored?.items ?? []), examFormat: sent.exam } : null;
     if (items) {
       const p = await api('PUT /api/projects/:id/program/items', { params: { id: pid }, body: items });
       qc.setQueryData(qk.program(pid), p);
@@ -117,11 +134,18 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
     }
     refresh();
   };
+  const restore = useMutation({
+    mutationFn: () => save(true),
+    onSuccess: () => toast('Course program saved'),
+    onError: (e) => toast(errorText(e), { tone: 'danger' }),
+  });
 
   return {
-    pid, program, draft, loading, parsing, dirty, urlBad, nothing, missingTitle, problems, read, remove, save, set, setRow,
+    pid, program, draft, loading, parsing, dirty, urlBad, nothing, missingTitle, problems, read, remove, save, set, setRow, removed, restore,
+    /** A removal or a return of the program is on its way: a save of the page waits for it. */
+    writing: remove.isPending || restore.isPending,
     /** Back to the saved program. */
-    discard: () => setState((s) => ({ ...s, draft: s.saved })),
+    discard: () => setState((s) => ({ ...s, draft: s.saved, removed: false })),
     error: query.error,
     taskNow: (detail.data?.tasks ?? []).find((t) => t.state === 'running')?.label,
     counts: programRun ? runCounts(programRun) : null,
@@ -129,13 +153,14 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
 }
 export type ProgramForm = ReturnType<typeof useProgramForm>;
 
-export function ProgramFields({ f }: { f: ProgramForm }) {
+/** `busy`: a save of the page is running, which writes the program too. */
+export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
   const { pid, program, draft, loading, parsing, urlBad } = f;
   const model = modelsPhrase([useRouteLabel('planner')]) || 'the AI model';
   const [confirmRead, setConfirmRead] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const { rows, exam } = draft;
-  const showItems = !!program && !parsing && (program.status === 'ready' || program.items.length > 0);
+  const showItems = f.removed || (!!program && !parsing && (program.status === 'ready' || program.items.length > 0));
   const locked = loading || parsing;
   const readDisabled = locked || f.nothing || urlBad || f.read.isPending;
   const startRead = () => { if (rows.length > 0) setConfirmRead(true); else f.read.mutate(draft); };
@@ -176,7 +201,7 @@ export function ProgramFields({ f }: { f: ProgramForm }) {
         </button>
         <span className="ui-muted pg-when">Sends the text and the page to {model}.{program?.parsedAt && !parsing ? ` Last read ${timeAgo(program.parsedAt)}.` : ''}</span>
         {program && (
-          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--danger pg-remove" onClick={() => setConfirmRemove(true)} disabled={parsing}><Icon name="trash" />Remove program</button>
+          <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--danger pg-remove" onClick={() => setConfirmRemove(true)} disabled={parsing || busy || f.writing || f.read.isPending}><Icon name="trash" />Remove program</button>
         )}
       </div>
 
@@ -200,6 +225,18 @@ export function ProgramFields({ f }: { f: ProgramForm }) {
       )}
       {program?.status === 'idle' && program.items.length > 0 && <p className="ui-field__hint">The text was changed after the list was read from it. Press Read again to update the list.</p>}
       {f.error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(f.error)}</div>}
+      {f.removed && (
+        <div className="ui-banner ui-banner--warning" role="alert">
+          <div className="ui-banner__body">
+            <span className="ui-banner__title">The course program was removed somewhere else</span>
+            <span>Your edits are still here and are not saved.</span>
+            <div className="ui-banner__actions">
+              <button type="button" id="pg-restore" className="ui-btn ui-btn--sm" disabled={busy || f.writing} onClick={() => f.restore.mutate()}>Bring it back with my edits</button>
+              <button type="button" className="ui-btn ui-btn--sm" disabled={busy || f.writing} onClick={f.discard}>Discard my edits</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showItems && (
         <>

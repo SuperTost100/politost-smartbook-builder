@@ -147,8 +147,8 @@ export default function OutlinePage() {
             <span className="ui-banner__title">The outline changed somewhere else</span>
             <span>Your last changes are still here and are not saved. Load the other version, or save yours over it.</span>
             <div className="ui-banner__actions">
-              <button type="button" className="ui-btn ui-btn--sm" onClick={() => void edit.loadLatest()}>Load the other version</button>
-              <button type="button" className="ui-btn ui-btn--sm" onClick={() => void edit.saveOver()}>Save my version over it</button>
+              <button type="button" className="ui-btn ui-btn--sm" disabled={edit.resolving} onClick={() => void edit.loadLatest()}>Load the other version</button>
+              <button type="button" className="ui-btn ui-btn--sm" disabled={edit.resolving} onClick={() => void edit.saveOver()}>Save my version over it</button>
             </div>
           </div>
         </div>
@@ -196,7 +196,7 @@ export default function OutlinePage() {
         ) : !draft ? (
           <FirstOutline pid={pid} hasSources={resources.some((r) => r.status === 'ready')} sourcesKnown={!!resourcesQ.data} topics={topicsQ.data?.length} topicsFailed={!!topicsQ.error} items={programItems.length} busy={plan.isPending} onGenerate={() => plan.mutate()} onStart={startEmpty} />
         ) : approved ? (
-          <ApprovedNext project={project.data} at={current!.approvedAt!} chapters={draft.chapters.length} sections={sections} editing={reopened} onEdit={() => setReopened(true)} onStop={() => { setReopened(false); setEditing(null); }} onReplan={() => setReplan(true)} />
+          <ApprovedNext pid={pid} project={project.data} at={current!.approvedAt!} chapters={draft.chapters.length} sections={sections} editing={reopened} onEdit={() => setReopened(true)} onStop={() => { setReopened(false); setEditing(null); }} onReplan={() => setReplan(true)} />
         ) : (
           <NextBlock action={<>
             <button type="button" className="ui-btn ui-btn--accent" onClick={() => approve.mutate()} disabled={!sections || openCount > 0 || !!conflict || approve.isPending} aria-describedby="ol-why">Approve outline</button>
@@ -349,12 +349,12 @@ const NEXT_STEP = {
   export: { to: 'export', label: 'Go to Export', text: 'Next: step 6, Export.' },
 } as const;
 
-function ApprovedNext({ project, at, chapters, sections, editing, onEdit, onStop, onReplan }: { project: ProjectSummary | undefined; at: string; chapters: number; sections: number; editing: boolean; onEdit: () => void; onStop: () => void; onReplan: () => void }) {
+function ApprovedNext({ pid, project, at, chapters, sections, editing, onEdit, onStop, onReplan }: { pid: string; project: ProjectSummary | undefined; at: string; chapters: number; sections: number; editing: boolean; onEdit: () => void; onStop: () => void; onReplan: () => void }) {
   const stage = project?.stage === 'review' || project?.stage === 'export' ? project.stage : 'drafting';
   const next = NEXT_STEP[stage];
   return (
     <NextBlock action={<>
-      <Link className="ui-btn ui-btn--accent" to={`/books/${project?.id ?? ''}/${next.to}`}>{next.label}</Link>
+      <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/${next.to}`}>{next.label}</Link>
       {editing ? <><button type="button" className="ui-btn" onClick={onStop}>Stop editing</button><button type="button" className="ui-btn" onClick={onReplan}>Generate again</button></> : <button type="button" className="ui-btn" onClick={onEdit}>Back to editing</button>}
     </>}>
       <strong>Outline approved on {dateTime(at)}: {plural(chapters, 'chapter')}, {plural(sections, 'section')}.</strong>

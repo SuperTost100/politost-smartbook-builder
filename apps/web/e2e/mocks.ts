@@ -172,7 +172,7 @@ export function sourcesStateOf(files: MockRow[], pagesOf: (rid: string) => MockR
       const mine = links.filter((l) => l.resourceId === f.id);
       const at = (...states: string[]) => mine.filter((l) => l.ticked && states.includes(l.state)).length;
       const counts = { total: mine.length, read: mine.filter((l) => l.state === 'read').length, reading: mine.filter((l) => l.state === 'reading').length, toOpen: at('found', 'unreadable'), choice: at('offered'), failed: at('blocked', 'dead', 'failed'), notChosen: mine.filter((l) => !l.ticked && !['read', 'reading'].includes(l.state)).length };
-      const failed = pages.filter((p) => p.reading?.state === 'failed').map((p) => ({ idx: p.idx, label: p.label, error: p.reading.error, retryAt: p.reading.retryAt }));
+      const failed = pages.filter((p) => p.reading?.state === 'failed' && !left.includes(p.idx)).map((p) => ({ idx: p.idx, label: p.label, error: p.reading.error, retryAt: p.reading.retryAt }));
       const image = waits.filter((p) => p.quality === 'empty').map((p) => p.idx);
       const garbled = waits.filter((p) => p.quality === 'garbled').map((p) => p.idx);
       const badSplit = f.role === 'exams' && !!f.splitWarning;

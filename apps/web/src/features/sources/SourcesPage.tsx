@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Resource, ResourceRole, SourcesState } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
@@ -57,6 +57,14 @@ export default function SourcesPage() {
   const [dragging, setDragging] = useState(false);
   const [find, setFind] = useState('');
   const [allNeeds, setAllNeeds] = useState(false);
+  // One visit of /sources/<file>. It opens the file and drops a search that would hide it. A file closed afterwards stays closed.
+  const { key } = useLocation();
+  const visit = rid ? `${key}/${rid}` : null;
+  const [shown, setShown] = useState(visit);
+  const [shut, setShut] = useState(false);
+  if (visit !== shown) { setShown(visit); setShut(false); if (visit) setFind(''); }
+  const opening = shut ? null : visit;
+  const onShut = useCallback(() => setShut(true), []);
   const navigate = useNavigate();
   const fileInput = useRef<HTMLInputElement>(null);
   const uploadRole = useRef<ResourceRole | null>(null);
@@ -87,11 +95,11 @@ export default function SourcesPage() {
   const busy = rows.filter((x) => isBusy(x) && !seen.current.has(x.r.id));
 
   const ready = !!resources.data && !!state.data;
-  // Opened as /sources/<file>: open its line and bring it into view.
+  // Opened as /sources/<file>: bring its line into view.
   const target = ready && !!rid && rows.some((x) => x.r.id === rid);
   useEffect(() => {
     if (target) document.getElementById(`file-${rid}`)?.scrollIntoView({ block: 'start' });
-  }, [rid, target]);
+  }, [rid, target, visit]);
 
   const upload = useMutation({
     mutationFn: ({ picked, as }: { picked: File[]; as: ResourceRole }) => {
@@ -162,7 +170,7 @@ export default function SourcesPage() {
       {ready && files.length > 0 && (
         <>
           <Totals pid={pid} files={files} rows={rows} state={state.data!} needs={needCount} outdated={project?.topicsOutdated === true}>
-            {long && (
+            {(long || find) && (
               <label className="so-find">
                 <span className="ui-sr">Find a file</span>
                 <input className="ui-input" type="search" placeholder="Find a file" value={find} onChange={(e) => setFind(e.target.value)} />
@@ -173,7 +181,7 @@ export default function SourcesPage() {
           {found ? (
             <section className="so-block" aria-label="Files found">
               <p role="status">{found.length ? `${count(found.length, 'file')} with "${find.trim()}" in the name.` : `No file has "${find.trim()}" in its name.`}</p>
-              {found.length > 0 && <FileList label="Files found" rows={found} detail={detail} rid={rid} onOpen={onOpen} />}
+              {found.length > 0 && <FileList label="Files found" rows={found} detail={detail} rid={rid} opening={opening} onShut={onShut} onOpen={onOpen} />}
             </section>
           ) : (
             <>
@@ -185,7 +193,7 @@ export default function SourcesPage() {
                   </div>
                   <ul className="so-needs__list" aria-label="Files that need you">
                     {need.filter((x, i) => showAll || i < NEEDS_SHOWN || x.r.id === rid).map((x) => (
-                      <NeedCardOf key={x.r.id} detail={detail(x)} from={x.r.linkedFrom && ownedByLink(x.r) ? `Read from a link on ${unitOf(byId.get(x.r.linkedFrom.resourceId) ?? x.r)} ${x.r.linkedFrom.page + 1} of ${byId.get(x.r.linkedFrom.resourceId)?.filename ?? 'another file'}` : null} rid={rid} choose={choose} />
+                      <NeedCardOf key={x.r.id} detail={detail(x)} from={x.r.linkedFrom && ownedByLink(x.r) ? `Read from a link on ${unitOf(byId.get(x.r.linkedFrom.resourceId) ?? x.r)} ${x.r.linkedFrom.page + 1} of ${byId.get(x.r.linkedFrom.resourceId)?.filename ?? 'another file'}` : null} rid={rid} opening={opening} onShut={onShut} choose={choose} />
                     ))}
                   </ul>
                   {!showAll && <button type="button" className="ui-btn ui-btn--sm so-needs__more" onClick={() => setAllNeeds(true)}>Show all {need.length}</button>}
@@ -210,8 +218,8 @@ export default function SourcesPage() {
                 const label = g.key === 'left-out' ? 'Left out of the book' : ROLES.find((x) => x.value === g.key)!.label;
                 return (
                   <div key={g.key} className="so-role">
-                    <Fold title={label} level={2} meta={groupLine(g.rows, g.key === 'left-out')} defaultOpen={!long || g.rows.some((x) => x.r.id === rid && !seen.current.has(x.r.id))}>
-                      <FileList label={`${label} files`} rows={g.rows} detail={detail} rid={rid} listed={seen.current} onOpen={onOpen} />
+                    <Fold title={label} level={2} meta={groupLine(g.rows, g.key === 'left-out')} defaultOpen={!long} openFor={g.rows.some((x) => x.r.id === rid && !seen.current.has(x.r.id)) ? opening : null}>
+                      <FileList label={`${label} files`} rows={g.rows} detail={detail} rid={rid} opening={opening} onShut={onShut} listed={seen.current} onOpen={onOpen} />
                     </Fold>
                   </div>
                 );
@@ -244,9 +252,10 @@ export default function SourcesPage() {
   );
 }
 
-function NeedCardOf({ detail, from, rid, choose }: { detail: DetailProps; from: string | null; rid: string | undefined; choose: (as: ResourceRole) => void }) {
+function NeedCardOf({ detail, from, rid, opening, onShut, choose }: { detail: DetailProps; from: string | null; rid: string | undefined; opening: string | null; onShut: () => void; choose: (as: ResourceRole) => void }) {
+  const named = detail.row.r.id === rid;
   const vision = useRouteLabel('vision');
-  return <NeedCard {...detail} context={from} defaultOpen={detail.row.r.id === rid} visionModel={modelsPhrase([vision]) || 'the vision model'} onBetterCopy={() => choose(detail.row.r.role)} />;
+  return <NeedCard {...detail} context={from} openFor={named ? opening : null} onShut={named ? onShut : () => {}} visionModel={modelsPhrase([vision]) || 'the vision model'} onBetterCopy={() => choose(detail.row.r.role)} />;
 }
 
 /** One action for every file with unread pages. Before the first map the block at the end offers it, so it is not repeated here. */
@@ -265,24 +274,24 @@ function ReadAll({ pid, rows, mapped }: { pid: string; rows: Row[]; mapped: bool
   );
 }
 
-function FileList({ label, rows, detail, rid, listed, onOpen }: {
-  label: string; rows: Row[]; detail: (row: Row) => DetailProps; rid: string | undefined; listed?: Set<string>; onOpen: (id: string, open: boolean) => void;
+function FileList({ label, rows, detail, rid, opening, onShut, listed, onOpen }: {
+  label: string; rows: Row[]; detail: (row: Row) => DetailProps; rid: string | undefined; opening: string | null; onShut: () => void; listed?: Set<string>; onOpen: (id: string, open: boolean) => void;
 }) {
   return (
     <ul className="so-files" aria-label={label}>
       {/* A file in the list above already has this id, which the address of a file scrolls to. */}
-      {rows.map((x) => <FileLine key={x.r.id} row={x} detail={detail(x)} highlighted={x.r.id === rid} here={!listed?.has(x.r.id)} onOpen={onOpen} />)}
+      {rows.map((x) => <FileLine key={x.r.id} row={x} detail={detail(x)} highlighted={x.r.id === rid} opening={opening} onShut={onShut} here={!listed?.has(x.r.id)} onOpen={onOpen} />)}
     </ul>
   );
 }
 
-function FileLine({ row, detail, highlighted, here, onOpen }: { row: Row; detail: DetailProps; highlighted: boolean; here: boolean; onOpen: (id: string, open: boolean) => void }) {
+function FileLine({ row, detail, highlighted, opening, onShut, here, onOpen }: { row: Row; detail: DetailProps; highlighted: boolean; opening: string | null; onShut: () => void; here: boolean; onOpen: (id: string, open: boolean) => void }) {
   const { r, s } = row;
   // A line that leaves the screen, with its group or behind a search, is no longer open.
   useEffect(() => () => onOpen(r.id, false), [r.id, onOpen]);
   return (
     <li className={`so-file${highlighted ? ' is-highlighted' : ''}`} id={here ? `file-${r.id}` : undefined}>
-      <Fold title={r.filename} level={3} defaultOpen={highlighted && here} onToggle={(open) => onOpen(r.id, open)} badge={s.needsYou ? <WaitsForYou>Needs you</WaitsForYou> : isBusy(row) ? <AiWorking>reading</AiWorking> : undefined}
+      <Fold title={r.filename} level={3} openFor={highlighted && here ? opening : null} onToggle={(open) => { onOpen(r.id, open); if (!open && highlighted && here) onShut(); }} badge={s.needsYou ? <WaitsForYou>Needs you</WaitsForYou> : isBusy(row) ? <AiWorking>reading</AiWorking> : undefined}
         meta={<>{fileLine(row)}{r.role === 'exams' && r.included && r.splitSessions !== null && !r.splitWarning && <> · <SplitFound r={r} /></>}</>}>
         <FileDetail {...detail} />
       </Fold>

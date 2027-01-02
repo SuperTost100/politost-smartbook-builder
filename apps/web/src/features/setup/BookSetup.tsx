@@ -102,12 +102,14 @@ function Setup({ pid }: { pid: string }) {
     onError: (e) => setError(errorText(e)),
   });
   const busy = check.isPending || save.isPending;
+  // The error of a save stopped by a removed program goes once the author has chosen what to do with the edits.
+  useEffect(() => { if (!program.removed) setError(null); }, [program.removed]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     // Save stays enabled while the stored book is read, so it keeps focus and gets it back when the dialog closes.
-    if (!loaded || busy || !unsaved) return;
+    if (!loaded || busy || program.writing || !unsaved) return;
     setTried(true);
     const first = problems[0];
     if (first) {
@@ -174,7 +176,7 @@ function Setup({ pid }: { pid: string }) {
         {line('language', 'Book language', summary('language'), <LanguageField f={f} bare />)}
         {line('area', 'Kind of course', summary('area'), <AreaField f={f} bare />)}
         {line('exam', 'How the exam works', summary('exam'), <ExamFields f={f} bare />)}
-        {line('program', 'Course program', programMeta, <ProgramFields f={program} />)}
+        {line('program', 'Course program', programMeta, <ProgramFields f={program} busy={busy} />)}
       </section>
 
       <section className="ui-card su-group" aria-labelledby="su-more">
@@ -191,8 +193,8 @@ function Setup({ pid }: { pid: string }) {
 
       <NextBlock
         action={unsaved || !atStart ? <>
-          <button type="submit" className="ui-btn ui-btn--accent" disabled={!unsaved || save.isPending}>Save changes</button>
-          {unsaved && <button type="button" className="ui-btn" disabled={busy} onClick={discard}>Discard changes</button>}
+          <button type="submit" className="ui-btn ui-btn--accent" disabled={!unsaved || save.isPending || program.writing}>Save changes</button>
+          {unsaved && <button type="button" className="ui-btn" disabled={busy || program.writing} onClick={discard}>Discard changes</button>}
         </> : <Link className="ui-btn ui-btn--accent" to={`/books/${pid}/sources`}>Go to Sources</Link>}
       >
         {unsaved || !atStart ? (
