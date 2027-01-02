@@ -6,6 +6,7 @@ import type { NewChanges } from '../repo/changeTracking.ts';
 import {
   carryCitations, conflict, currentHead, findNode, getIssue, getProject, getQuestion, issuesBeingFixed, questionBusy, sectionBusy, setIssuesStatus, updateQuestion,
 } from '../repo/index.ts';
+import { blockKeys, sameKeys } from '../repo/passages.ts';
 import { commitAiRevision } from '../pipeline/draft.ts';
 import { relint, requireOutline } from '../routes/views.ts';
 import { HttpError } from '../server.ts';
@@ -62,7 +63,8 @@ export function editSection(ctx: AppContext, p: { projectId: string; nodeId: str
     if (head.id !== p.revId) throw conflict('This section changed since you read it.', 'Read it again, then make the edit on the new text.', nodeId);
     if (sectionBusy(ctx, projectId, nodeId)) throw conflict('A job of the builder is writing this section now.', 'Try again when it has finished.', nodeId);
     const text = applyEdits(head.markdown, p.edits);
-    if (text === head.markdown) throw new HttpError(422, 'no_change', 'These edits change nothing.');
+    // Compared as the record of changes does: an edit it cannot see would close findings with nothing to undo.
+    if (sameKeys(blockKeys(head.markdown), blockKeys(text))) throw new HttpError(422, 'no_change', 'These edits change nothing.');
     const lost = p.allowRemoval ? null : lostStructure(head.markdown, text);
     if (lost) throw new HttpError(422, 'structure_lost', `The edit was not made: ${lost}.`, 'Keep it, or send allowRemoval when the removal is what the author asked for.');
     const issues = findingsFixed(ctx, projectId, p.findingIds ?? [], { nodeId });

@@ -308,7 +308,7 @@ const FIELDS = ['statement', 'hint', 'solution'] as const;
 type Texts = Record<(typeof FIELDS)[number], string>;
 
 /** The same for the text of a question, whose passages are its statement, hint and solution: one block each. */
-export function trackQuestion(ctx: AppContext, questionId: string, before: Texts, after: Texts, by: 'author' | 'builder' | 'ai', o: { record?: NewChanges; model?: string | null; taskId?: string | null } = {}): void {
+export function trackQuestion(ctx: AppContext, questionId: string, before: Texts, after: Texts, by: 'author' | 'builder' | 'ai', o: { record?: NewChanges; model?: string | null; taskId?: string | null; at?: string } = {}): void {
   const all = liveInQuestion(ctx, questionId);
   if (!all.length && !o.record) return;
   const q = ctx.db.get<{ project_id: string; chapter_id: string | null }>('SELECT project_id, chapter_id FROM questions WHERE id = ?', questionId)!;
@@ -319,7 +319,7 @@ export function trackQuestion(ctx: AppContext, questionId: string, before: Texts
       const id = newId();
       ctx.db.insert('ai_changes', {
         id, project_id: q.project_id, node_id: q.chapter_id, question_id: questionId, rev_id: null, run_id: o.record.runId ?? null, task_id: o.taskId ?? null, reason: o.record.reason,
-        issue_ids: (o.record.issues ?? []).map((i) => i.id), model: o.model ?? null, field, before: before[field], after: after[field], block: 0, block_end: 1, state: 'new', created_at: now(),
+        issue_ids: (o.record.issues ?? []).map((i) => i.id), model: o.model ?? null, field, before: before[field], after: after[field], block: 0, block_end: 1, state: 'new', created_at: o.at ?? now(),
       });
       if (row) row.covers = [{ id, head: 0, tail: 0 }];
     } else {

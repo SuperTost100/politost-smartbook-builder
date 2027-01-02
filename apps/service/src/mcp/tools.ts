@@ -3,7 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { plainMessage, QUESTION_NEEDS, type BookPlace, type JobPiece, type RunSummary } from '@smartbuilder/domain';
 import { z } from 'zod';
 import type { AppContext } from '../context.ts';
-import { imageFilename, splitBlocks } from '@smartbuilder/content/blocks';
+import { imageFiles } from '@smartbuilder/content/blocks';
 import { bookPlaces, currentHeads, decideChanges, getProject, getResource, listAssets, listQuestions } from '../repo/index.ts';
 import { formatRules } from '../pipeline/prompts.ts';
 import { HttpError } from '../server.ts';
@@ -77,7 +77,7 @@ export function registerTools(server: McpServer, ctx: AppContext, call: Call): v
     const params = { id: a.bookId, nodeId: a.nodeId };
     const v = await call('GET /api/projects/:id/sections/:nodeId', { params });
     const markdown = v.current?.markdown ?? '';
-    const used = new Set(splitBlocks(markdown).flatMap((b) => imageFilename(b.text) ?? []));
+    const used = new Set(imageFiles(markdown));
     return answer({
       place: placeText(bookPlaces(ctx, a.bookId).node(a.nodeId)), nodeId: a.nodeId, revId: v.current?.id ?? null, lastChange: v.current && { at: v.current.createdAt, by: v.current.origin, model: v.current.model },
       findings: v.issues.filter((i) => !i.questionId).map((i) => ({ findingId: i.id, severity: i.severity, status: i.status, quote: i.quote, message: plainMessage(i.category, i.message), suggestion: i.suggestion || undefined })),
@@ -228,7 +228,7 @@ export function registerTools(server: McpServer, ctx: AppContext, call: Call): v
 
   server.registerTool('redraw_figure', {
     description: 'Asks the builder\'s illustrator to draw one figure again. It works for figures drawn from code, not for photos, uploaded pictures or plots. It uses the author\'s AI subscriptions.',
-    inputSchema: z.object({ bookId, nodeId, figureId: z.string().describe('From read_section.'), revId: z.string().describe('The revId of the section you read.'), instruction: z.string().trim().min(5).max(2000) }), annotations: JOB,
+    inputSchema: z.object({ bookId, nodeId, figureId: z.string().describe('From read_section.'), revId: z.string().describe('The revId of the section you read.'), instruction: z.string().trim().min(5).max(1000) }), annotations: JOB,
   }, async (a) => answer(job(await call('POST /api/projects/:id/sections/:nodeId/figures/:assetId/redraw', { params: { id: a.bookId, nodeId: a.nodeId, assetId: a.figureId }, body: { baseRevId: a.revId, instruction: a.instruction } }))));
 
   server.registerTool('read_job', {

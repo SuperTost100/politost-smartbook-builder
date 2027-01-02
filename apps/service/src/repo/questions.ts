@@ -36,8 +36,8 @@ export function getQuestion(ctx: AppContext, id: string): Question {
 /** The text of a question that a revision records. */
 export type QuestionText = { statement: string; hint: string; solution: string };
 
-/** What wrote a question's text: the step, and the model when one did. See migration 8; `restored` is an AI change undone, by the check that failed after it or by the author. `changes` marks the fields it changed as changed by the AI. */
-export interface QuestionWriter { origin: 'generated' | 'imported' | 'revised' | 'author' | 'backport' | 'format' | 'reference-dropped' | 'restored'; model?: string | null; taskId?: string | null; changes?: NewChanges }
+/** What wrote a question's text: the step, and the model when one did. See migration 8; `restored` is an AI change undone, by the check that failed after it or by the author. `changes` marks the fields it changed as changed by the AI, recorded at `at`. */
+export interface QuestionWriter { origin: 'generated' | 'imported' | 'revised' | 'author' | 'backport' | 'format' | 'reference-dropped' | 'restored'; model?: string | null; taskId?: string | null; changes?: NewChanges; at?: string }
 
 /**
  * Records one write of a question's text in `question_revisions`, inside the caller's transaction. `before` is null for the
@@ -51,7 +51,7 @@ export function recordQuestionRevision(ctx: AppContext, questionId: string, befo
     id: newId(), question_id: questionId, old_statement: before?.statement ?? null, old_hint: before?.hint ?? null, old_solution: before?.solution ?? null,
     statement: after.statement, hint: after.hint, solution: after.solution, origin: by.origin, model: by.model ?? null, task_id: by.taskId ?? null, created_at: now(),
   });
-  if (before && by.origin !== 'restored') trackQuestion(ctx, questionId, before, after, by.changes ? 'ai' : by.origin === 'author' || by.origin === 'backport' ? 'author' : 'builder', { record: by.changes, model: by.model, taskId: by.taskId });
+  if (before && by.origin !== 'restored') trackQuestion(ctx, questionId, before, after, by.changes ? 'ai' : by.origin === 'author' || by.origin === 'backport' ? 'author' : 'builder', { record: by.changes, model: by.model, taskId: by.taskId, at: by.at });
   return true;
 }
 
@@ -89,28 +89,36 @@ export function createQuestion(ctx: AppContext, projectId: string, fields: Quest
  * verified puts it back to 'draft' (its checks no longer apply) unless the patch sets the status itself. Any change of
  * statement, hint or solution marks the question as author-edited (`edited_at`): it is verified as written and never
  * re-imported from its source pages. The import marker (`imported_at`) is not touched. A change of text is recorded in
- * `question_revisions` as written by `by` (the author unless the caller says otherwise).
+ * `question_revisions` as written by `by` (the author unless the caller says otherwise). The edit of an agent needs the same
+ * protection while it stands: the mark is then the time of its change, by which Undo knows it can go (`clearAgentMark`).
  */
 export function updateQuestion(ctx: AppContext, id: string, rev: number, patch: QuestionFields, by: QuestionWriter = { origin: 'author' }): Question {
   return ctx.db.tx(() => {
     const cur = getQuestion(ctx, id);
     if (cur.rev !== rev) throw conflict('This question was changed somewhere else since you opened it.', 'Reload to see the latest version, then reapply your edit.', id);
     const values = toColumns(patch);
+    const marked = ctx.db.get<{ edited_at: string | null }>('SELECT edited_at FROM questions WHERE id = ?', id)!.edited_at;
     const textChanged = ['statement', 'hint', 'solution'].some((k) => k in values && values[k] !== cur[k as 'statement']);
     if (textChanged && !('status' in values) && cur.status !== 'draft') {
       values.status = 'draft';
       values.checks = [];
     }
     const t = now();
-    if (textChanged) values.edited_at = t;
+    if (textChanged) values.edited_at = by.changes ? marked ?? t : t;
     ctx.db.run(
       `UPDATE questions SET ${[...Object.keys(values), 'rev', 'updated_at'].map((k) => (k === 'rev' ? 'rev = rev + 1' : `${k} = ?`)).join(', ')} WHERE id = ? AND rev = ?`,
       ...Object.values(values).map((v) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : (v as string | number | null))), t, id, rev);
     const next = getQuestion(ctx, id);
-    if (textChanged) recordQuestionRevision(ctx, id, cur, next, by);
+    if (textChanged) recordQuestionRevision(ctx, id, cur, next, { ...by, at: t });
     questionsChanged(ctx, cur.projectId, [id]);
     return next;
   });
+}
+
+/** Takes away the edit mark that an agent's edit set, once every agent's edit of the question is undone. The author's own mark stays. */
+export function clearAgentMark(ctx: AppContext, id: string): void {
+  ctx.db.run(`UPDATE questions SET edited_at = NULL WHERE id = ? AND edited_at IN (SELECT created_at FROM ai_changes WHERE question_id = questions.id AND reason = 'agent')
+    AND NOT EXISTS (SELECT 1 FROM ai_changes WHERE question_id = questions.id AND reason = 'agent' AND state != 'undone')`, id);
 }
 
 /**

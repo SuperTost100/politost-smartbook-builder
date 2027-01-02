@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { paths } from '../config.ts';
 import { createContext } from '../context.ts';
 import { newId, now } from '../db/db.ts';
-import { createQuestion, currentHead, getIssue, getQuestion, insertIssue, saveHuman } from '../repo/index.ts';
+import { createQuestion, currentHead, getIssue, getQuestion, insertIssue, saveHuman, updateQuestion } from '../repo/index.ts';
 import { installFakes, projectWithOutline, startApp, type Calls, type TestApp } from '../routes/testkit.ts';
 import { buildServer, lanToken } from '../server.ts';
 import { applyEdits } from './edits.ts';
@@ -81,6 +81,12 @@ test('a section comes with its source as it is, and search finds the passage', a
   assert.equal(hits.hits[0].nodeId, 's1');
 });
 
+test('a figure inside a box is listed with its id', async () => {
+  write(`${TEXT}\n\n:::example{title="Una rampa"}\nEcco il grafico.\n\n:::image{src="assets/rampa.svg" alt="Una rampa"}\n:::\n:::`);
+  t.ctx.db.insert('assets', { id: 'rampa', project_id: projectId, node_id: 's1', filename: 'rampa.svg', mime: 'image/svg+xml', path: 'x.svg', origin: 'plot', spec: null, caption: '', alt: 'Una rampa', checks: [], created_at: now() });
+  assert.deepEqual((await tool('read_section', { bookId: projectId, nodeId: 's1' })).data.figures.map((f: { figureId: string }) => f.figureId), ['rampa']);
+});
+
 test('an edit applies at once under the name of the agent, closes its finding, and comes off with Undo', async () => {
   const rev = write();
   const issue = insertIssue(t.ctx, { projectId, nodeId: 's1', revId: rev.id, source: 'review', severity: 'major', category: 'correctness', quote: 'Una funzione continua è limitata.', message: 'Manca il compatto.', suggestion: '' });
@@ -111,6 +117,10 @@ test('an edit is refused, and nothing changes, when the text moved on, the passa
   assert.match((await edit({ revId: old.id, edits: one })).error!, /changed since you read it/);
   assert.match((await edit({ edits: [{ oldText: 'Il limite è unico.', newText: 'x' }] })).error!, /more than one place/);
   assert.match((await edit({ edits: [...one, { oldText: 'non esiste', newText: 'x' }] })).error!, /not there/);
+  // A space at the end of a line is no change to undo, so it must not close a finding either.
+  const here = insertIssue(t.ctx, { projectId, nodeId: 's1', revId: rev.id, source: 'review', severity: 'major', category: 'correctness', quote: 'Una funzione continua è limitata.', message: 'Manca il compatto.', suggestion: '' });
+  assert.match((await edit({ edits: [{ oldText: 'è limitata.', newText: 'è limitata. ' }], findingIds: [here.id] })).error!, /change nothing/);
+  assert.equal(getIssue(t.ctx, here.id).status, 'open');
   assert.match((await edit({ edits: [{ oldText: '### Esempi\n\n', newText: '' }] })).error!, /drops or rewrites the heading/);
   const other = insertIssue(t.ctx, { projectId, nodeId: 's2', revId: null, source: 'review', severity: 'major', category: 'correctness', quote: '', message: 'Altrove.', suggestion: '' });
   assert.match((await edit({ edits: one, findingIds: [other.id] })).error!, /not about the text you edit/);
@@ -142,6 +152,30 @@ test('an edit of a question keeps its origin, puts it back to draft and can be u
   assert.deepEqual(r.data.changeIds.sort(), mine.map((c) => c.changeId).sort());
   await tool('undo_changes', { bookId: projectId, changeIds: r.data.changeIds, model: 'Claude Opus 5.6' });
   assert.deepEqual([getQuestion(t.ctx, q.id).solution, getQuestion(t.ctx, q.id).hint], ['$x^2$', '']);
+});
+
+test('an agent\'s edit keeps a question from being read again while it stands, and the mark of the author outlives its undo', async () => {
+  const marked = (id: string) => t.ctx.db.get<{ edited_at: string | null }>('SELECT edited_at FROM questions WHERE id = ?', id)!.edited_at;
+  const make = () => createQuestion(t.ctx, projectId, { kind: 'exam', origin: 'authentic', chapterId: 'c1', statement: 'Calcola.', solution: '$x^2$' });
+  const edit = async (id: string, part: string, oldText: string, newText: string) =>
+    (await tool('edit_question', { bookId: projectId, questionId: id, rev: getQuestion(t.ctx, id).rev, model: 'GPT-6', edits: [{ part, oldText, newText }] })).data.changeIds as string[];
+  const undo = (changeIds: string[]) => tool('undo_changes', { bookId: projectId, changeIds, model: 'GPT-6' });
+
+  const q = make();
+  const first = await edit(q.id, 'solution', 'x^2', 'x^3');
+  const second = await edit(q.id, 'hint', '', 'Deriva.');
+  assert.ok(marked(q.id));
+  await undo(first);
+  assert.ok(marked(q.id), 'the other edit still stands');
+  await undo(second);
+  assert.equal(marked(q.id), null);
+
+  const own = make();
+  updateQuestion(t.ctx, own.id, own.rev, { statement: 'Calcola l\'integrale.' });
+  const at = marked(own.id);
+  assert.ok(at);
+  await undo(await edit(own.id, 'solution', 'x^2', 'x^3'));
+  assert.equal(marked(own.id), at);
 });
 
 test('an agent does not undo a fix of the builder', async () => {

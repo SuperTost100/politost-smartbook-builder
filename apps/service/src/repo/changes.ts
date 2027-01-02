@@ -6,7 +6,7 @@ import { relint } from '../routes/views.ts';
 import { type ChangeRow, inPlace, keepChange, reopenFindings, rowOf, undoRow, UNDONE_BY_AUTHOR } from './changeTracking.ts';
 import { currentHead, getRevision, rewriteHead } from './content.ts';
 import { blockKeys, placesOf, replaceBlocks, revertAll, sameKeys } from './passages.ts';
-import { getQuestion, questionsChanged, recordQuestionRevision } from './questions.ts';
+import { clearAgentMark, getQuestion, questionsChanged, recordQuestionRevision } from './questions.ts';
 import type { Rec } from './util.ts';
 
 export interface ChangeFilter { state?: AiChange['state']; runId?: string; nodeId?: string; questionId?: string; issueId?: string; offset?: number; limit?: number }
@@ -184,12 +184,13 @@ function undoInQuestion(ctx: AppContext, projectId: string, questionId: string, 
   }
   if (!undone.length) return;
   result.done.push(...undone.map((r) => r.id));
-  // As for an edit: the checks were made on another text. `edited_at` stays as it is, because this is not the author's own
+  // As for an edit: the checks were made on another text. The author's `edited_at` stays as it is, because this is not their own
   // wording, and a question whose reading was undone can be read again.
   const checked = q.status !== 'draft';
   const n = ctx.db.run('UPDATE questions SET statement = ?, hint = ?, solution = ?, origin = ?, status = ?, checks = ?, rev = rev + 1, updated_at = ? WHERE id = ? AND rev = ?',
     text.statement, text.hint, text.solution, originBefore(ctx, questionId, undone, text) ?? q.origin, 'draft', JSON.stringify(checked ? [] : q.checks), now(), questionId, q.rev).changes;
   if (!n) throw new Error('The question changed inside the transaction that undoes a change.');
+  clearAgentMark(ctx, questionId);
   recordQuestionRevision(ctx, questionId, q, text, { origin: 'restored', model: agent });
   reopenFindings(ctx, projectId, [...new Set(undone.flatMap((r) => r.issueIds))], UNDONE_BY_AUTHOR);
   questionsChanged(ctx, projectId, [questionId]);
