@@ -60,7 +60,7 @@ test.describe.configure({ mode: 'serial' });
 test('create a book', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Books', level: 1 })).toBeVisible();
-  await page.getByRole('button', { name: 'New book' }).first().click();
+  await page.getByRole('link', { name: 'New book' }).first().click();
   await expect(page).toHaveURL(/\/new$/);
   await page.getByLabel('Title', { exact: true }).fill('Analisi matematica 1');
   await expect(page.getByLabel('Slug')).toHaveValue('analisi-matematica-1');
@@ -82,7 +82,7 @@ test('upload fixtures/sample.md and see it in Sources', async ({ page }) => {
   // Adding a file reads it on this computer only: no run starts, and the next step waits for the Map topics button.
   await expect(page.getByRole('region', { name: 'What happens next' })).toContainText('1 file read.');
   await expect(page.getByRole('button', { name: 'Map topics' })).toBeEnabled();
-  await expect(page.getByRole('button', { name: /Idle/ })).toBeVisible();
+  await expect(page.locator('.sh-job')).toHaveCount(0);
   await row.getByText('Index of this file').click();
   await expect(row.getByRole('link', { name: 'Definizione di limite' })).toBeVisible();
 });
@@ -211,24 +211,21 @@ test('every screen loads without console errors', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('the Run pill opens the run panel', async ({ page }) => {
+test('the book switcher leads to the jobs of the book, and the top bar names none while the book is idle', async ({ page }) => {
   await page.goto(`/books/${bookId}/sources`);
-  await page.getByRole('button', { name: /Idle|Drafting|Paused|Waiting|Preparing|Planning/ }).click();
-  const dialog = page.getByRole('dialog', { name: 'Run' });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(/No runs yet|tasks finished/)).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
+  await expect(page.locator('.sh-step.is-current')).toContainText('Write');
+  await expect(page.locator('.sh-job')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Switch book/ }).click();
+  await page.getByRole('menuitem', { name: 'Jobs of this book' }).click();
+  await expect(page).toHaveURL(new RegExp(`/books/${bookId}/run$`));
+  // The page of the jobs belongs to no step.
+  await expect(page.locator('.sh-step.is-open')).toHaveCount(0);
 });
 
-test('a link in the run panel closes the panel', async ({ page }) => {
-  await page.route(`**/api/projects/${bookId}/runs`, (route) => route.request().method() === 'GET' ? route.fulfill({ json: [] }) : route.fallback());
-  await page.goto(`/books/${bookId}/outline`);
-  await page.getByRole('button', { name: /Idle|Drafting|Paused|Waiting|Preparing|Planning/ }).click();
-  const dialog = page.getByRole('dialog', { name: 'Run' });
-  await dialog.getByRole('link', { name: 'Go to Sources' }).click();
-  await expect(page).toHaveURL(new RegExp(`/books/${bookId}/sources$`));
-  await expect(dialog).toBeHidden();
+test('a book opens at the step where it stands', async ({ page }) => {
+  await page.goto(`/books/${bookId}`);
+  await expect(page).toHaveURL(new RegExp(`/books/${bookId}/manuscript`));
+  await expect(page.getByText('This book is at step 4 of 6, Write:')).toBeVisible();
 });
 
 test('outline rail moves with the arrow keys', async ({ page }) => {
@@ -470,18 +467,17 @@ test('a figure block shows its picture in the editor preview', async ({ page, re
   await page.unroute(`**/api/projects/${bookId}/chapters/c1/preview`);
 });
 
-test.describe('book tabs on a phone', () => {
+test.describe('the six steps on a phone', () => {
   test.use({ viewport: { width: 375, height: 800 } });
 
-  test('the tab bar shows that more tabs exist and brings the active one into view', async ({ page }) => {
-    const tabs = page.getByRole('navigation', { name: 'Book sections' });
-    await page.goto(`/books/${bookId}/sources`);
-    await expect(tabs).toHaveAttribute('data-more', 'end');
-
+  test('all six steps fit in one row, and the open one is marked', async ({ page }) => {
     await page.goto(`/books/${bookId}/export`);
-    const active = tabs.getByRole('link', { name: 'Export' });
-    await expect(active).toBeInViewport({ ratio: 1 });
-    await expect(tabs).toHaveAttribute('data-more', 'start');
+    const steps = page.getByRole('navigation', { name: 'Steps of the book' }).getByRole('link');
+    await expect(steps).toHaveCount(6);
+    const boxes = await Promise.all((await steps.all()).map((s) => s.boundingBox()));
+    expect(new Set(boxes.map((b) => b!.y)).size).toBe(1);
+    expect(boxes[5]!.x + boxes[5]!.width).toBeLessThanOrEqual(375);
+    await expect(steps.nth(5)).toHaveAttribute('aria-current', 'page');
   });
 });
 
@@ -688,7 +684,7 @@ test('a new book takes the place of the New book form in the history, and a doub
   page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/projects') posts++; });
   const count = async (title: string) => ((await (await request.get('/api/projects', { headers: H })).json()) as { title: string }[]).filter((p) => p.title === title).length;
   await page.goto('/');
-  await page.getByRole('button', { name: 'New book' }).first().click();
+  await page.getByRole('link', { name: 'New book' }).first().click();
   await expect(page).toHaveURL(/\/new$/);
   await page.getByLabel('Title', { exact: true }).fill('Libro creato una volta');
   await page.getByLabel('Subject', { exact: true }).fill('Fisica');

@@ -508,3 +508,66 @@ test('a second cancel after a retry keeps the stopping task cancelled', async ()
   assert.equal(state('y'), 'cancelled');
   assert.equal(queue.runSummary(runId)!.status, 'cancelled');
 });
+
+test('the outcome of a fix job stays what it was when the job ended, until the job runs again', async () => {
+  const { queue, projectId, db } = setup();
+  const issue = newId();
+  db.insert('review_issues', { id: issue, project_id: projectId, source: 'review', severity: 'major', category: 'math', message: 'm', status: 'open', created_at: now() });
+  const status = (to: string) => db.run('UPDATE review_issues SET status = ? WHERE id = ?', to, issue);
+  let fixes = false;
+  queue.register('section.revise', async () => { if (fixes) status('fixed'); return {}; });
+  const runId = queue.createRun(projectId, 'regenerate', [{ kind: 'section.revise', key: 'a', label: 'Fix', input: { nodeId: 's1', issueIds: [issue] } }]);
+  const outcome = () => { const { done, failed } = queue.runSummary(runId)!.progress!; return { done, failed }; };
+  const ended = () => until(() => queue.runSummary(runId)!.status === 'completed');
+  queue.start();
+  await ended();
+  assert.deepEqual(outcome(), { done: 0, failed: 1 });
+  status('fixed'); // by a later job, or by the author
+  assert.deepEqual(outcome(), { done: 0, failed: 1 });
+
+  // Retry opens the run again: the old outcome goes, and the new end is recorded.
+  status('open');
+  fixes = true;
+  queue.retry(runId, [queue.tasks(runId)[0]!.id]);
+  await ended();
+  assert.deepEqual(outcome(), { done: 1, failed: 0 });
+  status('open');
+  assert.deepEqual(outcome(), { done: 1, failed: 0 });
+
+  // A fix that joins the finished job does the same.
+  const second = newId();
+  db.insert('review_issues', { id: second, project_id: projectId, source: 'review', severity: 'major', category: 'math', message: 'm', status: 'open', created_at: now() });
+  status('fixed');
+  await queue.stop();
+  queue.addTasks(runId, projectId, [{ kind: 'section.revise', key: 'b', label: 'Fix', input: { nodeId: 's1', issueIds: [second] } }]);
+  assert.deepEqual(queue.runSummary(runId)!.progress, { unit: 'finding', total: 2, done: 1, now: 0, queued: 1, failed: 0 });
+});
+
+test('a fix job that was stopping when the service ended records its outcome at the next start', async () => {
+  const { queue, projectId, db } = setup();
+  const issue = newId();
+  db.insert('review_issues', { id: issue, project_id: projectId, source: 'review', severity: 'major', category: 'math', message: 'm', status: 'open', created_at: now() });
+  const runId = queue.createRun(projectId, 'regenerate', [{ kind: 'section.revise', key: 'a', label: 'Fix', input: { nodeId: 's1', issueIds: [issue] } }]);
+  db.run(`UPDATE tasks SET state = 'succeeded' WHERE run_id = ?`, runId);
+  db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, runId);
+  queue.start();
+  await queue.stop();
+  db.run(`UPDATE review_issues SET status = 'fixed' WHERE id = ?`, issue);
+  const run = queue.runSummary(runId)!;
+  assert.deepEqual([run.status, run.progress!.done, run.progress!.failed], ['cancelled', 0, 1]);
+});
+
+test('a task still working in a job that was stopping when the service ended is over at the next start, and nothing of the job waits', async () => {
+  const { queue, projectId, db } = setup();
+  const issue = newId();
+  db.insert('review_issues', { id: issue, project_id: projectId, source: 'review', severity: 'major', category: 'math', message: 'm', status: 'open', created_at: now() });
+  const runId = queue.createRun(projectId, 'regenerate', [{ kind: 'section.revise', key: 'a', label: 'Fix', input: { nodeId: 's1', issueIds: [issue] } }]);
+  db.run(`UPDATE tasks SET state = 'running' WHERE run_id = ?`, runId);
+  db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, runId);
+  queue.start();
+  await queue.stop();
+  const task = db.get<{ state: string; finished_at: string | null }>('SELECT state, finished_at FROM tasks WHERE run_id = ?', runId)!;
+  assert.deepEqual([task.state, !!task.finished_at], ['cancelled', true]);
+  const run = queue.runSummary(runId)!;
+  assert.deepEqual([run.status, run.progress!.now, run.progress!.queued], ['cancelled', 0, 0]);
+});

@@ -1,26 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canRetryTask, retryableCount, runPill, runTitle } from './format.ts';
+import { canRetryTask, dayTime, onDay, retryableCount, runTitle, shortDay, waited } from './format.ts';
 
-test('a review run is named for what it was started for', () => {
-  assert.equal(runTitle({ kind: 'review', reviewScope: { mode: 'changed' } }), 'Reviewing');
-  assert.equal(runTitle({ kind: 'review', reviewScope: { mode: 'sweep' } }), 'Reviewing and sweeping');
-  assert.equal(runTitle({ kind: 'review', reviewScope: { mode: 'full' } }), 'Full review');
-  assert.equal(runTitle({ kind: 'review', reviewScope: { mode: 'recheck' } }), 'Second opinion');
-  assert.equal(runTitle({ kind: 'review', reviewScope: { exercises: 1 } }), 'Checking 1 exercise');
-  assert.equal(runTitle({ kind: 'review', reviewScope: { exercises: 12 } }), 'Checking 12 exercises');
+test('a job has the name the service gave it, and the name of its kind when it has none', () => {
+  assert.equal(runTitle({ kind: 'regenerate', fixesIssues: true, title: 'Fixing 39 findings' }), 'Fixing 39 findings');
+  assert.equal(runTitle({ kind: 'regenerate', fixesIssues: true }), 'Fixing findings');
+  assert.equal(runTitle({ kind: 'generate' }), 'Writing the book');
 });
 
-test('a run without a recorded scope keeps the name of its kind', () => {
-  assert.equal(runTitle({ kind: 'review', reviewScope: null }), 'Reviewing');
-  assert.equal(runTitle({ kind: 'review' }), 'Reviewing');
-  assert.equal(runTitle({ kind: 'generate', reviewScope: null }), 'Drafting');
-  assert.equal(runTitle({ kind: 'regenerate', fixesIssues: true }), 'Fixing issues');
-  assert.equal(runTitle({ kind: 'regenerate', fixesIssues: false }), 'Regenerating');
-  const run = { id: 'r', projectId: 'p', kind: 'regenerate', status: 'running', createdAt: '', finishedAt: null, counts: { running: 1, succeeded: 2 }, waiting: null, warnings: [] } as const;
-  assert.equal(runPill({ ...run, warnings: [], fixesIssues: true }).text, 'Fixing 2/3', 'the pill and the Run screen use the same word');
-  assert.equal(runPill({ ...run, warnings: [], fixesIssues: false }).text, 'Regenerating 2/3');
-  assert.equal(runTitle({ kind: 'regenerate' }), 'Regenerating');
+test('days and times read as in a sentence, also across midnight and a new year', () => {
+  const now = new Date(2027, 0, 1, 14, 40);
+  const at = (...d: [number, number, number, number, number]) => new Date(...d).toISOString();
+  assert.equal(dayTime(at(2027, 0, 1, 0, 5), now), 'today at 00:05');
+  assert.equal(dayTime(at(2026, 11, 31, 23, 40), now), 'yesterday at 23:40');
+  assert.equal(dayTime(at(2027, 0, 2, 9, 0), now), 'tomorrow at 09:00');
+  assert.equal(shortDay(at(2026, 11, 4, 10, 0), now), '4 Dec 2026');
+  assert.equal(onDay(at(2026, 11, 4, 10, 0), new Date(2026, 11, 24)), 'on 4 Dec');
+  assert.equal(onDay(at(2027, 0, 1, 10, 0), now), 'today');
+  assert.equal(waited(at(2026, 11, 31, 23, 40), now), '15 hours');
+  assert.equal(waited(at(2027, 0, 1, 13, 39), now), '1 hour');
+  assert.equal(waited(at(2026, 11, 29, 14, 0), now), '3 days');
+  assert.equal(waited(at(2027, 0, 1, 14, 40), now), 'less than a minute');
 });
 
 test('a failed or completed run offers Retry for its cancelled tasks; a run the author cancelled does not', () => {

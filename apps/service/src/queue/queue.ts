@@ -7,9 +7,10 @@
 //  - Handlers must be idempotent with respect to their own committed side effects:
 //    they check what already exists (by key or hash) before calling a provider again.
 import { hostname } from 'node:os';
-import type { RunStatus, RunSummary, TaskRow, TaskState } from '@smartbuilder/domain';
+import type { JobProgress, RunStatus, RunSummary, TaskRow, TaskState } from '@smartbuilder/domain';
 import { type Db, json, newId, now } from '../db/db.ts';
 import type { Events } from '../events.ts';
+import { describeJob, type KindCount } from './job.ts';
 
 /**
  * 'later' is not a problem: the task is only waiting for other work (a barrier). It retries in a few seconds,
@@ -78,6 +79,9 @@ const LEASE_MS = 90_000;
 const MAX_RUNNING = 12;
 const HEARTBEAT_MS = 20_000;
 const TICK_MS = 400;
+const ENDED: RunStatus[] = ['completed', 'failed', 'cancelled'];
+/** A run that goes on again has no outcome yet (see `recordOutcome`). */
+const WITHOUT_OUTCOME = `json_remove(snapshot, '$.outcome')`;
 
 export class Queue {
   readonly workerId = `${hostname()}:${process.pid}:${Date.now()}`;
@@ -155,7 +159,7 @@ export class Queue {
         ids.push(id);
       }
       // A run that had finished becomes active again when new work arrives.
-      this.db.run(`UPDATE runs SET status = 'running', finished_at = NULL WHERE id = ? AND status IN ('completed', 'failed')`, runId);
+      this.db.run(`UPDATE runs SET status = 'running', finished_at = NULL, snapshot = ${WITHOUT_OUTCOME} WHERE id = ? AND status IN ('completed', 'failed')`, runId);
       return ids;
     });
   }
@@ -193,7 +197,7 @@ export class Queue {
       for (const r of rows) this.db.run(`UPDATE tasks SET state = 'queued', attempts = 0, error = NULL, finished_at = NULL, retry_at = NULL, wait_reason = NULL WHERE id = ? AND run_id = ? AND state != 'running'`, r.id, runId);
       // Tasks that never ran because a task they depend on failed wait for it again, so they run once it succeeds.
       this.db.run(`UPDATE tasks SET state = 'queued', error = NULL, finished_at = NULL WHERE run_id = ? AND state = 'cancelled' AND json_extract(error, '$.blocked') = 1`, runId);
-      this.db.run(`UPDATE runs SET status = 'running', finished_at = NULL WHERE id = ?`, runId);
+      this.db.run(`UPDATE runs SET status = 'running', finished_at = NULL, snapshot = ${WITHOUT_OUTCOME} WHERE id = ?`, runId);
     });
     this.events.emit('run.state', { status: 'running' }, { runId, projectId: this.runProject(runId) });
     this.wake();
@@ -232,7 +236,12 @@ export class Queue {
     const r = this.db.get('SELECT * FROM runs WHERE id = ?', runId);
     if (!r) return null;
     const counts: Partial<Record<TaskState, number>> = {};
-    for (const c of this.db.all<{ state: TaskState; n: number }>('SELECT state, COUNT(*) AS n FROM tasks WHERE run_id = ? GROUP BY state', runId)) counts[c.state] = c.n;
+    const kinds = this.db.all<KindCount>('SELECT kind, state, COUNT(*) AS n FROM tasks WHERE run_id = ? GROUP BY kind, state', runId);
+    for (const c of kinds) counts[c.state] = (counts[c.state] ?? 0) + c.n;
+    const snapshot = json<{ nodeIds?: string[]; reviewScope?: NonNullable<RunSummary['reviewScope']>; outcome?: JobProgress }>(r.snapshot as string, {});
+    // Read from the tasks, so runs started before this was recorded are named too: a fix task holds issue ids, a rewrite an instruction.
+    const fixesIssues = r.kind === 'regenerate' && !!this.db.get(
+      `SELECT 1 FROM tasks WHERE run_id = ? AND input LIKE '%"issueIds":%' AND NOT EXISTS (SELECT 1 FROM tasks WHERE run_id = ? AND input LIKE '%"instruction":%')`, runId, runId);
     // An author wait (gate, login) comes first; otherwise a provider limit that lifts by itself at retry_at.
     const w = this.db.get<{ id: string; state: TaskState; wait_reason: string; error: string | null; retry_at: number | null }>(
       `SELECT id, state, wait_reason, error, retry_at FROM tasks WHERE run_id = ? AND state IN ('waiting_for_user', 'retry_wait') AND wait_reason IS NOT NULL ORDER BY state DESC LIMIT 1`, runId);
@@ -243,10 +252,9 @@ export class Queue {
         taskId: w.id, reason: w.wait_reason, action: json<{ action?: string }>(w.error, {}).action ?? '',
         kind: w.state === 'waiting_for_user' ? 'author' : 'quota', retryAt: w.state === 'retry_wait' && w.retry_at ? new Date(w.retry_at).toISOString() : null,
       } : null,
-      reviewScope: json<{ reviewScope?: RunSummary['reviewScope'] }>(r.snapshot as string, {}).reviewScope ?? null,
-      // Read from the tasks, so runs started before this was recorded are named too: a fix task holds issue ids, a rewrite an instruction.
-      fixesIssues: r.kind === 'regenerate' && !!this.db.get(
-        `SELECT 1 FROM tasks WHERE run_id = ? AND input LIKE '%"issueIds":%' AND NOT EXISTS (SELECT 1 FROM tasks WHERE run_id = ? AND input LIKE '%"instruction":%')`, runId, runId),
+      reviewScope: snapshot.reviewScope ?? null,
+      fixesIssues,
+      ...describeJob(this.db, { id: runId, projectId: r.project_id as string, kind: r.kind as RunSummary['kind'], ended: ENDED.includes(r.status as RunStatus), snapshot, fixesIssues }, kinds),
       // A task's own warning, and a task the author skipped while it waited (a gate skipped is a choice, not trouble), with the reason it waited.
       warnings: this.db.all<{ id: string; kind: string; label: string; state: TaskState; input: string; result: string | null; wait_reason: string | null }>(
         `SELECT id, kind, label, state, input, result, wait_reason FROM tasks WHERE run_id = ? AND ((state = 'succeeded' AND result LIKE '%"warning":%') OR (state = 'skipped' AND kind != 'gate' AND wait_reason IS NOT NULL)) ORDER BY created_at, rowid`, runId)
@@ -285,7 +293,11 @@ export class Queue {
       // A run that failed for good never starts the tasks behind its failure (older versions left them queued).
       this.db.run(`UPDATE tasks SET state = 'cancelled', finished_at = ?, error = ? WHERE state = 'queued' AND run_id IN (SELECT id FROM runs WHERE status = 'failed')`, now(), BLOCKED);
       this.db.run(`UPDATE runs SET status = 'paused' WHERE status = 'pausing'`);
+      const stopped = this.db.all<{ id: string }>(`SELECT id FROM runs WHERE status = 'cancelling'`);
+      // Nothing of a job that was stopping starts again, so what it was still working on is over with it.
+      this.db.run(`UPDATE tasks SET state = 'cancelled', finished_at = ? WHERE state = 'interrupted' AND run_id IN (SELECT id FROM runs WHERE status = 'cancelling')`, now());
       this.db.run(`UPDATE runs SET status = 'cancelled', finished_at = ? WHERE status = 'cancelling'`, now());
+      for (const r of stopped) this.recordOutcome(r.id);
     });
   }
 
@@ -302,9 +314,19 @@ export class Queue {
     return (this.db.get<{ project_id: string }>('SELECT project_id FROM runs WHERE id = ?', runId)?.project_id) ?? null;
   }
 
+  /**
+   * Keeps how a fix job went when it ends. Its findings live on: a later job or the author can settle one that this job could
+   * not fix, or open one that it fixed. A job that was already over keeps the outcome it has.
+   */
+  private recordOutcome(runId: string) {
+    const run = this.runSummary(runId);
+    if (run?.fixesIssues) this.db.run(`UPDATE runs SET snapshot = json_set(snapshot, '$.outcome', json(?)) WHERE id = ? AND json_extract(snapshot, '$.outcome') IS NULL`, JSON.stringify(run.progress), runId);
+  }
+
   private setRunStatus(runId: string, status: RunStatus) {
-    const finished = ['completed', 'failed', 'cancelled'].includes(status) ? now() : null;
-    this.db.run('UPDATE runs SET status = ?, finished_at = ? WHERE id = ?', status, finished, runId);
+    const ended = ENDED.includes(status);
+    this.db.run(`UPDATE runs SET status = ?, finished_at = ?${ended ? '' : `, snapshot = ${WITHOUT_OUTCOME}`} WHERE id = ?`, status, ended ? now() : null, runId);
+    if (ended) this.recordOutcome(runId);
     this.events.emit('run.state', { status }, { runId, projectId: this.runProject(runId) });
   }
 

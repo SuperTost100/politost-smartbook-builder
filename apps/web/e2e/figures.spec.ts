@@ -493,7 +493,8 @@ test.describe('Extras link to a figure', () => {
     // Another tab saves a new copy of the figure. This page is not told, so its cached section still has the old one.
     fm.elsewhere({ caption: 'Didascalia nuova da un altro tab.' }, { quiet: true });
     await page.clock.fastForward(11_000);
-    await page.getByRole('link', { name: 'Extras' }).click();
+    // Inside the app, without loading the page again, so the cache stays.
+    await page.evaluate(() => { history.pushState({}, '', '/books/p1/extras'); window.dispatchEvent(new PopStateEvent('popstate')); });
     const card = page.locator('.ex-card');
     await expect(card).toContainText('Didascalia nuova da un altro tab.');
     await card.getByRole('link', { name: 'Edit in the Manuscript' }).click();

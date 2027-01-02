@@ -23,6 +23,42 @@ export function dateTime(iso: string | null | undefined): string {
   return d.toLocaleString('en', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+// ---------- days and times in a sentence ----------
+
+const daysApart = (d: Date, now: Date) => Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000);
+
+/** "today", "yesterday", "4 Dec", or "4 Dec 2025" for another year. */
+export function shortDay(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const days = daysApart(d, now);
+  if (days === 0) return 'today';
+  if (days === 1) return 'yesterday';
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+}
+
+/** The same with the word a sentence needs: "today", "yesterday", "on 4 Dec". */
+export function onDay(iso: string, now = new Date()): string {
+  const day = shortDay(iso, now);
+  return /^\d/.test(day) ? `on ${day}` : day;
+}
+
+/** "yesterday at 23:40", "today at 14:02", "4 Dec at 09:15". */
+export function dayTime(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const day = daysApart(d, now) === -1 ? 'tomorrow' : shortDay(iso, now);
+  return `${day} at ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** How long something has waited: "15 hours", "3 days". Rounded down, so it never says more than the truth. */
+export function waited(iso: string, now = new Date()): string {
+  const min = Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / 60_000));
+  if (min < 1) return 'less than a minute';
+  if (min < 60) return plural(min, 'minute');
+  return min < 48 * 60 ? plural(Math.floor(min / 60), 'hour') : plural(Math.floor(min / 1440), 'day');
+}
+
 export function bytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
@@ -62,25 +98,21 @@ export function newId(prefix: string): string {
 
 export const RUN_KIND_LABEL: Record<RunSummary['kind'], string> = {
   prepare: 'Map topics',
-  plan: 'Planning outline',
-  generate: 'Drafting',
-  review: 'Reviewing',
-  export: 'Exporting',
-  regenerate: 'Regenerating',
-  research: 'Researching',
+  plan: 'Planning the outline',
+  generate: 'Writing the book',
+  review: 'Checking the book',
+  export: 'Exporting the book',
+  regenerate: 'Rewriting',
+  research: 'Looking for outside material',
   figures: 'Adding figures',
   figure: 'Drawing a figure',
-  program: 'Reading program',
-  align: 'Aligning book',
+  program: 'Reading the course program',
+  align: 'Checking against the course program',
 };
 
-/** The name of a run on the run screen. A review run is named for what it was started for, when the service recorded it. */
-export function runTitle(run: Pick<RunSummary, 'kind' | 'reviewScope' | 'fixesIssues'>): string {
-  if (run.kind === 'regenerate' && run.fixesIssues) return 'Fixing issues';
-  const scope = run.kind === 'review' ? run.reviewScope : null;
-  if (!scope) return RUN_KIND_LABEL[run.kind];
-  if ('exercises' in scope) return `Checking ${plural(scope.exercises, 'exercise')}`;
-  return { changed: 'Reviewing', sweep: 'Reviewing and sweeping', full: 'Full review', recheck: 'Second opinion' }[scope.mode];
+/** The name of a job: the one the service gave it, or its kind for a summary without a name. */
+export function runTitle(run: Pick<RunSummary, 'kind' | 'fixesIssues' | 'title'>): string {
+  return run.title ?? (run.kind === 'regenerate' && run.fixesIssues ? 'Fixing findings' : RUN_KIND_LABEL[run.kind]);
 }
 
 export const TASK_STATE_LABEL: Record<TaskState, string> = {
@@ -118,21 +150,4 @@ export function canRetryTask(run: Pick<RunSummary, 'status'>, t: Pick<TaskRow, '
 export function retryableCount(run: Pick<RunSummary, 'status' | 'counts'>): number {
   // The run-level Retry also puts back the tasks blocked behind a failure, so every cancelled task counts here.
   return (Object.entries(run.counts) as [TaskState, number][]).reduce((a, [s, n]) => a + (canRetryTask(run, { state: s, error: null }) ? n ?? 0 : 0), 0);
-}
-
-/** Text and tone for the Run pill. */
-export function runPill(run: RunSummary | null): { text: string; tone: 'idle' | 'running' | 'waiting' | 'paused' | 'failed' } {
-  if (!run || TERMINAL_RUN.has(run.status)) {
-    if (run?.status === 'failed') return { text: 'Run failed', tone: 'failed' };
-    return { text: 'Idle', tone: 'idle' };
-  }
-  const { done, total } = runCounts(run);
-  const progress = total ? ` ${done}/${total}` : '';
-  switch (run.status) {
-    case 'waiting': return { text: 'Waiting for you', tone: 'waiting' };
-    case 'paused': return { text: 'Paused', tone: 'paused' };
-    case 'pausing': return { text: 'Pausing…', tone: 'paused' };
-    case 'cancelling': return { text: 'Cancelling…', tone: 'paused' };
-    default: return { text: `${(run.fixesIssues ? runTitle(run) : RUN_KIND_LABEL[run.kind]).split(' ')[0]}${progress}`, tone: 'running' };
-  }
 }

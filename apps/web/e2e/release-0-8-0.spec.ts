@@ -451,7 +451,7 @@ test('the highlight of a box starts at the box, a wide formula stays in its card
   await page.keyboard.press('Space');
   await expect(box).toHaveClass(/is-selected/);
   expect(await box.evaluate((el) => el.querySelector('.sb-box')!.getBoundingClientRect().top - el.getBoundingClientRect().top)).toBeLessThan(10);
-  expect(await page.locator('.sh-tabs-row').evaluate((el) => el.getBoundingClientRect().right)).toBe(812);
+  expect(await page.locator('.sh-bar').evaluate((el) => el.getBoundingClientRect().right)).toBe(812);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'History' }).click();
   await expect(page.locator('.hi-snippet .katex-display')).toBeVisible();
@@ -459,36 +459,22 @@ test('the highlight of a box starts at the box, a wide formula stays in its card
   expect(await page.locator('.hi-item').first().evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
-test('on a phone the open tab is in view when the count of open issues arrives late', async ({ page, request }) => {
+test('the page below the steps stays where it is when the book arrives late', async ({ page, request }) => {
   const book = await makeBook(request, 'Una frase da segnalare.');
-  const issue = await request.post(`/api/projects/${book}/issues`, { headers: H, data: { nodeId: 's1', quote: 'Una frase da segnalare.', message: 'Prova.', severity: 'minor' } });
-  expect(issue.ok(), await issue.text()).toBeTruthy();
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.route(new RegExp(`/api/projects/${book}$`), async (route) => { await new Promise((r) => setTimeout(r, 800)); await route.continue(); });
-  await page.goto(`/books/${book}/export`);
-  await expect(page.locator('.sh-tab__count')).toBeVisible();
-  const strip = page.locator('.sh-tabs');
-  await expect.poll(async () => { const [t, s] = [await page.locator('.sh-tab.active').boundingBox(), await strip.boundingBox()]; return Math.round(t!.x + t!.width - s!.x - s!.width); }).toBeLessThanOrEqual(0);
-});
-
-test('on a phone the tabs the author scrolled stay where they are when the issues arrive', async ({ page, request }) => {
-  const book = await makeBook(request, 'Testo.');
-  await page.setViewportSize({ width: 375, height: 812 });
-  let answer = () => {};
-  const asked = new Promise<void>((r) => { answer = r; });
-  await page.route(new RegExp(`/api/projects/${book}$`), async (route) => { await asked; await route.continue(); });
-  await page.goto(`/books/${book}/sources`);
-  const strip = page.locator('.sh-tabs');
-  await expect(strip.locator('.active')).toBeVisible();
-  await strip.hover();
-  await page.mouse.wheel(150, 0);
-  const at = () => strip.evaluate((el) => el.scrollLeft);
-  await expect.poll(at).toBe(150);
-  const came = page.waitForResponse(new RegExp(`/api/projects/${book}$`));
-  answer();
-  await came;
-  await page.waitForTimeout(300);
-  expect(await at()).toBe(150);
+  let asked = Promise.resolve();
+  await page.route(new RegExp(`/api/projects(/${book})?$`), async (route) => { await asked; await route.continue(); });
+  for (const width of [1440, 375]) {
+    let answer = () => {};
+    asked = new Promise<void>((r) => { answer = r; });
+    await page.setViewportSize({ width, height: 812 });
+    await page.goto(`/books/${book}/export`);
+    await expect(page.locator('.sh-line[aria-busy]')).toBeVisible();
+    const top = () => page.locator('main').evaluate((el) => el.getBoundingClientRect().top);
+    const before = await top();
+    answer();
+    await expect(page.locator('.sh-line[aria-busy]')).toHaveCount(0);
+    expect(await top(), `at ${width}px`).toBe(before);
+  }
 });
 
 test('Practice names an exercise as the export and the reader do', async ({ page, request }) => {

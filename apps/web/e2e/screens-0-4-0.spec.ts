@@ -821,26 +821,24 @@ test.describe('Run panel: warnings', () => {
     await expect(page.getByText('Completed', { exact: true })).toHaveCount(1); // the other run has no warnings
   });
 
-  test('at 375px the run drawer keeps the status badge inside the run card, names a fix run and scrolls its Usage table', async ({ page }) => {
+  test('at 375px the page of a job keeps the status badge inside the run card, names a fix run and scrolls its Usage table', async ({ page }) => {
     // Release check of 0.7.1-alpha: "Completed with warnings" stuck out of the card on the right.
     await page.setViewportSize({ width: 375, height: 800 });
     await mockApi(page);
-    // A run of Add and fix now: titled for what it does, with a Usage table wider than the drawer.
+    // A run of Add and fix now: titled for what it does, with a Usage table wider than the screen.
     const run = { ...aiRun('completed', [{ taskId: 'tk', label: 'Fix 1 issue', message: 'Skipped while it waited for you.' }]), kind: 'regenerate', fixesIssues: true };
     const usage = [{ provider: 'claude', model: 'claude-sonnet-5-5', role: 'editor', calls: 1, failed: 1, inputTokens: null, outputTokens: null }];
     await page.route(/\/api\/projects\/p1\/runs$/, (route) => answer(route, [run]));
     await page.route(/\/api\/runs\/r7$/, (route) => answer(route, { ...run, tasks: [], usage }));
-    await page.goto('/books/p1/review');
-    await page.locator('.sh-pill').click();
-    const head = page.locator('.sh-run-dialog .rn-head');
+    await page.goto('/books/p1/run');
+    const head = page.locator('.rn-head');
     const badge = head.locator('.ui-badge').filter({ hasText: 'Completed with warnings' });
     await expect(badge).toBeVisible();
-    // The drawer slides in, so the edges are compared once they stop moving.
     await expect.poll(async () => {
       const [h, b] = await Promise.all([head.boundingBox(), badge.boundingBox()]);
       return h && b ? Math.round(h.x + h.width - (b.x + b.width)) : -1;
     }).toBeGreaterThanOrEqual(16);
-    await expect(page.locator('.sh-run-dialog .rn-title')).toHaveText('Fixing issues');
+    await expect(page.locator('.rn-title')).toHaveText('Fixing findings');
     // The Usage table scrolls sideways in a labelled region, and its right edge fades while there is more to see.
     const table = page.getByRole('region', { name: 'Model calls of this run' });
     await expect(table).toContainText('claude-sonnet-5-5');
@@ -978,19 +976,14 @@ test.describe('Review: minor notes', () => {
     await page.goto('/books/p1/review');
     await page.getByRole('button', { name: 'Fix selected issues (1)' }).click();
     await page.getByRole('link', { name: 'Open run' }).click();
-    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Regenerating');
-    // The panel of the header is about the active run its pill names, not about the run in the page's address.
-    await page.locator('.sh-pill').click();
-    await expect(page.getByRole('dialog', { name: 'Run' }).locator('.rn-run[aria-current="true"]')).toContainText('Reviewing');
-    await page.keyboard.press('Escape');
-    await page.locator('.rn-run').filter({ hasText: 'Regenerating' }).click();
+    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Rewriting');
     // A link to another run wins over the run picked by hand: here to the page without a run, which shows the active one.
-    await page.locator('.sh-pill').click();
-    await page.getByRole('link', { name: 'Open as a page' }).click();
+    await page.getByRole('button', { name: /^Switch book/ }).click();
+    await page.getByRole('menuitem', { name: 'Jobs of this book' }).click();
     await expect(page).toHaveURL(/\/run$/);
-    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Reviewing');
-    await page.locator('.rn-run').filter({ hasText: 'Regenerating' }).click();
-    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Regenerating');
+    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Checking the book');
+    await page.locator('.rn-run').filter({ hasText: 'Rewriting' }).click();
+    await expect(page.locator('.rn-run[aria-current="true"]')).toContainText('Rewriting');
   });
 
   test('Practice starts with the questions, and the counts per topic open on request', async ({ page }) => {
@@ -1004,10 +997,10 @@ test.describe('Review: minor notes', () => {
     await expect(page.locator('.pr-cov__item').first()).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('the Review tab counts every open issue, minor ones too', async ({ page }) => {
+  test('the Review step counts every open finding, minor ones too', async ({ page }) => {
     await reviewData(page, [...issues, issue('d1', 'minor', { status: 'dismissed' })]);
     await page.goto('/books/p1/review');
-    await expect(page.locator('.sh-tab__count')).toHaveText('10');
+    await expect(page.locator('.sh-step').nth(4)).toContainText('10 findings');
   });
 
   test('with only minor notes the summary says nothing serious was found and the book is ready to export', async ({ page }) => {

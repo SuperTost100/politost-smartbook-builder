@@ -5,6 +5,7 @@ import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { conflict, notFound, runActive } from './errors.ts';
 import { reviewState } from './issues.ts';
+import { bookPoints } from './points.ts';
 import { inBookSql, placeholders, type Rec } from './util.ts';
 
 const ACTIVE_RUN = ['running', 'pausing', 'paused', 'waiting', 'cancelling'];
@@ -54,12 +55,13 @@ export function getProjectSummary(ctx: AppContext, id: string): ProjectSummary {
   return summarize(ctx, getProject(ctx, id));
 }
 
-function outlineSectionIds(ctx: AppContext, p: Project): string[] {
+type OutlineIds = { id: string; sections?: { id: string }[] }[];
+
+function outlineChapters(ctx: AppContext, p: Project): OutlineIds {
   const row = p.outlineRevId
     ? ctx.db.get<Rec>('SELECT outline FROM outline_revisions WHERE id = ?', p.outlineRevId)
     : ctx.db.get<Rec>('SELECT outline FROM outline_revisions WHERE project_id = ? ORDER BY rowid DESC LIMIT 1', p.id);
-  const outline = json<{ chapters?: { sections?: { id: string }[] }[] }>(row?.outline, {});
-  return (outline.chapters ?? []).flatMap((c) => (c.sections ?? []).map((s) => s.id));
+  return json<{ chapters?: OutlineIds }>(row?.outline, {}).chapters ?? [];
 }
 
 /**
@@ -81,7 +83,8 @@ function topicsOutdated(ctx: AppContext, projectId: string): boolean {
 function summarize(ctx: AppContext, p: Project): ProjectSummary {
   const n = (sql: string) => Number(ctx.db.get<Rec>(sql, p.id)?.n ?? 0);
   const run = ctx.db.get<Rec>(`SELECT id FROM runs WHERE project_id = ? AND status IN (${placeholders(ACTIVE_RUN.length)}) ORDER BY rowid DESC LIMIT 1`, p.id, ...ACTIVE_RUN);
-  const sectionIds = outlineSectionIds(ctx, p);
+  const chapters = outlineChapters(ctx, p);
+  const sectionIds = chapters.flatMap((c) => (c.sections ?? []).map((s) => s.id));
   // Sections removed from the outline keep their drafts, so only the ones still in it count as drafted.
   const drafted = sectionIds.length
     ? Number(ctx.db.get<Rec>(`SELECT COUNT(DISTINCT node_id) AS n FROM content_revisions WHERE project_id = ? AND status = 'current' AND kind = 'section' AND node_id IN (${placeholders(sectionIds.length)})`, p.id, ...sectionIds)?.n ?? 0)
@@ -93,10 +96,12 @@ function summarize(ctx: AppContext, p: Project): ProjectSummary {
     questions: n('SELECT COUNT(*) AS n FROM questions WHERE project_id = ?'),
     openIssues: n(`SELECT COUNT(*) AS n FROM review_issues WHERE project_id = ? AND status IN ('open', 'proposed')`),
   };
+  const activeRun = run ? ctx.queue.runSummary(run.id) : null;
   const hasOutline = () => n('SELECT COUNT(*) AS n FROM outline_revisions WHERE project_id = ?') > 0;
   return {
-    ...p, stage: currentStage(p, counts, hasOutline), counts, activeRun: run ? ctx.queue.runSummary(run.id) : null, review: reviewState(ctx, p.id),
-    topicsOutdated: topicsOutdated(ctx, p.id),
+    ...p, stage: currentStage(p, counts, hasOutline), counts, activeRun, review: reviewState(ctx, p.id),
+    // Only a map that succeeded writes these two. The stage of the summary does not say it: without an outline it goes back to the sources.
+    topicsOutdated: topicsOutdated(ctx, p.id), topicsMapped: p.stage === 'outline' || n('SELECT COUNT(topic_sources) AS n FROM projects WHERE id = ?') > 0, points: bookPoints(ctx, p, chapters, activeRun),
   };
 }
 

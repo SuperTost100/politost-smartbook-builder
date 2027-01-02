@@ -32,6 +32,8 @@ export const qk = {
   exports: (pid: string) => ['exports', pid] as const,
   program: (pid: string) => ['program', pid] as const,
   alignment: (pid: string) => ['alignment', pid] as const,
+  /** Every list of AI changes of the book. A screen adds its own filter as the last part of the key. */
+  changes: (pid: string) => ['changes', pid] as const,
 };
 
 export const useProjects = () => useQuery({ queryKey: qk.projects, queryFn: () => api('GET /api/projects') });

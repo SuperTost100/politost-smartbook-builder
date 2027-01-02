@@ -1,68 +1,65 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { Icon, Logo } from '../../components/Icon';
 import { Menu } from '../../components/Menu';
-import { Dialog } from '../../components/Dialog';
-import { describeError, isNotFound } from '../../lib/api';
+import { isNotFound } from '../../lib/api';
 import { useServiceEvents } from '../../lib/events';
 import { useProject, useProjects } from '../../lib/queries';
-import { plural, runPill } from '../../lib/format';
-import { useDocumentTitle, useScrollMore } from '../../lib/hooks';
+import { useDocumentTitle } from '../../lib/hooks';
+import { jobLine } from '../../lib/stage';
 import { useTheme } from '../../lib/theme';
-import { RunView } from '../run/RunView';
+import { BookPathNav, PageLoading, useBookSummary } from './BookPath';
 import './shell.css';
-
-const TABS = [
-  { to: 'sources', label: 'Sources' },
-  { to: 'outline', label: 'Outline' },
-  { to: 'manuscript', label: 'Manuscript' },
-  { to: 'practice', label: 'Practice' },
-  { to: 'extras', label: 'Extras' },
-  { to: 'review', label: 'Review' },
-  { to: 'export', label: 'Export' },
-] as const;
 
 export function Shell() {
   const match = useMatch('/books/:id/*');
-  const bookId = match?.params.id;
-  const stream = useServiceEvents(bookId);
-  // A book that does not exist (a deleted book, a mistyped address) gets one message for every tab, with the way back.
-  const project = useProject(bookId);
-  const missing = isNotFound(project.error);
+  const asked = match?.params.id;
+  const stream = useServiceEvents(asked);
+  // A book that does not exist (a deleted book, a mistyped address) gets one message for every step, with the way back.
+  const missing = isNotFound(useProject(asked).error);
+  const bookId = missing ? undefined : asked;
+  const summary = useBookSummary(bookId);
 
   return (
     <>
       <a className="sh-skip" href="#main">Skip to content</a>
-      <TopBar bookId={bookId} missing={missing} stream={stream} />
+      <TopBar bookId={bookId} stream={stream} />
+      {bookId && <BookPathNav bookId={bookId} summary={summary} />}
       <main id="main" className="sh-main" tabIndex={-1}>
-        {missing ? <BookNotFound message={describeError(project.error).message} /> : <Outlet />}
+        {/* The code of a page loads on its first visit. The bar and the steps stay meanwhile. */}
+        {missing ? <BookNotFound /> : <Suspense fallback={<PageLoading />}><Outlet /></Suspense>}
       </main>
     </>
   );
 }
 
-function BookNotFound({ message }: { message: string }) {
+function BookNotFound() {
   useDocumentTitle('Book not found');
   return (
     <div className="ui-page">
-      <div className="ui-empty">
-        <p className="ui-empty__text">{message}</p>
-        <Link className="ui-btn" to="/">All books</Link>
-      </div>
+      <section className="ui-card ui-card--pad ui-stack">
+        <h1 className="ui-screen-title">This book can't be found</h1>
+        <p>The link may be old, or the book was deleted. Loading the page again will not bring it back.</p>
+        <div className="ui-row">
+          <Link className="ui-btn ui-btn--accent" to="/">Back to the books</Link>
+          <Link className="ui-btn" to="/?archived=1">See archived books</Link>
+        </div>
+      </section>
     </div>
   );
 }
 
-/** `missing`: the book does not exist, so the bar has no sections and no run to offer, only the way to another book. */
-function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean; stream: string }) {
+function TopBar({ bookId, stream }: { bookId?: string; stream: string }) {
   const [theme, toggleTheme] = useTheme();
-  const project = useProject(bookId);
+  const { pathname } = useLocation();
+  const summary = useBookSummary(bookId);
   const projects = useProjects();
-  const [runOpen, setRunOpen] = useState(false);
   const navigate = useNavigate();
-  const pill = runPill(project.data?.activeRun ?? null);
+  // A job that stopped has its own line under the steps, with the way on.
+  const run = summary?.activeRun;
+  const job = run && summary?.points?.gate?.runId === run.id ? null : jobLine(run);
   const bar = useRef<HTMLElement>(null);
-  // Sticky panes elsewhere position themselves under the bar, whose height changes when the tabs wrap.
+  // Sticky panes elsewhere position themselves under the bar. The path is part of the page and scrolls away with it.
   useEffect(() => {
     const el = bar.current;
     if (!el) return;
@@ -72,20 +69,6 @@ function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const openIssues = project.data?.counts.openIssues ?? 0;
-  // Tabs that don't fit scroll sideways: bring the open one into view and mark the side that has more.
-  // The Review badge widens its tab when the issue count arrives, so that count re-runs both. Tabs the author scrolled meanwhile stay.
-  const tabs = useRef<HTMLElement>(null);
-  const { pathname } = useLocation();
-  const touched = useRef(false);
-  const touch = () => { touched.current = true; };
-  useEffect(() => { touched.current = false; }, [pathname, bookId]);
-  useEffect(() => {
-    if (!touched.current) tabs.current?.querySelector('.sh-tab.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
-  }, [pathname, bookId, project.isSuccess]);
-  // A link inside the Run drawer (Go to Sources, a section) leads to another screen, which the drawer must not cover.
-  useEffect(() => setRunOpen(false), [pathname]);
-  useScrollMore(tabs, `${pathname}|${bookId}|${openIssues}`);
 
   return (
     <header className="sh-bar" ref={bar}>
@@ -93,51 +76,47 @@ function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean
         <Logo size={28} />
         <span className="sh-brand__word">Smart Builder</span>
       </Link>
+      {pathname !== '/' && <Link to="/" className="sh-all">All books</Link>}
 
       {bookId && (
         <Menu
-          label="Switch book"
+          label={`Switch book. Open now: ${summary?.title ?? 'loading'}`}
           buttonClass="sh-switch" rootClass="sh-menu"
-          button={<><span className="sh-switch__title">{project.data?.title ?? (missing ? 'Book not found' : 'Loading…')}</span><Icon name="chevron-down" size={14} /></>}
+          button={<><span className="sh-switch__title">{summary?.title ?? 'Loading…'}</span><Icon name="chevron-down" size={14} /></>}
         >
-          {(close) => (
-            <>
-              {(projects.data ?? []).filter((p) => !p.archivedAt).map((p) => (
-                <button key={p.id} type="button" role="menuitem" className="ui-menu__item" aria-current={p.id === bookId} onClick={() => { close(); navigate(`/books/${p.id}/sources`); }}>
-                  <span className="ui-wrap">{p.title}</span>
-                </button>
-              ))}
-              <div className="ui-menu__sep" />
-              <button type="button" role="menuitem" className="ui-menu__item" onClick={() => { close(); navigate('/'); }}>All books</button>
-              <button type="button" role="menuitem" className="ui-menu__item" onClick={() => { close(); navigate('/new'); }}>New book</button>
-              {!missing && <button type="button" role="menuitem" className="ui-menu__item" onClick={() => { close(); navigate(`/books/${bookId}/settings`); }}>Book setup</button>}
-            </>
-          )}
+          {(close) => {
+            const item = (to: string, label: string) => (
+              <button type="button" role="menuitem" className="ui-menu__item" onClick={() => { close(); navigate(to); }}>{label}</button>
+            );
+            return (
+              <>
+                {(projects.data ?? []).filter((p) => !p.archivedAt).map((p) => (
+                  <button key={p.id} type="button" role="menuitem" className="ui-menu__item" aria-current={p.id === bookId} onClick={() => { close(); navigate(`/books/${p.id}`); }}>
+                    <span className="ui-wrap">{p.title}</span>
+                  </button>
+                ))}
+                <div className="ui-menu__sep" />
+                {item(`/books/${bookId}/run`, 'Jobs of this book')}
+                {item('/', 'All books')}
+                {item('/new', 'New book')}
+              </>
+            );
+          }}
         </Menu>
-      )}
-
-      {bookId && !missing && (
-        <div className="sh-tabs-row">
-          <nav ref={tabs} onPointerDown={touch} onWheel={touch} onFocus={touch} className="sh-tabs ui-more" aria-label="Book sections">
-            {TABS.map((t) => (
-              <NavLink key={t.to} to={`/books/${bookId}/${t.to}`} className="sh-tab">
-                {t.label}
-                {t.to === 'review' && openIssues > 0 && <span className="sh-tab__count" aria-label={`${plural(openIssues, 'issue')} to handle`}>{openIssues}</span>}
-              </NavLink>
-            ))}
-          </nav>
-        </div>
       )}
 
       <div className="sh-right">
         {stream === 'reconnecting' && <span className="sh-offline" role="status">Reconnecting…</span>}
-        {bookId && !missing && (
-          <button type="button" className={`sh-pill sh-pill--${pill.tone}`} onClick={() => setRunOpen(true)} aria-haspopup="dialog">
-            <span className="sh-pill__dot" aria-hidden="true" />
-            <span aria-live="polite" aria-atomic="true" className="sh-pill__text">{pill.text}</span>
-            <span className="ui-sr">. Open run panel</span>
-          </button>
-        )}
+        <span className="sh-jobslot" aria-live="polite">
+          {bookId && job && (
+            <Link to={`/books/${bookId}/run/${summary!.activeRun!.id}`} className={`sh-job sh-job--${job.tone}`}>
+              <span className="sh-job__dot" aria-hidden="true" />
+              <span className="sh-job__title">{job.title}{job.count && ', '}</span>
+              {job.count && <span className="sh-job__count">{job.count}</span>}
+              {job.hold && <span className="sh-job__hold">, {job.hold}</span>}
+            </Link>
+          )}
+        </span>
         <NavLink to="/connections" className="ui-btn ui-btn--sm sh-conn" aria-label="Connections">
           <Icon name="plug" /><span className="sh-conn__label">Connections</span>
         </NavLink>
@@ -145,13 +124,6 @@ function TopBar({ bookId, missing, stream }: { bookId?: string; missing: boolean
           <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
         </button>
       </div>
-
-      {bookId && !missing && (
-        <Dialog open={runOpen} onClose={() => setRunOpen(false)} title="Run" variant="drawer" className="sh-run-dialog">
-          <RunView projectId={bookId} />
-          <Link to={`/books/${bookId}/run`} className="ui-btn ui-btn--link" onClick={() => setRunOpen(false)}>Open as a page</Link>
-        </Dialog>
-      )}
     </header>
   );
 }

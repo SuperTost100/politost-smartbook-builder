@@ -7,6 +7,7 @@ import type {
   IssueSeverity, ProjectInput, ProjectSummary, Question, Resource, ResourceLink, ResourceRole, ReviewIssue, RunSummary, Settings,
   SourceIndex, TaskRow, Topic, UsageRow, UsageSummary, Role,
 } from './index.ts';
+import type { AiChange, DecideChangesResult } from './path.ts';
 
 export interface ProviderStatus {
   provider: string;
@@ -290,6 +291,13 @@ export interface Api {
   'POST /api/projects/:id/alignment/apply': { body: { reportId: string; findings?: number[] }; res: RunSummary };
   /** Put a section that Align book removed back into the outline where it was, with its text. */
   'POST /api/projects/:id/alignment/restore': { body: { reportId: string; nodeId: string }; res: AlignmentReport };
+
+  /**
+   * What the AI changed, newest first. Query: state (default new), runId, nodeId, questionId, issueId, offset, limit (default 25, at most 100).
+   */
+  'GET /api/projects/:id/changes': { res: { total: number; items: AiChange[] } };
+  /** Undo puts the passage back as it was and opens its findings again. Keep only takes the mark away. `runId` means every new change of that job. */
+  'POST /api/projects/:id/changes/decide': { body: { action: 'undo' | 'keep'; ids?: string[]; runId?: string }; res: DecideChangesResult };
 
   'GET /api/projects/:id/issues': { res: ReviewIssue[] };
   /** Open and proposed issues of the text whose quote changed or left its section, by issue id. An issue whose quote is still there is not listed. */
