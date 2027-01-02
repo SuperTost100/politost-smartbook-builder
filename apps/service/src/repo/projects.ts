@@ -73,11 +73,17 @@ export function topicSourceSet(ctx: AppContext, projectId: string, only?: Set<st
   return JSON.stringify(rows.filter((r) => !only || only.has(r.id)).map((r) => `${r.id}:${r.role}`));
 }
 
-/** The book has topics, and its sources changed since the map was made. False when the map predates the record of its sources. */
+/**
+ * The book has topics, and its sources changed since the map was made. A map made before its sources were recorded can
+ * only be compared by date: a source added after its run started is not in it. Left out or given another role since then,
+ * such a map does not say.
+ */
 function topicsOutdated(ctx: AppContext, projectId: string): boolean {
   const stored = ctx.db.get<{ topic_sources: string | null }>('SELECT topic_sources FROM projects WHERE id = ?', projectId)?.topic_sources ?? null;
-  if (stored === null || !ctx.db.get('SELECT 1 FROM topics WHERE project_id = ?', projectId)) return false;
-  return stored !== topicSourceSet(ctx, projectId);
+  if (!ctx.db.get('SELECT 1 FROM topics WHERE project_id = ?', projectId)) return false;
+  if (stored !== null) return stored !== topicSourceSet(ctx, projectId);
+  return !!ctx.db.get(`SELECT 1 FROM resources r WHERE r.project_id = ? AND r.status = 'ready' AND ${inBookSql('r')}
+    AND r.created_at > (SELECT MAX(u.created_at) FROM tasks t JOIN runs u ON u.id = t.run_id WHERE t.project_id = r.project_id AND t.kind = 'topics.map' AND t.state = 'succeeded')`, projectId);
 }
 
 function summarize(ctx: AppContext, p: Project): ProjectSummary {
