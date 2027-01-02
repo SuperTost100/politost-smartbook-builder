@@ -385,9 +385,9 @@ export interface Api {
   /** The course program; null fields until the author saves one. */
   'GET /api/projects/:id/program': { res: CourseProgram | null };
   /** Save pasted text and/or a course guide URL and start a `program` run that reads it into items. With `read: false` nothing is sent and no run starts: Map topics reads the program with the sources. With `existing: true`, here and on the items, the save edits the program the author sees: it is refused (`program_removed`) when that program was removed, instead of creating it again. */
-  'PUT /api/projects/:id/program': { body: ProgramInput & { read?: boolean; existing?: boolean }; res: { program: CourseProgram; run: RunSummary | null } };
+  'PUT /api/projects/:id/program': { body: ProgramInput & { read?: boolean; existing?: boolean; base?: ProgramInput }; res: { program: CourseProgram; run: RunSummary | null } };
   /** Replace the parsed items and exam format after the author edited them. Keys must stay unique. */
-  'PUT /api/projects/:id/program/items': { body: { items: ProgramItem[]; examFormat: ExamFormat; existing?: boolean }; res: CourseProgram };
+  'PUT /api/projects/:id/program/items': { body: { items: ProgramItem[]; examFormat: ExamFormat; existing?: boolean; base?: { items: ProgramItem[]; examFormat: ExamFormat } }; res: CourseProgram };
   'DELETE /api/projects/:id/program': { res: { ok: true } };
   /** Latest alignment report, or null when the book was never checked. */
   'GET /api/projects/:id/alignment': { res: AlignmentReport | null };

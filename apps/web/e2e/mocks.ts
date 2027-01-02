@@ -277,14 +277,18 @@ export async function mockApi(page: Page, opts: { questions?: MockQuestion[]; ga
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
     if (path === '/api/events') return route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }, body: ': connected\nretry: 600000\n\n' });
+    // A save typed over another version than the stored one is refused, as the service does.
+    const changed = () => json({ error: { code: 'program_changed', message: 'The course program was saved somewhere else, so this was not saved.', action: 'Load the other version, or save yours over it.' } }, 409);
     if (/^\/api\/projects\/\w+\/program$/.test(path)) {
       if (method === 'GET') {
         if (st.program?.status === 'parsing' && ++st.parsePolls >= 2) st.program = { ...st.program, status: 'ready', parsedAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
         return json(st.program);
       }
       if (method === 'PUT') {
-        const body = req.postDataJSON() as { text: string; url: string | null; read?: boolean; existing?: boolean };
+        const body = req.postDataJSON() as { text: string; url: string | null; read?: boolean; existing?: boolean; base?: { text: string; url: string | null } };
         if (body.existing && !st.program) return json({ error: { code: 'program_removed', message: 'The course program was removed, so this was not saved.', action: 'To add the program again, save its text once more.' } }, 409);
+        const holds = (v: { text: string; url: string | null }) => st.program?.text === v.text && st.program.url === v.url;
+        if (st.program && body.base && !holds(body.base) && !holds(body)) return changed();
         // Saved without reading, as New book and Save changes do: no job starts.
         if (body.read === false) {
           st.program = { ...(st.program ?? { ...programData, items: [], sourceText: '', parsedAt: null }), text: body.text, url: body.url, status: 'idle', updatedAt: new Date().toISOString() };
@@ -297,8 +301,10 @@ export async function mockApi(page: Page, opts: { questions?: MockQuestion[]; ga
       if (method === 'DELETE') { st.program = null; return json({ ok: true }); }
     }
     if (/^\/api\/projects\/\w+\/program\/items$/.test(path) && method === 'PUT') {
-      const body = req.postDataJSON() as { items: Program['items']; examFormat: Program['examFormat']; existing?: boolean };
+      const body = req.postDataJSON() as { items: Program['items']; examFormat: Program['examFormat']; existing?: boolean; base?: { items: Program['items']; examFormat: Program['examFormat'] } };
       if (body.existing && !st.program) return json({ error: { code: 'program_removed', message: 'The course program was removed, so this was not saved.', action: 'To add the program again, save its text once more.' } }, 409);
+      const list = (v: { items: Program['items']; examFormat: Program['examFormat'] }) => JSON.stringify([v.items, v.examFormat]);
+      if (st.program && body.base && list(body.base) !== list(st.program) && list(body) !== list(st.program)) return changed();
       st.program = { ...(st.program ?? { ...programData, text: '', url: null, sourceText: '', parsedAt: null }), items: body.items, examFormat: body.examFormat, updatedAt: new Date().toISOString() };
       return json(st.program);
     }
