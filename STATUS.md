@@ -243,6 +243,20 @@ Slide decks often link to material that is also part of the exam. Sources follow
 - **An evaluation harness** (#178, #180) compares book sections blind against other versions and against texts written by people.
 - **A word counter** (#194). `npm run redraft` reports each section's words of prose (`budgetWords`) next to the upper figure of its depth's range, as information. The builder does not shorten sections, because the two quality rounds that held sections to that figure (rounds 4 and 5) lost rigour the juries noticed. The evaluation harness keeps the code and reports of those rounds.
 
+## What changed after 0.8.0: the redesign
+
+Live on the owner's instance since 2 January 2027 (#215, pull requests #218 to #221, #223 and #226). The version number is still 0.8.0-alpha.
+
+- **Six steps.** Every page of a book shows Setup, Sources, Outline, Write, Review and Export, what the book waits for and one next action. The list of books puts those that wait for the author first.
+- **Setup, Sources and Outline** fold what is done and open what needs the author. A section without source material needs a choice before the outline is approved.
+- **Write** has two views, Chapters and Questions. An AI rewrite is applied at once, with before and after, Undo and Keep. It waits for Apply when the section changed while the AI was writing, or when a check stops it, for example because it would cut more than a fifth of the section. Figures, code examples and graphs are in Extras, behind a link.
+- **Review** groups the findings by kind of problem, and a group is answered together. A fix asked for while another fix job runs joins the queue. Each job has a page with its progress.
+- **Export** makes the final book once the outline is approved, every finding has an answer and the package check has no errors, and it lists what changed since the last one. A draft needs none of these, only a file the reader can open.
+- **Text that leaves the outline is kept.** Approving an outline without a written section names it and asks. Removed sections puts it back with its text, questions and history.
+- **Two windows on the same text** never overwrite each other: the second save is refused, and both versions are on screen.
+
+Migrations 18 to 20 only add tables and columns. A book needs no conversion.
+
 ## Decisions that still explain the design
 
 - **Antigravity is a fallback.** Gemini through Antigravity took 4 to 5 minutes and about 90k input tokens per call, because the CLI runs a whole agent each time. Batch roles default to GPT-6-Luna.
@@ -276,6 +290,8 @@ Not working or not tested:
 - **The box converter finds labels only.** An unlabelled proof, such as a paragraph that starts "L'idea: …", stays a paragraph.
 - **A converted statement can keep its bold label.** When two referenced statements of one kind in a section have the same number, the second stays a label, and `convert-boxes` lists it. A label that is the subject of its sentence (`**Errore tipico** è applicare …`) stays bold too, because the box would start in the middle of the sentence.
 - **A figure is never inside a box.** The figure tools address a figure as a block of its own, so a statement that goes on past its figure gets the figure right after the box.
+- **Interactive graphs are not drawn in the Builder.** Review and Extras show a graph's data and its checks. The curve itself is drawn only in the reader.
+- **Write numbers sections from 1.1, and the reader counts the introduction of a chapter as 1.1.** The same section can therefore have two numbers.
 - **Validate does not run `exam-stats`.** Validate and `npm run validate-all` lint the compiled book, which does not record which section is the exam section. The rule runs when a section is drafted, saved or fixed.
 - **The NotebookLM login** on the owner's server lives in a Chrome profile that a cron job refreshes every 6 hours. If Google forces a new sign-in, repeat the steps in [Setup](docs/SETUP.md#notebooklm).
 
