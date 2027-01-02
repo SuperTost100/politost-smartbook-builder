@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanCaption, figureSchemaFor, rewriteImageRefs, type BuiltFigures } from './materialize.ts';
+import { blockAlt, setBlockAttrs } from './author.ts';
+import { cleanCaption, figureSchemaFor, removeImageBlock, rewriteImageRefs, type BuiltFigures } from './materialize.ts';
+import { figurePlaces } from '../pipeline/figureCheck.ts';
 import { renderPlotSvg, validatePlotSpec } from '@smartbuilder/content';
 import { rasterizeDrawing } from './drawing/index.ts';
 
@@ -45,4 +47,17 @@ test('a caption with braces is replaced whole when the block gets its stored fil
   assert.equal(rewriteImageRefs(`Prima.\n\n:::image{alt="Curva e^{x}" caption="${caption}" src="assets/media.svg"}\n:::\n\nDopo.`, built, new Set()), stored);
   // A figure that was never built leaves no broken block behind.
   assert.equal(rewriteImageRefs(`Prima.\n\n:::image{alt="Curva e^{x}" src="assets/altra.svg" caption="${caption}"}\n:::\n\nDopo.`, built, new Set()).includes(':::image'), false);
+});
+
+test('a data-src beside src is another attribute: every reader takes the file the compiler takes', () => {
+  const block = ':::image{data-src="assets/old.svg" src="assets/new.svg" data-alt="vecchio" alt="Grafico"}\n:::';
+  // The figure that exists stays, though the data-src names one that does not.
+  assert.equal(rewriteImageRefs(block, { assets: [], renames: new Map(), notes: [] } as unknown as BuiltFigures, new Set(['new.svg'])), block);
+  assert.equal(removeImageBlock(`Prima.\n\n${block}`, 'old.svg'), `Prima.\n\n${block}`);
+  assert.equal(removeImageBlock(`Prima.\n\n${block}\n\nDopo.`, 'new.svg'), 'Prima.\n\nDopo.');
+  const figure = { key: 'new' } as Parameters<typeof figurePlaces>[1][number];
+  assert.equal(figurePlaces(['Prima.', block], [figure]).afterBlock.get(figure), 1);
+  assert.equal(blockAlt(block, 'new.svg'), 'Grafico');
+  assert.equal(blockAlt(block, 'old.svg'), '');
+  assert.match(setBlockAttrs(block, 'new.svg', { alt: 'Nuovo' }), /data-alt="vecchio" alt="Nuovo"\}/);
 });

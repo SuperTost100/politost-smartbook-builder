@@ -14,7 +14,7 @@ import { assertSafeSvg, assetPath, getAsset, mapAsset, storeAsset } from '../rep
 import { badInput, conflict, notFound } from '../repo/errors.ts';
 import type { Rec } from '../repo/util.ts';
 import { relint } from '../routes/views.ts';
-import { IMAGE_ATTRS } from '@smartbuilder/content';
+import { assetFile, IMAGE_ATTRS, parseAttrs } from '@smartbuilder/content';
 import { removeImageBlock } from './materialize.ts';
 import { drawingSpec } from './drawing/edit.ts';
 
@@ -56,7 +56,7 @@ export function figureKind(asset: Asset): FigureKindName {
 /** The alt text of the block that shows `filename`, or '' when the block has none. */
 export function blockAlt(markdown: string, filename: string): string {
   for (const m of markdown.matchAll(new RegExp(`:::image\\{(${IMAGE_ATTRS})\\}`, 'g'))) {
-    if (m[1].includes(`src="assets/${filename}"`)) return /\balt="([^"]*)"/.exec(m[1])?.[1] ?? '';
+    if (assetFile(m[1]) === filename) return parseAttrs(m[1]).alt ?? '';
   }
   return '';
 }
@@ -118,11 +118,12 @@ export function swapSrc(markdown: string, from: string, to: string): string {
 /** Sets caption and alt text in the attributes of the block that shows `filename`. */
 export function setBlockAttrs(markdown: string, filename: string, v: { caption?: string; alt?: string }): string {
   return markdown.replace(new RegExp(`:::image\\{(${IMAGE_ATTRS})\\}`, 'g'), (all, attrs: string) => {
-    if (!attrs.includes(`src="assets/${filename}"`)) return all;
+    if (assetFile(attrs) !== filename) return all;
     let next = attrs;
     for (const [name, value] of Object.entries(v)) {
       if (value === undefined) continue;
-      const re = new RegExp(`\\s*\\b${name}="[^"]*"`);
+      // Whole names only, so `data-alt` stays when `alt` is replaced.
+      const re = new RegExp(`\\s*(?<![\\w-])${name}="[^"]*"`, 'g');
       next = next.replace(re, '');
       if (name === 'alt' || value.trim()) next += ` ${name}="${attr(value)}"`;
     }

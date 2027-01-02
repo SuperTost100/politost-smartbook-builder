@@ -463,3 +463,9 @@ test('an image block is recognised when a caption before its file name has brace
   assert.deepEqual(applyGuardedChanges(blocks, [{ block: 1, text: 'Solo testo.' }], lint).reverted.map((r) => r.reason), ['it would remove a figure']);
   assert.deepEqual(applyGuardedChanges(blocks, [{ block: 1, text: '' }], lint, { figures: true }).kept, [1]);
 });
+
+test('the guard compares the file a figure shows (src), not a data-src beside it', () => {
+  const img = (src: string) => `:::image{data-src="assets/missing.svg" src="assets/${src}.svg" alt="Grafico"}\n:::`;
+  const blocks = ['Testo.', img('shown')];
+  assert.deepEqual(applyGuardedChanges(blocks, [{ block: 1, text: img('other') }], lint).reverted.map((r) => r.reason), ['it would remove a figure']);
+});
