@@ -20,3 +20,5 @@ export * from './coverage.ts';
 export * from './sinceExport.ts';
 export * from './changes.ts';
 export * from './points.ts';
+export * from './places.ts';
+export * from './job.ts';

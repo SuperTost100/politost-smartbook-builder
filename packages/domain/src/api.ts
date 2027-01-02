@@ -8,6 +8,7 @@ import type {
   SourceIndex, TaskRow, Topic, UsageRow, UsageSummary, Role,
 } from './index.ts';
 import type { AiChange, DecideChangesResult } from './path.ts';
+import type { AnswerResult, BookPlace, FindingAnswer, FindingDetail, FindingRow, FindingsOverview, JobPiece, JobView } from './findings.ts';
 
 export interface ProviderStatus {
   provider: string;
@@ -107,6 +108,8 @@ export interface ValidationReport {
   warnings: { file: string; message: string }[];
   lint: { file: string; rule: string; message: string; line?: number }[];
   files?: Record<string, ReportFile>;
+  /** What the check left in Review: its findings that wait there for an answer, how many of them must be fixed, and how many are in a generated file, where no section or question can be fixed. Set by Validate. */
+  review?: { toAnswer: number; mustFix: number; noPlace: number };
   /** The version of the book format the exported file is written in, such as "1.5". Missing in a Validate report and in exports made before it was recorded. */
   format?: string;
 }
@@ -296,8 +299,22 @@ export interface Api {
    * What the AI changed, newest first. Query: state (default new), runId, nodeId, questionId, issueId, offset, limit (default 25, at most 100).
    */
   'GET /api/projects/:id/changes': { res: { total: number; items: AiChange[] } };
-  /** Undo puts the passage back as it was and opens its findings again. Keep only takes the mark away. `runId` means every new change of that job. */
-  'POST /api/projects/:id/changes/decide': { body: { action: 'undo' | 'keep'; ids?: string[]; runId?: string }; res: DecideChangesResult };
+  /** Undo puts the passage back as it was and opens its findings again. Keep only takes the mark away. `runId` means every new change of that job, and `until` (the `createdAt` of the newest change on screen) leaves out later ones. */
+  'POST /api/projects/:id/changes/decide': { body: { action: 'undo' | 'keep'; ids?: string[]; runId?: string; until?: string }; res: DecideChangesResult };
+
+  /** The Review screen: counts and groups, no list and no text. */
+  'GET /api/projects/:id/findings': { res: FindingsOverview };
+  /** Findings of one tab, in the order of the book. Query: tab (default answer), kind, severity, source, status, offset, limit (default 25, at most 100). */
+  'GET /api/projects/:id/findings/list': { res: { total: number; items: FindingRow[] } };
+  'GET /api/findings/:iid': { res: FindingDetail };
+  /** One answer for the findings named, or for every finding of a kind that waits for an answer. A fix joins the fix job that is going. */
+  'POST /api/projects/:id/findings/answer': { body: { answer: FindingAnswer; ids?: string[]; kind?: string }; res: AnswerResult };
+  /** Where questions are, by id, for a list that only knows their ids. Query: ids, separated by commas, at most 100. */
+  'GET /api/projects/:id/question-places': { res: Record<string, BookPlace> };
+  /** The page of a job, counted in findings, sections or steps. */
+  'GET /api/runs/:runId/job': { res: JobView };
+  /** More pieces of a job. Query: part (now, failed, next or done), offset, limit (default 25, at most 100). */
+  'GET /api/runs/:runId/pieces': { res: { total: number; items: JobPiece[] } };
 
   'GET /api/projects/:id/issues': { res: ReviewIssue[] };
   /** Open and proposed issues of the text whose quote changed or left its section, by issue id. An issue whose quote is still there is not listed. */

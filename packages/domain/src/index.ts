@@ -7,6 +7,7 @@ import type { BookPoints, JobProgress } from './path.ts';
 import { SUBJECT_AREAS, type SubjectArea } from './subjects.ts';
 export * from './subjects.ts';
 export * from './path.ts';
+export * from './findings.ts';
 
 // ---------- Model routing ----------
 
@@ -567,6 +568,8 @@ export interface ContentRevision {
   /** Evidence note ids the writer cited, keyed by block index within the markdown. */
   citations: Record<string, string[]>;
   createdAt: string;
+  /** For AI text that was not applied by itself: why, as one sentence ("You edited this section while the AI was writing."). */
+  waitReason?: string;
 }
 
 export interface EvidenceNote {
@@ -776,7 +779,7 @@ export interface ServiceEvent {
   taskId: string | null;
   type:
     | 'task.state' | 'task.progress' | 'run.state' | 'resource.state' | 'link.state'
-    | 'content.saved' | 'proposal.created' | 'proposal.decided' | 'issue.created' | 'issue.updated' | 'question.updated' | 'asset.updated' | 'enrichment.updated' | 'outline.created' | 'export.ready' | 'log';
+    | 'content.saved' | 'proposal.created' | 'proposal.decided' | 'issue.created' | 'issue.updated' | 'question.updated' | 'change.decided' | 'asset.updated' | 'enrichment.updated' | 'outline.created' | 'export.ready' | 'log';
   data: Record<string, unknown>;
   createdAt: string;
 }

@@ -41,6 +41,16 @@ async function makeBook(request: APIRequestContext): Promise<string> {
   return id;
 }
 
+/** Opens, on the Review screen, the finding reported by the author whose sentence starts like this. */
+async function openFiled(page: Page, sentence: string): Promise<Locator> {
+  await page.getByRole('tab', { name: /^All/ }).click();
+  await page.getByLabel('Found by').selectOption('Found by you');
+  const item = page.locator('[data-finding]').filter({ has: page.locator('.rv-row__text', { hasText: sentence }) }).first();
+  await item.locator('.rv-row').click();
+  await expect(item.getByText('What is wrong.')).toBeVisible();
+  return item;
+}
+
 /** Selects `text` inside `scope` (outside formulas), as a mouse drag over it would, or with a DOM range when `drag` is off. */
 async function select(page: Page, scope: Locator, text: string, drag = true) {
   await scope.scrollIntoViewIfNeeded();
@@ -204,27 +214,15 @@ test.describe('report a problem', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   });
 
-  test('the Review page files a pasted sentence, keeps what was typed when the quote is refused, and does not start a fix during a run', async ({ page, request }) => {
-    // A run is in progress: the project summary says so, as it does while any run is active.
-    await page.route(`**/api/projects/${book}`, async (route) => {
-      if (route.request().method() !== 'GET') return route.fallback();
-      const res = await route.fetch();
-      const body = await res.json();
-      await route.fulfill({ response: res, json: { ...body, activeRun: { id: 'r1', projectId: book, kind: 'figures', status: 'running', createdAt: '2026-12-03T10:00:00Z', finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] } } });
-    });
-    let fixCalls = 0;
-    await page.route(`**/api/projects/${book}/issues/fix`, (route) => { fixCalls++; return route.fallback(); });
-
+  test('the Review page files a pasted sentence, keeps what was typed when the quote is refused, and says when the fix could not start', async ({ page, request }) => {
     await page.goto(`/books/${book}/review`);
-    const actions = page.locator('.ui-page__actions button');
-    await expect(actions.first()).toHaveText('Add a finding');
-    await expect(actions.nth(1)).toHaveText('Full review');
-    await actions.first().click();
+    const add = page.getByRole('button', { name: 'Add a finding' });
+    await add.click();
     const dialog = page.getByRole('dialog', { name: 'Report a problem' });
     await expect(dialog.getByLabel('Section')).toBeFocused();
     await expect(dialog.getByRole('option', { name: '1.2 Da scrivere (no text yet)' })).toBeDisabled();
     await expect(dialog.getByText('One sentence of the section\'s current text, or two that follow each other. The fix works where this text is.')).toBeVisible();
-    await expect(dialog.getByText('A run is in progress, so Add and fix now adds the finding and leaves the fix for later.')).toBeVisible();
+    await expect(dialog.getByText('Add and fix now sends the passage and what you wrote here to the AI.')).toBeVisible();
 
     await dialog.getByRole('button', { name: 'Add and fix now' }).click();
     await expect(dialog.getByText('Choose the section the sentence is in.')).toBeVisible();
@@ -243,15 +241,17 @@ test.describe('report a problem', () => {
     await expect(dialog.getByLabel('What is wrong')).toHaveValue('Gli altri casi vanno scritti.');
 
     await sentence.fill('Gli altri casi sono analoghi.');
+    // The finding is stored although the fix cannot start, and the message says both.
+    await page.route(`**/api/projects/${book}/findings/answer`, (route) => route.fulfill({ status: 409, json: { error: { code: 'already_fixing', message: 'The fix job is stopping.', action: 'Try again when it has ended.' } } }));
     await dialog.getByRole('button', { name: 'Add and fix now' }).click();
-    await expect(page.locator('.ui-toast').filter({ hasText: 'Added to Review. The fix did not start because another run is in progress.' })).toBeVisible();
+    await expect(page.locator('.ui-toast').filter({ hasText: 'Added to Review. The fix did not start: The fix job is stopping.' })).toBeVisible();
+    await page.unroute(`**/api/projects/${book}/findings/answer`);
     await expect(dialog).toBeHidden();
-    await expect(actions.first()).toBeFocused();
-    expect(fixCalls).toBe(0);
+    await expect(add).toBeFocused();
 
-    await page.getByLabel('Source').selectOption('filed');
-    const card = page.locator('.rv-item').filter({ hasText: 'Gli altri casi vanno scritti.' });
-    await expect(card.locator('.ui-badge--mono')).toHaveText('filed');
+    const card = await openFiled(page, 'Gli altri casi sono analoghi.');
+    await expect(card).toContainText('Found by you');
+    await expect(card).toContainText('What is wrong. Gli altri casi vanno scritti.');
     await expect(card.locator('.rv-quote')).toHaveText('Gli altri casi sono analoghi.');
     expect((await filed(request, book)).find((i) => i.message === 'Gli altri casi vanno scritti.')).toMatchObject({ severity: 'major', status: 'open' });
   });
@@ -281,16 +281,16 @@ test.describe('report a problem', () => {
     expect(copied).not.toContain('\\frac');
 
     await page.goto(`/books/${book}/review`);
-    await page.locator('.ui-page__actions button').first().click();
+    await page.getByRole('button', { name: 'Add a finding' }).click();
     const dialog = page.getByRole('dialog', { name: 'Report a problem' });
     await dialog.getByLabel('Section').selectOption({ label: '1.2 Da scrivere' });
     await dialog.getByLabel('Sentence').fill(copied);
     await dialog.getByLabel('What is wrong').fill('Il segno del guadagno va spiegato.');
     await dialog.getByRole('button', { name: 'Add and fix now' }).click();
     // The fix may still wait (no model program is installed here), so the toast says only that it started.
-    const toast = page.locator('.ui-toast').filter({ hasText: 'Added to Review. The fix has started.' });
+    const toast = page.locator('.ui-toast').filter({ hasText: 'Added to Review. The AI is fixing it.' });
     await expect(toast).toBeVisible();
-    await expect(toast.getByRole('link', { name: 'Open run' })).toBeVisible();
+    await expect(toast.getByRole('link', { name: 'See the job' })).toBeVisible();
     expect((await filed(request, book)).find((i) => i.message === 'Il segno del guadagno va spiegato.')).toMatchObject({ quote: "Si studia l'**amplificatore invertente** con guadagno $A_v = -\\frac{R_2}{R_1}$." });
   });
   test('a sentence written twice in the section is refused from the Manuscript with a reason the author can see', async ({ page, request }) => {
@@ -321,8 +321,7 @@ test.describe('report a problem', () => {
     expect(issue.ok(), await issue.text()).toBeTruthy();
 
     await page.goto(`/books/${book}/review`);
-    await page.getByLabel('Source').selectOption('filed');
-    const quote = page.locator('.rv-item').filter({ hasText: 'Spiegare il segno.' }).locator('.rv-quote');
+    const quote = (await openFiled(page, 'Il segno di')).locator('.rv-quote');
     await expect(quote).toContainText('segue da (1.1), come in la sezione sulle funzioni.');
     await expect(quote.locator('.katex')).toHaveCount(1);
     await expect(quote).not.toContainText('{{');
@@ -366,9 +365,10 @@ test.describe('report a problem', () => {
     await expect(page.locator('.ms-unloc').filter({ hasText: 'Serve un esempio.' })).toHaveCount(0);
 
     await page.goto(`/books/${book}/review`);
-    await page.getByLabel('Source').selectOption('filed');
-    await expect(page.locator('.rv-item').filter({ hasText: 'Serve un esempio.' }).locator('.rv-gone')).toHaveText('The text has changed since this was reported.');
+    await expect((await openFiled(page, 'Nella sezione sulle funzioni')).locator('.rv-gone')).toHaveText('The text has changed since this was reported.');
     // A quote still in the text has no such line.
-    await expect(page.locator('.rv-item').filter({ hasText: 'Gli altri casi vanno scritti.' }).locator('.rv-gone')).toHaveCount(0);
+    const still = await openFiled(page, 'Gli altri casi sono analoghi.');
+    await expect(still.locator('.rv-quote')).toBeVisible();
+    await expect(still.locator('.rv-gone')).toHaveCount(0);
   });
 });

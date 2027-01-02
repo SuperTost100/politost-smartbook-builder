@@ -23,7 +23,7 @@ import { toProviderSchema } from '../llm/schema.ts';
 import { generateSpecs, startRun } from './runs.ts';
 import { registerHandlers } from './index.ts';
 import { computePriorities } from './prepare.ts';
-import { acceptProposal, effectiveOutline, getProjectSummary, listResources, updateResource, rejectProposal, insertProposal, listEnrichments, listIssues, listRuns, loadBookInput, repairQuestionText, saveHuman, sweepDue, updateEnrichmentPayload, updateQuestion } from '../repo/index.ts';
+import { acceptProposal, decideChanges, getRevision, listChanges, effectiveOutline, getProjectSummary, listResources, updateResource, rejectProposal, insertProposal, listEnrichments, listIssues, listRuns, loadBookInput, repairQuestionText, saveHuman, sweepDue, updateEnrichmentPayload, updateQuestion } from '../repo/index.ts';
 
 let fake: FakeFunnel;
 let kit: ReturnType<typeof makeCtx>;
@@ -1281,6 +1281,20 @@ describe('15g. a fix whose check fails is undone; a data issue on a statement th
     assert.equal(i!.status, 'open');
     assert.match(i!.resolution, /^The AI fix was undone because the check after it failed: Ora il risultato è 9,03, ma è 9,02; the independent solution reaches a different result: 9,03/);
     assert.deepEqual(history(id).map((r) => [r.origin, r.solution]), [['revised', 'Sono 9,03 atomi.'], ['restored', 'Sono 9,02 atomi.']]);
+    for (const state of ['new', 'kept', 'undone'] as const) assert.equal(listChanges(ctx, P, { state }).total, 0, 'the change went with the fix');
+  });
+
+  test('a fix that passes its check stays marked, field by field, until the author decides', async () => {
+    const id = q({ status: 'issue', solution: 'Sono 9,03 atomi.' });
+    const iid = blocker(id);
+    const { checked } = await fixThenCheck(id, [iid], { statement: 'Calcola il limite.', hint: '', solution: 'Sono 9,02 atomi.' }, passes());
+    assert.equal((checked as { ok: boolean }).ok, true);
+    const list = listChanges(ctx, P, { questionId: id }).items;
+    assert.deepEqual(list.find((c) => c.field === 'solution') && [list.find((c) => c.field === 'solution')!.before, list.find((c) => c.field === 'solution')!.issueIds], ['Sono 9,03 atomi.', [iid]]);
+    ctx.db.run(`UPDATE tasks SET state = 'succeeded'`);
+    decideChanges(ctx, P, { action: 'undo', ids: list.map((c) => c.id) });
+    assert.equal(row(id).solution, 'Sono 9,03 atomi.');
+    assert.equal(issues(`id = '${iid}'`)[0]!.status, 'open');
   });
 
   test('after an undone fix, the next attempts are written by the exercises route and told once why the last one was undone', async () => {
@@ -2732,24 +2746,27 @@ describe('7, 8, 9. revising keeps citations, is checkpointed and supersedes', ()
   test('citation markers of the base revision are sent to the model and come back as citations', async () => {
     seedOutline([['c1', ['s1']]]);
     seedRevision('s1', 'Prima frase.\n\nSeconda frase.', { citations: { '0': ['n1'], '1': ['n2', 'n3'] } });
-    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Prima frase corretta. [[n1]]' }] }));
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Prima frase corretta. [[n1]]' }] }), answer(checkGood([0])));
     const r = await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', instruction: 'correggi' }));
     assert.match(fake.calls[0].prompt, /Prima frase\. \[\[n1\]\]/);
     assert.match(fake.calls[0].prompt, /\[\[n2,n3\]\]/);
     const rev = ctx.db.get<Record<string, any>>('SELECT * FROM content_revisions WHERE id = ?', r.revId!)!;
     assert.deepEqual(json(rev.citations, {}), { '0': ['n1'], '1': ['n2', 'n3'] });
     assert.equal(rev.markdown.includes('[['), false);
+    assert.equal(rev.status, 'current');
   });
 
   test('same task again: no second model call and no second proposal; a new task supersedes the older pending proposal', async () => {
     seedOutline([['c1', ['s1']]]);
     const head = seedRevision('s1', 'Testo.');
-    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo uno.' }] }), patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo due.' }] }));
+    // The check refuses both rewrites, so both wait for the author.
+    const refused = () => answer({ changes: [{ block: 0, verdict: 'harmful', reason: 'Dice altro.' }], issues: [] });
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo uno.' }] }), refused(), patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo due.' }] }), refused());
     const t1 = startTask('section.revise', { nodeId: 's1', instruction: 'a' });
     const a = await sectionRevise(ctx, t1);
     const a2 = await sectionRevise(ctx, t1);
     assert.equal(a2.revId, a.revId);
-    assert.equal(fake.calls.length, 1);
+    assert.equal(fake.calls.length, 2, 'the rewrite and its check');
     const stored = ctx.db.get<Record<string, any>>('SELECT * FROM content_revisions WHERE id = ?', a.revId!)!;
     assert.equal(stored.task_id, t1.task.id);
     assert.equal(stored.parent_rev_id, head);
@@ -3042,6 +3059,27 @@ describe('r3. verifying again never overwrites an author-repaired authentic ques
     fake.next(examRead({ number: '1', readable: false }));
     await questionImport(ctx, startTask('question.import', { questionId: bad }));
     assert.equal(row(bad).imported_at, null);
+    assert.equal(listChanges(ctx, P).total, 0, 'the reading that is part of writing the book is not marked');
+  });
+
+  test('read again on request: the new reading is marked and can be undone; an unreadable page or a missing solution leaves the text', async () => {
+    const id = examQ({ imported_at: '2026-01-01', statement: 'C4lcola.', solution: 'Fatto.', status: 'verified', chapter_id: 'c1' });
+    const again = () => questionImport(ctx, startTask('question.import', { questionId: id, again: true }));
+    fake.next(examRead({ number: '1', readable: false }));
+    assert.match((await again() as { warning: string }).warning, /was left as it was/);
+    assert.deepEqual([row(id).statement, row(id).status, row(id).chapter_id], ['C4lcola.', 'verified', 'c1']);
+
+    fake.next(examRead({ number: '1', statement: 'Calcola.', solution: '' }));
+    await again();
+    assert.deepEqual([row(id).statement, row(id).solution, row(id).status], ['Calcola.', 'Fatto.', 'draft'], 'no solution is invented, and the old check does not count for the new text');
+    const list = listChanges(ctx, P).items;
+    assert.deepEqual(list.map((c) => [c.reason, c.field, c.before, c.after]), [['read-again', 'statement', 'C4lcola.', 'Calcola.']]);
+    ctx.db.run(`UPDATE tasks SET state = 'succeeded'`);
+    assert.equal(decideChanges(ctx, P, { action: 'undo', ids: [list[0]!.id] }).done.length, 1);
+    assert.equal(row(id).statement, 'C4lcola.');
+
+    updateQuestion(ctx, id, row(id).rev, { statement: 'La mia.' });
+    assert.deepEqual(await again(), { skipped: 'edited by the author' });
   });
 
   test('the unreadable-question repair: author types statement and solution, verify checks that text and never imports it again', async () => {
@@ -3146,9 +3184,10 @@ describe('r5. a superseded proposal gives its issues back', () => {
     assert.equal(first.status, 'proposal');
     assert.deepEqual(issue(), { status: 'proposed', resolution: `Proposal ${first.revId}` });
 
-    // Regenerate the same section with an instruction: the first proposal is superseded.
-    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo due.' }] }));
+    // Regenerate the same section with an instruction, which the check refuses: the first proposal is superseded.
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo due.' }] }), answer({ changes: [{ block: 0, verdict: 'harmful', reason: 'Dice altro.' }], issues: [] }));
     const second = await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', instruction: 'più breve' }));
+    assert.equal(second.status, 'proposal');
     assert.equal(ctx.db.get<{ status: string }>('SELECT status FROM content_revisions WHERE id = ?', first.revId!)!.status, 'superseded');
     assert.deepEqual(issue(), { status: 'open', resolution: '' });
     assert.ok(events('issue.updated').some((e) => e.issueIds.includes('iA')));
@@ -3158,7 +3197,7 @@ describe('r5. a superseded proposal gives its issues back', () => {
     const third = await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', issueIds: ['iA'] }));
     assert.equal(third.status, 'current');
     assert.deepEqual(issue(), { status: 'fixed', resolution: `Fixed by AI in revision ${third.revId}` });
-    assert.equal(ctx.db.get<{ status: string }>('SELECT status FROM content_revisions WHERE id = ?', second.revId!)!.status, 'proposal', 'the author\'s instruction proposal survives an applied fix');
+    assert.equal(ctx.db.get<{ status: string }>('SELECT status FROM content_revisions WHERE id = ?', second.revId!)!.status, 'proposal', 'a rewrite that waits for the author survives an applied fix');
   });
 
   test('a replacement proposal reopens, an applied one leaves other proposals alone, and rejecting reopens too', () => {
@@ -3251,10 +3290,10 @@ describe('fixes are applied directly, behind guards and a cheap check', () => {
     await fix(['i3']);
     assert.match(fake.calls[3].prompt, /Citazione n1[\s\S]*Citazione n3/);
 
-    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Con istruzione.' }] }));
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Con istruzione.' }] }), answer(checkGood([0])));
     await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', instruction: 'riscrivi' }));
-    assert.doesNotMatch(fake.calls.at(-1)!.system ?? '', /Rules the builder enforces/);
-    assert.match(fake.calls.at(-1)!.prompt, /Citazione n2/);
+    assert.doesNotMatch(fake.calls.at(-2)!.system ?? '', /Rules the builder enforces/);
+    assert.match(fake.calls.at(-2)!.prompt, /Citazione n2/);
   });
 
   test('a batch with a cited and an uncited passage gets the whole evidence packet', async () => {
@@ -3405,18 +3444,108 @@ describe('fixes are applied directly, behind guards and a cheap check', () => {
     assert.deepEqual(state('i1'), { status: 'proposed', resolution: `Proposal ${r.revId}` });
   });
 
-  test('an author instruction is a proposal, is not checked, and survives a later applied fix', async () => {
-    seedOutline([['c1', ['s1']]]);
-    seedRevision('s1', 'Testo.');
-    issue('i1');
-    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo con istruzione.' }] }));
-    const p = await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', instruction: 'riscrivi' }));
-    assert.equal(p.status, 'proposal');
-    assert.equal(fake.calls.length, 1, 'no check for an instruction');
-    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo corretto.' }] }), answer(checkGood([0])));
-    const r = await fix(['i1']);
-    assert.equal(r.status, 'current');
-    assert.equal(ctx.db.get<{ status: string }>('SELECT status FROM content_revisions WHERE id = ?', p.revId!)!.status, 'proposal');
+  describe('a rewrite on an instruction passes the checks of a fix', () => {
+    const TWO = 'Primo paragrafo.\n\nSecondo paragrafo.';
+    const rewrite = (o: Record<string, unknown> = {}) => sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', instruction: 'Rendilo più chiaro', ...o }));
+    const revision = (id: string) => getRevision(ctx, P, id);
+    beforeEach(() => { seedOutline([['c1', ['s1']]]); });
+
+    test('it is applied at once and marked, the check is told what the author asked, and Undo gives the old text back', async () => {
+      seedRevision('s1', TWO);
+      fake.next(patchAnswer({ figures: [], changes: [{ block: 1, text: 'Secondo, più chiaro.' }] }), answer(checkGood([1])));
+      const r = await rewrite();
+      assert.deepEqual([r.status, r.checked], ['current', true]);
+      assert.match(fake.calls[1].prompt, /The author asked for this rewrite: Rendilo più chiaro/);
+      assert.equal(revision(r.revId!).waitReason, undefined);
+      const [c] = listChanges(ctx, P).items;
+      assert.deepEqual([c!.reason, c!.before, c!.after, c!.block, c!.issueIds], ['rewrite', 'Secondo paragrafo.', 'Secondo, più chiaro.', 1, []]);
+      assert.match(decideChanges(ctx, P, { action: 'undo', ids: [c!.id] }).refused[0]!.reason, /working on this section now/, 'the job is still running');
+      ctx.db.run(`UPDATE tasks SET state = 'succeeded'`);
+      assert.deepEqual(decideChanges(ctx, P, { action: 'undo', ids: [c!.id] }), { done: [c!.id], refused: [] });
+      assert.equal(head().markdown, TWO);
+    });
+
+    test('what the check refuses waits whole, with its reason, and nothing is marked until the author accepts it', async () => {
+      const refusals: [unknown, RegExp][] = [
+        [{ changes: [{ block: 0, verdict: 'harmful', reason: 'Toglie una ipotesi.' }, { block: 1, verdict: 'good', reason: '' }], issues: [{ index: 1, fixed: true, reason: '' }] }, /the check found a problem in it: Toglie una ipotesi\.$/],
+        [{ changes: [{ block: 0, verdict: 'good', reason: '' }, { block: 1, verdict: 'good', reason: '' }], issues: [{ index: 1, fixed: false, reason: 'Non è più chiaro' }] }, /does not do what you asked: Non è più chiaro\.$/],
+      ];
+      seedRevision('s1', TWO);
+      for (const [verdict, reason] of refusals) {
+        fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Primo, nuovo.' }, { block: 1, text: 'Secondo, nuovo.' }] }), answer(verdict));
+        const r = await rewrite();
+        assert.equal(r.status, 'proposal');
+        assert.equal(head().markdown, TWO);
+        assert.equal(revision(r.revId!).markdown, 'Primo, nuovo.\n\nSecondo, nuovo.');
+        assert.match(revision(r.revId!).waitReason!, reason);
+      }
+      assert.equal(listChanges(ctx, P).total, 0);
+    });
+
+    test('it waits, with what happened, when the check leaves out a change or the answer to the instruction', async () => {
+      const silent: [unknown, string][] = [
+        [{ changes: [{ block: 0, verdict: 'good', reason: '' }], issues: [{ index: 1, fixed: true, reason: '' }] }, 'This rewrite waits for you because the check gave no verdict on one of its changes.'],
+        [{ changes: [{ block: 0, verdict: 'good', reason: '' }, { block: 1, verdict: 'good', reason: '' }], issues: [] }, 'This rewrite waits for you because the check did not say whether it does what you asked.'],
+      ];
+      seedRevision('s1', TWO);
+      for (const [verdict, reason] of silent) {
+        fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Primo, nuovo.' }, { block: 1, text: 'Secondo, nuovo.' }] }), answer(verdict));
+        const r = await rewrite();
+        assert.equal(r.status, 'proposal');
+        assert.equal(head().markdown, TWO);
+        assert.equal(revision(r.revId!).waitReason, reason);
+      }
+      assert.equal(listChanges(ctx, P).total, 0);
+    });
+
+    test('one that changes nothing says so on its job, and leaves the text and the proposals alone', async () => {
+      seedRevision('s1', TWO);
+      fake.next(patchAnswer({ figures: [], changes: [] }));
+      const r = await rewrite();
+      assert.equal(r.revId, undefined);
+      assert.match(r.warning!, /^The AI changed nothing for this rewrite\./);
+      assert.equal(head().markdown, TWO);
+    });
+
+    test('one the guards refuse waits as it was written and is not checked; so does one that drops a fifth of the text', async () => {
+      seedRevision('s1', `Intro.\n\n${FORMULA}\n\nFine.`);
+      fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Introduzione.' }, { block: 1, text: '' }] }));
+      const r = await rewrite();
+      assert.equal(r.status, 'proposal');
+      assert.equal(revision(r.revId!).markdown, 'Introduzione.\n\nFine.');
+      assert.match(revision(r.revId!).waitReason!, /it would delete a heading, a formula or another special block/);
+      assert.equal(fake.calls.length, 1);
+      fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: '' }, { block: 2, text: '' }] }), answer(checkGood([0, 2])));
+      ctx.db.run(`UPDATE content_revisions SET markdown = ? WHERE node_id = 's1' AND status = 'current'`, `${'Intro lunga. '.repeat(20).trim()}\n\n${FORMULA}\n\nFine.`);
+      const short = await rewrite();
+      assert.equal(short.status, 'proposal');
+      assert.match(revision(short.revId!).waitReason!, /takes out more than 20%/);
+    });
+
+    test('text the author saves while the AI writes stays, and the rewrite waits with that reason', async () => {
+      seedRevision('s1', TWO);
+      fake.next(() => {
+        saveHuman(ctx, P, 's1', `${TWO}\n\nMio.`, head().id);
+        return { text: patchText({ changes: [{ block: 0, text: 'Primo, nuovo.' }] }), usage: usageOf(1, 1) };
+      }, answer(checkGood([0])));
+      const r = await rewrite();
+      assert.equal(r.status, 'proposal');
+      assert.equal(head().markdown, `${TWO}\n\nMio.`);
+      assert.equal(revision(r.revId!).waitReason, 'You edited this section while the AI was writing.');
+      assert.equal(listChanges(ctx, P).total, 0);
+    });
+
+    test('a waiting rewrite survives a later applied fix, and the fix is marked with its finding', async () => {
+      seedRevision('s1', 'Testo.');
+      issue('i1');
+      fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo con istruzione.' }] }), answer({ changes: [{ block: 0, verdict: 'harmful', reason: '' }], issues: [] }));
+      const p = await rewrite();
+      fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo corretto.' }] }), answer(checkGood([0])));
+      const r = await fix(['i1']);
+      assert.equal(r.status, 'current');
+      assert.equal(revision(p.revId!).status, 'proposal');
+      assert.deepEqual(listChanges(ctx, P).items.map((c) => [c.reason, c.issueIds, c.before, c.after]), [['fix', ['i1'], 'Testo.', 'Testo corretto.']]);
+    });
   });
 
   test('deleting a formula block is reverted: the other change is applied, the issue in the formula stays open; with nothing left, nothing is stored', async () => {
@@ -4461,18 +4590,28 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
     assert.deepEqual(fixing(), ['i1', 'i3']);
     assert.equal(startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i3'] }).id, first, 'a second click joins the run');
 
+    // A fix asked while the job runs joins it, with the findings nobody holds yet (Q5 of the redesign).
     const second = startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i2'] }).id;
-    assert.notEqual(second, first);
-    assert.deepEqual(ctx.db.all<{ input: string }>('SELECT input FROM tasks WHERE run_id = ?', second).map((t) => JSON.parse(t.input).issueIds), [['i2']]);
-    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i2'] }), /already being fixed/);
+    assert.equal(second, first);
+    const ofS1 = () => ctx.db.all<{ input: string }>(`SELECT input FROM tasks WHERE run_id = ? AND kind = 'section.revise' ORDER BY rowid`, first).map((t) => JSON.parse(t.input).issueIds);
+    assert.deepEqual(ofS1(), [['i1'], ['i2']]);
+    startRun(ctx, P, 'regenerate', { issueIds: ['i1', 'i2'] });
+    assert.deepEqual(ofS1(), [['i1'], ['i2']], 'a finding already held is not added twice');
 
     // A cancelled fix can still finish and change the text, so its issues stay held until its task stops. That run is not joined.
-    ctx.db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, second);
+    ctx.db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, first);
     assert.deepEqual(fixing(), ['i1', 'i2', 'i3']);
-    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2'] }), /already being fixed/);
+    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2'] }), /is stopping/);
     issue('i4');
-    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2', 'i4'] }), /already being fixed/, 'nothing is left out in silence');
+    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i2', 'i4'] }), /is stopping/, 'nothing is left out in silence');
+    assert.throws(() => startRun(ctx, P, 'regenerate', { issueIds: ['i4'] }), /is stopping/);
     assert.equal(fixing().includes('i4'), false);
+    assert.equal(ctx.db.all('SELECT id FROM runs').length, 1, 'and no second job starts next to it');
+
+    // A paused job takes the finding and stays paused.
+    ctx.db.run(`UPDATE runs SET status = 'paused' WHERE id = ?`, first);
+    assert.equal(startRun(ctx, P, 'regenerate', { issueIds: ['i4'] }).status, 'paused');
+    assert.ok(fixing().includes('i4'));
 
     // A long pause does not take an unfinished run off the list, which "Open run" and the Run pill read.
     for (let i = 0; i < 51; i++) ctx.db.insert('runs', { id: `later${i}`, project_id: P, kind: 'review', status: 'completed', snapshot: {}, created_at: now() });
@@ -4481,8 +4620,38 @@ describe('independent samples, the sweep the author asks for, repeats merged in 
 
     // A fix that ended without closing its issue leaves it free for another try.
     ctx.db.run(`UPDATE tasks SET state = 'succeeded' WHERE run_id = ?`, first);
-    assert.deepEqual(fixing(), ['i2']);
-    assert.notEqual(startRun(ctx, P, 'regenerate', { issueIds: ['i1'] }).id, first);
+    assert.deepEqual(fixing(), []);
+    // The job has nothing left but has not been settled yet: the fix joins it and keeps it going.
+    assert.equal(startRun(ctx, P, 'regenerate', { issueIds: ['i1'] }).id, first);
+    assert.deepEqual(fixing(), ['i1']);
+    // Once it has ended it is not opened again: the fix is a job of its own.
+    ctx.db.run(`UPDATE tasks SET state = 'succeeded' WHERE run_id = ?`, first);
+    ctx.db.run(`UPDATE runs SET status = 'completed', finished_at = ? WHERE id = ?`, now(), first);
+    const next = startRun(ctx, P, 'regenerate', { issueIds: ['i1'] }).id;
+    assert.notEqual(next, first);
+    assert.equal(ctx.queue.runSummary(first)!.status, 'completed');
+    assert.deepEqual(ctx.db.all('SELECT id FROM tasks WHERE run_id = ?', next).length, 1);
+  });
+
+  test('a fix does not join a job that is not a fix job, and a rewrite of a passage is a job of its own', () => {
+    seedOutline([['c1', ['s1', 's2']]]);
+    seedRevision('s1', 'Una frase.');
+    (ctx.queue as unknown as { wake(): void }).wake = () => undefined;
+    for (const id of ['i1', 'i2']) ctx.db.insert('review_issues', { id, project_id: P, node_id: 's1', source: 'review', severity: 'major', category: 'correctness', quote: 'Una frase.', message: 'm', status: 'open', resolution: '', created_at: now() });
+    const review = startRun(ctx, P, 'review').id;
+    const rewrite = startRun(ctx, P, 'regenerate', { nodeIds: ['s1'], instruction: 'più breve', selection: 'frase' }).id;
+    const fix = startRun(ctx, P, 'regenerate', { issueIds: ['i1'] }).id;
+    assert.equal(new Set([review, rewrite, fix]).size, 3);
+    assert.equal(startRun(ctx, P, 'regenerate', { issueIds: ['i2'] }).id, fix);
+    assert.notEqual(startRun(ctx, P, 'regenerate', { nodeIds: ['s1'], instruction: 'più lungo', selection: 'frase' }).id, fix);
+  });
+
+  test('a finding whose plot is being drawn again is held too', () => {
+    seedOutline([['c1', ['s1']]]);
+    (ctx.queue as unknown as { wake(): void }).wake = () => undefined;
+    ctx.db.insert('review_issues', { id: 'i1', project_id: P, node_id: 's1', source: 'review', severity: 'major', category: 'plot', quote: '', message: 'm', status: 'open', resolution: '', created_at: now() });
+    ctx.queue.createRun(P, 'regenerate', [{ kind: 'figure.plot', key: 'p', label: 'p', input: { nodeId: 's1', issueId: 'i1' } }]);
+    assert.deepEqual(listIssues(ctx, P).map((i) => i.fixing), [true]);
   });
 
   test('a fix of a wrong formula rewrites its body under the same key', () => {
@@ -4735,6 +4904,22 @@ describe('figures pass: figures for written sections, text untouched', () => {
       assert.match(of('f2').resolution, /No figure answered this issue/);
     });
 
+    test('two findings with a figure each: each change carries its own finding, and Undo of one leaves the other answered', async () => {
+      seedOutline([['c1', ['s1']]]);
+      seedRevision('s1', "L'ammoniaca ha una coppia solitaria.\n\nAltro.\n\nFine.");
+      missing();
+      missing({ id: 'f2', quote: 'Altro.', message: 'Manca un secondo schema' });
+      const input = { nodeId: 's1', issueIds: ['f1', 'f2'], brief: '1. Manca la struttura\n2. Manca un secondo schema' };
+      fake.next(answer({ figures: [fig({ issue: 1 }), fig({ key: 'entalpia', kind: 'levels', caption: "Diagramma entalpico della formazione dell'acqua", alt: 'Diagramma', structure: null, levels, issue: 2, afterBlock: 2 })], noFigureReason: null }), answer(keepAll(2)));
+      await sectionFigures(ctx, startTask('section.figures', input));
+      const marks = listChanges(ctx, P).items;
+      assert.deepEqual(marks.map((c) => [c.block, c.issueIds]).sort(), [[1, ['f1']], [3, ['f2']]]);
+      ctx.db.run(`UPDATE tasks SET state = 'succeeded'`);
+      decideChanges(ctx, P, { action: 'undo', ids: [marks.find((c) => c.block === 1)!.id] });
+      const statusOf = (id: string) => ctx.db.get<{ status: string }>('SELECT status FROM review_issues WHERE id = ?', id)!.status;
+      assert.deepEqual([statusOf('f1'), statusOf('f2')], ['open', 'fixed']);
+    });
+
     test('when the pass proposes none, or the section is full, the issue stays open with the reason', async () => {
       seedOutline([['c1', ['s1']]]);
       seedRevision('s1', "L'ammoniaca ha una coppia solitaria.\n\nAltro.");
@@ -4960,9 +5145,9 @@ describe('figures are checked where they are born', () => {
     fake.next(patchAnswer({ changes: [{ block: 0, text: 'Testo uno chiaro.' }] }), answer(checkGood([0])));
     await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', issueIds: ['c1'] }));
     assert.doesNotMatch(fake.calls[0].system ?? '', /FIGURES|Kinds \(/);
-    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo uno con grafico.' }] }));
+    fake.next(patchAnswer({ figures: [], changes: [{ block: 0, text: 'Testo uno con grafico.' }] }), answer(checkGood([0])));
     await sectionRevise(ctx, startTask('section.revise', { nodeId: 's1', instruction: 'Aggiungi un grafico di x^2.' }));
-    assert.match(fake.calls.at(-1)!.system ?? '', /FIGURES[\s\S]*- plot:/);
+    assert.match(fake.calls.at(-2)!.system ?? '', /FIGURES[\s\S]*- plot:/);
   });
 });
 

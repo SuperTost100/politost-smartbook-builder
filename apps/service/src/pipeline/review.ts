@@ -470,9 +470,10 @@ export async function chapterReview(ctx: AppContext, t: TaskContext): Promise<Re
 }
 
 /**
- * Rewrites a section for author instructions or selected issues. An author instruction always becomes a proposal. A fix for
- * issues is applied as the current text when the guards and the cheap check allow it and the head did not change meanwhile;
- * otherwise it waits as a proposal. Changes that would damage the section are dropped and their issues stay open.
+ * Rewrites a section for author instructions or selected issues. Both are applied as the current text, marked as changed by the
+ * AI, when the guards and the cheap check allow it and the head did not change meanwhile; otherwise the text waits as a
+ * proposal with the reason. Of a fix, the changes that would damage the section are dropped and their issues stay open. A
+ * rewrite is applied whole or not at all: with one change refused, the author decides on it as it was written.
  */
 export interface ReviseResult { routed?: { figures?: number; graphs?: number; plots?: number }; resolved?: number; revId?: string; status?: string; reused?: boolean; skipped?: string; findings?: number; reverted?: string[]; checked?: boolean; shrunk?: boolean; figureProblems?: string[]; retry?: number; warning?: string }
 
@@ -568,6 +569,9 @@ function routeIssues(ctx: AppContext, t: TaskContext, p: { nodeId: string; title
   }
   return out.figures || out.graphs || out.plots ? out : undefined;
 }
+
+/** The model gives no reason when it changes nothing, for example because the request would make the text false. */
+const NOTHING_REWRITTEN = 'The AI changed nothing for this rewrite. It may have found the text fine as it is, or your request may have made it say something false. Ask again in other words, or edit the passage by hand.';
 
 export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<ReviseResult> {
   const { projectId } = t.task;
@@ -712,34 +716,60 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
   const isIntro = !findSection(outline?.outline ?? outlineSchema.parse({ chapters: [] }), nodeId);
   const kind = isIntro ? 'chapter-intro' as const : 'section' as const;
 
-  // An author's instruction is taken as written and waits as a proposal. A fix for issues passes the guards first.
+  // Both pass the guards and the check. A fix loses the changes they refuse; a rewrite then waits for the author as written.
   let working = [...blocks];
   let reverted: { block: number; reason: string }[] = [];
   const unresolved = new Map<number, string>();
   let checked: boolean | undefined;
-  if (instructed || !issues.length) {
-    for (const c of data.changes) if (c.block >= 0 && c.block < blocks.length) working[c.block] = c.text.trim();
+  const rewrite = instructed || !issues.length;
+  /** Why the text waits for the author instead of being applied, as one sentence. */
+  let waitReason: string | undefined;
+  const nodeRole = sectionRole(ctx, projectId, nodeId);
+  const lint = (md: string) => lintSection(extractCitations(md, splitBlocks).markdown, { sectionId: nodeId, language: project.language, role: nodeRole });
+  // The context blocks are cut for length; the new text is what is judged, so it goes in whole (a cut proof would look
+  // unfinished and be rejected for that).
+  const clip = (b: string | undefined, max = 1500) => (b === undefined ? '(none)' : b.length > max ? `${b.slice(0, max)}\n${CUT}` : b);
+  const checkOf = (kept: number[], wanted: string, additive: boolean) => runRole(ctx, {
+    role: 'checker',
+    ...fixCheckPrompt({
+      language: project.language, additive, issues: wanted,
+      changes: kept.map((n) => `[B${n}]\nBLOCK BEFORE:\n${clip(blocks[n - 1])}\nOLD:\n${clip(blocks[n])}\nNEW:\n${working[n].trim() ? clip(working[n], 12_000) : '(deleted)'}\nBLOCK AFTER:\n${clip(blocks[n + 1])}`).join('\n\n'),
+    }),
+    schema: fixCheckSchema, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
+  });
+  if (rewrite) {
+    const guarded = applyGuardedChanges(blocks, data.changes, lint);
+    if (guarded.reverted.length) {
+      waitReason = `This rewrite waits for you because ${guarded.reverted[0].reason}.`;
+      for (const c of data.changes) if (c.block >= 0 && c.block < blocks.length) working[c.block] = c.text.trim();
+    } else {
+      working = guarded.blocks;
+      if (guarded.kept.length) {
+        try {
+          const verdict = await checkOf(guarded.kept, `1. The author asked for this rewrite${t.task.input.selection ? ` of the passage "${cut(String(t.task.input.selection), 2000)}"` : ''}: ${t.task.input.instruction || 'write it better'}`, false);
+          checked = true;
+          const harmful = verdict.data.changes.find((c) => c.verdict === 'harmful' && guarded.kept.includes(c.block));
+          const answer = verdict.data.issues.find((i) => i.index === 1);
+          const why = (reason: string) => (reason.trim() ? `: ${reason.trim().replace(/\.$/, '')}` : '');
+          if (harmful) waitReason = `This rewrite waits for you because the check found a problem in it${why(harmful.reason)}.`;
+          else if (answer && !answer.fixed) waitReason = `This rewrite waits for you because the check found that it does not do what you asked${why(answer.reason)}.`;
+          else if (guarded.kept.some((b) => !verdict.data.changes.some((c) => c.block === b))) waitReason = 'This rewrite waits for you because the check gave no verdict on one of its changes.';
+          else if (!answer) waitReason = 'This rewrite waits for you because the check did not say whether it does what you asked.';
+        } catch (err) {
+          // As for a fix: when the check cannot run, the guards alone decide.
+          if (!(err instanceof TaskError) || t.signal.aborted) throw err;
+          checked = false;
+        }
+      }
+    }
   } else {
-    const role = sectionRole(ctx, projectId, nodeId);
-    const lint = (md: string) => lintSection(extractCitations(md, splitBlocks).markdown, { sectionId: nodeId, language: project.language, role });
     const guarded = applyGuardedChanges(blocks, fixable.length ? data.changes : [], lint, { figures: issues.some((i) => i.category === 'figure'), removals: issues.some((i) => i.category === 'program-off') });
     working = guarded.blocks;
     reverted = guarded.reverted;
     if (guarded.kept.length) {
       // One cheap model looks at what is left: a change that breaks the mathematics or removes more than asked is dropped.
-      // The context blocks are cut for length; the new text is what is judged, so it goes in whole (a cut proof would look
-      // unfinished and be rejected for that).
-      const clip = (b: string | undefined, max = 1500) => (b === undefined ? '(none)' : b.length > max ? `${b.slice(0, max)}\n${CUT}` : b);
       try {
-        const verdict = await runRole(ctx, {
-          role: 'checker',
-          ...fixCheckPrompt({
-            language: project.language, additive: grows,
-            issues: fixable.map((i, n) => `${n + 1}. ${adds(i) ? '[add material] ' : ''}[${i.severity}] ${i.message}${i.quote ? ` (at: "${i.quote}")` : ''}${i.suggestion ? ` Suggested fix: ${i.suggestion}` : ''}`).join('\n'),
-            changes: guarded.kept.map((n) => `[B${n}]\nBLOCK BEFORE:\n${clip(blocks[n - 1])}\nOLD:\n${clip(blocks[n])}\nNEW:\n${working[n].trim() ? clip(working[n], 12_000) : '(deleted)'}\nBLOCK AFTER:\n${clip(blocks[n + 1])}`).join('\n\n'),
-          }),
-          schema: fixCheckSchema, projectId, runId: t.task.runId, taskId: t.task.id, signal: t.signal,
-        });
+        const verdict = await checkOf(guarded.kept, fixable.map((i, n) => `${n + 1}. ${adds(i) ? '[add material] ' : ''}[${i.severity}] ${i.message}${i.quote ? ` (at: "${i.quote}")` : ''}${i.suggestion ? ` Suggested fix: ${i.suggestion}` : ''}`).join('\n'), grows);
         checked = true;
         for (const c of verdict.data.changes) {
           if (c.verdict !== 'harmful' || !guarded.kept.includes(c.block) || working[c.block] === blocks[c.block]) continue;
@@ -799,14 +829,15 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
       settleClaims(head.id);
     });
     issuesChanged(ctx, projectId, issues.map((i) => i.id));
-    return { skipped: confirmed.size && !fixable.length ? 'the text already fixes the issues' : 'no change survived the checks', reverted: reasons, ...afterRefusal(true), ...(confirmed.size + settled.closed ? { resolved: confirmed.size + settled.closed } : {}), ...(routed ? { routed } : {}), ...(checked === undefined ? {} : { checked }), ...(figureNotes.length ? { figureProblems: figureNotes } : {}) };
+    return { skipped: confirmed.size && !fixable.length ? 'the text already fixes the issues' : 'no change survived the checks', reverted: reasons, ...(rewrite ? { warning: NOTHING_REWRITTEN } : {}), ...afterRefusal(true), ...(confirmed.size + settled.closed ? { resolved: confirmed.size + settled.closed } : {}), ...(routed ? { routed } : {}), ...(checked === undefined ? {} : { checked }), ...(figureNotes.length ? { figureProblems: figureNotes } : {}) };
   }
 
   const { markdown, citations } = extractCitations(working.filter((b) => b.trim()).join('\n\n'), splitBlocks);
   // Losing more than a fifth of the text is the author's call, unless the fix was about repetition.
   // Image blocks are not text: removing a useless figure does not shrink the section.
   const prose = (md: string) => md.replace(new RegExp(`:::image\\{${IMAGE_ATTRS}\\}\\s*\\n\\s*:::`, 'g'), '').length;
-  const shrunk = !!issues.length && prose(markdown) < prose(head.markdown) * MIN_KEPT_SHARE && !issues.some((i) => i.category === 'repetition' || i.category === 'program-off');
+  const shrunk = prose(markdown) < prose(head.markdown) * MIN_KEPT_SHARE && !issues.some((i) => i.category === 'repetition' || i.category === 'program-off');
+  if (shrunk) waitReason ??= `This ${rewrite ? 'rewrite' : 'fix'} waits for you because it takes out more than ${Math.round((1 - MIN_KEPT_SHARE) * 100)}% of the text of this section.`;
   const answered = fixable.filter((i) => !dropped(i) && !unresolved.has(fixable.indexOf(i)));
   let committed!: ReturnType<typeof commitAiRevision>;
   let stored: string[] = [];
@@ -815,7 +846,8 @@ export async function sectionRevise(ctx: AppContext, t: TaskContext): Promise<Re
     ctx.db.tx(() => {
       let text = markdown;
       ({ markdown: text, stored } = commitFigures(ctx, { projectId, nodeId, built, markdown: text, replace: false, replaced: [] }));
-      committed = commitAiRevision(ctx, { projectId, nodeId, kind, markdown: text, baseRevId: head.id, model: route.model, origin: 'repair', citations, forceProposal: instructed || shrunk || !issues.length, runId: t.task.runId, taskId: t.task.id, format: false });
+      committed = commitAiRevision(ctx, { projectId, nodeId, kind, markdown: text, baseRevId: head.id, model: route.model, origin: 'repair', citations, forceProposal: !!waitReason, waitReason, runId: t.task.runId, taskId: t.task.id, format: false,
+        changes: { reason: rewrite ? 'rewrite' : 'fix', runId: t.task.runId, issues: answered.map((i) => ({ id: i.id, quote: i.quote, blocks: data.changes.filter((c) => c.issues.includes(issues.indexOf(i) + 1) && working[c.block] !== blocks[c.block]).map((c) => c.block) })) } });
       const applied = committed.status === 'current';
       // Formulas a removal took out of this section: other sections in the book refer to them by name from now on.
       if (applied && issues.some((i) => i.category === 'program-off')) {

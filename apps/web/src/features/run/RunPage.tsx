@@ -1,16 +1,15 @@
-import { useParams, useSearchParams } from 'react-router-dom';
-import { useDocumentTitle } from '../../lib/hooks';
+import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { RunView } from './RunView';
 
 export default function RunPage() {
-  const { id } = useParams();
-  // "Open run" after a fix names its run, which is not always the newest one: a fix can join a run that was already going.
-  const asked = useSearchParams()[0].get('run');
-  useDocumentTitle('Run');
+  const { id, runId } = useParams();
+  const { key } = useLocation();
+  const [search] = useSearchParams();
+  // `run/<id>` is the page of one job. Links written before it name the job in `?run=`.
+  const asked = runId ?? search.get('run');
   return (
     <div className="ui-page ui-page--narrow">
-      <h1 className="ui-screen-title">Run</h1>
-      <RunView key={asked} projectId={id!} asked={asked} />
+      <RunView key={asked ?? key} projectId={id!} asked={asked} />
     </div>
   );
 }

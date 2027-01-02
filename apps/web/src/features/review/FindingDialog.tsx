@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { IssueSeverity } from '@smartbuilder/domain';
 import { ApiRequestError, api, errorText } from '../../lib/api';
-import { qk, useContents, useProject } from '../../lib/queries';
+import { qk, reviewKeys, useContents, useFindings } from '../../lib/queries';
 import { readable } from '../../lib/readable';
 import { Dialog } from '../../components/Dialog';
 import { MathText } from '../../components/MathText';
@@ -10,11 +10,10 @@ import { useToast } from '../../components/Toast';
 import './finding.css';
 
 const SEVERITIES: [IssueSeverity, string][] = [
-  ['major', 'Major: wrong or misleading'],
+  ['major', 'Major: wrong or not clear'],
   ['minor', 'Minor: wording or style'],
-  ['blocker', 'Blocker: must not be published'],
+  ['blocker', 'Must fix: wrong enough to mislead the reader'],
 ];
-const DONE = ['completed', 'failed', 'cancelled'];
 
 /** A sentence picked in the Manuscript: the section and the quote are given, and the author only says what is wrong. */
 export interface FindingTarget { nodeId: string; quote: string; /** The selection ran past this sentence. */ several: boolean }
@@ -22,15 +21,15 @@ export interface FindingTarget { nodeId: string; quote: string; /** The selectio
 type Errors = { section?: string; quote?: string; message?: string; form?: string };
 
 /**
- * "Report a problem": files a finding of source `filed` on a section, and with "Add and fix now" sends it to the same fix
- * run as "Fix selected issues". Without a target (the Review page) the author picks the section and pastes the sentence.
+ * "Report a problem": files a finding of source `filed` on a section, and with "Add and fix now" sends it to the AI as Fix
+ * does on the Review screen, so it joins the fix job when one is going. Without a target (the Review page) the author picks the section and pastes the sentence.
  */
 export function FindingDialog({ open, onClose, pid, target }: { open: boolean; onClose: () => void; pid: string; target?: FindingTarget | null }) {
   const qc = useQueryClient();
   const toast = useToast();
   const contents = useContents(pid).data;
   const numbers = contents?.formulaNumbers;
-  const project = useProject(pid);
+  const fixJob = useFindings(pid, false, open).data?.fixJob;
   const id = useId();
   const [nodeId, setNodeId] = useState('');
   const [quote, setQuote] = useState('');
@@ -48,9 +47,6 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
     requestAnimationFrame(() => (target ? messageRef : sectionRef).current?.focus());
   }, [open, target]);
 
-  const run = project.data?.activeRun;
-  const busy = !!run && !DONE.includes(run.status);
-
   const file = useMutation({
     mutationFn: async (fix: boolean) => {
       const issue = await api('POST /api/projects/:id/issues', {
@@ -58,21 +54,16 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
         body: { nodeId: target?.nodeId ?? nodeId, quote: target?.quote ?? quote.trim(), message: message.trim(), suggestion: suggestion.trim() || undefined, severity },
       });
       if (!fix) return null;
-      if (busy) return { started: false, why: 'The fix did not start because another run is in progress. Fix it from Review when that run ends.' };
       try {
-        await api('POST /api/projects/:id/issues/fix', { params: { id: pid }, body: { issueIds: [issue.id] } });
-        return { started: true, why: '' };
+        return { res: await api('POST /api/projects/:id/findings/answer', { params: { id: pid }, body: { answer: 'fix', ids: [issue.id] } }), why: '' };
       } catch (e) {
-        return { started: false, why: `The fix did not start: ${errorText(e)}` };
+        return { res: null, why: `The fix did not start: ${errorText(e)}` };
       }
     },
     onSuccess: (fix) => {
-      void qc.invalidateQueries({ queryKey: qk.issues(pid) });
-      void qc.invalidateQueries({ queryKey: qk.project(pid) });
-      void qc.invalidateQueries({ queryKey: qk.contents(pid) });
-      void qc.invalidateQueries({ queryKey: ['section', pid] });
+      for (const queryKey of [reviewKeys.overview(pid), reviewKeys.lists(pid), qk.issues(pid), qk.project(pid), qk.contents(pid), ['section', pid], qk.runs(pid)]) void qc.invalidateQueries({ queryKey });
       if (!fix) toast('Added to Review.');
-      else if (fix.started) { toast('Added to Review. The fix has started.', { action: { label: 'Open run', to: `/books/${pid}/run` } }); void qc.invalidateQueries({ queryKey: qk.runs(pid) }); }
+      else if (fix.res) toast(fix.res.joined ? 'Added to Review and to the fix job.' : 'Added to Review. The AI is fixing it.', fix.res.run ? { action: { label: 'See the job', to: `/books/${pid}/run/${fix.res.run.id}` } } : undefined);
       else toast(`Added to Review. ${fix.why}`, { tone: 'danger' });
       onClose();
     },
@@ -162,7 +153,7 @@ export function FindingDialog({ open, onClose, pid, target }: { open: boolean; o
             {SEVERITIES.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
           </select>
         </div>
-        {busy && <p className="ui-field__hint">A run is in progress, so Add and fix now adds the finding and leaves the fix for later.</p>}
+        <p className="ui-field__hint">{fixJob ? 'Add and fix now adds the finding to the fix job that is going.' : 'Add and fix now sends the passage and what you wrote here to the AI.'}</p>
         {errors.form && <div className="ui-banner ui-banner--danger" role="alert">{errors.form}</div>}
       </div>
     </Dialog>

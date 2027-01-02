@@ -5,6 +5,8 @@ async function noOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 }
 
+const PANEL = 'What the check against the course program found';
+
 test.describe('course program card', () => {
   test.beforeEach(async ({ page }) => { await mockApi(page); });
 
@@ -138,11 +140,12 @@ test.describe('alignment panel', () => {
   test('checks, selects findings, and applies after a confirm', async ({ page }) => {
     await mockApi(page, { alignment: false });
     await page.goto('/books/p1/review');
-    const panel = page.getByRole('region', { name: 'Course alignment' });
-    await expect(panel.getByText('Compares the outline')).toBeVisible();
-    await expect(panel.getByRole('button', { name: 'Align book' })).toHaveCount(0);
+    const checks = page.getByRole('region', { name: 'Check the book' });
+    await expect(checks.getByText('Compares the outline')).toContainText('It has not run yet.');
+    const panel = page.getByRole('region', { name: PANEL });
+    await expect(panel).toHaveCount(0);
 
-    await panel.getByRole('button', { name: 'Check alignment' }).click();
+    await checks.getByRole('button', { name: 'Check against the course program' }).click();
     for (const group of ['Missing from the book', 'Too thin for the exam', 'Proofs the exam asks', 'Outside the program', 'Order', 'Exam guides']) {
       await expect(panel.getByText(group, { exact: true })).toBeVisible();
     }
@@ -154,13 +157,13 @@ test.describe('alignment panel', () => {
     const order = panel.getByRole('checkbox', { name: /Cannot be applied/ });
     await expect(order).toBeDisabled();
     await expect(order).not.toBeChecked();
-    await expect(panel.getByRole('button', { name: 'Align book (7)' })).toBeEnabled();
+    await expect(panel.getByRole('button', { name: 'Match the book (7)' })).toBeEnabled();
 
     // Leave out the exam guide.
     await panel.getByRole('checkbox', { name: /Chapter 2 has exam questions/ }).uncheck();
-    await expect(panel.getByRole('button', { name: 'Align book (6)' })).toBeEnabled();
+    await expect(panel.getByRole('button', { name: 'Match the book (6)' })).toBeEnabled();
 
-    await panel.getByRole('button', { name: 'Align book (6)' }).click();
+    await panel.getByRole('button', { name: 'Match the book (6)' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Adds 2 sections for missing program items');
     await expect(dialog).toContainText('Removes 1 section from the outline');
@@ -169,7 +172,7 @@ test.describe('alignment panel', () => {
     await expect(dialog).not.toContainText('exam guide');
 
     const post = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/alignment/apply'));
-    await dialog.getByRole('button', { name: 'Align book' }).click();
+    await dialog.getByRole('button', { name: 'Match the book' }).click();
     const body = (await post).postDataJSON() as { reportId: string; findings: number[] };
     expect(body).toEqual({ reportId: 'al2', findings: [0, 1, 2, 3, 4, 5] });
 
@@ -178,25 +181,26 @@ test.describe('alignment panel', () => {
     await removed.getByRole('button', { name: 'Put back' }).click();
     await expect(removed.getByText(/^Put back /)).toBeVisible();
     await expect(removed.getByRole('button', { name: 'Put back' })).toHaveCount(0);
-    await expect(panel.getByRole('button', { name: /Align book/ })).toHaveCount(0);
-    await expect(panel.getByRole('button', { name: 'Check again' })).toBeEnabled();
+    await expect(panel.getByRole('button', { name: /Match the book/ })).toHaveCount(0);
+    await expect(checks.getByRole('button', { name: 'Check against the course program' })).toBeEnabled();
   });
 
-  test('without a program it points to Book setup', async ({ page }) => {
+  test('without a program the check is off and points to Setup', async ({ page }) => {
     await mockApi(page, { program: false });
     await page.goto('/books/p1/review');
-    const panel = page.getByRole('region', { name: 'Course alignment' });
-    await expect(panel.getByText('Add the course program')).toBeVisible();
-    await expect(panel.getByRole('link', { name: 'Open Book setup' })).toHaveAttribute('href', '/books/p1/settings');
-    await expect(panel.getByRole('button', { name: /Check/ })).toHaveCount(0);
+    const checks = page.getByRole('region', { name: 'Check the book' });
+    await expect(checks.getByText('This book has no course program yet.')).toBeVisible();
+    await expect(checks.getByRole('link', { name: 'Add it in Setup' })).toHaveAttribute('href', '/books/p1/settings');
+    await expect(checks.getByRole('button', { name: 'Check against the course program' })).toBeDisabled();
   });
 
   test('a report on an older outline cannot be applied', async ({ page }) => {
     await mockApi(page, { staleReport: true });
     await page.goto('/books/p1/review');
-    const panel = page.getByRole('region', { name: 'Course alignment' });
+    await page.getByRole('button', { name: 'See the result' }).click();
+    const panel = page.getByRole('region', { name: PANEL });
     await expect(panel.getByText('The outline changed after this check')).toBeVisible();
-    await expect(panel.getByRole('button', { name: /Align book/ })).toBeDisabled();
+    await expect(panel.getByRole('button', { name: /Match the book/ })).toBeDisabled();
   });
 });
 
@@ -204,8 +208,9 @@ test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 } });
   test('program card, outline and alignment fit the width', async ({ page }) => {
     await mockApi(page);
-    for (const [path, name] of [['/books/p1/settings', 'Course program'], ['/books/p1/outline', 'Program coverage'], ['/books/p1/review', 'Course alignment']] as const) {
+    for (const [path, name] of [['/books/p1/settings', 'Course program'], ['/books/p1/outline', 'Program coverage'], ['/books/p1/review', PANEL]] as const) {
       await page.goto(path);
+      if (name === PANEL) await page.getByRole('button', { name: 'See the result' }).click();
       await expect(page.getByRole('region', { name })).toBeVisible();
       await noOverflow(page);
     }

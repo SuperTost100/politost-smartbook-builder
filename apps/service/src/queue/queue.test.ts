@@ -515,7 +515,7 @@ test('the outcome of a fix job stays what it was when the job ended, until the j
   db.insert('review_issues', { id: issue, project_id: projectId, source: 'review', severity: 'major', category: 'math', message: 'm', status: 'open', created_at: now() });
   const status = (to: string) => db.run('UPDATE review_issues SET status = ? WHERE id = ?', to, issue);
   let fixes = false;
-  queue.register('section.revise', async () => { if (fixes) status('fixed'); return {}; });
+  queue.register('section.revise', async () => { db.run('UPDATE review_issues SET status = ?, resolution = ? WHERE id = ?', fixes ? 'fixed' : 'open', fixes ? '' : 'The AI fix changed nothing.', issue); return {}; });
   const runId = queue.createRun(projectId, 'regenerate', [{ kind: 'section.revise', key: 'a', label: 'Fix', input: { nodeId: 's1', issueIds: [issue] } }]);
   const outcome = () => { const { done, failed } = queue.runSummary(runId)!.progress!; return { done, failed }; };
   const ended = () => until(() => queue.runSummary(runId)!.status === 'completed');
@@ -546,7 +546,7 @@ test('the outcome of a fix job stays what it was when the job ended, until the j
 test('a fix job that was stopping when the service ended records its outcome at the next start', async () => {
   const { queue, projectId, db } = setup();
   const issue = newId();
-  db.insert('review_issues', { id: issue, project_id: projectId, source: 'review', severity: 'major', category: 'math', message: 'm', status: 'open', created_at: now() });
+  db.insert('review_issues', { id: issue, project_id: projectId, source: 'review', severity: 'major', category: 'math', message: 'm', status: 'open', resolution: 'The AI fix changed nothing.', created_at: now() });
   const runId = queue.createRun(projectId, 'regenerate', [{ kind: 'section.revise', key: 'a', label: 'Fix', input: { nodeId: 's1', issueIds: [issue] } }]);
   db.run(`UPDATE tasks SET state = 'succeeded' WHERE run_id = ?`, runId);
   db.run(`UPDATE runs SET status = 'cancelling' WHERE id = ?`, runId);
@@ -555,6 +555,171 @@ test('a fix job that was stopping when the service ended records its outcome at 
   db.run(`UPDATE review_issues SET status = 'fixed' WHERE id = ?`, issue);
   const run = queue.runSummary(runId)!;
   assert.deepEqual([run.status, run.progress!.done, run.progress!.failed], ['cancelled', 0, 1]);
+});
+
+// ---------- a fix that joins a job (Q5 of the redesign) ----------
+
+/** A fix job whose tasks wait until the test lets them go. `overlap` is true once two tasks of one section ran together. */
+function fixJob(pool = 4) {
+  const s = setup();
+  const queue = new Queue(s.db, s.events, () => pool);
+  const order: string[] = [];
+  const release = new Map<string, (how?: 'fail') => void>();
+  const active = new Map<string, number>();
+  const seen = { overlap: false };
+  const handler = async (t: { task: { key: string; input: Record<string, unknown> } }) => {
+    const subject = String(t.task.input.questionId ?? t.task.input.nodeId);
+    active.set(subject, (active.get(subject) ?? 0) + 1);
+    if (active.get(subject)! > 1) seen.overlap = true;
+    order.push(t.task.key);
+    const how = await new Promise<'fail' | undefined>((r) => release.set(t.task.key, r));
+    active.set(subject, active.get(subject)! - 1);
+    if (how === 'fail') throw new TaskError('no', 'fatal');
+    return {};
+  };
+  for (const k of ['section.revise', 'question.revise', 'question.verify', 'figure.plot']) queue.register(k, handler);
+  const fix = (key: string, nodeId: string, deps: string[] = []) => ({ kind: 'section.revise', key, label: key, input: { nodeId, issueIds: [key] }, deps });
+  const state = (runId: string, key: string) => queue.tasks(runId).find((t) => t.label === key)!.state;
+  const done = async (key: string, how?: 'fail') => { await until(() => release.has(key)); release.get(key)!(how); };
+  const settle = () => new Promise((r) => setTimeout(r, 60));
+  return { ...s, queue, order, release, seen, fix, state, done, settle };
+}
+
+test('a joined task of the same section waits for the one that runs, and another section starts at once', async () => {
+  const j = fixJob();
+  const runId = j.queue.createRun(j.projectId, 'regenerate', [j.fix('a', 's1')]);
+  j.queue.start();
+  await until(() => j.release.has('a'));
+  assert.equal(j.queue.join(runId, j.projectId, [j.fix('b', 's1'), j.fix('c', 's2')]), true);
+  await until(() => j.release.has('c'));
+  await j.settle();
+  assert.equal(j.state(runId, 'b'), 'queued');
+  await j.done('a');
+  await j.done('b');
+  await j.done('c');
+  await until(() => j.queue.runSummary(runId)!.status === 'completed');
+  await j.queue.stop();
+  assert.equal(j.seen.overlap, false);
+});
+
+test('a joined task runs after the check that follows the first fix, and a failure before it does not hold it', async () => {
+  const j = fixJob();
+  const q = (kind: string, key: string, deps: string[] = []) => ({ kind, key, label: key, input: { questionId: 'q1', issueIds: [key] }, deps });
+  const runId = j.queue.createRun(j.projectId, 'regenerate', [q('question.revise', 'qfix1'), q('question.verify', 'check1', ['qfix1'])]);
+  j.queue.start();
+  await until(() => j.release.has('qfix1'));
+  j.queue.join(runId, j.projectId, [q('question.revise', 'qfix2'), q('question.verify', 'check2', ['qfix2'])]);
+  for (const key of ['qfix1', 'check1', 'qfix2', 'check2']) await j.done(key);
+  await until(() => j.queue.runSummary(runId)!.status === 'completed');
+  assert.deepEqual(j.order, ['qfix1', 'check1', 'qfix2', 'check2']);
+
+  // The first fix fails, so its check never runs. The task that joined still does.
+  const other = j.queue.createRun(j.projectId, 'regenerate', [q('question.revise', 'x1'), q('question.verify', 'xcheck1', ['x1'])]);
+  await until(() => j.release.has('x1'));
+  j.queue.join(other, j.projectId, [q('question.revise', 'x2')]);
+  await j.done('x1', 'fail');
+  await j.done('x2');
+  await until(() => j.queue.runSummary(other)!.status === 'failed');
+  await j.queue.stop();
+  assert.equal(j.state(other, 'x2'), 'succeeded');
+  assert.equal(j.state(other, 'xcheck1'), 'cancelled');
+  assert.equal(j.seen.overlap, false);
+});
+
+test('work a fix queues for its section does not run next to a joined task', async () => {
+  const j = fixJob();
+  j.queue.register('section.first', async (t) => {
+    await new Promise<void>((r) => j.release.set('first', () => r()));
+    t.enqueue([{ ...j.fix('retry', 's1', [t.task.id]) }]);
+    return {};
+  });
+  const runId = j.queue.createRun(j.projectId, 'regenerate', [{ kind: 'section.first', key: 'first', label: 'first', input: { nodeId: 's1', issueIds: ['i'] } }]);
+  j.queue.start();
+  await until(() => j.release.has('first'));
+  j.queue.join(runId, j.projectId, [j.fix('joined', 's1')]);
+  await j.done('first');
+  await until(() => j.order.length === 1);
+  await j.settle();
+  assert.equal(j.order.length, 1);
+  const [now] = j.order;
+  await j.done(now!);
+  await j.done(now === 'joined' ? 'retry' : 'joined');
+  await until(() => j.queue.runSummary(runId)!.status === 'completed');
+  await j.queue.stop();
+  assert.equal(j.seen.overlap, false);
+});
+
+test('a job that is ending either takes the joined work or has ended, and nothing is lost or opened again', async () => {
+  for (let round = 0; round < 25; round++) {
+    const j = fixJob();
+    const runId = j.queue.createRun(j.projectId, 'regenerate', [j.fix('a', 's1')]);
+    j.queue.start();
+    await until(() => j.release.has('a'));
+    j.release.get('a')!();
+    // Somewhere between the end of the last task and the settling of the job.
+    for (let i = 0; i < round % 5; i++) await new Promise((r) => setImmediate(r));
+    const joined = j.queue.join(runId, j.projectId, [j.fix('b', 's1')]);
+    if (joined) {
+      await j.done('b');
+      await until(() => j.queue.runSummary(runId)!.status === 'completed');
+      assert.equal(j.state(runId, 'b'), 'succeeded');
+    } else {
+      assert.equal(j.queue.runSummary(runId)!.status, 'completed');
+      assert.equal(j.queue.tasks(runId).length, 1);
+    }
+    await j.queue.stop();
+  }
+  const j = fixJob();
+  const runId = j.queue.createRun(j.projectId, 'regenerate', [j.fix('a', 's1')]);
+  j.queue.start();
+  await j.done('a');
+  await until(() => j.queue.runSummary(runId)!.status === 'completed');
+  assert.equal(j.queue.join(runId, j.projectId, [j.fix('b', 's1')]), false);
+  assert.equal(j.queue.tasks(runId).length, 1);
+  await j.queue.stop();
+});
+
+test('a paused job takes joined work and stays paused, and a cancelling one refuses it', async () => {
+  const j = fixJob();
+  const runId = j.queue.createRun(j.projectId, 'regenerate', [j.fix('a', 's1')]);
+  j.queue.start();
+  await until(() => j.release.has('a'));
+  j.queue.pause(runId);
+  assert.equal(j.queue.join(runId, j.projectId, [j.fix('b', 's2')]), true);
+  assert.equal(j.queue.runSummary(runId)!.status, 'pausing');
+  await j.done('a');
+  await until(() => j.queue.runSummary(runId)!.status === 'paused');
+  j.queue.join(runId, j.projectId, [j.fix('c', 's3')]);
+  await j.settle();
+  assert.equal(j.queue.runSummary(runId)!.status, 'paused');
+  assert.deepEqual([j.state(runId, 'b'), j.state(runId, 'c')], ['queued', 'queued']);
+  j.queue.resume(runId);
+  await until(() => j.release.has('b') && j.release.has('c'));
+  j.queue.cancel(runId);
+  assert.equal(j.queue.join(runId, j.projectId, [j.fix('d', 's4')]), false);
+  await j.done('b');
+  await j.done('c');
+  await until(() => j.queue.runSummary(runId)!.status === 'cancelled');
+  await j.queue.stop();
+});
+
+test('an older fix job that is retried does not rewrite a section next to the newer one', async () => {
+  const j = fixJob();
+  const old = j.queue.createRun(j.projectId, 'regenerate', [j.fix('a', 's1')]);
+  j.queue.start();
+  await j.done('a', 'fail');
+  await until(() => j.queue.runSummary(old)!.status === 'failed');
+  j.release.delete('a');
+  const next = j.queue.createRun(j.projectId, 'regenerate', [j.fix('b', 's1')]);
+  await until(() => j.release.has('b'));
+  j.queue.retry(old);
+  await j.settle();
+  assert.equal(j.state(old, 'a'), 'queued');
+  await j.done('b');
+  await j.done('a');
+  await until(() => j.queue.runSummary(old)!.status === 'completed' && j.queue.runSummary(next)!.status === 'completed');
+  await j.queue.stop();
+  assert.equal(j.seen.overlap, false);
 });
 
 test('a task still working in a job that was stopping when the service ended is over at the next start, and nothing of the job waits', async () => {

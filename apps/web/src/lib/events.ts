@@ -5,7 +5,7 @@ import { apiUrl } from './api';
 
 const EVENT_TYPES: ServiceEvent['type'][] = [
   'task.state', 'task.progress', 'run.state', 'resource.state', 'link.state', 'content.saved', 'proposal.created', 'proposal.decided',
-  'issue.created', 'issue.updated', 'question.updated', 'asset.updated', 'enrichment.updated', 'outline.created', 'export.ready', 'log',
+  'issue.created', 'issue.updated', 'question.updated', 'change.decided', 'asset.updated', 'enrichment.updated', 'outline.created', 'export.ready', 'log',
 ];
 
 /**
@@ -30,12 +30,27 @@ const INVALIDATE: Record<string, string[]> = {
   'issue.created': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects'],
   'issue.updated': ['issues', 'issue-quotes', 'contents', 'section', 'project', 'projects', 'changes'],
   'question.updated': ['questions', 'topics', 'changes', 'project', 'projects'],
+  'change.decided': ['changes'],
   'asset.updated': ['assets', 'preview'],
   'enrichment.updated': ['enrichments'],
   'resource.state': ['resources', 'pages', 'page', 'source-index', 'links', 'project', 'projects'],
   'link.state': ['links', 'resources', 'pages', 'page', 'project', 'projects'],
   'outline.created': ['outline', 'contents', 'topics', 'project', 'projects'],
   'export.ready': ['exports', 'project', 'projects'],
+};
+
+/**
+ * The Review screen and the page of a job. While a job works, its tasks refresh the counts and the job; the lists only change with a finding,
+ * or when a task that was fixing one ends (`letsGoOfFindings`).
+ */
+const REVIEW_KEYS: Record<string, string[]> = {
+  'task.state': ['findings', 'job', 'job-pieces'],
+  'run.state': ['findings', 'finding-list', 'finding', 'job', 'job-pieces'],
+  'issue.created': ['findings', 'finding-list'],
+  'issue.updated': ['findings', 'finding-list', 'finding', 'job', 'job-pieces'],
+  // A save reads the text rules again, which can delete, add or change findings without an event of their own.
+  'content.saved': ['findings', 'finding-list', 'finding'],
+  'proposal.decided': ['findings', 'finding-list', 'finding'],
 };
 
 /**
@@ -49,6 +64,19 @@ export function refreshKeys(qc: QueryClient, keys: Iterable<QueryKey>): QueryKey
   const busy = new Set([...hit].filter((q) => q.state.fetchStatus === 'fetching'));
   void qc.invalidateQueries({ predicate: (q) => hit.has(q) && !busy.has(q) });
   return [...busy].map((q) => q.queryKey);
+}
+
+/**
+ * A task of a kind that fixes findings has ended. A finding it held takes answers again, also when the task failed and neither
+ * the finding nor the run changed. Checks and the writing of a book end tasks by the hundred, and those hold no finding.
+ */
+function letsGoOfFindings(raw: string): boolean {
+  try {
+    const { state, kind } = (JSON.parse(raw) as Partial<ServiceEvent>).data ?? {};
+    return /^(succeeded|failed|cancelled|skipped)$/.test(String(state)) && /^(section\.(revise|figures)|question\.revise|figure\.plot|enrich\.graph)$/.test(String(kind));
+  } catch {
+    return false;
+  }
 }
 
 function taskState(raw: string): unknown {
@@ -68,10 +96,11 @@ export function eventKeys(name: string, raw: string): string[] {
     /* the type may only be in the SSE event name */
   }
   type = type && type in INVALIDATE ? type : (name !== 'message' ? name : undefined);
-  const keys = type && INVALIDATE[type] ? [...INVALIDATE[type]] : [];
+  const keys = type && INVALIDATE[type] ? [...INVALIDATE[type], ...(REVIEW_KEYS[type] ?? [])] : [];
   // Safety net: whatever a finished task wrote, the screens showing it refresh even if its own event is missing.
   const state = type === 'task.state' ? taskState(raw) : undefined;
   if (state === 'succeeded') keys.push(...TASK_SUCCEEDED_KEYS);
+  if (type === 'task.state' && letsGoOfFindings(raw)) keys.push('finding-list', 'finding');
   // A task that ends lets go of the issues it was fixing, also while its run goes on.
   if (['succeeded', 'failed', 'cancelled', 'skipped'].includes(String(state))) keys.push('issues', 'section');
   return keys;

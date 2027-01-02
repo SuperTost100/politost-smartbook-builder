@@ -12,7 +12,7 @@ import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  countUnresolvedBlockers, currentHead, getExport, getIssue, getProject, insertIssue, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
+  countUnresolvedBlockers, currentHead, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
 } from '../repo/index.ts';
 import { deps } from './deps.ts';
 import { idParam, parse, projectOf } from './util.ts';
@@ -87,6 +87,56 @@ export function closeGoneCompileNotes(ctx: AppContext, projectId: string, input:
   issuesChanged(ctx, projectId, gone);
 }
 
+
+/** Compiles the whole book and brings the findings of Review in line with it. */
+function checkPackage(ctx: AppContext, projectId: string): { compiled: CompiledBook; stored: { ids: string[]; noPlace: number } } {
+  const input = loadBookInput(ctx, projectId);
+  const compiled = deps.compileBook(input);
+  closeGoneCompileNotes(ctx, projectId, input, compiled.findings);
+  return { compiled, stored: storePackageFindings(ctx, projectId, compiled.findings) };
+}
+
+/**
+ * Stores the findings of the whole-book compile that matter for the export (minor ones do not) as open lint issues on their
+ * section or question, and returns the open issues that stand for them. One already open for the same rule and passage is
+ * reused, and one proposed there is left to its proposal. A major one that the author accepted or dismissed is not asked
+ * again. A blocker is: the export stays closed for it whatever the answer was, so hiding it would leave the author without a
+ * reason. `noPlace` counts the findings in files that no section or question writes.
+ */
+export function storePackageFindings(ctx: AppContext, projectId: string, all: LintFinding[]): { ids: string[]; noPlace: number } {
+  // The notes about graphs are kept by syncGraphNotes.
+  const findings = all.filter((f) => f.severity !== 'minor' && !GRAPH_RULES.includes(f.rule));
+  const files = locateFiles(ctx, projectId, findings.map((f) => f.file));
+  const ids: string[] = [];
+  const created: string[] = [];
+  let noPlace = 0;
+  ctx.db.tx(() => {
+    for (const f of findings) {
+      const target = files[f.file]?.target;
+      if (!target) { noPlace++; continue; }
+      const questionId = 'questionId' in target ? target.questionId : null;
+      const nodeId = questionId ? ctx.db.get<{ chapter_id: string | null }>('SELECT chapter_id FROM questions WHERE id = ?', questionId)?.chapter_id ?? null : (target as { nodeId: string }).nodeId;
+      const known = ctx.db.all<{ id: string; category: string; quote: string; status: string; message: string }>(
+        `SELECT id, category, quote, status, message FROM review_issues WHERE project_id = ? AND source = 'lint' AND status != 'fixed' AND ${questionId ? 'question_id = ?' : 'node_id = ? AND question_id IS NULL'}`, projectId, questionId ?? nodeId)
+        .filter((i) => i.category === f.rule || i.category === `compile:${f.rule}`);
+      const waits = (status: string) => known.find((i) => i.status === status && (!f.quote || sameQuote(i.quote, f.quote)));
+      const open = waits('open');
+      if (open) { if (!ids.includes(open.id)) ids.push(open.id); continue; }
+      // A fix that waits as a proposal stands for the problem: no second finding, and nothing to fix again.
+      if (waits('proposed')) continue;
+      if (f.severity !== 'blocker' && known.some((i) => i.status !== 'open' && (f.quote ? sameQuote(i.quote, f.quote) : i.message === f.message))) continue;
+      const id = newId();
+      ctx.db.insert('review_issues', {
+        id, project_id: projectId, node_id: nodeId, question_id: questionId, rev_id: null, source: 'lint', severity: f.severity,
+        category: `compile:${f.rule}`, quote: f.quote ?? '', message: f.message, suggestion: FIX_HINTS[f.rule] ?? '', status: 'open', resolution: '', created_at: now(),
+      });
+      ids.push(id);
+      created.push(id);
+    }
+  });
+  issuesChanged(ctx, projectId, created);
+  return { ids, noPlace };
+}
 
 /** The compile rules about a graph. Their findings are in grafici.json, which no section writes, so the chapter review never sees them. */
 const GRAPH_RULES = GRAPH_NOTE_CATEGORIES.map((c) => c.slice('compile:'.length));
@@ -310,44 +360,21 @@ export function registerReviewRoutes(app: FastifyInstance, ctx: AppContext) {
 
   // ---------- validation ----------
 
+  // What the check finds is a finding like any other, so it waits in Review for an answer (N15 of the redesign).
   app.post('/api/projects/:id/validate', async (req): Promise<ValidationReport> => {
     const projectId = projectOf(ctx, req);
-    const input = loadBookInput(ctx, projectId);
-    const compiled = deps.compileBook(input);
-    closeGoneCompileNotes(ctx, projectId, input, compiled.findings);
-    return withFiles(ctx, projectId, buildReport(compiled));
+    const { compiled, stored } = checkPackage(ctx, projectId);
+    const held = issuesBeingFixed(ctx, projectId);
+    const waiting = stored.ids.filter((id) => !held.has(id)).map((id) => getIssue(ctx, id));
+    return { ...withFiles(ctx, projectId, buildReport(compiled)), review: { toAnswer: waiting.length, mustFix: waiting.filter((i) => i.severity === 'blocker').length, noPlace: stored.noPlace } };
   });
 
-  // Errors and warnings of the validation, sent to the same AI fix as "Fix selected issues": each finding becomes an open
-  // lint issue on its section or question (reusing one already open for the same rule and passage), and the run fixes them.
+  // The findings of the check, sent to the same AI fix as the ones of Review.
   app.post('/api/projects/:id/validate/fix', async (req) => {
     const projectId = projectOf(ctx, req);
-    const input = loadBookInput(ctx, projectId);
-    const compiled = deps.compileBook(input);
-    closeGoneCompileNotes(ctx, projectId, input, compiled.findings);
-    const findings = compiled.findings.filter((f) => f.severity !== 'minor');
-    const files = locateFiles(ctx, projectId, findings.map((f) => f.file));
-    const issueIds: string[] = [];
-    ctx.db.tx(() => {
-      for (const f of findings) {
-        const target = files[f.file]?.target;
-        if (!target) continue;
-        const questionId = 'questionId' in target ? target.questionId : null;
-        const nodeId = questionId ? ctx.db.get<{ chapter_id: string | null }>('SELECT chapter_id FROM questions WHERE id = ?', questionId)?.chapter_id ?? null : (target as { nodeId: string }).nodeId;
-        const open = ctx.db.all<{ id: string; category: string; quote: string }>(
-          `SELECT id, category, quote FROM review_issues WHERE project_id = ? AND source = 'lint' AND status = 'open' AND ${questionId ? 'question_id = ?' : 'node_id = ? AND question_id IS NULL'}`, projectId, questionId ?? nodeId);
-        const same = open.find((i) => (i.category === f.rule || i.category === `compile:${f.rule}`) && (!f.quote || sameQuote(i.quote, f.quote)));
-        if (same) { if (!issueIds.includes(same.id)) issueIds.push(same.id); continue; }
-        const id = newId();
-        ctx.db.insert('review_issues', {
-          id, project_id: projectId, node_id: nodeId, question_id: questionId, rev_id: null, source: 'lint', severity: f.severity,
-          category: `compile:${f.rule}`, quote: f.quote ?? '', message: f.message, suggestion: FIX_HINTS[f.rule] ?? '', status: 'open', resolution: '', created_at: now(),
-        });
-        issueIds.push(id);
-      }
-    });
-    if (!issueIds.length) throw new HttpError(409, 'nothing_to_fix', 'Validation found nothing the AI can fix.', 'The remaining findings are in generated files; fix the section or question they come from.');
-    return deps.startRun(ctx, projectId, 'regenerate', { issueIds });
+    const { stored } = checkPackage(ctx, projectId);
+    if (!stored.ids.length) throw new HttpError(409, 'nothing_to_fix', 'The check found nothing the AI can fix.', 'The remaining findings are in generated files; fix the section or question they come from.');
+    return deps.startRun(ctx, projectId, 'regenerate', { issueIds: stored.ids });
   });
 
   // ---------- exports ----------

@@ -469,4 +469,24 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX ai_changes_node ON ai_changes(node_id, state);
   CREATE INDEX ai_changes_run ON ai_changes(run_id);
   `,
+  // 19: what following a passage through later saves needs (repo/changeTracking.ts), and why a rewrite waits for the author.
+  // block is the place of the passage in the current text from now on.
+  `
+  -- A live change holds the blocks [block, block_end) of the current text.
+  ALTER TABLE ai_changes ADD COLUMN block_end INTEGER NOT NULL DEFAULT 0;
+  -- The later AI changes that rewrote part of it, as [{id, head, tail}]: how many blocks of that change's "before" stand before and after this passage.
+  ALTER TABLE ai_changes ADD COLUMN covered_by TEXT;
+  -- The order of the live changes of a section in the text. Two removed passages can share one place.
+  ALTER TABLE ai_changes ADD COLUMN ord INTEGER NOT NULL DEFAULT 0;
+  -- The evidence notes of the blocks of "before", keyed by block within it, so Undo puts them back too.
+  ALTER TABLE ai_changes ADD COLUMN citations TEXT NOT NULL DEFAULT '{}';
+  CREATE INDEX ai_changes_question ON ai_changes(question_id, state);
+  ALTER TABLE content_revisions ADD COLUMN wait_reason TEXT;
+  `,
+  // 20: when an accepted proposal became the current text. Null for text that was current from the moment it was written.
+  `
+  ALTER TABLE content_revisions ADD COLUMN applied_at TEXT;
+  -- Finds the latest one without reading the texts, which are long.
+  CREATE INDEX content_applied ON content_revisions(project_id, applied_at) WHERE applied_at IS NOT NULL;
+  `,
 ];

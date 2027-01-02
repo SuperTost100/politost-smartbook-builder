@@ -508,25 +508,12 @@ test('a book list with only archived books does not say there are none', async (
   await expect(page.getByRole('button', { name: 'Show 1 archived book' })).toBeVisible();
 });
 
-test('the Run page has its own title', async ({ page }) => {
+test('the page of a job has its own title, the name of the job', async ({ page }) => {
   await mockApi(page);
   await page.goto('/books/p1/sources');
   await expect(page).toHaveTitle('Sources · Smart Builder');
   await page.goto('/books/p1/run');
-  await expect(page).toHaveTitle('Run · Smart Builder');
-});
-
-test('a review that waits for a missing model says why and does not say Reviewing', async ({ page }) => {
-  await mockApi(page);
-  const run = { id: 'r7', projectId: 'p1', kind: 'review', status: 'waiting', createdAt: ago(4), finishedAt: null, counts: { waiting: 1 }, waiting: { taskId: 't', reason: 'Codex is not signed in.', action: 'Run codex login in a terminal, then press Continue.', kind: 'author', retryAt: null }, warnings: [] };
-  await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: run }));
-  await page.goto('/books/p1/review');
-  const banner = page.getByRole('status').filter({ hasText: 'The review is waiting for you.' });
-  await expect(banner).toContainText('Codex is not signed in. Run codex login in a terminal, then press Continue.');
-  await expect(page.getByText('Reviewing…')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Run review' }).first()).toBeDisabled();
-  await banner.getByRole('link', { name: 'Open run' }).click();
-  await expect(page).toHaveURL(/\/books\/p1\/run$/);
+  await expect(page).toHaveTitle('Writing the book · Smart Builder');
 });
 
 test('an empty file in an upload does not keep the others out', async ({ page, request }) => {

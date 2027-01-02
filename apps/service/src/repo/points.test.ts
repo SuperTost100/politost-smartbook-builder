@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { newId, now } from '../db/db.ts';
 import type { TaskSpec } from '../queue/queue.ts';
 import { projectBody, startApp, type TestApp } from '../routes/testkit.ts';
+import { UNDONE_BY_AUTHOR } from './changeTracking.ts';
 import { getProjectSummary } from './projects.ts';
 
 let t: TestApp;
@@ -43,7 +44,8 @@ test('a fix job counts findings, grows when a fix joins it, and says which could
   ]);
   for (const key of ['a', 'b', 'q']) set(run, key, 'succeeded');
   // The author opened this one again with Undo: the job did fix it.
-  t.ctx.db.insert('ai_changes', { id: newId(), project_id: pid, reason: 'fix', run_id: run, issue_ids: [undone], before: 'a', after: 'b', state: 'undone', created_at: now() });
+  t.ctx.db.update('review_issues', stuck, { resolution: 'The AI fix did not resolve it: the sign is still wrong.' });
+  t.ctx.db.update('review_issues', undone, { resolution: UNDONE_BY_AUTHOR });
   assert.deepEqual(job(run), { title: 'Fixing 5 findings', progress: { unit: 'finding', total: 5, done: 2, now: 1, queued: 1, failed: 1 } });
 
   t.ctx.queue.addTasks(run, pid, [fix('d', [later])]);
@@ -51,8 +53,7 @@ test('a fix job counts findings, grows when a fix joins it, and says which could
 
   // The check undid the fix of the exercise and opened its finding again.
   set(run, 'qv', 'succeeded', { result: { ok: false, restored: true, reopened: 1 } });
-  t.ctx.db.update('review_issues', checked, { status: 'open' });
-  t.ctx.db.insert('ai_changes', { id: newId(), project_id: pid, reason: 'fix', run_id: run, issue_ids: [checked], before: 'a', after: 'b', state: 'undone', created_at: now() });
+  t.ctx.db.update('review_issues', checked, { status: 'open', resolution: 'The AI fix was undone because the check after it failed: the result differs.' });
   assert.deepEqual(job(run).progress, { unit: 'finding', total: 6, done: 2, now: 0, queued: 2, failed: 2 });
 
   // Stop gives the findings in the queue back: they were not tried, so they did not fail.
@@ -112,9 +113,11 @@ test('the points of a book: the approval it waits for, the findings nobody holds
     t.ctx.db.insert('content_revisions', { id: newId(), project_id: pid, node_id: node, kind: 'section', markdown: 'x', origin, status: 'current', created_at: at, ...more });
   rev('s1', 'ai', '2026-12-01T10:00:00.000Z');
   rev('s2', 'human', '2026-12-02T10:00:00.000Z');
-  rev('s2', 'ai', '2026-12-05T10:00:00.000Z', { status: 'proposal' });
+  rev('s2', 'ai', '2026-12-02T11:00:00.000Z', { status: 'proposal' });
   let points = getProjectSummary(t.ctx, pid).points!;
   assert.deepEqual([points.textChanged, points.rewrites], [{ at: '2026-12-02T10:00:00.000Z', by: 'author' }, 1], 'a rewrite that waits is not in the text yet');
+  t.ctx.db.run(`UPDATE content_revisions SET status = 'current', applied_at = '2026-12-02T12:00:00.000Z' WHERE project_id = ? AND status = 'proposal'`, pid);
+  assert.deepEqual(getProjectSummary(t.ctx, pid).points!.textChanged, { at: '2026-12-02T12:00:00.000Z', by: 'ai' }, 'an accepted rewrite changed the text when it was accepted');
   const q = (await t.req('POST', `/api/projects/${pid}/questions`, { kind: 'exercise', statement: 'Quanto vale?', solution: '2', difficulty: 'facile', topicIds: [], chapterId: 'c1' })).body;
   t.ctx.db.run(`UPDATE question_revisions SET created_at = '2026-12-03T10:00:00.000Z', origin = 'format' WHERE question_id = ?`, q.id);
   assert.deepEqual(getProjectSummary(t.ctx, pid).points!.textChanged, { at: '2026-12-03T10:00:00.000Z', by: 'builder' });

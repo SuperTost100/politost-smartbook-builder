@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { jobView } from './jobMock';
+import type { RunSummary } from '@smartbuilder/domain';
 
 const FIXTURE = join(import.meta.dirname ?? new URL('.', import.meta.url).pathname, '../../../fixtures/sample.md');
 const H = { 'x-smartbuilder': '1' };
@@ -401,9 +403,11 @@ test('a quota wait shows when it resumes and offers no Continue or Skip', async 
   const task = { id: 't-q', runId: 'r-quota', kind: 'draft', label: 'Draft 1.1', state: 'retry_wait', attempts: 1, provider: 'claude', error: null, waitReason: waiting.reason, startedAt: null, finishedAt: null };
   await page.route(`**/api/projects/${bookId}/runs`, (route) => route.request().method() === 'GET' ? route.fulfill({ json: [run] }) : route.fallback());
   await page.route('**/api/runs/r-quota', (route) => route.fulfill({ json: { ...run, tasks: [task], usage: [] } }));
+  await page.route('**/api/runs/r-quota/job', (route) => route.fulfill({ json: jobView(run as RunSummary) }));
   await page.goto(`/books/${bookId}/run`);
-  const section = page.getByRole('region', { name: 'Waiting for provider quota' });
-  await expect(section).toContainText('Waiting for claude quota — resumes at');
+  const section = page.getByRole('region', { name: 'Waiting for a provider limit' });
+  await expect(section).toContainText(/The provider limit resets (today|tomorrow) at \d\d:\d\d/);
+  await expect(section).toContainText('The provider limit was reached.');
   await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Skip' })).toHaveCount(0);
 });
