@@ -218,6 +218,24 @@ test('the screen fits a phone, with a chapter and a section open', async ({ page
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
 
+test('a conflict met low on the page shows where the author types, and the approval says what it waits for', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await page.goto('/books/p1/outline');
+  await openChapter(page, /Limiti e continuità/);
+  await page.getByRole('button', { name: 'Edit section 1.4' }).click();
+  await page.evaluate(async (outline) => { await fetch('/api/projects/p1/outline', { method: 'PUT', body: JSON.stringify({ outline, baseRevId: 'o1' }) }); }, mockData().outline);
+  const title = page.getByLabel('Title of section 1.4');
+  await title.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  await title.fill('La mia versione');
+  const banner = page.getByRole('alert').filter({ hasText: 'The outline changed somewhere else' });
+  await expect(banner).toBeInViewport({ ratio: 1 });
+  await expect(title).toBeInViewport();
+  await expect(title).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Approve outline' })).toHaveAccessibleDescription('The outline changed somewhere else, so it cannot be approved yet.');
+  await page.getByRole('button', { name: 'Approve outline' }).scrollIntoViewIfNeeded();
+  await expect(banner).toBeInViewport({ ratio: 1 });
+});
+
 test('the two answers to a conflict wait for each other', async ({ page }) => {
   await page.goto('/books/p1/outline');
   await openChapter(page, /Limiti e continuità/);

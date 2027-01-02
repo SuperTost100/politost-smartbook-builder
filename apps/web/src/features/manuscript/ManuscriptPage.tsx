@@ -8,6 +8,7 @@ import { api, describeError, errorText, isNotFound } from '../../lib/api';
 import { resolveAssetFrom } from '../../lib/assets';
 import { OPEN_ISSUE, QUOTE_NOTE, blockOfIssue, figureNumber, imageFilename, mapSection, quoteState, type MappedBlock } from '../../lib/blocks';
 import { plural, runTitle } from '../../lib/format';
+import { goneName } from '../../lib/outline';
 import { useBookId, useDocumentTitle, useFocusWhenLost } from '../../lib/hooks';
 import { qk, useAssets, useContents, useProject, useResources, useRuns } from '../../lib/queries';
 import { BOX_WORDS } from '../../reader/render';
@@ -113,6 +114,7 @@ export default function ManuscriptPage() {
   const editor = useSectionEditor(pid, nodeId ?? '', section);
   // An address that names no section of the outline: there is nothing to preview, to illustrate or to bring back with a reload.
   const missing = isNotFound(sectionQ.error);
+  const removed = useQuery({ queryKey: [...qk.outlineRemoved(pid), 'address'], queryFn: () => api('GET /api/projects/:id/outline/removed', { params: { id: pid } }), enabled: missing, staleTime: 0 }).data?.find((n) => n.nodeId === nodeId);
 
   useEffect(() => { setSel(null); setPick(null); setPanel(null); setFocusIdx(0); setFigureAt(null); setAddFigureAt(null); }, [nodeId]);
 
@@ -420,8 +422,8 @@ export default function ManuscriptPage() {
             {sectionQ.isLoading && <div className="ms-sheet"><div className="ui-skeleton" style={{ height: 36, width: '60%' }} /><div className="ui-skeleton" style={{ height: 220 }} /></div>}
             {missing && (
               <div className="ui-empty">
-                <p className="ui-empty__text">{describeError(sectionQ.error).message}</p>
-                <div className="ui-row"><Link className="ui-btn" to={`/books/${pid}/manuscript`}>Open the first section</Link><Link className="ui-btn" to="/">All books</Link></div>
+                <p className="ui-empty__text">{removed ? `${goneName(removed)} was taken out of the outline. Nothing of it was deleted, and you can put it back from Removed sections in Outline.` : describeError(sectionQ.error).message}</p>
+                <div className="ui-row">{removed && <Link className="ui-btn" to={`/books/${pid}/outline#ol-removed`}>See the removed sections</Link>}<Link className="ui-btn" to={`/books/${pid}/manuscript`}>Open the first section</Link><Link className="ui-btn" to="/">All books</Link></div>
               </div>
             )}
             {sectionQ.error && !missing && <LoadError error={sectionQ.error} />}
