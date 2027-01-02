@@ -53,7 +53,7 @@ export interface BookPoints {
   garbledQuestions: number;
   /** When the text of a section or a question last changed, and who changed it. Null while nothing is written. */
   textChanged: { at: string; by: 'author' | 'ai' | 'builder'; /** The job that made the change, when one did. */ runId?: string } | null;
-  /** The latest export, and how many sections changed after the latest final one. */
+  /** The latest export, and how many sections, introductions and questions changed after the latest final one, with the outline as one more. */
   lastExport: { id: string; createdAt: string; approved: boolean } | null;
   /** When the latest final export was made, also when a draft came after it. Null before the first. Optional so older fixtures still type. */
   lastFinalExport?: string | null;

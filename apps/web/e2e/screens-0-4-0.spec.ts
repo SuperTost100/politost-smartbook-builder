@@ -1453,7 +1453,7 @@ test.describe('Export: after Fix with AI', () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     const run = { id: 'r7', projectId: 'p1', kind: 'regenerate', status: 'running', createdAt: ago(0), finishedAt: null, counts: { running: 1 }, waiting: null, warnings: [] };
-    const bad = { ok: false, errors: [{ file: 'chapters/01.md', message: 'A literal backslash followed by n is in the text.' }], warnings: [], lint: [], files: { 'chapters/01.md': { label: '1.1 Definizione di limite', target: { nodeId: 's1' } } } };
+    const bad = { ok: false, errors: [{ file: 'chapters/01.md', message: 'A literal backslash followed by n is in the text.' }], warnings: [], lint: [], files: { 'chapters/01.md': { label: '1.1 Definizione di limite', target: { nodeId: 's1' } } }, review: { toAnswer: 1, answered: 0 } };
     await page.route(/\/api\/projects\/p1$/, (route) => answer(route, { ...mockData().projects[0], activeRun: running ? run : null }));
     await page.route(/\/api\/projects\/p1\/validate$/, (route) => answer(route, fixed ? { ok: true, errors: [], warnings: [], lint: [] } : bad));
     await page.route(/\/api\/projects\/p1\/validate\/fix$/, (route) => { running = true; return answer(route, run); });

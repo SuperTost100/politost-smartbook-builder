@@ -227,14 +227,28 @@ test('what the check of the exported file finds waits in Review, once, and an an
   const { restore } = installFakes({ compileBook: () => cleanBook([f('colon-dangling', 'major'), f('formula-ref-unknown', 'blocker'), f('list-start', 'minor'), f('book-structure', 'major', 'manifest.json')]) });
   try {
     const validate = async () => (await t.req('POST', `/api/projects/${P}/validate`)).body.review;
-    assert.deepEqual(await validate(), { toAnswer: 2, mustFix: 1, noPlace: 1 });
-    assert.deepEqual(await validate(), { toAnswer: 2, mustFix: 1, noPlace: 1 });
+    assert.deepEqual(await validate(), { toAnswer: 2, mustFix: 1, noPlace: 1, answered: 0 });
+    assert.deepEqual(await validate(), { toAnswer: 2, mustFix: 1, noPlace: 1, answered: 0 });
     const open = () => (t.ctx.db.all(`SELECT id, category, status FROM review_issues WHERE project_id = ? ORDER BY rowid`, P) as unknown as Pick<ReviewIssue, 'id' | 'category' | 'status'>[]);
     assert.deepEqual(open().map((i) => i.category), ['compile:colon-dangling', 'compile:formula-ref-unknown']);
     for (const i of open()) await t.req('PATCH', `/api/issues/${i.id}`, { status: 'accepted' });
     // The major one keeps its answer. The blocker comes back, because the export is still closed for it.
-    assert.deepEqual(await validate(), { toAnswer: 1, mustFix: 1, noPlace: 1 });
+    assert.deepEqual(await validate(), { toAnswer: 1, mustFix: 1, noPlace: 1, answered: 1 });
     assert.deepEqual(open().filter((i) => i.status === 'open').map((i) => i.category), ['compile:formula-ref-unknown']);
+  } finally { restore(); }
+});
+
+test('Fix of the package check says that its findings are answered, and not that they are in generated files', async () => {
+  text('s1', 'Vedi la formula.');
+  const { restore } = installFakes({ compileBook: () => cleanBook([{ rule: 'colon-dangling', severity: 'major', message: 'm', file: 's1', quote: 'Vedi la formula.' } as never]) });
+  try {
+    await t.req('POST', `/api/projects/${P}/validate`);
+    const { id } = t.ctx.db.get<{ id: string }>('SELECT id FROM review_issues WHERE project_id = ?', P)!;
+    await t.req('PATCH', `/api/issues/${id}`, { status: 'dismissed' });
+    assert.deepEqual((await t.req('POST', `/api/projects/${P}/validate`)).body.review, { toAnswer: 0, mustFix: 0, noPlace: 0, answered: 1 });
+    const r = await t.req('POST', `/api/projects/${P}/validate/fix`);
+    assert.equal(r.status, 409);
+    assert.match(r.body.error.message, /already has your answer/);
   } finally { restore(); }
 });
 
@@ -246,7 +260,7 @@ test('a finding whose fix waits as a proposal is not filed a second time by the 
     const validate = async () => (await t.req('POST', `/api/projects/${P}/validate`)).body.review;
     await validate();
     t.ctx.db.run(`UPDATE review_issues SET status = 'proposed', resolution = 'Proposal r1' WHERE project_id = ?`, P);
-    assert.deepEqual(await validate(), { toAnswer: 0, mustFix: 0, noPlace: 0 });
+    assert.deepEqual(await validate(), { toAnswer: 0, mustFix: 0, noPlace: 0, answered: 0 });
     assert.equal(t.ctx.db.all('SELECT id FROM review_issues WHERE project_id = ?', P).length, 2);
   } finally { restore(); }
 });

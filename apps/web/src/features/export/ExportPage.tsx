@@ -5,6 +5,7 @@ import { plainMessage, type ExportOverview, type IssueSeverity, type ProjectSumm
 import { api, errorText } from '../../lib/api';
 import { qk, useOutline, useProject } from '../../lib/queries';
 import { plural } from '../../lib/format';
+import { beingFixed, heldWords } from '../../lib/stage';
 import { useBookId, useDocumentTitle } from '../../lib/hooks';
 import { revealClear } from '../../lib/reveal';
 import { Fold, NextBlock, StepHead } from '../../components/Path';
@@ -47,7 +48,13 @@ export default function ExportPage() {
       void qc.invalidateQueries({ queryKey: qk.project(pid) }); void qc.invalidateQueries({ queryKey: qk.issues(pid) });
     },
   });
-  const start = (approved: boolean) => { if (!exportBook.isPending) exportBook.mutate(approved); };
+  // `isPending` is read at the last render, and the second click of a double click can come before the next one, or after a fast export has ended.
+  const sending = useRef(false);
+  const start = (approved: boolean, clicks = 1) => {
+    if (sending.current || clicks > 1) return;
+    sending.current = true;
+    exportBook.mutate(approved, { onSettled: () => { sending.current = false; } });
+  };
 
   useEffect(() => {
     if (made && fileRef.current) revealClear(fileRef.current);
@@ -72,7 +79,7 @@ export default function ExportPage() {
 
   const button = (approved: boolean, label: string, filled = false) => (
     // While an export runs the buttons are aria-disabled, not disabled, so the one pressed keeps keyboard focus.
-    <button type="button" className={`ui-btn${filled ? ' ui-btn--accent' : ''}`} onClick={() => start(approved)} aria-disabled={exportBook.isPending || undefined}>
+    <button type="button" className={`ui-btn${filled ? ' ui-btn--accent' : ''}`} onClick={(e) => start(approved, e.detail)} aria-disabled={exportBook.isPending || undefined}>
       {exportBook.isPending && exportBook.variables === approved ? <><span className="ui-spinner" />Exporting…</> : label}
     </button>
   );
@@ -86,7 +93,7 @@ export default function ExportPage() {
       {lastFinal && changed.length > 0 && <ChangedSince pid={pid} changes={changed} since={lastFinal.createdAt} />}
       {!done && <Contents overview={overview} />}
       {!done && findings.accepted > 0 && <Accepted pid={pid} count={findings.accepted} />}
-      {overview.sections > 0 && <PackageCheck check={check} fixing={fixing} />}
+      {overview.sections > 0 && <PackageCheck check={check} fixing={fixing} hold={fixing && project?.activeRun ? heldWords(project.activeRun) : ''} />}
       {overview.exports - (file ? 1 : 0) > 0 && <EarlierExports pid={pid} count={overview.exports - (file ? 1 : 0)} skip={file?.id ?? null} />}
 
       {!overview.sections ? (
@@ -144,7 +151,7 @@ function Waiting({ pid, total, project }: { pid: string; total: number; project:
   const rest = total - fixing - groups.reduce((a, g) => a + g.count, 0);
   const rows: { key: string; to: string; text: ReactNode }[] = [
     ...groups.map((g) => ({ key: g.key, to: `review?kind=${encodeURIComponent(g.key)}`, text: <><strong>{g.count}</strong> {g.label} <span className="ui-muted">({SEVERITY[g.severity]})</span></> })),
-    ...(fixing ? [{ key: 'fixing', to: 'run', text: <><strong>{fixing}</strong> being fixed by the job that runs now</> }] : []),
+    ...(fixing ? [{ key: 'fixing', to: 'run', text: <><strong>{fixing}</strong> {beingFixed(project?.activeRun)}</> }] : []),
     ...(groups.length && rest > 0 ? [{ key: 'rest', to: 'review', text: <><strong>{rest}</strong> more in Review</> }] : []),
   ];
   return (
@@ -166,7 +173,7 @@ function Contents({ overview: o }: { overview: ExportOverview }) {
       <h2 className="ui-panel-title" id="ex2-contents">What goes into the book file</h2>
       <dl className="ex2-facts">
         <dt>Chapters</dt><dd>{plural(o.chapters, 'chapter')}, {plural(o.sections, 'section')}</dd>
-        <dt>Questions</dt><dd>{questions || 'None'}</dd>
+        <dt>Questions</dt><dd>{questions || 'None'}{!!o.questionsLeftOut && <span className="ui-muted">. {o.questionsLeftOut === 1 ? '1 more question in Write stays out, because it belongs' : `${o.questionsLeftOut} more questions in Write stay out, because they belong`} to no chapter.</span>}</dd>
         <dt>Findings</dt><dd>{f.fixed} fixed, {f.dismissed} dismissed, {f.accepted} accepted as they are{f.unanswered ? `, ${f.unanswered} without an answer` : ''}</dd>
         <dt>Last export</dt><dd>{o.latest ? `${day(o.latest.createdAt).replace(/^./, (x) => x.toUpperCase())}, ${o.latest.approved ? 'final export' : 'draft'}` : 'None yet'}</dd>
       </dl>
