@@ -41,6 +41,13 @@ export function registerFindingRoutes(app: FastifyInstance, ctx: AppContext) {
     if (foreign) throw new HttpError(404, 'not_found', 'One of these findings does not belong to this book.', 'Reload the page.', foreign.id);
     if (!issues.length) throw new HttpError(409, 'nothing_to_answer', 'No finding of this kind waits for an answer any more.', 'The list shows what is left.');
 
+    // Another tab can answer first. The author did not see that answer, so it stays until the finding is opened again.
+    const waits = (i: ReviewIssue) => i.status === 'open' || i.status === 'proposed';
+    if (body.answer !== 'open' && !issues.some(waits)) {
+      const one = issues.length === 1;
+      throw new HttpError(409, 'already_answered', `${one ? 'This finding already has' : 'These findings already have'} an answer, so nothing changed.`, `To give another answer, open ${one ? 'it' : 'them'} again first.`);
+    }
+
     if (body.answer === 'fix') {
       const ids = issues.filter((i) => i.status === 'open' && findingKind(i).fix).map((i) => i.id);
       if (!ids.length) throw new HttpError(409, 'nothing_to_fix', 'Fix cannot help with this finding.', findingKind(issues[0]!).hand ?? 'It already has an answer. Open it again first.');
@@ -51,8 +58,8 @@ export function registerFindingRoutes(app: FastifyInstance, ctx: AppContext) {
     }
     const held = issuesBeingFixed(ctx, projectId);
     const status: IssueStatus = body.answer;
-    // A finding in a job is answered by the job. One that has this answer already keeps it.
-    const ids = issues.filter((i) => !held.has(i.id) && i.status !== status && (body.answer === 'open' ? i.status !== 'proposed' : true)).map((i) => i.id);
+    // A finding in a job is answered by the job. One that has an answer already keeps it.
+    const ids = issues.filter((i) => !held.has(i.id) && (body.answer === 'open' ? !waits(i) : waits(i))).map((i) => i.id);
     if (!ids.length && issues.some((i) => held.has(i.id))) throw new HttpError(409, 'being_fixed', 'A job is fixing this finding, so it takes no other answer now.', 'Wait for the job, or stop it first.');
     if (status === 'open') takeBackAnswers(ctx, projectId, ids);
     else ctx.db.tx(() => { for (const id of ids) ctx.db.run('UPDATE review_issues SET status = ? WHERE id = ?', status, id); });

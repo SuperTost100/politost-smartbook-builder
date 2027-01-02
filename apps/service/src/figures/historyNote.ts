@@ -9,6 +9,12 @@ import { drawingSpec } from './drawing/edit.ts';
 
 const quote = (s: string, max: number) => `"${s.length > max ? `${s.slice(0, max - 1)}…` : s}"`;
 
+/** The first words of a caption. History draws its formulas, so the quote ends before one it would cut in half. */
+function quoteName(caption: string): string {
+  const text = quote(caption, 40);
+  return text.endsWith('…"') && text.split('$').length % 2 === 0 ? `${text.slice(0, text.lastIndexOf('$')).trimEnd()}…"` : text;
+}
+
 const CAPTION_QUOTE = 60;
 
 /** Words of the old caption kept before the change in a long caption, so the quote reads as a phrase. */
@@ -40,7 +46,7 @@ export function figureNote(before: string, after: string, assets: Map<string, As
   if (added.length > 1 || removed.length > 1 || (!added.length && !removed.length)) return null;
   const now = added[0] ? assets.get(added[0]) : undefined;
   const old = removed[0] ? assets.get(removed[0]) : undefined;
-  const label = (a: Asset | undefined) => (a?.caption.trim() ? `Figure ${quote(a.caption.trim(), 40)}` : 'Figure');
+  const label = (a: Asset | undefined) => (a?.caption.trim() ? `Figure ${quoteName(a.caption.trim())}` : 'Figure');
   if (!old && now) return `${label(now)} added`;
   if (old && !now) return `${label(old)} removed`;
   if (!old || !now) return null;

@@ -345,7 +345,6 @@ test.describe('Manuscript', () => {
     await page.keyboard.press('Enter');
     await expect(page.locator('.ms-edit')).toBeVisible();
     await page.getByRole('link', { name: /^History/ }).click();
-    await page.getByRole('button', { name: '1 earlier edit by you' }).click();
     await page.getByRole('button', { name: 'Restore this version' }).last().click();
     await expect.poll(async () => (await section()).markdown).toBe('Primo paragrafo.\n\nSecondo paragrafo.');
     await page.getByRole('link', { name: '‹ Back to the text' }).click();

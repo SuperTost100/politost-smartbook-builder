@@ -20,7 +20,7 @@ export function useAnswer(pid: string) {
     onSuccess: (res, v) => {
       const text = answered(v.answer, res.ids.length, res.joined);
       if (res.run) toast(text, { action: { label: 'See the job', to: `/books/${pid}/run/${res.run.id}` } });
-      else if (v.answer === 'open' || !res.ids.length) toast(res.ids.length ? text : 'These findings already have an answer.');
+      else if (v.answer === 'open' || !res.ids.length) toast(res.ids.length ? text : 'These findings already wait for your answer.');
       else toast(text, { ms: 8000, action: { label: 'Take it back', onClick: () => send.mutate({ answer: 'open', ids: res.ids }) } });
     },
     onError: (e) => toast(errorText(e), { tone: 'danger' }),

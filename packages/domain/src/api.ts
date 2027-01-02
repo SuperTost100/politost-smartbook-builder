@@ -328,7 +328,8 @@ export interface Api {
   /** Saves a human edit. 409 when baseRevId is not the current revision. */
   'PUT /api/projects/:id/sections/:nodeId': { body: { markdown: string; baseRevId: string | null }; res: SectionView };
   'GET /api/projects/:id/sections/:nodeId/history': { res: HistoryRevision[] };
-  'POST /api/projects/:id/sections/:nodeId/restore': { body: { revId: string }; res: SectionView };
+  /** `headRevId`: the text the author wants to replace. With it the restore is refused when the section has another one by now. */
+  'POST /api/projects/:id/sections/:nodeId/restore': { body: { revId: string; headRevId?: string }; res: SectionView };
   'POST /api/projects/:id/sections/:nodeId/regenerate': { body: { instruction?: string; selection?: string }; res: RunSummary };
   'POST /api/projects/:id/sections/:nodeId/research': { res: RunSummary };
   'POST /api/projects/:id/sections/:nodeId/figures': { res: RunSummary };

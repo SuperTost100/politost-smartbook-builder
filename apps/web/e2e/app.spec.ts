@@ -701,7 +701,8 @@ test('History folds consecutive edits by the author into one row', async ({ page
   await expect(toggle).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   const folded = await versions.locator('.hi-item').count();
-  expect(folded).toBe(1);
+  // The text in the book and the version before it, which Restore must reach, are never folded.
+  expect(folded).toBe(2);
   await toggle.click();
   await expect(versions.getByRole('button', { name: 'Hide earlier edits' })).toHaveAttribute('aria-expanded', 'true');
   expect(await versions.locator('.hi-item').count()).toBeGreaterThan(folded);

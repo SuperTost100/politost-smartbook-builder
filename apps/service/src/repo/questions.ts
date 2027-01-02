@@ -98,7 +98,7 @@ export function createQuestion(ctx: AppContext, projectId: string, fields: Quest
 export function updateQuestion(ctx: AppContext, id: string, rev: number, patch: QuestionFields, by: QuestionWriter = { origin: 'author' }): Question {
   return ctx.db.tx(() => {
     const cur = getQuestion(ctx, id);
-    if (cur.rev !== rev) throw conflict('This question was changed somewhere else since you opened it.', 'Reload to see the latest version, then reapply your edit.', id);
+    if (cur.rev !== rev) throw conflict('This question was changed somewhere else since you opened it.', undefined, id);
     const values = toColumns(patch);
     // A chapter the question is in already is not a move into it: the form sends it with every save.
     if (!(patch.statement ?? cur.statement).trim() && (patch.status === 'verified' || (patch.chapterId && patch.chapterId !== cur.chapterId))) throw noStatement();

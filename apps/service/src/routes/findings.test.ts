@@ -172,6 +172,24 @@ test('one answer for a whole group leaves out what a job holds, and can be taken
   assert.equal((await answer({ answer: 'dismissed', kind: 'notation', ids: ['a1'] })).status, 400);
 });
 
+test('a second answer to the same finding, as from another tab, is refused and the first one stays', async () => {
+  finding('a1'); finding('a2');
+  const answer = (body: unknown) => t.req('POST', `/api/projects/${P}/findings/answer`, body);
+  const status = (id: string) => t.ctx.db.get<{ status: string }>('SELECT status FROM review_issues WHERE id = ?', id)!.status;
+  await answer({ answer: 'accepted', ids: ['a1'] });
+  for (const second of ['dismissed', 'fixed', 'accepted', 'fix']) {
+    const r = await answer({ answer: second, ids: ['a1'] });
+    assert.deepEqual([r.status, r.body.error?.code], [409, 'already_answered'], second);
+    assert.match(r.body.error.message, /^This finding already has an answer/);
+  }
+  assert.equal(status('a1'), 'accepted');
+  // A group takes the answer where it still waits, and only those can be taken back.
+  assert.deepEqual((await answer({ answer: 'dismissed', ids: ['a1', 'a2'] })).body.ids, ['a2']);
+  assert.deepEqual(['a1', 'a2'].map(status), ['accepted', 'dismissed']);
+  await answer({ answer: 'open', ids: ['a1'] });
+  assert.deepEqual((await answer({ answer: 'dismissed', ids: ['a1'] })).body.ids, ['a1']);
+});
+
 test('Fix of a group sends its open findings, and says whether a job was already going', async () => {
   finding('a1'); finding('a2'); finding('g1', { source: 'lint', category: 'compile:graph-stale', severity: 'minor' });
   const { calls, restore } = installFakes();
