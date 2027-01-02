@@ -1,7 +1,7 @@
 // Model routing through cli-funnel. Callers name a role; settings map roles to provider/model with a fallback.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { bookOptionsSchema, type BookOptions, type ConnectionsResponse, type ProbeResult, type Role, type Route } from '@smartbuilder/domain';
+import { bookOptionsSchema, ROLE_LABELS, type BookOptions, type ConnectionsResponse, type ProbeResult, type Role, type Route } from '@smartbuilder/domain';
 import { sanitizeModelCode, sanitizeModelValue } from '@smartbuilder/content';
 import { z } from 'zod';
 import { TaskError } from '../queue/queue.ts';
@@ -101,10 +101,16 @@ function coolDown(provider: string, f: Pick<Failure, 'retryAfterMs' | 'reported'
 const coolingFor = (provider: string) => (cooldown.get(provider) ?? 0) - Date.now();
 const isReady = (r: Route) => coolingFor(r.provider) <= 0;
 
+/** The tool as the Connections screen names it: "Codex", "Claude Code". */
+const toolName = (provider: string) => getFunnel().providers[provider]?.displayName ?? provider;
+/** The tool with its model, for the errors where the model matters, such as a usage limit. */
+const routeName = (r: Route) => `${toolName(r.provider)} (${r.model})`;
+
 /** The error of a call that was not made because every route of the role is on a provider that reported its limit. The task waits for the shortest reset. */
 function limitWait(routes: Route[]): TaskError {
-  const where = routes.map((r) => `${r.provider}/${r.model}`).join(', ');
-  return new TaskError(`${where}: usage limit reached (the provider reported it earlier, so no call was made).`, 'quota', 'Wait for the limit to reset, or pick another model in Settings.', Math.max(1000, Math.min(...routes.map((r) => coolingFor(r.provider)))));
+  const names = [...new Set(routes.map(routeName))];
+  const said = `${names.join(' and ')} reported ${names.length > 1 ? 'their usage limits' : 'its usage limit'} earlier, so no call was made.`;
+  return new TaskError(said, 'quota', 'Wait for the limit to reset, or pick another model in Connections.', Math.max(1000, Math.min(...routes.map((r) => coolingFor(r.provider)))));
 }
 
 type Usage = { inputTokens: number | null; outputTokens: number | null };
@@ -180,11 +186,11 @@ async function startConversation<T>(ctx: AppContext, opts: RunRoleOptions<T>): P
   if (!needsImages) candidates = [primary, ...(fallback ? [fallback] : [])];
   else if (canImages(primary)) candidates = [primary, ...(fallback && canImages(fallback) ? [fallback] : [])];
   else if (fallback && canImages(fallback)) candidates = [fallback];
-  else throw new TaskError(`The "${opts.role}" route (${primary.provider}/${primary.model}) cannot read images and there is no fallback that can.`, 'input', 'In Settings, pick a vision-capable model (Claude, Codex or Antigravity) for this role.');
+  else throw new TaskError(`The "${ROLE_LABELS[opts.role].label}" role uses ${routeName(primary)}, which cannot read images, and there is no fallback that can.`, 'input', 'In Connections, pick a vision-capable model (Claude, Codex or Antigravity) for this role.');
 
   if (opts.web) {
     candidates = candidates.filter(canWeb);
-    if (!candidates.length) throw new TaskError(`The "${opts.role}" route cannot search the web.`, 'input', 'In Settings, pick a Claude model for this role.');
+    if (!candidates.length) throw new TaskError(`The "${ROLE_LABELS[opts.role].label}" role cannot search the web.`, 'input', 'In Connections, pick a Claude model for this role.');
   }
 
   // A task that timed out on its first route in an earlier run (a review of the same chapter, say) tends to time out
@@ -208,8 +214,8 @@ async function startConversation<T>(ctx: AppContext, opts: RunRoleOptions<T>): P
   candidates = ready;
 
   let firstQuota: Failure | undefined;
-  let lastFailure: Failure | undefined;
-  let lastRoute: Route | undefined;
+  const failed: Tried[] = [];
+  const errorSoFar = () => toTaskError(failed, { firstQuota, cooling, fallback, skipped: eligible.filter((r) => !isReady(r) && !failed.some((t) => t.route === r)) });
   const calls = { n: 0 };
   for (let i = 0; i < candidates.length; i++) {
     const route = candidates[i];
@@ -219,7 +225,7 @@ async function startConversation<T>(ctx: AppContext, opts: RunRoleOptions<T>): P
       // A call that waited for its slot may find that another call reported the provider's limit meanwhile, and a fallback may be on the provider that just did.
       if (!isReady(route)) {
         if (candidates.slice(i + 1).some(isReady)) continue;
-        throw lastFailure ? toTaskError(lastFailure, lastRoute!, firstQuota, candidates.length > 1, cooling) : limitWait(eligible);
+        throw failed.length ? errorSoFar() : limitWait(eligible);
       }
       return await attemptRoute(ctx, funnel, opts, route, { calls, fallback: route === fallback });
     } catch (err) {
@@ -229,17 +235,16 @@ async function startConversation<T>(ctx: AppContext, opts: RunRoleOptions<T>): P
         coolDown(route.provider, f);
         firstQuota ??= f;
       }
-      lastFailure = f;
-      lastRoute = route;
+      failed.push({ route, failure: f });
       // A call that hangs until the timeout, or an answer cut off at the output limit, usually repeats on the same model, so the fallback gets the next try.
       const canFallBack = candidates.slice(i + 1).some(isReady) && (f.kind === 'quota' || f.kind === 'unavailable' || !!f.timedOut || !!f.truncated);
       if (canFallBack) continue;
-      throw toTaskError(f, route, firstQuota, candidates.length > 1, cooling);
+      throw errorSoFar();
     } finally {
       release();
     }
   }
-  throw new TaskError(lastFailure?.message ?? 'No route available', 'temporary');
+  throw new TaskError(failed.at(-1)?.failure.message ?? 'No route available', 'temporary');
 }
 
 const routeReadsImages = (funnel: FunnelLike, r: Route) => !!funnel.providers[r.provider]?.capabilities.images;
@@ -259,21 +264,48 @@ class RouteFailure extends Error {
   }
 }
 
-/** `cooling` are the routes of the role that were already at their limit when the call started. A quota error waits for the earliest reset among them and the failed route, because one of them may be back before the route that failed. */
-function toTaskError(f: Failure, route: Route, firstQuota: Failure | undefined, hadFallback: boolean, cooling: Route[] = []): TaskError {
-  const where = `${route.provider}/${route.model}`;
+/** A route that was called and failed. */
+interface Tried { route: Route; failure: Failure }
+
+/** One route's failure as the author reads it. A message that already names the tool is left as it is. */
+function failureText({ route, failure: f }: Tried): string {
+  const tool = toolName(route.provider);
+  const message = /[.!?…]["')»]?$/.test(f.message) ? f.message : `${f.message}.`;
+  const named = message.toLowerCase().includes(tool.toLowerCase());
   switch (f.kind) {
-    case 'auth': return new TaskError(`${where}: ${f.message}`, 'auth', loginAction(route.provider));
+    case 'quota': return `${routeName(route)} has reached its usage limit. ${message}`;
+    case 'unavailable': return `${tool} CLI is not installed.`;
+    case 'fatal': return `${tool} could not run ${route.model}. ${message}`;
+    case 'auth': return named ? message : `${tool} is not signed in. ${message}`;
+    default: return named ? message : `${tool} failed. ${message}`;
+  }
+}
+
+/**
+ * The error of a role whose routes failed, with the kind of the last failure. The message covers every route that was
+ * called (`failed`) or left out because it is at its limit (`skipped`), the first choice before the fallback.
+ * `cooling` are the routes that were already at their limit when the call started. A quota error waits for the earliest
+ * reset among them and the failed route, because one of them may be back before the route that failed.
+ */
+function toTaskError(failed: Tried[], o: { firstQuota?: Failure; cooling?: Route[]; skipped?: Route[]; fallback?: Route } = {}): TaskError {
+  const { route, failure: f } = failed.at(-1)!;
+  const parts = [
+    ...failed.map((t) => ({ route: t.route, text: t.route === o.fallback && failed.length + (o.skipped?.length ?? 0) > 1 ? `The fallback failed too: ${failureText(t)}` : failureText(t) })),
+    ...(o.skipped ?? []).map((r) => ({ route: r, text: r === o.fallback ? `The fallback, ${routeName(r)}, is also at its usage limit.` : `${routeName(r)} is at its usage limit.` })),
+  ];
+  const message = parts.sort((a, b) => Number(a.route === o.fallback) - Number(b.route === o.fallback)).map((p) => p.text).join(' ');
+  switch (f.kind) {
+    case 'auth': return new TaskError(message, 'auth', loginAction(route.provider));
     case 'quota': {
-      const waits = [f.retryAfterMs, firstQuota?.retryAfterMs].filter((x): x is number => typeof x === 'number');
-      for (const r of cooling) if (coolingFor(r.provider) > 0) waits.push(coolingFor(r.provider));
+      const waits = [f.retryAfterMs, o.firstQuota?.retryAfterMs].filter((x): x is number => typeof x === 'number');
+      for (const r of o.cooling ?? []) if (coolingFor(r.provider) > 0) waits.push(coolingFor(r.provider));
       const wait = waits.length ? Math.min(...waits) : DEFAULT_QUOTA_WAIT_MS;
-      return new TaskError(`${where}: usage limit reached${hadFallback ? ' (fallback also unavailable)' : ''}. ${f.message}`.trim(), 'quota', 'Wait for the limit to reset, or pick another model in Settings.', wait);
+      return new TaskError(message, 'quota', 'Wait for the limit to reset, or pick another model in Connections.', wait);
     }
-    case 'unavailable': return new TaskError(`${where}: ${f.message}`, 'auth', 'Install the CLI or pick another model in Settings, then press Continue.');
-    case 'input': return new TaskError(`${where}: ${f.message}`, 'input');
-    case 'fatal': return new TaskError(`${where}: ${f.message}`, 'fatal', 'Check the model and effort for this role in Settings.');
-    default: return new TaskError(`${where}: ${f.message}`, 'temporary');
+    case 'unavailable': return new TaskError(message, 'auth', 'Install the CLI or pick another model in Connections, then press Continue.');
+    case 'input': return new TaskError(message, 'input');
+    case 'fatal': return new TaskError(message, 'fatal', 'Check the model and effort for this role in Connections.');
+    default: return new TaskError(message, 'temporary');
   }
 }
 
@@ -332,7 +364,7 @@ async function attemptRoute<T>(ctx: AppContext, funnel: FunnelLike, opts: RunRol
     add(second.usage);
     const again = check(second);
     if (again.ok) return { result: { text: again.text, data: again.data, route, fallback: meta.fallback, usage: total }, convo };
-    throw new TaskError(`The ${opts.role} model returned an invalid answer twice: ${again.problem}`, 'input', 'Retry, or choose a different model for this role.');
+    throw new TaskError(`${routeName(route)}, used for "${ROLE_LABELS[opts.role].label}", returned an invalid answer twice: ${again.problem}`, 'input', 'Retry, or choose a different model for this role in Connections.');
   } catch (err) {
     convo.close();
     throw err;
@@ -393,7 +425,7 @@ class Conversation {
   /** A follow-up from the caller. It takes a provider slot for the call only, so a caller that works between turns blocks nobody. */
   async send(prompt: string, images?: Buffer[], liveOnly = false): Promise<FollowUp> {
     if (this.closed) throw new FollowUpError('The conversation is closed.', 'input');
-    if (images?.length && !routeReadsImages(this.funnel, this.route)) throw new FollowUpError(`${this.route.provider}/${this.route.model} cannot read images.`, 'input');
+    if (images?.length && !routeReadsImages(this.funnel, this.route)) throw new FollowUpError(`${routeName(this.route)} cannot read images.`, 'input');
     const release = await slotsFor(this.ctx).acquire(this.route.provider, this.opts.signal);
     try {
       // The handle may have been closed while this call waited for its slot.
@@ -405,7 +437,7 @@ class Conversation {
     } catch (err) {
       if (!(err instanceof RouteFailure)) throw err;
       if (err.failure.kind === 'quota') coolDown(this.route.provider, err.failure);
-      const t = toTaskError(err.failure, this.route, undefined, false);
+      const t = toTaskError([{ route: this.route, failure: err.failure }]);
       throw new FollowUpError(t.message, t.kind, t.action, t.retryAfterMs);
     } finally {
       release();
@@ -435,7 +467,7 @@ const errorKind = (f: Failure) => (f.timedOut ? 'timeout' : f.truncated ? 'trunc
 async function callOnce<T>(ctx: AppContext, funnel: FunnelLike, opts: RunRoleOptions<T>, route: Route, meta: CallMeta, turn: { prompt: string; sessionId?: string; images?: Buffer[] }, jsonSchema: Record<string, unknown> | undefined): Promise<CallOutput> {
   // Every turn passes here (the first, a repair, a follow-up), so none reaches a provider that reported its limit before its reset.
   const cooling = coolingFor(route.provider);
-  if (cooling > 0) throw new RouteFailure({ kind: 'quota', message: 'The provider reported its usage limit earlier, so no call was made.', retryAfterMs: cooling, reported: true });
+  if (cooling > 0) throw new RouteFailure({ kind: 'quota', message: 'The limit was reported earlier, so no call was made.', retryAfterMs: cooling, reported: true });
   const scratch = opts.web ? webFolder(ctx) : paths.scratch(ctx.config);
   mkdirSync(scratch, { recursive: true });
   const timeoutMs = callTimeoutMs(opts.role, route);
@@ -600,7 +632,7 @@ export async function probeRole(ctx: AppContext, role: Role): Promise<ProbeResul
       schema: probeSchema,
     });
     const ms = Date.now() - started;
-    const via = `${out.route.provider}/${out.route.model}`;
+    const via = routeName(out.route);
     return { ok: true, ms, detail: `${via} answered "${out.data.kind}"${out.data.kind === expected ? '' : ` (expected "${expected}")`}.` };
   } catch (err) {
     const ms = Date.now() - started;

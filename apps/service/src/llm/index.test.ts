@@ -214,7 +214,7 @@ describe('error mapping and fallback', () => {
       const second = await outcome(runRole(kit.ctx, { ...base, role: 'bulk' }));
       assert.equal(fake.calls.length, 1, 'no call for the second task');
       assert.ok(waits(second) > 3600_000 && waits(second) <= 2 * 3600_000, 'it waits for the reset the provider reported');
-      assert.match((second as TaskError).message, /usage limit reached/);
+      assert.equal((second as TaskError).message, 'Codex (gpt-6-luna) and Codex (gpt-6-sol) reported their usage limits earlier, so no call was made.');
       assert.equal(usageRows().length, 1, 'no usage row for a call that was not made');
       // After the reset the provider is called again.
       const realNow = Date.now;
@@ -505,13 +505,41 @@ describe('classifyError and retry hints', () => {
   });
 });
 
+describe('what the author reads when a role cannot run', () => {
+  const claudeThenCodex = () => useRoutes('bulk', { provider: 'claude', model: 'claude-x' }, { provider: 'codex', model: 'gpt-x' });
+  const notInstalled = (name: string) => () => new FunnelError(`${name} CLI is not installed.`, 'not-installed');
+  const failure = () => runRole(kit.ctx, { ...base, role: 'bulk' }).then(() => assert.fail('no error'), (e: unknown) => e as TaskError);
+
+  test('neither CLI is installed: both are named, the first choice first', async () => {
+    claudeThenCodex();
+    fake.next(notInstalled('Claude Code'), notInstalled('Codex'));
+    const e = await failure();
+    assert.equal(e.message, 'Claude Code CLI is not installed. The fallback failed too: Codex CLI is not installed.');
+    assert.equal(e.action, 'Install the CLI or pick another model in Connections, then press Continue.');
+  });
+
+  test('a usage limit names the tool and the model, and so does a fallback left out at its own limit', async () => {
+    useRoutes('bulk', { provider: 'codex', model: 'gpt-a' }, { provider: 'codex', model: 'gpt-b' });
+    fake.next(() => new Error('You have hit your usage limit'));
+    const e = await failure();
+    assert.equal(e.message, 'Codex (gpt-a) has reached its usage limit. You have hit your usage limit. The fallback, Codex (gpt-b), is also at its usage limit.');
+    assert.equal(e.action, 'Wait for the limit to reset, or pick another model in Connections.');
+  });
+
+  test('a message that does not name the tool gets it in front', async () => {
+    useRoutes('bulk', { provider: 'codex', model: 'gpt-a' });
+    fake.next(() => new Error('socket hang up'));
+    assert.equal((await failure()).message, 'Codex failed. socket hang up.');
+  });
+});
+
 describe('probe and connections', () => {
   test('probeRole reports ok with timing and route', async () => {
     useRoutes('bulk', { provider: 'codex', model: 'gpt-6-luna' });
     fake.next(() => ({ structured: { kind: 'question' }, text: '{"kind":"question"}' }));
     const r = await probeRole(kit.ctx, 'bulk');
     assert.equal(r.ok, true);
-    assert.match(r.detail, /codex\/gpt-6-luna/);
+    assert.ok(r.detail.startsWith('Codex (gpt-6-luna) answered '), r.detail);
     assert.ok(r.ms >= 0);
   });
 
@@ -521,7 +549,7 @@ describe('probe and connections', () => {
     const r = await probeRole(kit.ctx, 'illustrator');
     assert.equal(r.ok, true);
     const { provider, model } = DEFAULT_ROUTES.illustrator.primary;
-    assert.ok(r.detail.startsWith(`${provider}/${model} `), r.detail);
+    assert.ok(r.detail.startsWith(`${fake.providers[provider].displayName} (${model}) `), r.detail);
   });
 
   test('probeRole reports failure with the action', async () => {
@@ -903,7 +931,7 @@ describe('a book that must not continue on a replacement for Claude', () => {
       assert.ok(e instanceof TaskError);
       assert.equal(e.kind, 'quota');
       assert.equal(e.retryAfterMs, 2 * 3_600_000);
-      assert.doesNotMatch(e.message, /fallback also unavailable/);
+      assert.doesNotMatch(e.message, /fallback|Codex/);
       return true;
     });
     assert.deepEqual(fake.calls.map((c) => c.selection.provider), ['claude']);

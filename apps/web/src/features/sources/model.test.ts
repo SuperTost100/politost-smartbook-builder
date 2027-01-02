@@ -70,8 +70,8 @@ test('the models a button sends to include the fallback that answers when the fi
 test('Sources says what an unfinished Map topics run is doing, and why it waits', () => {
   const run = (status: RunSummary['status'], waiting: RunSummary['waiting'] = null) => ({ status, waiting }) as RunSummary;
   assert.deepEqual(runState('Map topics', run('running')), { title: 'Map topics is running.', moving: true });
-  const author = { taskId: 't', kind: 'author', reason: 'Antigravity CLI is not installed.', action: 'Install the CLI or pick another model in Settings, then press Continue.', retryAt: null } as const;
-  assert.deepEqual(runState('Map topics', run('waiting', author)), { title: 'Map topics is waiting for you.', detail: 'Antigravity CLI is not installed. Install the CLI or pick another model in Settings, then press Continue.', moving: false });
+  const author = { taskId: 't', kind: 'author', reason: 'Antigravity CLI is not installed.', action: 'Install the CLI or pick another model in Connections, then press Continue.', retryAt: null } as const;
+  assert.deepEqual(runState('Map topics', run('waiting', author)), { title: 'Map topics is waiting for you.', detail: 'Antigravity CLI is not installed. Install the CLI or pick another model in Connections, then press Continue.', moving: false });
   assert.deepEqual(runState('Map topics', run('paused')), { title: 'Map topics is paused.', moving: false });
   assert.deepEqual(runState('Map topics', run('pausing')), { title: 'Map topics is pausing.', detail: 'The tasks under way finish first.', moving: true });
   assert.deepEqual(runState('Map topics', run('cancelling')), { title: 'Map topics is stopping.', moving: false });
