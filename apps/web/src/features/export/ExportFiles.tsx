@@ -15,12 +15,19 @@ const kind = (approved: boolean) => (approved ? 'Final export' : 'Draft');
 
 /** Book format, checksum and the report of one export. */
 function Details({ row }: { row: ExportRow }) {
-  const [copied, setCopied] = useState(false);
+  const [said, setSaid] = useState('');
+  // The clipboard is missing outside a secure page and it can refuse a write.
+  const copy = async () => {
+    let result = ' copied';
+    try { await navigator.clipboard.writeText(row.sha256); } catch { result = ' not copied'; }
+    setSaid(result);
+    setTimeout(() => setSaid(''), 1500);
+  };
   return (
     <>
       <div className="ui-muted ex2-item__meta">
         {row.report.format && <span>book format {row.report.format}</span>}
-        <button type="button" className="ui-btn ui-btn--link ui-mono ex2-hash" title={row.sha256} onClick={() => { void navigator.clipboard?.writeText(row.sha256); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>sha256 {shortHash(row.sha256)}{copied ? ' copied' : ''}</button>
+        <button type="button" className="ui-btn ui-btn--link ui-mono ex2-hash" title={row.sha256} onClick={() => void copy()}>sha256 {shortHash(row.sha256)}{said}</button>
         <span>{plural(row.report.errors.length, 'error')}, {plural(reportRows(row.report).warnings.length, 'warning')}</span>
       </div>
       <details className="ex2-details"><summary>Report</summary><ReportView report={row.report} /></details>

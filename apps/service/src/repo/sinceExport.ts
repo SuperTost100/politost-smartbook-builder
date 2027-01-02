@@ -5,6 +5,7 @@ import type { ExportChange, ExportChangeText, ExportOverview, OutlineChapter } f
 import type { AppContext } from '../context.ts';
 import { json, now } from '../db/db.ts';
 import { notFound } from './errors.ts';
+import { cutText } from './findings.ts';
 import { effectiveOutline } from './outline.ts';
 import { bool, type Rec } from './util.ts';
 
@@ -184,15 +185,8 @@ export function changedSinceExport(ctx: AppContext, projectId: string): number {
   return last ? itemsSince(ctx, projectId, last).length : 0;
 }
 
-/** The first words of a statement, cut at a space and never inside a formula. */
-export function excerpt(text: string, max = 90): string {
-  const t = text.trim().replace(/\s+/g, ' ');
-  if (t.length <= max) return t;
-  let cut = t.slice(0, Math.max(t.lastIndexOf(' ', max), 1));
-  // An odd number of dollar signs means the cut is inside a formula, which is then left out whole.
-  if ((cut.match(/(?<!\\)\$/g)?.length ?? 0) % 2) cut = cut.slice(0, cut.lastIndexOf('$')).replace(/\$$/, '');
-  return cut.trim() ? `${cut.trim()} …` : '';
-}
+/** The first words of a statement, cut like the text of a finding. */
+export const excerpt = (text: string, max = 90): string => cutText(text, max);
 
 /** Passages of a text that are not in the other one: edited, added or removed. */
 function passagesChanged(before: string, after: string): number {

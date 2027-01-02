@@ -313,5 +313,8 @@ describe('changed since the last export', () => {
   it('cuts the start of a question outside its formulas', () => {
     assert.equal(excerpt('Calcola $1+1$.'), 'Calcola $1+1$.');
     assert.equal(excerpt('Si consideri la funzione $f(x) = x^2 + 3 x$ e calcolare', 40), 'Si consideri la funzione …');
+    // A "$$" formula counts as one: the cut leaves it out, or keeps it whole when the question starts with it.
+    assert.equal(excerpt('Sia $$x + y + z + w + v$$ tail', 15), 'Sia …');
+    assert.equal(excerpt('$$x + y + z + w + v$$ tail', 15), '$$x + y + z + w + v$$ …');
   });
 });

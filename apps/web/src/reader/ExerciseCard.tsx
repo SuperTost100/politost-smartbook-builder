@@ -4,7 +4,7 @@ import { ContentFlow } from './ContentFlow';
 import { DifficultyTag } from './DifficultyTag';
 import { RevealBlock } from './RevealBlock';
 
-export function ExerciseCard({ ex, resolveAsset }: { ex: Exercise; resolveAsset?: (src: string) => string | undefined }) {
+export function ExerciseCard({ ex, resolveAsset, unfolded }: { ex: Exercise; resolveAsset?: (src: string) => string | undefined; unfolded?: boolean }) {
   return (
     <article className="sb-ex" id={ex.id ? `ex-${ex.id}` : undefined}>
       <header className="sb-ex-head">
@@ -17,8 +17,8 @@ export function ExerciseCard({ ex, resolveAsset }: { ex: Exercise; resolveAsset?
       </div>
       {(ex.hint || ex.solution) && (
         <div className="sb-ex-actions">
-          {ex.hint && <RevealBlock content={preprocessContent(ex.hint)} variant="hint" resolveAsset={resolveAsset} />}
-          {ex.solution && <RevealBlock content={preprocessContent(ex.solution)} variant="solution" resolveAsset={resolveAsset} />}
+          {ex.hint && <RevealBlock content={preprocessContent(ex.hint)} variant="hint" resolveAsset={resolveAsset} unfolded={unfolded} />}
+          {ex.solution && <RevealBlock content={preprocessContent(ex.solution)} variant="solution" resolveAsset={resolveAsset} unfolded={unfolded} />}
         </div>
       )}
     </article>
