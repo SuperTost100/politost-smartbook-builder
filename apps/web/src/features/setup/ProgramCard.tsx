@@ -11,6 +11,7 @@ import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
 import { useRouteLabel } from '../sources/data';
+import { Full } from './fields';
 import { modelsPhrase } from '../sources/model';
 import { EMPTY_PROGRAM, PROOFS_LABEL, adoptProgram, keyedRows, programAsText, programClash, programDraftOf, programEdits, takeParts, validUrl, withKeys, type Problem, type ProgramDraft, type ProgramParts } from './form';
 
@@ -119,6 +120,8 @@ export function useProgramForm(pid: string, carried?: { text: string; url: strin
   if (edits.input && urlBad) problem('pg-url', 'Fix the course guide address.');
   else if (edits.input && nothing && program) problem('pg-text', 'The program has no text and no address. To take it away, open the line and press Remove program.');
   if (edits.items && missingTitle) problem('pg-items', 'Every program item needs a title.');
+  const long = edits.items ? draft.rows.findIndex((r) => r.proofs.some((l) => l.trim().length > 300)) : -1;
+  if (long >= 0) problem(`pg-p-${draft.rows[long]!.rid}`, `A proof of item ${long + 1} is over 300 characters. Shorten that line.`);
   // What keeps the edits from being written over another version.
   const invalid = problems.length > 0;
   if (changed) problem('pg-mine', 'Choose which version of the course program to keep.');
@@ -223,12 +226,14 @@ export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
       )}
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="pg-text">Program text</label>
-        <textarea id="pg-text" className="ui-textarea pg-text" rows={6} disabled={locked} value={draft.text} onChange={(e) => f.set({ text: e.target.value })} placeholder={'Programma\n1. Successioni e serie numeriche …\n\nModalità d’esame\nProva scritta di 2 ore, orale facoltativo …'} />
+        <textarea id="pg-text" className="ui-textarea pg-text" rows={6} disabled={locked} value={draft.text} onChange={(e) => f.set({ text: e.target.value })} placeholder={'Programma\n1. Successioni e serie numeriche …\n\nModalità d’esame\nProva scritta di 2 ore, orale facoltativo …'} maxLength={60_000} />
+        <Full value={draft.text} max={60_000} />
         <span className="ui-field__hint">Include the exam rules ("Modalità d’esame") when the guide has them. They set how much weight proofs get.</span>
       </div>
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="pg-url">Course guide address</label>
-        <input id="pg-url" className="ui-input" type="url" inputMode="url" disabled={locked} value={draft.url} onChange={(e) => f.set({ url: e.target.value })} placeholder="https://didattica.polito.it/pls/portal30/gap.pkg_guide.viewGap?…" aria-invalid={urlBad} aria-describedby="pg-url-hint" />
+        <input id="pg-url" className="ui-input" type="url" inputMode="url" disabled={locked} value={draft.url} onChange={(e) => f.set({ url: e.target.value })} placeholder="https://didattica.polito.it/pls/portal30/gap.pkg_guide.viewGap?…" aria-invalid={urlBad} aria-describedby="pg-url-hint" maxLength={2000} />
+        <Full value={draft.url} max={2000} />
         <span id="pg-url-hint" className={`ui-field__hint${urlBad ? ' su-bad' : ''}`}>{urlBad ? 'Use a full address that starts with https://.' : 'Optional. The page is read together with the text above.'}</span>
       </div>
 
@@ -314,13 +319,15 @@ export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
               <li key={r.rid} className="pg-item">
                 <div className="pg-item__top">
                   <span className="pg-num ui-mono">{k + 1}</span>
-                  <input className="ui-input pg-item__title" aria-label={`Title of item ${k + 1}`} value={r.title} onChange={(e) => f.setRow(r.rid, { title: e.target.value })} aria-invalid={!r.title.trim()} placeholder="Title" />
+                  <input className="ui-input pg-item__title" aria-label={`Title of item ${k + 1}`} value={r.title} onChange={(e) => f.setRow(r.rid, { title: e.target.value })} aria-invalid={!r.title.trim()} placeholder="Title" maxLength={300} />
                   <button type="button" className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm ui-btn--danger" aria-label={`Remove item ${k + 1}`} onClick={() => f.set({ rows: rows.filter((x) => x.rid !== r.rid) })}><Icon name="trash" /></button>
                 </div>
+                <Full value={r.title} max={300} />
                 <div className="pg-item__body">
                   <div className="ui-field">
                     <label className="ui-field__label pg-small" htmlFor={`pg-d-${r.rid}`}>Details</label>
-                    <textarea id={`pg-d-${r.rid}`} className="ui-textarea pg-lines" rows={2} value={r.details} onChange={(e) => f.setRow(r.rid, { details: e.target.value })} />
+                    <textarea id={`pg-d-${r.rid}`} className="ui-textarea pg-lines" rows={2} value={r.details} onChange={(e) => f.setRow(r.rid, { details: e.target.value })} maxLength={2000} />
+                    <Full value={r.details} max={2000} />
                   </div>
                   <div className="ui-field">
                     <label className="ui-field__label pg-small" htmlFor={`pg-p-${r.rid}`}>Proofs asked</label>
@@ -357,7 +364,8 @@ export function ProgramFields({ f, busy }: { f: ProgramForm; busy: boolean }) {
           </fieldset>
           <div className="ui-field">
             <label className="ui-field__label" htmlFor="pg-summary">Summary</label>
-            <textarea id="pg-summary" className="ui-textarea" rows={3} value={exam.summary} onChange={(e) => f.set({ exam: { ...exam, summary: e.target.value } })} placeholder="Parts, length, what is allowed, how it is graded" />
+            <textarea id="pg-summary" className="ui-textarea" rows={3} value={exam.summary} onChange={(e) => f.set({ exam: { ...exam, summary: e.target.value } })} placeholder="Parts, length, what is allowed, how it is graded" maxLength={3000} />
+            <Full value={exam.summary} max={3000} />
           </div>
           {f.missingTitle && <p className="ui-field__hint su-bad">Every item needs a title.</p>}
         </>

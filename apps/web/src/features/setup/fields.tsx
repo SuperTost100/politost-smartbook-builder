@@ -28,6 +28,11 @@ const KIND_LABEL: Record<FigureKind, string> = {
   plot: 'function plots', structure: 'molecule structures', levels: 'energy-level diagrams', orbitals: 'orbital boxes', cell: 'electrochemical cells', periodic: 'periodic table highlights', drawing: 'drawings (circuits, diagrams, sketches)', photo: 'photos',
 };
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** The field stops at `max`, the limit the service checks. Said once it is reached, so a cut paste does not go unnoticed. */
+export function Full({ value, max }: { value: string; max: number }) {
+  return value.length >= max ? <span className="ui-field__hint su-bad" role="status">This field is full. It takes at most {max.toLocaleString('en-GB')} characters.</span> : null;
+}
+
 /** In a line of Setup the line already shows the name, so the label stays for screen readers only. */
 const label = (hidden?: boolean) => (hidden ? 'ui-sr' : 'ui-field__label');
 
@@ -57,7 +62,8 @@ export function TitleField({ f, bare, autoFocus }: { f: BookForm; bare?: boolean
     <div className="ui-field">
       <label className={label(bare)} htmlFor="su-title">Title</label>
       {/* The file name follows the title of a new book until the author writes one. */}
-      <input id="su-title" className="ui-input" value={f.d.title} onChange={(e) => f.up({ title: e.target.value, ...(f.d.slugTouched ? {} : { slug: slugify(e.target.value) }) })} placeholder="Analisi matematica 1" required autoFocus={autoFocus} />
+      <input id="su-title" className="ui-input" value={f.d.title} onChange={(e) => f.up({ title: e.target.value, ...(f.d.slugTouched ? {} : { slug: slugify(e.target.value) }) })} placeholder="Analisi matematica 1" required autoFocus={autoFocus} maxLength={200} />
+      <Full value={f.d.title} max={200} />
     </div>
   );
 }
@@ -66,7 +72,8 @@ export function SubjectField({ f, bare }: { f: BookForm; bare?: boolean }) {
   return (
     <div className="ui-field">
       <label className={label(bare)} htmlFor="su-subject">Course or module</label>
-      <input id="su-subject" className="ui-input" value={f.d.subject} onChange={(e) => f.up({ subject: e.target.value })} placeholder="Analisi matematica" required />
+      <input id="su-subject" className="ui-input" value={f.d.subject} onChange={(e) => f.up({ subject: e.target.value })} placeholder="Analisi matematica" required maxLength={120} />
+      <Full value={f.d.subject} max={120} />
     </div>
   );
 }
@@ -79,7 +86,8 @@ export function LanguageField({ f, bare }: { f: BookForm; bare?: boolean }) {
         {([['it', 'Italian'], ['en', 'English'], ['other', 'Other']] as [LangChoice, string][]).map(([v, l]) => (
           <label key={v} className="ui-check"><input type="radio" name="su-lang" checked={f.d.lang === v} onChange={() => f.up({ lang: v })} />{l}</label>
         ))}
-        {f.d.lang === 'other' && <input id="su-lang-other" className="ui-input ui-input--sm su-lang-other" aria-label="Language name or code" value={f.d.otherLang} onChange={(e) => f.up({ otherLang: e.target.value })} placeholder="fr" />}
+        {f.d.lang === 'other' && <input id="su-lang-other" className="ui-input ui-input--sm su-lang-other" aria-label="Language name or code" value={f.d.otherLang} onChange={(e) => f.up({ otherLang: e.target.value })} placeholder="fr" maxLength={40} />}
+        {f.d.lang === 'other' && <Full value={f.d.otherLang} max={40} />}
       </div>
     </fieldset>
   );
@@ -121,6 +129,7 @@ export function ExamFields({ f, bare }: { f: BookForm; bare?: boolean }) {
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="su-exam-notes">Anything else about the exam (optional)</label>
         <textarea id="su-exam-notes" className="ui-textarea" rows={2} maxLength={2000} value={f.d.options.examNotes ?? ''} onChange={(e) => f.opt('examNotes', e.target.value)} />
+        <Full value={f.d.options.examNotes ?? ''} max={2000} />
       </div>
     </>
   );
@@ -136,8 +145,9 @@ export function AboutFields({ f }: { f: BookForm }) {
       </div>
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="su-slug">File name</label>
-        <input id="su-slug" className="ui-input ui-input--mono" value={f.d.slug} onChange={(e) => f.up({ slug: e.target.value.toLowerCase(), slugTouched: true })} aria-invalid={bad} aria-describedby="su-slug-hint" />
+        <input id="su-slug" className="ui-input ui-input--mono" value={f.d.slug} onChange={(e) => f.up({ slug: e.target.value.toLowerCase(), slugTouched: true })} aria-invalid={bad} aria-describedby="su-slug-hint" maxLength={80} />
         <span id="su-slug-hint" className={`ui-field__hint${bad ? ' su-bad' : ''}`}>Lowercase letters, digits and hyphens. It names the exported file.</span>
+        <Full value={f.d.slug} max={80} />
       </div>
     </>
   );
@@ -148,11 +158,13 @@ export function ReaderFields({ f }: { f: BookForm }) {
     <>
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="su-aud">Audience</label>
-        <textarea id="su-aud" className="ui-textarea" rows={2} value={f.d.audience} onChange={(e) => f.up({ audience: e.target.value })} placeholder="Primo anno di Ingegneria, nessuna base di analisi" />
+        <textarea id="su-aud" className="ui-textarea" rows={2} value={f.d.audience} onChange={(e) => f.up({ audience: e.target.value })} placeholder="Primo anno di Ingegneria, nessuna base di analisi" maxLength={2000} />
+        <Full value={f.d.audience} max={2000} />
       </div>
       <div className="ui-field">
         <label className="ui-field__label" htmlFor="su-goals">Goals</label>
-        <textarea id="su-goals" className="ui-textarea" rows={3} value={f.d.goals} onChange={(e) => f.up({ goals: e.target.value })} placeholder="Passare l'esame scritto; capire le dimostrazioni principali" />
+        <textarea id="su-goals" className="ui-textarea" rows={3} value={f.d.goals} onChange={(e) => f.up({ goals: e.target.value })} placeholder="Passare l'esame scritto; capire le dimostrazioni principali" maxLength={4000} />
+        <Full value={f.d.goals} max={4000} />
       </div>
     </>
   );
