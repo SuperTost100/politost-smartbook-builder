@@ -116,3 +116,18 @@ test('fits a phone', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Export the book' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
+
+test('the checksum says "copied" only when the clipboard took it', async ({ page }) => {
+  await page.addInitScript(() => {
+    let calls = 0;
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => (calls++ ? Promise.resolve() : Promise.reject(new Error('denied'))) } });
+  });
+  const row = { id: 'e2', createdAt: at, approved: true, sha256: 'a'.repeat(64), size: 770_000, filename: 'analisi-1-20261204-1200.ptsb', report: { ok: true, errors: [], warnings: [], lint: [] } };
+  await open(page, () => ({ ...overview, changed: [] }), {}, () => page.route(/\/api\/projects\/p1\/exports$/, (route) => answer(route, [row])));
+  await page.getByRole('button', { name: /^Format, checksum and report/ }).click();
+  const sum = page.getByRole('button', { name: /^sha256/ });
+  await sum.click();
+  await expect(sum).toContainText('not copied');
+  await sum.click();
+  await expect(sum).toHaveText(/[^t] copied$/);
+});
