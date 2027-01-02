@@ -1,5 +1,5 @@
 import { BOX_NAMES, type BoxName } from '@politost/content-core';
-import { maskMath } from './scan.ts';
+import { maskMath, parseAttrs } from './scan.ts';
 
 /** Masks the maths of one line; the web app needs it to find sentence ends outside formulas. */
 export { maskMath };
@@ -289,13 +289,27 @@ export function proseLines(lines: string[]): boolean[] {
 }
 
 /** The attributes of an image block: quoted values are taken whole, so a brace inside an alt text or a caption does not end the block early. */
-const IMAGE_ATTRS = '(?:"[^"\\n]*"|[^}"\\n])*?';
+export const IMAGE_ATTRS = '(?:"[^"\\n]*"|[^}"\\n])*?';
+
+/**
+ * The file that an image block's attributes point at (`assets/<file>`), or null. Read them through parseAttrs, as the
+ * compiler does: a name is taken whole, so `data-src` is not `src`, and a repeated attribute keeps its last value.
+ */
+export const assetFile = (attrs: string): string | null => /^assets\/(.+)/.exec(parseAttrs(attrs).src ?? '')?.[1] ?? null;
+
+/** The attributes of an image block, as text, or null for any other block. */
+const blockAttrs = (source: string): string | null => new RegExp(`^:::image\\{(${IMAGE_ATTRS})\\}`).exec(source)?.[1] ?? null;
 
 /** The file name an image block points at (`assets/<file>`), or null for any other block. */
-export const imageFilename = (source: string): string | null => new RegExp(`^:::image\\{${IMAGE_ATTRS}(?<=[{\\s])src="assets/([^"]+)"`).exec(source)?.[1] ?? null;
+export const imageFilename = (source: string): string | null => assetFile(blockAttrs(source) ?? '');
+
+/** The files that the image blocks of a text point at, in their order. */
+export const imageFiles = (markdown: string): string[] =>
+  [...markdown.matchAll(new RegExp(`:::image\\{(${IMAGE_ATTRS})\\}`, 'g'))].map((m) => assetFile(m[1])).filter((f): f is string => f !== null);
 
 /** The number the compiler gave a figure ("4.3" from `caption="Fig. 4.3 — …"`), or null when the block has none. */
-export const figureNumber = (compiled: string | null): string | null => new RegExp(`^:::image\\{${IMAGE_ATTRS}(?<=[{\\s])caption="Fig(?:ura)?\\.?\\s*(\\d+(?:\\.\\d+)*)\\s*[—–:-]`, 'i').exec(compiled ?? '')?.[1] ?? null;
+export const figureNumber = (compiled: string | null): string | null =>
+  /^Fig(?:ura)?\.?\s*(\d+(?:\.\d+)*)\s*[—–:-]/i.exec(parseAttrs(blockAttrs(compiled ?? '') ?? '').caption ?? '')?.[1] ?? null;
 
 /** True when the text opens a box outside code and other ::: blocks. */
 export function hasBox(markdown: string): boolean {

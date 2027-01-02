@@ -2,7 +2,7 @@ import katex from 'katex';
 import { BOX_NAMES, isValidAssetPath, parseChapterMarkdown, validateChapter } from '@politost/content-core';
 import { digitCommas } from './decimalComma.ts';
 import type { LintFinding } from './types.ts';
-import { boxIdKey, boxOpening, lineRoles, repeatedLabelLines, splitBlocks } from './blocks.ts';
+import { boxIdKey, boxOpening, IMAGE_ATTRS, lineRoles, repeatedLabelLines, splitBlocks } from './blocks.ts';
 import { formulaLabel, rawNotation } from './plaintext.ts';
 import { GENERATOR_MARKUP } from './sanitize.ts';
 import { extractMath, isTableSeparator, parseAttrs, scan, type LineKind, type Scan, type ScannedLine } from './scan.ts';
@@ -1206,7 +1206,7 @@ export function lintCompiled(files: Record<string, string | Uint8Array>, opts: L
           const ch = chapters.find((c) => c.number === Number(m[1]));
           if (!ch || !ch.paragraphs.has(m[2])) out.push(mk('section-ref-unknown', file, `Link ref:chapter/${m[1]}#${m[2]} does not exist.`, idx + 1, line));
         }
-        for (const m of line.matchAll(/:::image\{([^}]*)\}/g)) {
+        for (const m of line.matchAll(new RegExp(`:::image\\{(${IMAGE_ATTRS})\\}`, 'g'))) {
           const src = parseAttrs(m[1]).src;
           if (src && !assets.has(src)) out.push(mk('image', file, `Image asset "${src}" is not in the package.`, idx + 1, line));
         }
