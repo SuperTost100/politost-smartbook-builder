@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { Fold } from '../../components/Path';
+import { Fold, useOpenFor } from '../../components/Path';
 import { ExamSplit } from './ExamSplit';
 import { FailedFile, FileDetail, type DetailProps } from './FileDetail';
 import { ROLES, useLeaveOut, useReading } from './data';
@@ -9,13 +8,16 @@ import { count, failedReasons, inBook, isExtracting, leftToSettle, listAnd, next
  * One file that needs the author: what is wrong in plain words, what can be done about it, and the file itself, loaded only
  * when opened. It stays in the list for the visit once settled, so nothing jumps away under the pointer.
  */
-export function NeedCard({ context, defaultOpen, visionModel, onBetterCopy, ...p }: DetailProps & {
+export function NeedCard({ context, openFor, onShut, visionModel, onBetterCopy, ...p }: DetailProps & {
   /** Where the file comes from, for a page read from a link. */
-  context: string | null; defaultOpen: boolean; visionModel: string; onBetterCopy: () => void;
+  context: string | null;
+  /** Set while the address names this file: the file opens. `onShut` says the author closed it. */
+  openFor: string | null; onShut: () => void;
+  visionModel: string; onBetterCopy: () => void;
 }) {
   const { pid, row, mapRun, onDelete } = p;
   const { r, s } = row;
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useOpenFor(openFor);
   const reading = useReading(pid);
   const leaveOut = useLeaveOut(pid);
   const unit = unitOf(r);
@@ -93,7 +95,7 @@ export function NeedCard({ context, defaultOpen, visionModel, onBetterCopy, ...p
       {!used && <p className="ui-muted">Left out of the book. Nothing of this file is sent.</p>}
       {settled && <p className="ui-muted">{s.leftOut.length ? `${count(s.leftOut.length, unit)} left out. Nothing else to do.` : 'Nothing left to do for this file.'}</p>}
 
-      <Fold title={what ? `See the ${what}` : 'Open the file'} level={4} open={open} onToggle={setOpen}>
+      <Fold title={what ? `See the ${what}` : 'Open the file'} level={4} open={open} onToggle={(on) => { setOpen(on); if (!on) onShut(); }}>
         <FileDetail {...p} inCard />
       </Fold>
     </li>

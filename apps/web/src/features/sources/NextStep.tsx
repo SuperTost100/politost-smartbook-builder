@@ -18,7 +18,7 @@ export function NextStep({ pid, files, rows, state, project }: { pid: string; fi
     files: files.length, included: t.files, extracting: t.extracting, reading: t.reading + t.links.reading,
     unread: t.unread.pages + t.links.toOpen, topics: !!state.topics, outdated: project?.topicsOutdated === true, mapRun: run?.status ?? null,
   });
-  const offersMap = step === 'unread' || step === 'map' || step === 'outdated' || step === 'failed';
+  const offersMap = step === 'unread' || step === 'map' || step === 'mapped' || step === 'outdated' || step === 'failed';
   const program = useProgram(offersMap ? pid : undefined).data;
   const evidence = useEvidenceMode();
   const vision = useRouteLabel('vision');
@@ -145,7 +145,7 @@ export function NextStep({ pid, files, rows, state, project }: { pid: string; fi
           {extracting > 0 && <p role="status">Reading the text of {count(extracting, 'file')} on this computer.</p>}
           {t.reading + t.links.reading > 0 && <p role="status">Reading {listAnd([t.reading ? count(t.reading, 'page') : '', t.links.reading ? count(t.links.reading, 'link') : ''])} now.</p>}
           <p>Next: step {to.step}, {to.name}.</p>
-          <p className="ui-muted">Map topics again sends the text of the sources to {models}{evidence === 'notebooklm' ? ', and uploads the files to NotebookLM' : ''}.</p>
+          <p className="ui-muted">Map topics again reads the sources as they are now. {sends}</p>
         </NextBlock>
       );
     }

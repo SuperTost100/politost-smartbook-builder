@@ -30,11 +30,19 @@ export function NextBlock({ children, action }: { children: ReactNode; action?: 
   );
 }
 
+/** Whether something is open. It opens each time `openFor` takes a new value, also after it was closed, and stays closed once closed. */
+export function useOpenFor(openFor: string | null | undefined, initial = false) {
+  const [open, setOpen] = useState(initial || !!openFor);
+  const [last, setLast] = useState(openFor);
+  if (openFor !== last) { setLast(openFor); if (openFor) setOpen(true); }
+  return [open, setOpen] as const;
+}
+
 /** One line that opens in place. The content is mounted only while it is open, so a query inside it runs when the author opens the line. */
-export function Fold({ title, meta, badge, children, defaultOpen = false, open: controlled, onToggle, id, level = 3 }: {
-  title: ReactNode; meta?: ReactNode; badge?: ReactNode; children: ReactNode; defaultOpen?: boolean; open?: boolean; onToggle?: (open: boolean) => void; id?: string; level?: 2 | 3 | 4;
+export function Fold({ title, meta, badge, children, defaultOpen = false, openFor, open: controlled, onToggle, id, level = 3 }: {
+  title: ReactNode; meta?: ReactNode; badge?: ReactNode; children: ReactNode; defaultOpen?: boolean; openFor?: string | null; open?: boolean; onToggle?: (open: boolean) => void; id?: string; level?: 2 | 3 | 4;
 }) {
-  const [own, setOwn] = useState(defaultOpen);
+  const [own, setOwn] = useOpenFor(openFor, defaultOpen);
   const open = controlled ?? own;
   const body = useId();
   const Heading = `h${level}` as 'h3';
