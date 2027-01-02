@@ -119,6 +119,25 @@ test.describe('a long group', () => {
     await expect(g.getByRole('alert')).toHaveCount(0);
   });
 
+  test('an empty list whose refresh fails says so and can be asked again', async ({ page }) => {
+    await page.clock.install();
+    await open(page, { issues: many() }, '/books/p1/review?tab=all');
+    await page.getByLabel('Severity').selectOption('blocker');
+    await expect(page.getByText('No finding matches these filters.')).toBeVisible();
+    let fail = true;
+    await page.route(/\/findings\/list\?/, (route) => (fail ? route.fulfill({ status: 500, json: { error: { code: 'boom', message: 'The list could not be read.' } } }) : route.fallback()));
+    await page.getByLabel('Severity').selectOption('');
+    await expect(page.locator('.rv-row').first()).toBeVisible();
+    // The kept answer of a filter is read again after ten seconds.
+    await page.clock.fastForward(11_000);
+    await page.getByLabel('Severity').selectOption('blocker');
+    await expect(page.getByRole('alert').filter({ hasText: 'The list could not be read.' })).toBeVisible({ timeout: 15_000 });
+    fail = false;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByText('No finding matches these filters.')).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
   test('"Open the next finding" goes on past the hundredth of a group', async ({ page }) => {
     await open(page, { issues: many() }, '/books/p1/review?finding=d100');
     await expect(page.locator('[data-finding="d100"]').getByText('What is wrong.')).toBeVisible();

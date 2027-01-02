@@ -100,7 +100,7 @@ export async function reviewRoutes(page: Page, state: ReviewState) {
     }
     const body = req.postDataJSON() as (typeof sent.decisions)[number];
     sent.decisions.push(body);
-    const hit = (state.changes ?? []).filter((c) => c.state === 'new' && (body.ids ? body.ids.includes(c.id) : (!body.runId || c.runId === body.runId) && c.createdAt <= body.until!));
+    const hit = (state.changes ?? []).filter((c) => c.state === 'new' && (body.ids ? body.ids.includes(c.id) : (!body.runId || c.runId === body.runId) && (!body.until || c.createdAt <= body.until)));
     const refused = hit.filter((c) => body.action === 'undo' && state.refuse?.[c.id]);
     const done = hit.filter((c) => !refused.includes(c));
     for (const c of done) {
