@@ -249,9 +249,9 @@ Live on the owner's instance since 2 January 2027 (#215, pull requests #218 to #
 
 - **Six steps.** Every page of a book shows Setup, Sources, Outline, Write, Review and Export, what the book waits for and one next action. The list of books puts those that wait for the author first.
 - **Setup, Sources and Outline** fold what is done and open what needs the author. A section without source material needs a choice before the outline is approved.
-- **Write** has two views, Chapters and Questions. An AI rewrite is applied at once, with before and after, Undo and Keep. Figures, code examples and graphs are in Extras, behind a link.
+- **Write** has two views, Chapters and Questions. An AI rewrite is applied at once, with before and after, Undo and Keep. It waits for Apply when the section changed while the AI was writing, or when a check stops it, for example because it would cut more than a fifth of the section. Figures, code examples and graphs are in Extras, behind a link.
 - **Review** groups the findings by kind of problem, and a group is answered together. A fix asked for while another fix job runs joins the queue. Each job has a page with its progress.
-- **Export** makes the final book once every finding has an answer, and lists what changed since the last one. A draft is always possible.
+- **Export** makes the final book once the outline is approved, every finding has an answer and the package check has no errors, and it lists what changed since the last one. A draft needs none of these, only a file the reader can open.
 - **Text that leaves the outline is kept.** Approving an outline without a written section names it and asks. Removed sections puts it back with its text, questions and history.
 - **Two windows on the same text** never overwrite each other: the second save is refused, and both versions are on screen.
 
