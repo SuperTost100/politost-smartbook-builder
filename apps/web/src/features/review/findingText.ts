@@ -157,9 +157,11 @@ export function nextAction(o: FindingsOverview, job: Pick<JobView, 'title' | 'pr
     const title = `${waits}.`;
     const text = `The final export waits for ${wait === 1 ? 'it' : 'them'}, and a draft export is possible now.`;
     if (!g) return { title, text, more: 'Fix cannot help with what is left, so each finding needs your answer.', main: nextFinding, also: null };
+    const fixable = o.groups.filter((x) => x.fix).length;
+    const which = o.groups.length < 2 ? '' : o.groups.every((x) => x.count <= g.count) ? 'the largest group, ' : fixable > 1 ? 'the largest group that Fix can help with, ' : 'the only group that Fix can help with, ';
     return {
       title, text,
-      more: `Next: ${o.groups.length > 1 ? 'the largest group, ' : ''}"${g.label}". Fixing it sends ${sends(g)} to the AI.`,
+      more: `Next: ${which}"${g.label}". Fixing it sends ${sends(g)} to the AI.`,
       main: { do: 'fix-group', kind: g.key, label: g.count === 1 ? 'Fix 1 finding' : `Fix all ${g.count}` }, also: nextFinding,
     };
   }

@@ -169,6 +169,13 @@ test('checks count chapters or questions, and reading the sources counts files',
   task(p, 'topics.map', 'queued');
   const s = jobView(ctx, p);
   assert.deepEqual([s.progress, s.now[0]!.title, s.now[0]!.step, s.next.items[0]!.title, s.from], [{ unit: 'file', total: 2, done: 1, now: 1, queued: 0, failed: 0 }, 'Dispense.pdf', 'Finding the topics of the file', 'Map topics and exam frequency', 'sources']);
+
+  // Once every file is read, the bar is not full while the topics are not mapped. The last step waits for the author.
+  ctx.db.run(`UPDATE tasks SET state = 'succeeded', finished_at = ? WHERE run_id = ? AND kind = 'resource.index'`, now(), p);
+  ctx.db.run(`UPDATE tasks SET state = 'waiting_for_user', wait_reason = 'Codex CLI is not installed.' WHERE run_id = ? AND kind = 'topics.map'`, p);
+  const read = jobView(ctx, p);
+  assert.deepEqual([read.progress, read.steps.done, read.steps.total], [{ unit: 'step', total: 4, done: 3, now: 0, queued: 1, failed: 0 }, 3, 4]);
+  assert.deepEqual([read.done.total, read.done.kinds], [2, { file: 2 }]);
 });
 
 test('the pace counts the minutes in which something was in work, not a pause or a wait for the author', () => {

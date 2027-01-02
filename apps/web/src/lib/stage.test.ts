@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BookPoints, ProjectSummary, RunSummary } from '@smartbuilder/domain';
-import { bookPath, jobCount, jobLine, stepOfPath } from './stage.ts';
+import { beingFixed, bookPath, jobCount, jobLine, stepOfPath, waitsForAuthor } from './stage.ts';
 
 const now = new Date(2026, 11, 26, 14, 58);
 const at = (day: number, h = 10, min = 0) => new Date(2026, 11, day, h, min).toISOString();
@@ -175,6 +175,17 @@ test('the line of the job counts, says what holds it, and goes away with the job
   assert.equal(jobLine(null), null);
   assert.equal(jobCount(run()), '27 of 39 fixed');
   assert.equal(jobCount(run({ progress: { unit: 'finding', total: 1, done: 0, now: 1, queued: 0, failed: 0 } })), '');
+});
+
+test('a job that has stopped is not said to run, and its findings are not said to be in work', () => {
+  assert.equal(beingFixed(run(), now), 'being fixed by the job that runs now');
+  const waiting = { taskId: 't', reason: '', action: '', retryAt: null };
+  assert.equal(beingFixed(run({ status: 'waiting', waiting: { ...waiting, kind: 'author' } }), now), 'in the fix job, which waits for you');
+  assert.equal(beingFixed(run({ status: 'paused' }), now), 'in the fix job, which is paused');
+  assert.equal(beingFixed(run({ kind: 'generate' }), now), 'in a fix job that has not ended');
+  assert.deepEqual([run(), run({ status: 'waiting' }), run({ status: 'waiting', waiting: { ...waiting, kind: 'quota' } })].map(waitsForAuthor), [false, true, false]);
+  const gate = { kind: 'other' as const, runId: 'r1', taskId: 't', chapterId: null, chapterNumber: null, reason: '', since: at(26, 9, 5) };
+  assert.equal(see(book({ activeRun: run({ status: 'waiting' }) }, { beingFixed: 1, gate })).steps[4], '> The fix job waits for you');
 });
 
 test('every screen of a book belongs to one step, and the page of a job to none', () => {

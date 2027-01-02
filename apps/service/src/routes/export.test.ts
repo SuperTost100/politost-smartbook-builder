@@ -108,6 +108,21 @@ describe('the final export gate', () => {
   });
 });
 
+describe('a double click on Export', () => {
+  it('makes one file, and a later export or one of another kind makes its own', async () => {
+    compiles([]);
+    const { projectId } = await projectWithOutline(t, 'double-click');
+    saveHuman(t.ctx, projectId, 's1', 'Un testo.', null);
+    const ids = (await Promise.all([exportBook(projectId, false), exportBook(projectId, false)])).map((r) => r.body.id);
+    assert.equal(ids[0], ids[1]);
+    const final = (await exportBook(projectId, true)).body.id;
+    assert.notEqual(final, ids[0]);
+    saveHuman(t.ctx, projectId, 's1', 'Un testo nuovo.', currentHead(t.ctx, projectId, 's1')!.id);
+    assert.notEqual((await exportBook(projectId, true)).body.id, final);
+    assert.equal((await t.req('GET', `/api/projects/${projectId}/exports`)).body.length, 3);
+  });
+});
+
 describe('the compile shared by the check and the export', () => {
   it('is left as it was by packing and reading back the file', async () => {
     const compiled: CompiledBook[] = [];
@@ -295,6 +310,52 @@ describe('changed since the last export', () => {
 
     await approve(sampleOutline.chapters, ['s3']);
     assert.deepEqual(await list(), []);
+  });
+
+  for (const old of [false, true]) {
+    it(`counts an outline approved with other titles or sections${old ? ' (an older export)' : ''}`, async () => {
+      compiles([]);
+      const { projectId, outlineRevId } = await projectWithOutline(t, `outline-since${old ? '-old' : ''}`);
+      saveHuman(t.ctx, projectId, 's1', 'Un testo.', null);
+      saveHuman(t.ctx, projectId, 's2', 'Un teorema.', null);
+      await sleep(5);
+      assert.equal((await exportBook(projectId, true)).status, 200);
+      if (old) forgetContents(projectId);
+      await sleep(5);
+      let base = outlineRevId;
+      const save = async (sections: { id: string; title: string }[]) => {
+        const chapters = [{ ...sampleOutline.chapters[0], sections: sections.map((s) => ({ ...s, outside: true })) }];
+        base = (await t.req('PUT', `/api/projects/${projectId}/outline`, { outline: { chapters }, baseRevId: base })).body.id;
+      };
+      const approve = () => t.req('POST', `/api/projects/${projectId}/outline/approve`, { revId: base });
+      const [s1, s2] = [{ id: 's1', title: 'Definizione' }, { id: 's2', title: 'Teoremi' }];
+      const ids = async () => (await overview(projectId)).changed.map((c) => c.id);
+
+      await save([s1, { ...s2, title: 'Teoremi sui limiti' }]);
+      assert.equal(changedSinceExport(t.ctx, projectId), 0, 'the approved outline is still the exported one');
+      await approve();
+      assert.deepEqual(await ids(), ['outline']);
+      assert.equal(changedSinceExport(t.ctx, projectId), 1);
+      assert.deepEqual((await t.req('GET', `/api/projects/${projectId}/export-overview/outline`)).body.parts, [
+        { field: null, before: '**Limiti**\n\nDefinizione\n\nTeoremi', after: '**Limiti**\n\nDefinizione\n\nTeoremi sui limiti' }]);
+      await save([s2, s1]); await approve();
+      assert.deepEqual(await ids(), ['outline'], 'another order');
+      // A removed section has a line of its own when the export recorded its contents.
+      await save([s1]); await approve();
+      assert.deepEqual(await ids(), [old ? 'outline' : 's2']);
+      await save([s1, s2]); await approve();
+      assert.deepEqual(await ids(), [], 'back to the exported outline');
+    });
+  }
+
+  it('counts the questions that no chapter of the book has', async () => {
+    compiles([]);
+    const { projectId } = await projectWithOutline(t, 'left-out');
+    saveHuman(t.ctx, projectId, 's1', 'Un testo.', null);
+    await addQuestion(projectId, 'Dentro.', 'c1');
+    await addQuestion(projectId, 'Fuori.', null);
+    const o = await overview(projectId);
+    assert.deepEqual([o.exercises, o.questionsLeftOut], [1, 1]);
   });
 
   it('names the author for a question edited in the books checkout, also after an AI fix', async () => {

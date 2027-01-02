@@ -58,8 +58,8 @@ export function usePackageCheck(pid: string, written: boolean, fixing: boolean) 
     report, check, fix,
     /** The last check ended and found no error. Not so while one runs or after one that failed, also when an earlier report is still on screen. */
     passed: !check.isPending && !check.isError && !!report?.ok,
-    /** An export makes the same check, so its report also takes the place of a check that failed. */
-    setReport: (r: ValidationReport) => { if (check.isError) check.reset(); setReport(r); },
+    /** An export makes the same check, so its report also takes the place of a check that failed. It changes no finding, so what waits in Review stays as the check said. */
+    setReport: (r: ValidationReport) => { if (check.isError) check.reset(); setReport((was) => ({ ...r, review: r.review ?? was?.review })); },
   };
 }
 
@@ -71,13 +71,15 @@ function stateOf(report: ValidationReport | null, checking: boolean, failed: boo
   return [report.ok ? 'No errors' : plural(report.errors.length, 'error'), warnings ? plural(warnings, 'warning') : ''].filter(Boolean).join(', ');
 }
 
-export function PackageCheck({ check: c, fixing }: { check: ReturnType<typeof usePackageCheck>; fixing: boolean }) {
+/** `hold`: what stops the fix job, as in "waits for you". */
+export function PackageCheck({ check: c, fixing, hold }: { check: ReturnType<typeof usePackageCheck>; fixing: boolean; hold: string }) {
   const { report, check, fix } = c;
   // Open by itself when there is an error, because the export is off until it is gone.
   const [open, setOpen] = useState(false);
   useEffect(() => { if (report?.ok === false) setOpen(true); }, [report]);
-  // Findings in files someone wrote (a section, an introduction, a question) can go to the AI fix; generated files cannot.
-  const fixable = report ? [...report.errors, ...report.warnings].filter((f) => report.files?.[f.file]?.target).length : 0;
+  // Fix takes the findings of the check that wait in Review. What sits in a generated file is not there, and what has an answer does not wait.
+  const fixable = report?.review?.toAnswer ?? 0;
+  const answered = report?.review?.answered ?? 0;
   return (
     <Fold title="Package check" meta={stateOf(report, check.isPending, check.isError)} open={open} onToggle={setOpen} level={2}>
       <p className="ui-muted">The check builds the whole book as an export does. What it finds in a section or a question is also in Review.</p>
@@ -88,10 +90,11 @@ export function PackageCheck({ check: c, fixing }: { check: ReturnType<typeof us
         </button>
         {fixable > 0 && (
           <button type="button" className="ui-btn" onClick={() => fix.mutate()} disabled={fix.isPending || fixing}>
-            {fixing ? <><span className="ui-spinner" />Fixing…</> : <><Icon name="sparkle" />Fix {plural(fixable, 'finding')} with AI</>}
+            {fixing ? (hold ? `The fix job ${hold}` : <><span className="ui-spinner" />Fixing…</>) : <><Icon name="sparkle" />Fix {plural(fixable, 'finding')} with AI</>}
           </button>
         )}
       </div>
+      {answered > 0 && <p className="ui-muted">{answered === 1 ? '1 finding below already has your answer in Review, so Fix leaves it alone.' : `${answered} findings below already have your answer in Review, so Fix leaves them alone.`}</p>}
       {report && <ReportView report={report} />}
     </Fold>
   );

@@ -146,8 +146,8 @@ export interface ValidationReport {
   warnings: { file: string; message: string }[];
   lint: { file: string; rule: string; message: string; line?: number }[];
   files?: Record<string, ReportFile>;
-  /** What the check left in Review: its findings that wait there for an answer, how many of them must be fixed, and how many are in a generated file, where no section or question can be fixed. Set by Validate. */
-  review?: { toAnswer: number; mustFix: number; noPlace: number };
+  /** What the check left in Review: its findings that wait there for an answer, how many of them must be fixed, how many are in a generated file, where no section or question can be fixed, and how many already have the author's answer. Set by Validate. */
+  review?: { toAnswer: number; mustFix: number; noPlace: number; answered?: number };
   /** The version of the book format the exported file is written in, such as "1.5". Missing in a Validate report and in exports made before it was recorded. */
   format?: string;
 }
@@ -158,9 +158,9 @@ export interface ExportRow { id: string; createdAt: string; approved: boolean; s
 
 /** A section, chapter introduction or question that is not in the book as the latest final export had it. */
 export interface ExportChange {
-  /** The node id of the section or introduction, or the question id. */
+  /** The node id of the section or introduction, the question id, or 'outline' for the titles and order of the outline. */
   id: string;
-  kind: 'section' | 'intro' | 'question';
+  kind: 'section' | 'intro' | 'question' | 'outline';
   /** "1.2" for a section, "1" for an introduction, the question's own number or ''. */
   number: string;
   title: string;
@@ -192,6 +192,8 @@ export interface ExportOverview {
   sections: number;
   exercises: number;
   examQuestions: number;
+  /** Questions listed in Write that the book leaves out, because they belong to none of its chapters. */
+  questionsLeftOut?: number;
   findings: { fixed: number; dismissed: number; accepted: number; unanswered: number };
   outlineApproved: boolean;
   exports: number;

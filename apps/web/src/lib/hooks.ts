@@ -76,6 +76,21 @@ export function useScrollMore(ref: RefObject<HTMLElement | null>, key: unknown) 
   }, [ref, key]);
 }
 
+/** For a row of tabs (`.ui-tabs.ui-more`) that can be wider than a phone: the selected tab is in view, and the side with more tabs fades. */
+export function useTabRow(tab: string, key?: unknown) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = row.current;
+    const on = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!el || !on) return;
+    // Only sideways: `scrollIntoView` could also move the page.
+    const a = el.getBoundingClientRect(), b = on.getBoundingClientRect();
+    el.scrollLeft += (b.left + b.width / 2) - (a.left + a.width / 2);
+  }, [tab, key]);
+  useScrollMore(row, key);
+  return row;
+}
+
 /**
  * Focus `target` when `key` changes and the control that had focus went away with the change (focus is on the body): a run's
  * Cancel button once it is cancelled, a card's Delete button once the card is gone.

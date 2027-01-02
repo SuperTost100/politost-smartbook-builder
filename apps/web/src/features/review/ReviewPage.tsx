@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { FindingRow, FindingsOverview, FindingTab, JobView } from '@smartbuilder/domain';
 import { api, errorText, isNotFound } from '../../lib/api';
 import { useContents, useFinding, useFindings, useJob, useProject } from '../../lib/queries';
-import { useBookId, useDocumentTitle, useFocusWhenLost } from '../../lib/hooks';
+import { useBookId, useDocumentTitle, useFocusWhenLost, useTabRow } from '../../lib/hooks';
 import { AiWorking, Fold, NextBlock, ProgressBar, StepHead, WaitsForYou } from '../../components/Path';
 import { useToast } from '../../components/Toast';
 import { headline, jobState } from '../run/jobText';
@@ -55,6 +55,7 @@ function Review({ pid, o }: { pid: string; o: FindingsOverview }) {
   const asked = TABS.find(([t]) => t === params.get('tab'))?.[0];
   // A link to a finding names no tab: it opens the one the finding is in now.
   const tab: FindingTab = asked ?? 'answer';
+  const tabRow = useTabRow(tab, Object.values(o.counts).join());
   const change = (set: Record<string, string | null>) => setParams((was) => {
     const next = new URLSearchParams(was);
     for (const [k, v] of Object.entries(set)) if (v) next.set(k, v); else next.delete(k);
@@ -150,7 +151,7 @@ function Review({ pid, o }: { pid: string; o: FindingsOverview }) {
         <p>The final export waits until every finding has one of these answers. A draft export is always possible. You can open an answered finding again under "Answered".</p>
       </Fold>
 
-      <div className="ui-tabs" role="tablist" aria-label="Findings">
+      <div ref={tabRow} className="ui-tabs ui-more" role="tablist" aria-label="Findings">
         {TABS.filter(([t]) => t !== 'fixing' || o.counts.fixing > 0 || tab === 'fixing').map(([t, label]) => (
           <button key={t} type="button" role="tab" className="ui-tab" aria-selected={tab === t} onClick={() => { if (t !== tab) change({ tab: t === 'answer' ? null : t, finding: null, kind: null }); }}>{label} ({o.counts[t]})</button>
         ))}

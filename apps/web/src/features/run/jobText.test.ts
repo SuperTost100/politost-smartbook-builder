@@ -23,6 +23,8 @@ test('the headline and the line under the bar have the noun, the verb and the nu
   assert.equal(headline(progress({ unit: 'section', total: 2, done: 1 }), 'figures'), '1 of 2 sections done');
   assert.equal(headline(progress({ unit: 'step', total: 0, done: 0 }), 'export'), 'Nothing to count yet');
   assert.equal(countsLine({ progress: progress(), run: run() }), '3 being fixed now, 8 in the queue, 1 could not be fixed.');
+  // Nothing is in a queue that no one works through: what is left waits with the job.
+  assert.equal(countsLine({ progress: progress({ now: 0, queued: 1, failed: 0 }), run: run({ status: 'waiting' }) }), '1 waits for you.');
   assert.equal(countsLine({ progress: progress({ done: 38, now: 0, queued: 0 }), run: run({ status: 'completed' }) }), '1 could not be fixed.');
   assert.equal(countsLine({ progress: progress({ done: 27, failed: 0, now: 0, queued: 0 }), run: run({ status: 'cancelled' }) }), '12 not fixed.');
   assert.equal(countsLine({ progress: progress({ done: 39, now: 0, queued: 0, failed: 0 }), run: run({ status: 'completed' }) }), '');
@@ -79,6 +81,8 @@ test('a piece has a name, a place to open and its findings in words', () => {
   const book = { progress: progress({ unit: 'section' }), run: run({ kind: 'generate' }) };
   assert.equal(partLine(book, 'next', { total: 336, findings: 0 }), '336 steps');
   assert.equal(partLine(book, 'done', { total: 1, findings: 0 }), '1 step');
+  assert.equal(partLine(book, 'done', { total: 2, findings: 0, kinds: { file: 2 } }), '2 files');
+  assert.equal(partLine(book, 'done', { total: 8, findings: 0, kinds: { section: 5, chapter: 1, step: 2 } }), '1 chapter, 5 sections and 2 other steps');
 });
 
 test('the block at the end names the next step of each kind of job', () => {
