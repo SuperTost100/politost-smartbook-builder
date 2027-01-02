@@ -112,6 +112,17 @@ test('Extras: Delete names its graph, and an edit asks before the tab or the pag
   expect(await asks(page)).toBe(false);
 });
 
+test('Extras: an address that names a graph opens at its card', async ({ page }) => {
+  const graph = (n: number) => ({ id: `g${n}`, projectId: book, nodeId: 's1', kind: 'graph', payload: { title: `Grafico ${n}` }, status: 'verified', checks: [{ method: 'lint', ok: true, detail: 'No problems in the data.' }], lintAccepted: [], spec: null, checkedRevisionId: null, createdAt: '2026-12-30T10:00:00Z', lintOpen: [], lintAcceptedFindings: [] });
+  await page.route(`**/api/projects/${book}/enrichments`, (route) => route.fulfill({ json: [1, 2, 3, 4, 5, 6].map(graph) }));
+  await page.goto(`/books/${book}/extras?tab=graphs&graph=g5`);
+  const heading = page.getByRole('heading', { name: 'Grafico 5' });
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+  await expect(page.getByRole('heading', { name: 'Grafico 1' })).not.toBeInViewport();
+  await expect(page.getByRole('article').filter({ hasText: 'Grafico 5' })).toContainText('Graph data: No problems in the data.');
+});
+
 test('a text that did not load can be asked again, and the header does not load for ever', async ({ page }) => {
   let down = true;
   await page.route(new RegExp(`/api/projects(/${book}(/contents)?)?$`), (route) => (down ? route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'The service failed.' } } }) : route.fallback()));

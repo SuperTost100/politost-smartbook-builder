@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TextWithMath } from '../../reader/TextWithMath';
 import type { Asset, ChapterEntry, Enrichment, PlacedFigure, QuestionCheck } from '@smartbuilder/domain';
 import { api, apiUrl, errorText } from '../../lib/api';
-import { qk, useAssets, useContents } from '../../lib/queries';
+import { checkText } from '../../lib/checkText';
+import { qk, useAssets, useContents, useEnrichments } from '../../lib/queries';
 import { useBookId, useDocumentTitle, useFocusWhenLost, useTabRow, useUnsavedWarning } from '../../lib/hooks';
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/Dialog';
@@ -24,7 +25,7 @@ export default function ExtrasPage() {
   const contents = useContents(pid);
   const figures = useQuery({ queryKey: qk.placedFigures(pid), queryFn: () => api('GET /api/projects/:id/placed-figures', { params: { id: pid } }) });
   const placed = useMemo(() => withAssets(figures.data ?? [], contents.data?.chapters ?? [], assets.data ?? []), [figures.data, contents.data, assets.data]);
-  const enr = useQuery({ queryKey: qk.enrichments(pid), queryFn: () => api('GET /api/projects/:id/enrichments', { params: { id: pid } }) });
+  const enr = useEnrichments(pid);
   const ide = (enr.data ?? []).filter((e) => e.kind === 'ide');
   const graphs = (enr.data ?? []).filter((e) => e.kind === 'graph');
   const tabList = useTabRow(tab, `${placed.length}:${ide.length}:${graphs.length}`);
@@ -59,19 +60,20 @@ export default function ExtrasPage() {
       </div>
       {tab === 'figures' && <Figures pid={pid} placed={placed} loading={assets.isLoading || contents.isLoading || figures.isLoading} error={assets.error ?? contents.error ?? figures.error} />}
       {tab === 'ide' && <EnrichmentList pid={pid} items={ide} loading={enr.isLoading} error={enr.error} kind="ide" onDirty={onDirty} />}
-      {tab === 'graphs' && <EnrichmentList pid={pid} items={graphs} loading={enr.isLoading} error={enr.error} kind="graph" onDirty={onDirty} />}
+      {tab === 'graphs' && <EnrichmentList pid={pid} items={graphs} loading={enr.isLoading} error={enr.error} kind="graph" onDirty={onDirty} target={params.get('graph')} />}
       <ConfirmDialog open={blocker.state === 'blocked'} title="Leave without saving?" message="You changed a graph or a code example and did not save it." confirmLabel="Leave without saving" cancelLabel="Go on editing" danger onClose={() => blocker.reset?.()} onConfirm={() => blocker.proceed?.()} />
     </div>
   );
 }
 
-function Checks({ checks }: { checks: QuestionCheck[] }) {
+function Checks({ checks, of }: { checks: QuestionCheck[]; of: 'figure' | 'graph' | 'ide' }) {
   if (checks.length === 0) return <p className="ui-muted ex-nocheck">No checks have run.</p>;
   return (
     <ul className="ex-checks">
-      {checks.map((c, i) => (
-        <li key={i} className={c.ok ? 'is-ok' : 'is-bad'}><Icon name={c.ok ? 'check' : 'x'} size={13} /><span><strong>{c.method}</strong>: {c.detail}</span></li>
-      ))}
+      {checks.map((c, i) => {
+        const { name, detail } = checkText(c, of);
+        return <li key={i} className={c.ok ? 'is-ok' : 'is-bad'}><Icon name={c.ok ? 'check' : 'x'} size={13} /><span><strong>{name}</strong>: {detail}</span></li>;
+      })}
     </ul>
   );
 }
@@ -109,7 +111,7 @@ function FigureCard({ pid, f }: { pid: string; f: Placed }) {
         <div className="ui-row"><span className="ex-where ui-wrap">{f.number ? `Fig. ${f.number}` : 'No number'} in {f.where}</span><span className="ui-badge">{ORIGIN_LABEL[a.origin]}</span></div>
         <p className={`ex-caption${a.caption.trim() ? '' : ' ui-muted'}`}><TextWithMath text={a.caption.trim() || 'No caption'} /></p>
         <span className="ui-mono ui-wrap ex-fname">{a.filename}</span>
-        <Checks checks={a.checks} />
+        <Checks checks={a.checks} of="figure" />
         <div><Link className="ui-btn ui-btn--sm" to={`/books/${pid}/manuscript/${f.nodeId}?figure=${encodeURIComponent(a.filename)}`}>Edit in its section</Link></div>
       </div>
     </article>
@@ -118,18 +120,25 @@ function FigureCard({ pid, f }: { pid: string; f: Placed }) {
 
 type OnDirty = (id: string, dirty: boolean) => void;
 
-function EnrichmentList({ pid, items, loading, error, kind, onDirty }: { pid: string; items: Enrichment[]; loading: boolean; error: unknown; kind: 'ide' | 'graph'; onDirty: OnDirty }) {
+/** `target`: the card the address names, which the page opens at. */
+function EnrichmentList({ pid, items, loading, error, kind, onDirty, target }: { pid: string; items: Enrichment[]; loading: boolean; error: unknown; kind: 'ide' | 'graph'; onDirty: OnDirty; target?: string | null }) {
   return (
     <div className="ui-stack">
       {loading && <div className="ui-skeleton" style={{ height: 160 }} />}
       {!!error && <div className="ui-banner ui-banner--danger" role="alert">{errorText(error)}</div>}
       {!loading && items.length === 0 && <div className="ui-empty"><p className="ui-empty__text">{kind === 'ide' ? 'No code examples yet. Turn them on in Setup and drafting adds runnable examples to the sections that need them.' : 'No graphs yet. Turn them on in Setup and drafting adds function plots where they help.'}</p></div>}
-      <ul className="ex-list">{items.map((e) => <li key={e.id}><EnrichmentCard e={e} pid={pid} onDirty={onDirty} /></li>)}</ul>
+      <ul className="ex-list">{items.map((e) => <li key={e.id}><EnrichmentCard e={e} pid={pid} onDirty={onDirty} target={e.id === target} /></li>)}</ul>
     </div>
   );
 }
 
-function EnrichmentCard({ e, pid, onDirty }: { e: Enrichment; pid: string; onDirty: OnDirty }) {
+function EnrichmentCard({ e, pid, onDirty, target }: { e: Enrichment; pid: string; onDirty: OnDirty; target: boolean }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!target) return;
+    heading.current?.scrollIntoView({ block: 'start' });
+    heading.current?.focus({ preventScroll: true });
+  }, [target]);
   const qc = useQueryClient();
   const toast = useToast();
   const stored = JSON.stringify(e.payload, null, 2);
@@ -196,7 +205,7 @@ function EnrichmentCard({ e, pid, onDirty }: { e: Enrichment; pid: string; onDir
   return (
     <article className="ex-enr ui-card">
       <header className="ex-enr__head">
-        <h3 className="ui-panel-title ui-wrap">{title}</h3>
+        <h3 ref={heading} tabIndex={-1} className="ui-panel-title ui-wrap">{title}</h3>
         {language && <span className="ui-badge ui-badge--mono">{language}</span>}
         {type && <span className="ui-badge ui-badge--mono">{type}</span>}
         <span className={`ui-badge ui-badge--${e.status === 'verified' ? 'success' : e.status === 'issue' ? 'danger' : 'neutral'}`}>{e.status}</span>
@@ -210,11 +219,11 @@ function EnrichmentCard({ e, pid, onDirty }: { e: Enrichment; pid: string; onDir
         <div className="ui-stack">
           {e.kind === 'ide' && code && (<div><div className="ui-meta">Code preview</div><pre className="ui-pre ex-code">{code}</pre></div>)}
           {e.kind === 'graph' && <p className="ui-muted">Graphs are evaluated when the book is checked and drawn in the reader. Figures of origin plot appear on the Figures tab.</p>}
-          <div><div className="ui-meta">Check results</div><Checks checks={e.checks} /></div>
+          <div><div className="ui-meta">Check results</div><Checks checks={e.checks} of={e.kind} /></div>
           {(lintOpen || lintAccepted) && !dirty && (
             <div ref={lintBox} className="ui-stack">
               <div>
-                <div className="ui-meta">Lint findings</div>
+                <div className="ui-meta">Problems in the graph data</div>
                 {lintOpen && <p className="ui-muted ex-lint-hint">Accept them only if the graph is right as it is. Accepted findings stop failing the graph and leave the export report.</p>}
                 <ul className="ex-checks">
                   {e.lintOpen.map((f) => <li key={f.key} className="is-warn"><Icon name="alert" size={13} /><span>{finding(f)}</span></li>)}
