@@ -3,7 +3,7 @@ import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
 import { sectionsWithoutSource, sourcesThatNeedAuthor } from './coverage.ts';
 import { findingGroups } from './findings.ts';
-import { issuesBeingFixed } from './issues.ts';
+import { issuesBeingFixed, unansweredIssues } from './issues.ts';
 import { questionNeeds } from './questionNeeds.ts';
 import { changedSinceExport } from './sinceExport.ts';
 import { bool } from './util.ts';
@@ -14,7 +14,7 @@ import { bool } from './util.ts';
  */
 export function bookPoints(ctx: AppContext, p: Project, chapters: { id: string; sections?: { id: string }[] }[], activeRun: RunSummary | null): BookPoints {
   const fixing = issuesBeingFixed(ctx, p.id);
-  const unanswered = ctx.db.all<{ id: string; status: string }>(`SELECT id, status FROM review_issues WHERE project_id = ? AND status IN ('open', 'proposed')`, p.id);
+  const unanswered = unansweredIssues(ctx, p.id);
   const open = unanswered.filter((i) => i.status === 'open');
   const beingFixed = open.filter((i) => fixing.has(i.id)).length;
   const rewrites = rewritesOf(ctx, p.id, chapters.flatMap((c) => [c.id, ...(c.sections ?? []).map((s) => s.id)]));
@@ -22,6 +22,7 @@ export function bookPoints(ctx: AppContext, p: Project, chapters: { id: string; 
   const final = ctx.db.get<{ created_at: string }>('SELECT created_at FROM exports WHERE project_id = ? AND approved = 1 ORDER BY rowid DESC LIMIT 1', p.id);
   return {
     gate: gateOf(ctx, p.id, chapters, activeRun),
+    outlineChanged: !!p.outlineRevId && !!ctx.db.get('SELECT 1 FROM outline_revisions WHERE approved_at IS NULL AND rowid = (SELECT MAX(rowid) FROM outline_revisions WHERE project_id = ?)', p.id),
     toAnswer: open.length - beingFixed,
     beingFixed,
     proposed: unanswered.length - open.length,

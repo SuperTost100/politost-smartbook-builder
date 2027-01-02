@@ -51,12 +51,15 @@ test('written sections leave the book only after a yes, and come back with their
   await expect(page.getByRole('link', { name: 'Go to Write' })).toBeFocused();
   expect((await request.get(`${api}/sections/s1`)).status()).toBe(404);
 
-  // The way back, on a later visit.
-  await page.reload();
-  await page.getByRole('button', { name: 'Back to editing' }).click();
-  await page.getByRole('button', { name: /^Removed sections.*3 with text/ }).click();
+  // The way back, from the old address of a section and of its history.
+  await page.goto(`/books/${id}/manuscript/s1?view=history`);
+  await expect(page.getByText('1.1 Operazioni was taken out of the outline. Nothing of it was deleted, and you can put it back from Removed sections in Outline.')).toBeVisible();
+  await page.getByRole('link', { name: 'See the removed sections' }).click();
   const rows = page.locator('#ol-removed li');
   await expect(rows).toHaveCount(3);
+  await expect(page.getByRole('button', { name: /^Removed sections.*3 with text/ })).toBeFocused();
+  await expect(rows.first()).toBeInViewport();
+  await expect(rows.nth(1)).toContainText('1 question. Its removed section comes back with it.');
   await expect(rows.nth(2)).toContainText('1 version of its text. Its chapter, Limiti, comes back with it.');
   // The chapter comes back around its section, so its own line goes too.
   await page.getByRole('button', { name: 'Put it back: 2.1 Definizione' }).click();
@@ -77,4 +80,33 @@ test('written sections leave the book only after a yes, and come back with their
   expect(questions.map((q: { chapterId: string }) => q.chapterId)).toEqual(['c2']);
   const now = (await (await request.get(`${api}/outline`)).json()).current.outline;
   expect(now.chapters.map((c: { id: string; sections: { id: string }[] }) => [c.id, ...c.sections.map((s) => s.id)]).filter((c: string[]) => c.length > 1)).toEqual([['c1', 's1', 's2'], ['c2', 's3']]);
+});
+
+test('a removed chapter comes back with its sections, and the steps say that the changed outline waits', async ({ page, request }) => {
+  const post = async (url: string, data: unknown, method: 'post' | 'put' = 'post') => { const r = await request[method](url, { headers: H, data }); expect(r.ok(), await r.text()).toBeTruthy(); return r.json(); };
+  const { id } = await post('/api/projects', { title: 'Capitolo via', subject: 'Analisi', slug: `capitolo-${Date.now()}`, authors: ['Tost'], language: 'it' });
+  const api = `/api/projects/${id}`;
+  await post(`${api}/outline/approve`, { revId: (await post(`${api}/outline`, { outline, baseRevId: null }, 'put')).id });
+  for (const node of ['s1', 's2', 's3']) await post(`${api}/sections/${node}`, { markdown: 'Testo.', baseRevId: null }, 'put');
+  await post(`${api}/questions`, { kind: 'exercise', statement: 'Calcola.', chapterId: 'c1', topicIds: [] });
+
+  await page.goto(`/books/${id}/outline`);
+  const step = page.getByRole('navigation', { name: 'Steps of the book' }).getByRole('link', { name: /Outline/ });
+  await expect(step).toContainText('Approved');
+  await page.getByRole('button', { name: 'Back to editing' }).click();
+  await page.getByRole('button', { name: /Insiemi/ }).click();
+  await page.getByRole('button', { name: 'Edit chapter 1' }).click();
+  await page.getByRole('button', { name: 'Delete chapter' }).click();
+  await expect(step).toContainText('Changes not approved');
+  await expect(page.getByText('The outline is not approved.')).toBeVisible();
+  await page.getByRole('button', { name: /^Removed sections.*3 with text/ }).click();
+  await expect(page.locator('#ol-removed li').first()).toContainText('1 question. Its 2 removed sections come back with it.');
+  await page.getByRole('button', { name: 'Put it back: Chapter 1, Insiemi' }).click();
+  await expect(page.locator('.ui-toast', { hasText: 'Insiemi is back in the outline with 2 sections' })).toBeVisible();
+  await expect(page.locator('#ol-removed')).toHaveCount(0);
+  await expect(page.locator('.ol-section')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Approve outline' }).click();
+  await expect(step).toContainText('Approved');
+  const now = (await (await request.get(`${api}/outline`)).json()).current.outline;
+  expect(now.chapters.map((c: { id: string; sections: { id: string }[] }) => [c.id, ...c.sections.map((s) => s.id)])).toEqual([['c1', 's1', 's2'], ['c2', 's3']]);
 });

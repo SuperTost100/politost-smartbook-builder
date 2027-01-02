@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Outline, OutlineGoneNode, OutlineLoss, ProgramItem, RemovedOutlineNode, Resource, Topic } from '@smartbuilder/domain';
 import { api, errorText } from '../../lib/api';
 import { qk } from '../../lib/queries';
-import { coverage, programCoverage, putBackRemoved, sessionsPhrase } from '../../lib/outline';
+import { comesBackWith, coverage, goneName, programCoverage, putBackRemoved, sessionsPhrase } from '../../lib/outline';
 import { plural } from '../../lib/format';
 import { useBookId } from '../../lib/hooks';
 import { Fold } from '../../components/Path';
@@ -13,8 +13,6 @@ import { useToast } from '../../components/Toast';
 import { listAnd } from '../sources/model';
 import { focusFirst } from './fields';
 
-/** "1.2 Limiti notevoli", or "Chapter 2, Derivate". */
-const goneName = (n: OutlineGoneNode) => (n.kind === 'section' ? `${n.number} ${n.title}` : `Chapter ${n.number}, ${n.title}`);
 /** What it holds: "4 versions of its text", "its introduction and 12 questions". */
 const goneHolds = (n: OutlineGoneNode) => (n.kind === 'section' ? `${plural(n.versions, 'version')} of its text` : listAnd([n.versions ? 'its introduction' : '', n.questions ? plural(n.questions, 'question') : ''].filter(Boolean)));
 
@@ -54,8 +52,8 @@ export function LossDialog({ loss, busy, onConfirm, onClose }: { loss: OutlineLo
   );
 }
 
-/** Sections with text that are not in the outline any more, each with its way back. Nothing while there are none. `saved` is the outline the service has. */
-export function RemovedSections({ outline, saved, update, onBack, ...fold }: { outline: Outline; saved: Outline | undefined; update: (fn: (o: Outline) => Outline) => void; onBack: (n: RemovedOutlineNode) => void; id: string; open: boolean; onToggle: (on: boolean) => void }) {
+/** Sections with text that are not in the outline any more, each with its way back. Nothing while there are none. `saved` is the outline the service has. With `arriving` the page was opened for this list, and it comes into view once. */
+export function RemovedSections({ outline, saved, update, onBack, arriving, ...fold }: { outline: Outline; saved: Outline | undefined; update: (fn: (o: Outline) => Outline) => void; onBack: (n: RemovedOutlineNode) => void; arriving: boolean; id: string; open: boolean; onToggle: (on: boolean) => void }) {
   const pid = useBookId();
   const toast = useToast();
   const idsOf = (o: Outline | undefined) => (o?.chapters ?? []).flatMap((c) => [c.id, ...c.sections.map((s) => s.id)]);
@@ -63,14 +61,21 @@ export function RemovedSections({ outline, saved, update, onBack, ...fold }: { o
   const q = useQuery({ queryKey: [...qk.outlineRemoved(pid), idsOf(saved).join()], queryFn: () => api('GET /api/projects/:id/outline/removed', { params: { id: pid } }), placeholderData: (old) => old });
   const here = new Set(idsOf(outline));
   const list = (q.data ?? []).filter((n) => !here.has(n.nodeId));
+  const arrived = arriving && list.length > 0;
+  useEffect(() => {
+    if (!arrived) return;
+    document.getElementById(fold.id)?.scrollIntoView({ block: 'start' });
+    document.querySelector<HTMLElement>(`#${fold.id} .pt-fold__btn`)?.focus({ preventScroll: true });
+  }, [arrived, fold.id]);
   if (q.error && !q.data) return <p className="ui-muted ol-hint" role="alert">The removed sections could not be loaded. {errorText(q.error)} <button type="button" className="ui-btn ui-btn--link" onClick={() => void q.refetch()}>Try again</button></p>;
   if (!list.length) return null;
   const back = (n: RemovedOutlineNode, i: number) => {
-    update((o) => putBackRemoved(o, n));
+    const all = comesBackWith(n, list);
+    update((o) => all.reduce(putBackRemoved, o));
     onBack(n);
-    toast(`${n.title} is back in the outline`);
+    toast(`${n.title} is back in the outline${all.length > 1 ? ` with ${plural(all.length - 1, 'section')}` : ''}`);
     // The line of its chapter can go with it, so the first one still there takes focus.
-    focusFirst(...[...list.slice(i + 1), ...list.slice(0, i).reverse()].map((x) => `#ol-back-${x.nodeId}`), `#ol-edit-${n.nodeId}`, `#ol-chapter-${n.chapter.id} .pt-fold__btn`);
+    focusFirst(...[...list.slice(i + 1), ...list.slice(0, i).reverse()].filter((x) => !all.includes(x)).map((x) => `#ol-back-${x.nodeId}`), `#ol-edit-${n.nodeId}`, `#ol-chapter-${n.chapter.id} .pt-fold__btn`);
   };
   return (
     <Fold {...fold} title="Removed sections" meta={`${list.length} with text`}>
@@ -82,7 +87,7 @@ export function RemovedSections({ outline, saved, update, onBack, ...fold }: { o
               <span className="ol-topic__name ui-wrap">{goneName(n)}</span>
               <button type="button" id={`ol-back-${n.nodeId}`} className="ui-btn ui-btn--sm" aria-label={`Put it back: ${goneName(n)}`} onClick={() => back(n, i)}>Put it back</button>
             </div>
-            <p className="ol-topic__where">{upper(goneHolds(n))}.{n.section && !outline.chapters.some((c) => c.id === n.chapter.id) && ` Its chapter, ${n.chapter.title}, comes back with it.`}</p>
+            <p className="ol-topic__where">{upper(goneHolds(n))}.{n.section && !outline.chapters.some((c) => c.id === n.chapter.id) && ` Its chapter, ${n.chapter.title}, comes back with it.`}{comesBackWith(n, list).length > 1 && ` ${comesBackWith(n, list).length === 2 ? 'Its removed section comes' : `Its ${comesBackWith(n, list).length - 1} removed sections come`} back with it.`}</p>
           </li>
         ))}
       </ul>

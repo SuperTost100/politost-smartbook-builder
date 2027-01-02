@@ -12,8 +12,8 @@ before(async () => { t = await startApp(); });
 after(async () => { await t.ctx.queue.stop(); await t.close(); });
 
 const outline = { chapters: [
-  { id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima' }, { id: 's2', title: 'Seconda' }] },
-  { id: 'c2', slug: 'due', title: 'Due', sections: [{ id: 's3', title: 'Terza' }] },
+  { id: 'c1', slug: 'uno', title: 'Uno', sections: [{ id: 's1', title: 'Prima', outside: true }, { id: 's2', title: 'Seconda', outside: true }] },
+  { id: 'c2', slug: 'due', title: 'Due', sections: [{ id: 's3', title: 'Terza', outside: true }] },
 ] };
 async function book(slug: string) {
   const p = (await t.req('POST', '/api/projects', projectBody(slug))).body;
@@ -105,7 +105,7 @@ test('every other kind of job has a name and counts what the author cares about'
 test('the points of a book: the approval it waits for, the findings nobody holds, and the last change of the text', async () => {
   const pid = await book('points');
   assert.deepEqual(getProjectSummary(t.ctx, pid).points, {
-    gate: null, toAnswer: 0, beingFixed: 0, proposed: 0, groups: [], rewrites: 0, rewriteNodeId: null, sources: 0, sectionsWithoutSource: getProjectSummary(t.ctx, pid).points!.sectionsWithoutSource, garbledQuestions: 0,
+    gate: null, outlineChanged: false, toAnswer: 0, beingFixed: 0, proposed: 0, groups: [], rewrites: 0, rewriteNodeId: null, sources: 0, sectionsWithoutSource: getProjectSummary(t.ctx, pid).points!.sectionsWithoutSource, garbledQuestions: 0,
     textChanged: null, lastExport: null, lastFinalExport: null, changedSinceExport: 0,
   });
 
@@ -190,6 +190,46 @@ test('a rewrite counts only while its section or chapter is in the outline, and 
   assert.deepEqual(points(), { rewrites: 1, rewriteNodeId: 'c2', proposed: 0, toAnswer: 0 });
   finding(pid, 'proposed', { node_id: 's3', resolution: `Proposal ${rewrite('s3')}` });
   assert.deepEqual(points(), { rewrites: 2, rewriteNodeId: 's3', proposed: 1, toAnswer: 0 });
+});
+
+test('a finding whose section left the approved outline counts nowhere until the section is back', async () => {
+  const pid = await book('points-left-out');
+  const approve = async (chapters: unknown[], confirmed: string[] = []) => {
+    const base = (await t.req('GET', `/api/projects/${pid}/outline`)).body.current.id;
+    const rev = (await t.req('PUT', `/api/projects/${pid}/outline`, { outline: { chapters }, baseRevId: base })).body;
+    assert.equal(getProjectSummary(t.ctx, pid).points!.outlineChanged, true, 'the new outline is not approved yet');
+    const before = await counts();
+    assert.equal((await t.req('POST', `/api/projects/${pid}/outline/approve`, { revId: rev.id, confirmed })).status, 200);
+    assert.equal(getProjectSummary(t.ctx, pid).points!.outlineChanged, false);
+    return before;
+  };
+  const counts = async () => {
+    const s = getProjectSummary(t.ctx, pid);
+    const review = (await t.req('GET', `/api/projects/${pid}/findings`)).body;
+    const total = async (tab: string) => (await t.req('GET', `/api/projects/${pid}/findings/list?tab=${tab}`)).body.total;
+    return {
+      answer: [s.points!.toAnswer, review.counts.answer, await total('answer'), review.groups.reduce((n: number, g: { count: number }) => n + g.count, 0)], proposed: [s.points!.proposed, review.answers.proposed],
+      unanswered: [s.counts.openIssues, (await t.req('GET', `/api/projects/${pid}/export-overview`)).body.findings.unanswered], all: [review.counts.all, await total('all'), (await t.req('GET', `/api/projects/${pid}/issues`)).body.length],
+    };
+  };
+  const ask = async (chapterId: string) => (await t.req('POST', `/api/projects/${pid}/questions`, { kind: 'exercise', statement: 'Quanto vale?', solution: '2', difficulty: 'facile', topicIds: [], chapterId })).body.id as string;
+  finding(pid, 'open', { node_id: 's2' });
+  finding(pid, 'proposed', { node_id: 's2' });
+  finding(pid, 'dismissed', { node_id: 's2' });
+  finding(pid, 'open', { node_id: null });
+  finding(pid, 'open', { node_id: null, question_id: await ask('c2') });
+  finding(pid, 'open', { node_id: 'c1', question_id: await ask('c1') });
+  const stored = () => t.ctx.db.all('SELECT * FROM review_issues WHERE project_id = ? ORDER BY rowid', pid);
+  const [rows, whole] = [stored(), await counts()];
+  assert.deepEqual(whole, { answer: [4, 4, 4, 4], proposed: [1, 1], unanswered: [5, 5], all: [6, 6, 6] });
+
+  const [c1, c2] = outline.chapters;
+  assert.deepEqual(await approve([{ ...c1, sections: [c1.sections[0]] }], ['c2']), whole, 'the approved outline still has them');
+  // What stays: the finding about the whole book, the one about the question of chapter 1, and the answered one.
+  assert.deepEqual(await counts(), { answer: [2, 2, 2, 2], proposed: [0, 0], unanswered: [2, 2], all: [3, 3, 3] });
+  await approve([c1, c2]);
+  assert.deepEqual(await counts(), whole);
+  assert.deepEqual(stored(), rows, 'nothing stored was changed');
 });
 
 test('the last change names the job that made it, and the wait names the job that waits, not the newest one', async () => {

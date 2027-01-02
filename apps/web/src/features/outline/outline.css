@@ -1,4 +1,6 @@
 .ol-page { max-width: calc(880px + 2 * var(--space-6)); }
+/* The change that met the conflict can be anywhere on the page, so the notice stays in view until it is answered. */
+.ol-conflict { position: sticky; top: calc(var(--bar-h) + var(--space-2)); z-index: 50; box-shadow: var(--shadow-card); }
 .ol-hint { font-size: 13px; line-height: 18px; margin: 0; }
 .ol-standing { display: flex; flex-direction: column; gap: var(--space-3); align-items: flex-start; }
 .ol-standing p { margin: 0; max-width: 76ch; }
@@ -8,6 +10,7 @@
 .ol-save .ui-btn--link { display: inline; font: inherit; }
 .ol-chapters, .ol-panels { display: flex; flex-direction: column; gap: var(--space-3); }
 .ol-panels { margin-top: var(--space-3); }
+.ol-panels > .pt-fold { scroll-margin-top: calc(var(--bar-h) + var(--space-3)); }
 .ol-add { align-self: flex-start; }
 
 .ol-fold-title { display: flex; }

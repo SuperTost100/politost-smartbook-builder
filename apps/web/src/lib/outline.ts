@@ -1,4 +1,4 @@
-import { coveredTopics, hasSourceMaterial, needsSourceChoice, type Outline, type OutlineChapter, type OutlineSection, type ProgramItem, type RemovedOutlineNode, type Resource, type Topic } from '@smartbuilder/domain';
+import { coveredTopics, hasSourceMaterial, needsSourceChoice, type Outline, type OutlineChapter, type OutlineGoneNode, type OutlineSection, type ProgramItem, type RemovedOutlineNode, type Resource, type Topic } from '@smartbuilder/domain';
 import { newId, slugify } from './format.ts';
 
 export function emptyOutline(): Outline {
@@ -178,6 +178,12 @@ export function putBackRemoved(o: Outline, n: RemovedOutlineNode): Outline {
   // An item the section teaches again is no longer left out.
   return { ...o, chapters, programExclusions: o.programExclusions.filter((e) => !section.programItems.includes(e.item)) };
 }
+
+/** What one press of "Put it back" brings back: the section, or the chapter with its sections that are in the list too. */
+export const comesBackWith = (n: RemovedOutlineNode, list: RemovedOutlineNode[]): RemovedOutlineNode[] => (n.section ? [n] : [n, ...list.filter((x) => x.section && x.chapter.id === n.nodeId)]);
+
+/** "1.2 Limiti notevoli", or "Chapter 2, Derivate". */
+export const goneName = (n: Pick<OutlineGoneNode, 'kind' | 'number' | 'title'>) => (n.kind === 'section' ? `${n.number} ${n.title}` : `Chapter ${n.number}, ${n.title}`);
 
 /** What stops the outline from being saved, in words, or null. The service would refuse it with a message about the data. */
 export function cannotSave(outline: Outline): string | null {

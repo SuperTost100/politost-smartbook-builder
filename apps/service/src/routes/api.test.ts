@@ -352,7 +352,7 @@ describe('outline', () => {
 
     const stale = await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: null });
     assert.equal(stale.status, 409);
-    assert.match(stale.body.error.action, /Reload/);
+    assert.equal(stale.body.error.action, 'Your changes are not saved. Load the other version, or save yours over it.');
 
     const second = await t.req('PUT', `/api/projects/${p.id}/outline`, { outline, baseRevId: first.body.id });
     assert.equal(second.status, 200);

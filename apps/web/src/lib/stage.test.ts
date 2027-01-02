@@ -110,6 +110,13 @@ test('export: ready, changed since the last one, and done', () => {
 
   const done = see(book({ stage: 'export' }, { lastFinalExport: at(4) }));
   assert.deepEqual([done.steps[5], done.line, done.need], ['✓ Exported 4 Dec', 'All six steps of this book are done.', 'nothing']);
+  // The book keeps the outline approved before, so only the Outline step changes.
+  const edited = see(book({ stage: 'export' }, { lastFinalExport: at(4), outlineChanged: true }));
+  assert.deepEqual(edited.steps, ['✓ Done', '✓ 45 sources', '- Changes not approved', '✓ 76 sections, 280 questions', '✓ Every finding answered', '✓ Exported 4 Dec']);
+  assert.equal(edited.line, 'Five of the six steps of this book are done. One point is still open in Outline: the outline has changes that wait for your approval.');
+  assert.deepEqual([edited.card, edited.next, edited.need], ['Five of the six steps are done. One point is still open in Outline.', 'Go to Outline /books/b/outline', 'you']);
+  assert.equal(see(book({}, { outlineChanged: true })).line, ready.line, 'the next step stays open');
+
   const garbled = see(book({ stage: 'export' }, { lastFinalExport: at(26), garbledQuestions: 546, sources: 15 }));
   assert.equal(garbled.steps[5], '✓ Exported today');
   assert.equal(garbled.line, 'All six steps of this book are done. One point is still open in Write: 546 questions from past exams look garbled.');

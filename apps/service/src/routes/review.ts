@@ -11,7 +11,7 @@ import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../server.ts';
 import {
-  changeText, countUnanswered, currentHead, exportContents, exportOverview, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
+  changeText, countUnanswered, currentHead, exportContents, exportOverview, findingsLeftOut, getExport, getIssue, getProject, insertIssue, issuesBeingFixed, issuesChanged, listExports, listIssues, loadBookInput, insertExport, setStage, updateIssue,
   type ExportContents, type NewIssue,
 } from '../repo/index.ts';
 import { deps } from './deps.ts';
@@ -143,9 +143,11 @@ function planGraphNotes(ctx: AppContext, projectId: string, input: BookInput, fi
     `SELECT id, node_id, category, message, status FROM review_issues WHERE project_id = ? AND source = 'lint' AND category IN (${GRAPH_NOTE_CATEGORIES.map(() => '?').join(',')})`,
     projectId, ...GRAPH_NOTE_CATEGORIES);
   const held = new Set(rows.filter((r) => r.status !== 'fixed').map((r) => key({ nodeId: r.node_id, category: r.category, message: r.message })));
+  const out = findingsLeftOut(ctx, projectId);
   return {
     add: [...wanted].filter(([k]) => !held.has(k)).map(([, n]) => ({ projectId, nodeId: n.nodeId, revId: null, source: 'lint', severity: n.severity, category: n.category, message: n.message, quote: '' })),
-    gone: rows.filter((r) => r.status === 'open' && !wanted.has(key({ nodeId: r.node_id, category: r.category, message: r.message }))).map((r) => r.id),
+    // A note on a section that left the outline waits for the section to come back.
+    gone: rows.filter((r) => r.status === 'open' && !out.has(r.id) && !wanted.has(key({ nodeId: r.node_id, category: r.category, message: r.message }))).map((r) => r.id),
   };
 }
 

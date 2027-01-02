@@ -2,7 +2,7 @@
 import { findingKind, type BookPlace, type IssueStatus, type JobFinding, type JobPart, type JobPiece, type JobProgress, type JobView, type PieceKinds, type ReviewIssue, type RunSummary, type TaskState } from '@smartbuilder/domain';
 import type { AppContext } from '../context.ts';
 import { json } from '../db/db.ts';
-import { issuesBeingFixed } from './issues.ts';
+import { issuesBeingFixed, unansweredIssues } from './issues.ts';
 import { bookPlaces, type BookPlaces } from './places.ts';
 import { getRunSummary } from './runs.ts';
 import { filesLeft, fixFailed, saysFailed } from '../queue/job.ts';
@@ -360,7 +360,7 @@ export function jobView(ctx: AppContext, runId: string, now = Date.now()): JobVi
   const worked = minutesWorked(tasks, now);
   const left = progress.now + progress.queued;
   const byState = run.counts;
-  const open = ctx.db.all<{ id: string }>(`SELECT id FROM review_issues WHERE project_id = ? AND status = 'open'`, run.projectId);
+  const open = unansweredIssues(ctx, run.projectId).filter((f) => f.status === 'open');
   const fixing = issuesBeingFixed(ctx, run.projectId);
   return {
     run, title: run.title ?? (job.fixes ? `Fixing ${plural(own.progress.total, 'finding')}` : TITLE[run.kind]), progress,

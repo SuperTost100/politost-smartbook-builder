@@ -4,7 +4,7 @@ import { paths } from '../config.ts';
 import type { AppContext } from '../context.ts';
 import { json, newId, now } from '../db/db.ts';
 import { conflict, notFound, runActive } from './errors.ts';
-import { reviewState } from './issues.ts';
+import { countUnanswered, reviewState } from './issues.ts';
 import { bookPoints } from './points.ts';
 import { inBookSql, placeholders, type Rec } from './util.ts';
 
@@ -100,7 +100,7 @@ function summarize(ctx: AppContext, p: Project): ProjectSummary {
     sections: sectionIds.length,
     drafted,
     questions: n('SELECT COUNT(*) AS n FROM questions WHERE project_id = ?'),
-    openIssues: n(`SELECT COUNT(*) AS n FROM review_issues WHERE project_id = ? AND status IN ('open', 'proposed')`),
+    openIssues: countUnanswered(ctx, p.id),
   };
   const activeRun = run ? ctx.queue.runSummary(run.id) : null;
   const hasOutline = () => n('SELECT COUNT(*) AS n FROM outline_revisions WHERE project_id = ?') > 0;

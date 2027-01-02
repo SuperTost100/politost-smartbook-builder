@@ -73,7 +73,7 @@ export function saveOutline(
     const head = latestOutlineRevision(ctx, projectId);
     if (input.check !== false) {
       if ((head?.id ?? null) !== input.baseRevId) {
-        throw conflict('The outline was changed somewhere else since you opened it.', 'Reload to see the latest version, then reapply your edit.');
+        throw conflict('The outline was changed somewhere else since you opened it.', 'Your changes are not saved. Load the other version, or save yours over it.');
       }
     }
     const id = newId();

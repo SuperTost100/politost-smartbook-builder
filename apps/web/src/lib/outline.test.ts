@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Outline, OutlineSection, RemovedOutlineNode, Resource, Topic } from '@smartbuilder/domain';
-import { cannotSave, chapterMeta, mergeSections, putBack, putBackRemoved, removeSections, sectionSources, sourceStanding } from './outline.ts';
+import { cannotSave, chapterMeta, comesBackWith, mergeSections, putBack, putBackRemoved, removeSections, sectionSources, sourceStanding } from './outline.ts';
 
 const sec = (id: string, topicIds: string[] = [], over: Partial<OutlineSection> = {}): OutlineSection => ({ id, title: id, objectives: [], topicIds, depth: 'standard', subsections: [], programItems: [], role: 'content', ...over });
 const ch = (id: string, sections: OutlineSection[]) => ({ id, slug: id, title: id, objectives: [], prerequisites: [], sections });
@@ -51,6 +51,8 @@ test('a section that left goes back beside its old neighbours, before the exam g
   assert.deepEqual([ids(back), back.chapters.map((c) => c.slug)], [['c0:x', 'c1:a,d,g'], ['c0-2', 'c0']]);
   assert.deepEqual(ids(putBackRemoved(now, gone('c2', null, [], 5))), ['c1:a,d,g', 'c2:']);
   assert.equal(putBackRemoved(now, gone('c1', sec('a'))), now, 'one that is there already changes nothing');
+  const list = [gone('c1', sec('c'), ['b', 'a']), gone('c2', null, [], 5), gone('c2', sec('x'), [], 5), gone('c2', sec('y'), ['x'], 5)];
+  assert.deepEqual(list.map((n) => ids(comesBackWith(n, list).reduce(putBackRemoved, now))[1] ?? null), [null, 'c2:x,y', 'c2:x', 'c2:y'], 'a chapter brings its removed sections');
 });
 
 test('merging keeps the outside material the author allowed', () => {

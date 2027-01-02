@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useBlocker } from 'react-router-dom';
+import { Link, useBlocker, useLocation } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { STEP_LABEL, type Outline, type OutlineChapter, type OutlineLoss, type ProjectSummary } from '@smartbuilder/domain';
 import { ApiRequestError, api, errorText, isConflict } from '../../lib/api';
-import { qk, useProgram, useProject, useResources, useRuns, useTopics } from '../../lib/queries';
+import { qk, reviewKeys, useProgram, useProject, useResources, useRuns, useTopics } from '../../lib/queries';
 import { coverage, emptyOutline, move, newChapter, programCoverage, putBack, removeSections, sourceStanding } from '../../lib/outline';
 import { onDay, plural, TERMINAL_RUN } from '../../lib/format';
 import { bookPath, jobHold, STEP_SCREEN, stepNumber } from '../../lib/stage';
@@ -46,11 +46,13 @@ export default function OutlinePage() {
   const project = useProject(pid);
   const programQ = useProgram(pid);
 
+  /** A link from Write leads to the removed sections, which the page lists only while the outline is edited. */
+  const toRemoved = useLocation().hash === '#ol-removed';
   /** The author pressed Back to editing on an approved outline. */
-  const [reopened, setReopened] = useState(false);
+  const [reopened, setReopened] = useState(toRemoved);
   const [editing, setEditing] = useState<string | null>(null);
   const [openChapters, setOpenChapters] = useState<Set<string>>(new Set());
-  const [openPanel, setOpenPanel] = useState<Set<string>>(new Set());
+  const [openPanel, setOpenPanel] = useState<Set<string>>(new Set(toRemoved ? ['ol-removed'] : []));
   const [replan, setReplan] = useState(false);
 
   const topics = topicsQ.data ?? [];
@@ -77,7 +79,7 @@ export default function OutlinePage() {
   const planning = run?.kind === 'plan' && !TERMINAL_RUN.has(run.status) ? run : null;
   const hold = planning && jobHold(planning);
 
-  const refresh = () => { for (const key of [qk.outline(pid), qk.project(pid), qk.contents(pid), ['section', pid]]) void qc.invalidateQueries({ queryKey: key }); };
+  const refresh = () => { for (const key of [qk.outline(pid), qk.project(pid), qk.contents(pid), ['section', pid], reviewKeys.overview(pid), reviewKeys.lists(pid)]) void qc.invalidateQueries({ queryKey: key }); };
 
   const [loss, setLoss] = useState<OutlineLoss | null>(null);
   const approve = useMutation({
@@ -170,7 +172,7 @@ export default function OutlinePage() {
       <StepHead step="outline" lede={readOnly ? 'The chapters and sections of the book, and the sources each section comes from.' : 'Check the chapters and sections the builder proposes, then approve them.'} />
 
       {conflict && (
-        <div className="ui-banner ui-banner--warning" role="alert">
+        <div className="ui-banner ui-banner--warning ol-conflict" role="alert">
           <div className="ui-banner__body">
             <span className="ui-banner__title">The outline changed somewhere else</span>
             <span>Your last changes are still here and are not saved. Load the other version, or save yours over it.</span>
@@ -209,7 +211,7 @@ export default function OutlinePage() {
           </div>
 
           <div className="ol-panels" role="group" aria-label="Checks and reference">
-            {!readOnly && <RemovedSections id="ol-removed" open={openPanel.has('ol-removed')} onToggle={(on) => setOpenPanel((s) => toggle(s, 'ol-removed', on))} outline={draft} saved={current?.outline} update={update} onBack={(n) => setOpenChapters((s) => toggle(s, n.chapter.id, true))} />}
+            {!readOnly && <RemovedSections id="ol-removed" arriving={toRemoved} open={openPanel.has('ol-removed')} onToggle={(on) => setOpenPanel((s) => toggle(s, 'ol-removed', on))} outline={draft} saved={current?.outline} update={update} onBack={(n) => setOpenChapters((s) => toggle(s, n.chapter.id, true))} />}
             <Panels ctx={ctx} outline={draft} open={openPanel} onToggle={(id, on) => setOpenPanel((s) => toggle(s, id, on))} update={update} examSessions={outlineQ.data?.examSessions ?? 0} />
           </div>
         </>
@@ -231,8 +233,8 @@ export default function OutlinePage() {
             <button type="button" id="ol-approve" className="ui-btn ui-btn--accent" onClick={() => approve.mutate([])} disabled={!sections || openCount > 0 || !!conflict || approve.isPending} aria-describedby="ol-why">Approve outline</button>
             {topics.length > 0 && <button type="button" className="ui-btn" onClick={() => setReplan(true)}>Generate again</button>}
           </>}>
-            <strong id="ol-why">{!sections ? 'The outline has no sections yet.' : openCount ? `The outline is not approved, and ${plural(openCount, 'section')} still ${openCount === 1 ? 'needs' : 'need'} a choice.` : 'The outline is not approved.'}</strong>
-            <span>{approvedBefore ? 'The book keeps the outline you approved before until you approve this one.' : 'Approving opens step 4, Write. Nothing is written before that.'}</span>
+            <strong id="ol-why">{conflict ? 'The outline changed somewhere else, so it cannot be approved yet.' : !sections ? 'The outline has no sections yet.' : openCount ? `The outline is not approved, and ${plural(openCount, 'section')} still ${openCount === 1 ? 'needs' : 'need'} a choice.` : 'The outline is not approved.'}</strong>
+            <span>{conflict ? 'Load the other version or save yours over it first, in the notice at the top.' : approvedBefore ? 'The book keeps the outline you approved before until you approve this one.' : 'Approving opens step 4, Write. Nothing is written before that.'}</span>
           </NextBlock>
         )
       )}
